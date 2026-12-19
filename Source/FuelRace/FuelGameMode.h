@@ -1,0 +1,136 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "FuelTypes.h"
+#include "FuelGameMode.generated.h"
+
+class AFuelVehicle;
+class AFuelWorld;
+class UFuelSaveGame;
+class USoundBase;
+
+UENUM(BlueprintType)
+enum class EFuelPage : uint8
+{
+	Root,
+	Events,
+	Garage,
+	Pause,
+	Results
+};
+
+UCLASS()
+class FUELRACE_API AFuelGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	AFuelGameMode();
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	// Flow and menu state (read by HUD/controller)
+	EFuelFlow Flow = EFuelFlow::Menu;
+	EFuelPage Page = EFuelPage::Root;
+	int32 RootIndex = 0;
+	int32 EventIndex = 0;
+	int32 GarageVehicle = 0;
+	int32 GarageColor = 0;
+	int32 PauseIndex = 0;
+	int32 SelectedEvent = 0;
+
+	// Race timing
+	float CountdownTime = 0.f;
+	int32 CountdownInt = 3;
+	float RaceTime = 0.f;
+	float GoFlash = 0.f;
+	float WrongWayTime = 0.f;
+	int32 FreeRideCaches = 0;
+	int32 FreeRideWeatherIdx = 0;
+
+	// Banner
+	float BannerTime = 0.f;
+	float BannerDuration = 0.f;
+	FString BannerTitle;
+	FString BannerSub;
+	FLinearColor BannerColor = FLinearColor(1.f, 0.3f, 0.04f);
+
+	// Results
+	float LastResultTime = 0.f;
+	int32 LastResultPlace = 1;
+	int32 LastResultMedal = 0;
+	float LastResultReward = 0.f;
+	float LastResultPrevBest = -1.f;
+	bool bLastNewBest = false;
+	TArray<FString> ResultNames;
+	TArray<float> ResultTimes;
+	TArray<bool> ResultFinished;
+	TArray<int32> ResultVehicles;
+	TArray<int32> ResultIsPlayer;
+
+	// Core actors
+	UPROPERTY() TObjectPtr<AFuelWorld> World;
+	UPROPERTY() TObjectPtr<AFuelVehicle> Player;
+	UPROPERTY() TArray<TObjectPtr<AFuelVehicle>> AIVehicles;
+	UPROPERTY() TObjectPtr<UFuelSaveGame> Save;
+	UPROPERTY() TMap<FString, TObjectPtr<USoundBase>> SoundCache;
+
+	// API used by controller / vehicles
+	void MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack);
+	void StartEvent(int32 EventIdx);
+	void StartFreeRide();
+	void ReturnToMenu(EFuelPage InPage);
+	void TogglePause();
+	void ResetPlayerToTrack();
+	void CycleFreeRideWeather();
+	void SaveProfile();
+	void ShowBanner(const FString& Title, const FString& Sub, float Duration, FLinearColor Color);
+
+	float GetWeatherGrip() const;
+	float GetHeadlightFactor() const;
+	FVector GetWindVector() const;
+	const FFuelEventDef& GetActiveEvent() const { return FFuelEvents::Get(SelectedEvent); }
+	int32 GetNextControlForSeq(int32 Seq) const;
+	int32 GetCheckpointTotal() const;
+	void BuildStandings(TArray<AFuelVehicle*>& Out) const;
+	int32 GetPlayerPlace() const;
+	bool GetNearestCacheInfo(FVector& OutPos, float& OutDistM) const;
+	FString GetRootLabel(int32 Index) const;
+	FString GetPauseLabel(int32 Index) const;
+	float GetCurrentLapTime() const { return RaceTime; }
+	FVector GetShowcasePos() const;
+	FVector GetShowcaseForward() const;
+
+	// Automated capture / QA tour
+	bool bAutoDemo = false;
+	int32 AutoMode = 0;
+	int32 AutoEvent = 0;
+	float AutoRaceCaptureTime = 34.f;
+	float AutoTotalTime = 0.f;
+	int32 AutoStage = 0;
+	float AutoStageTime = 0.f;
+	float AutoShotTimer = 0.f;
+	int32 AutoShotIdx = 0;
+	FString AutoShotDir;
+
+private:
+	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);
+	void SpawnAIVehicles();
+	void ConfigureShowroom(bool bGarageOrbit);
+	void UpdateRace(float Dt);
+	void UpdateFreeRide(float Dt);
+	void CheckRacerCheckpoint(AFuelVehicle* V);
+	void FinishRacer(AFuelVehicle* V);
+	void FinishRaceForPlayer();
+	void TickAutoDemo(float Dt);
+	void TakeShot(const FString& Name);
+	void ExitAutoDemo();
+
+	bool bSaveDirty = false;
+	float HudBlink = 0.f;
+	float RaceElapsedForAI = 0.f;
+	int32 LastCountdownBeep = 0;
+	FString SaveSlotName = TEXT("FuelProfile");
+};

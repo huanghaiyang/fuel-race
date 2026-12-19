@@ -1,0 +1,169 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Pawn.h"
+#include "FuelTypes.h"
+#include "FuelVehicle.generated.h"
+
+class UStaticMeshComponent;
+class UCameraComponent;
+class USpotLightComponent;
+class UAudioComponent;
+class UMaterialInstanceDynamic;
+
+UCLASS()
+class FUELRACE_API AFuelVehicle : public APawn
+{
+	GENERATED_BODY()
+
+public:
+	AFuelVehicle();
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	void ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx);
+	void ApplyAppearance();
+	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
+	void PlaceAtWorld(const FVector& GroundPosCm, const FVector& ForwardXY, bool bSnapCamNow = true);
+	void RecoverToTrack(bool bBehind = true);
+	void SetControlsEnabled(bool bEnabled);
+	void SetAIControlled(bool bAI);
+	void SetAutoPilot(bool bIn) { bAutoPilot = bIn; }
+	void SetFrozen(bool bInFrozen);
+	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
+	void CycleCamera();
+	void ResetVehicleState();
+	void SetTargetControl(int32 InControlIdx);
+	void OnBoostPickup(float Amount);
+
+	FVector GetForward2D() const;
+	FVector GetRight2D() const;
+	float GetSpeedKmh() const { return SpeedKmh; }
+	float GetForwardSpeed() const { return ForwardSpeed; }
+	float GetBoostFraction() const { return MaxBoost > 0.f ? FMath::Clamp(BoostMeter / MaxBoost, 0.f, 1.f) : 0.f; }
+	FVector GetWheelContactWorld(int32 Index) const;
+	FVector GetWheelWorldLocation(int32 Index) const;
+	FVector GetChassisWorldPosM() const { return PosM; }
+	bool IsGroundedAny() const { return NumGrounded > 0; }
+	bool IsBoostingNow() const { return bBoosting; }
+	bool IsAIDriven() const { return bAIControlled; }
+	FString GetDriverName() const { return DriverName; }
+	int32 GetVehicleType() const { return VehicleType; }
+	int32 GetColorIndex() const { return ColorIndex; }
+	int32 GetCameraMode() const { return CameraMode; }
+	const FVehicleSpec& GetSpec() const;
+
+	// Race bookkeeping (owned by GameMode)
+	int32 RaceLap = 0;
+	int32 RaceSeq = 0;
+	bool bRaceFinished = false;
+	float FinishTime = -1.f;
+	float RaceProgress = 0.f;
+	int32 CheckpointCount = 0;
+	int32 Resets = 0;
+	float LastLapStart = 0.f;
+	float BestLap = -1.f;
+	float CheckpointFlash = 0.f;
+	bool bWrongWay = false;
+	float WrongWayTimer = 0.f;
+	float StuckTimer = 0.f;
+	float FlipTimer = 0.f;
+
+	// Gameplay telemetry for HUD and weather FX
+	float SpeedKmh = 0.f;
+	float ForwardSpeed = 0.f;
+	float EngineRPM = 0.f;
+	float BoostMeter = 100.f;
+	float MaxBoost = 100.f;
+	float SteerSmoothed = 0.f;
+	float ThrottleSmoothed = 0.f;
+	float BrakeSmoothed = 0.f;
+	float SurfaceGrip = 1.f;
+	float AirTime = 0.f;
+	float LastLanding = 0.f;
+	float SlipAmount = 0.f;
+	bool bBoosting = false;
+	bool bOnTrack = false;
+	FString SurfaceName = TEXT("PACKED DIRT");
+	FString CurrentZone = TEXT("BASE CAMP");
+	float ShowcaseAngle = 0.6f;
+
+protected:
+	UPROPERTY() TObjectPtr<USceneComponent> RootScene;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> BodyMesh;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WheelMeshes;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> FlameMeshes;
+	UPROPERTY() TObjectPtr<UCameraComponent> CameraComp;
+	UPROPERTY() TObjectPtr<USpotLightComponent> HeadlightL;
+	UPROPERTY() TObjectPtr<USpotLightComponent> HeadlightR;
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> WindAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> BoostAudio;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FlameMID;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMIDs;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
+
+private:
+	void ReadPlayerInput(float Dt);
+	void UpdateAIInput(float Dt);
+	void SimulateStep(float Dt);
+	void UpdateVisuals(float Dt);
+	void UpdateCamera(float Dt);
+	void UpdateAudio(float Dt);
+	void UpdateWheelVisual(int32 Index);
+	UMaterialInstanceDynamic* MakeParamMaterial(const FLinearColor& Color, float Metallic, float Roughness, float Emissive, FName ParamSet = NAME_None);
+	void SetupAudio();
+	void UpdateHeadlights();
+	float SpecFrontSafe() const;
+
+	// Configuration
+	int32 VehicleType = 0;
+	int32 ColorIndex = 0;
+	bool bAIControlled = false;
+	bool bAutoPilot = false;
+	bool bControlsEnabled = false;
+	bool bFrozen = true;
+	bool bShowroom = true;
+	bool bGarageOrbit = false;
+	bool bSnapCamera = true;
+	bool bAudioReady = false;
+	float Skill = 1.f;
+	FString DriverName;
+	int32 EventIdx = 0;
+	int32 TargetControlIdx = 1;
+	int32 CameraMode = 0;
+	float CameraDistanceSmoothed = 820.f;
+
+	// Inputs
+	float InThrottle = 0.f;
+	float InBrake = 0.f;
+	float InSteer = 0.f;
+	bool bInHandbrake = false;
+	bool bInBoost = false;
+
+	// Rigid-body state (metres / seconds / radians)
+	FVector PosM = FVector::ZeroVector;
+	FVector VelM = FVector::ZeroVector;
+	FQuat RotQ = FQuat::Identity;
+	FVector OmegaW = FVector::ZeroVector;
+	float HeaveVel = 0.f;
+
+	float WheelSusp[4] = { 0.43f, 0.43f, 0.43f, 0.43f };
+	float WheelSpin[4] = { 0.f, 0.f, 0.f, 0.f };
+	float WheelOmega[4] = { 0.f, 0.f, 0.f, 0.f };
+	bool bWheelContact[4] = { false, false, false, false };
+	FVector WheelContactWorld[4];
+	float WheelLoad[4] = { 0.f, 0.f, 0.f, 0.f };
+	int32 NumGrounded = 0;
+	float AirborneTimer = 0.f;
+	float IdleTime = 0.f;
+	float BoostIdle = 0.f;
+	float SteerAngleRad = 0.f;
+	float CameraShakeTime = 0.f;
+	float ShowroomTime = 0.f;
+	FVector SmoothedCamPos = FVector::ZeroVector;
+	FVector SmoothedCamTarget = FVector::ZeroVector;
+	bool bHasCamState = false;
+	float BodyPitchSmoothed = 0.f;
+};

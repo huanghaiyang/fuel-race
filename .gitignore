@@ -1,0 +1,62 @@
+# ============================================================================
+# FUEL: AFTERBURN — Git ignore rules (Unreal Engine 5.9 + Blender 5.2)
+# 跟踪：Source/ Config/ Content/ RawAssets/ ArtSource/ Tools/ Docs/ Screenshots/
+#       FuelRace.uproject README.md Run_FuelRace.bat .gitignore
+# 忽略：UE 构建产物与缓存、打包输出、本机工具链、Blender/Python 缓存、临时日志
+# ============================================================================
+
+# ---------- Unreal Engine 生成目录 / 构建产物 ----------
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Build/
+.ue/
+*.sln
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.xcworkspace
+.vs/
+.vscode/
+.idea/
+
+# ---------- 工程本地工具链 / 临时文件（均位于 D 盘工程目录内） ----------
+# .tmp      运行与构建日志、临时文件
+# .toolchain VS2022 布局与 MSVC 解压缓存
+# AutoSDK   由 .toolchain 组装出的本地 MSVC 14.44 工具链（Tools/Env.ps1 用 UE_SDKS_ROOT 指向它）
+# .deps     Python 依赖缓存
+.tmp/
+.toolchain/
+AutoSDK/
+.deps/
+*.log
+*.tmp
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# ---------- Blender ----------
+.blender/
+*.blend1
+*.blend2
+*.blend[0-9]
+*.blend@
+
+# ---------- 压缩包 ----------
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# ---------- 系统与编辑器杂项 ----------
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*~
