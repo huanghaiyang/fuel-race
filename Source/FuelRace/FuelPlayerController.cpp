@@ -4,6 +4,7 @@
 #include "FuelVehicle.h"
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
+#include "FuelLoc.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/Canvas.h"
 #include "Engine/World.h"
@@ -51,10 +52,10 @@ static FLinearColor MedalColor(int32 M)
 
 static FString MedalName(int32 M)
 {
-	if (M == 3) return TEXT("GOLD MEDAL");
-	if (M == 2) return TEXT("SILVER MEDAL");
-	if (M == 1) return TEXT("BRONZE MEDAL");
-	return TEXT("FINISHED  //  NO MEDAL");
+	if (M == 3) return FFuelLoc::T(TEXT("GOLD MEDAL"));
+	if (M == 2) return FFuelLoc::T(TEXT("SILVER MEDAL"));
+	if (M == 1) return FFuelLoc::T(TEXT("BRONZE MEDAL"));
+	return FFuelLoc::T(TEXT("FINISHED  //  NO MEDAL"));
 }
 
 struct FFuelHudPainter
@@ -199,26 +200,83 @@ struct FFuelHudPainter
 	}
 };
 
+// Greedy line wrapper: Latin words break at spaces, CJK text breaks between characters.
+// Closing punctuation stays attached to the preceding unit so a line never starts with it.
 static void WrapText(const FFuelHudPainter& P, const FString& Str, float MaxW, float Px, int32 Weight, TArray<FString>& Out)
 {
 	Out.Reset();
-	TArray<FString> Words;
-	Str.ParseIntoArray(Words, TEXT(" "), true);
-	FString Cur;
-	for (const FString& Wd : Words)
+	struct FUnit { FString Text; bool bSpace; };
+	TArray<FUnit> Units;
+	FString Word;
+	auto FlushWord = [&]() { if (!Word.IsEmpty()) { Units.Add({ Word, false }); Word.Empty(); } };
+	auto IsCJK = [](TCHAR C) { return C >= 0x2E80; };
+	auto IsNoLineStart = [](TCHAR C)
 	{
-		const FString Try = Cur.IsEmpty() ? Wd : Cur + TEXT(" ") + Wd;
-		if (!Cur.IsEmpty() && P.TextW(Try, Px, Weight) > MaxW)
+		return C == TEXT('，') || C == TEXT('。') || C == TEXT('、') || C == TEXT('；') || C == TEXT('：') || C == TEXT('！') || C == TEXT('？')
+			|| C == TEXT('）') || C == TEXT('》') || C == TEXT('」') || C == TEXT('』') || C == TEXT('”') || C == TEXT('’')
+			|| C == TEXT(',') || C == TEXT('.') || C == TEXT(';') || C == TEXT(':') || C == TEXT('!') || C == TEXT('?') || C == TEXT(')');
+	};
+	for (int32 i = 0; i < Str.Len(); ++i)
+	{
+		const TCHAR C = Str[i];
+		if (C == TEXT(' '))
 		{
-			Out.Add(Cur);
-			Cur = Wd;
+			FlushWord();
+			Units.Add({ FString(TEXT(" ")), true });
+		}
+		else if (IsCJK(C))
+		{
+			if (IsNoLineStart(C) && Units.Num() > 0 && !Units.Last().bSpace)
+			{
+				Units.Last().Text.AppendChar(C);
+			}
+			else
+			{
+				FlushWord();
+				Units.Add({ FString::Chr(C), false });
+			}
 		}
 		else
 		{
-			Cur = Try;
+			Word.AppendChar(C);
 		}
 	}
-	if (!Cur.IsEmpty()) Out.Add(Cur);
+	FlushWord();
+
+	FString Line;
+	float LineW = 0.f;
+	auto PushLine = [&]() { if (!Line.IsEmpty()) { Out.Add(Line); Line.Empty(); LineW = 0.f; } };
+	auto SpaceW = P.TextW(FString(TEXT(" ")), Px, Weight);
+	for (int32 i = 0; i < Units.Num(); ++i)
+	{
+		const FUnit& U = Units[i];
+		if (U.bSpace)
+		{
+			if (i + 1 >= Units.Num()) break; // trailing space at the end of the paragraph
+			if (Line.IsEmpty()) continue;    // never start a line with a space
+			if (LineW + SpaceW <= MaxW) { Line.AppendChar(TEXT(' ')); LineW += SpaceW; }
+			else { PushLine(); }
+			continue;
+		}
+		const float UW = P.TextW(U.Text, Px, Weight);
+		if (LineW + UW > MaxW && !Line.IsEmpty()) PushLine();
+		if (LineW + UW > MaxW)
+		{
+			// A single unit wider than the whole line (very long word): hard-break it by characters.
+			for (int32 k = 0; k < U.Text.Len(); ++k)
+			{
+				const FString Ch = FString::Chr(U.Text[k]);
+				const float CW = P.TextW(Ch, Px, Weight);
+				if (LineW + CW > MaxW && !Line.IsEmpty()) PushLine();
+				Line += Ch;
+				LineW += CW;
+			}
+			continue;
+		}
+		Line += U.Text;
+		LineW += UW;
+	}
+	PushLine();
 }
 
 static float KeyCap(const FFuelHudPainter& P, float x, float y, const FString& Label)
@@ -236,9 +294,10 @@ void AFuelPlayerController::DrawLegend(const FFuelHudPainter& P, float X, float 
 	for (int32 i = 0; i < Items.Num(); ++i)
 	{
 		CX = KeyCap(P, CX, Y, Items[i].Cap);
+		const FString Label = FFuelLoc::T(Items[i].Label);
 		const FLinearColor Col = (bLastPrimary && i == Items.Num() - 1) ? HC::Paper : HC::Dim;
-		P.Text(Items[i].Label, CX + 4.f, Y + 7.f, 13.f, Col, 6);
-		CX += P.TextW(Items[i].Label, 13, 6) + 28.f;
+		P.Text(Label, CX + 4.f, Y + 7.f, 13.f, Col, 6);
+		CX += P.TextW(Label, 13, 6) + 28.f;
 	}
 }
 
@@ -246,7 +305,7 @@ static void DrawBrand(const FFuelHudPainter& P)
 {
 	P.Tile(94.f, 52.f, 4.f, 30.f, HC::Orange);
 	P.Text(TEXT("FUEL: AFTERBURN"), 110.f, 50.f, 22.f, HC::Paper, 3);
-	P.Text(TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER"), 110.f, 80.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER")), 110.f, 80.f, 12.f, HC::Dim, 6);
 }
 
 static void DrawProfile(const FFuelHudPainter& P, AFuelGameMode* GM)
@@ -255,9 +314,9 @@ static void DrawProfile(const FFuelHudPainter& P, AFuelGameMode* GM)
 	int32 Medals = 0;
 	for (int32 M : GM->Save->Medals) if (M > 0) ++Medals;
 	const float RX = P.DW - 96.f;
-	P.Text(TEXT("CREDITS"), RX, 50.f, 12.f, HC::Dim, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("CREDITS")), RX, 50.f, 12.f, HC::Dim, 6, 2);
 	P.Text(FormatInt(GM->Save->Credits), RX, 66.f, 26.f, HC::Paper, 4, 2);
-	P.Text(FString::Printf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), RX, 100.f, 12.f, HC::Orange, 6, 2);
+	P.Text(FFuelLoc::Tf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), RX, 100.f, 12.f, HC::Orange, 6, 2);
 }
 
 static void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float W, float H, const FLinearColor& Accent, const FString& Note = FString())
@@ -265,10 +324,10 @@ static void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X
 	if (!GM || !GM->World) return;
 	EFuelWeather Wx = GM->World->GetWeather();
 	P.Panel(X, Y, W, H, WithA(HC::Ink, 0.72f), WithA(HC::Paper, 0.16f), 1.4f, 4.f, Accent);
-	P.Text(TEXT("WEATHER  //  LIVE"), X + 20.f, Y + 11.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("WEATHER  //  LIVE")), X + 20.f, Y + 11.f, 12.f, HC::Dim, 6);
 	P.Text(FFuelText::WeatherName(Wx), X + 20.f, Y + 29.f, 22.f, HC::Paper, 3);
 	const int32 GripPct = FMath::RoundToInt((GM->World ? GM->World->GetWeatherGrip() : 1.f) * 100.f);
-	P.Text(FString::Printf(TEXT("GRIP %d%%"), GripPct), X + W - 16.f, Y + 31.f, 15.f, Accent, 6, 2);
+	P.Text(FFuelLoc::Tf(TEXT("GRIP %d%%"), GripPct), X + W - 16.f, Y + 31.f, 15.f, Accent, 6, 2);
 	if (!Note.IsEmpty()) P.Text(Note, X + 20.f, Y + H + 8.f, 12.f, HC::Dim, 6);
 }
 
@@ -352,7 +411,7 @@ static void DrawEventRouteMap(FFuelHudPainter& P, int32 EventIdx, float X, float
 	if (bLabels)
 	{
 		const bool bRight = SP.X < X + W - 130.f;
-		P.Text(bOpen ? TEXT("START") : TEXT("START / FINISH"), SP.X + (bRight ? 16.f : -16.f), SP.Y - 9.f, 13.f, HC::Paper, 6, bRight ? 0 : 2, 1.f);
+		P.Text(bOpen ? FFuelLoc::T(TEXT("START")) : FFuelLoc::T(TEXT("START / FINISH")), SP.X + (bRight ? 16.f : -16.f), SP.Y - 9.f, 13.f, HC::Paper, 6, bRight ? 0 : 2, 1.f);
 	}
 	if (bOpen)
 	{
@@ -364,7 +423,7 @@ static void DrawEventRouteMap(FFuelHudPainter& P, int32 EventIdx, float X, float
 		if (bLabels)
 		{
 			const bool bRightF = FP.X < X + W - 130.f;
-			P.Text(TEXT("FINISH"), FP.X + (bRightF ? 16.f : -16.f), FP.Y - 9.f, 13.f, HC::Paper, 6, bRightF ? 0 : 2, 1.f);
+			P.Text(FFuelLoc::T(TEXT("FINISH")), FP.X + (bRightF ? 16.f : -16.f), FP.Y - 9.f, 13.f, HC::Paper, 6, bRightF ? 0 : 2, 1.f);
 		}
 	}
 }
@@ -656,7 +715,7 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(TEXT("FUEL"), X - 4.f, 168.f, 196.f, HC::Paper, 4, 0, 4.f, 0.55f);
 	P.Text(TEXT("AFTERBURN"), X + 8.f, 392.f, 74.f, HC::Orange, 5, 0, 3.f, 0.55f);
 	P.Tile(X + 8.f, 492.f, 470.f, 3.f, HC::Orange);
-	P.Text(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE"), X + 8.f, 510.f, 24.f, HC::Paper, 0, 0, 2.f, 0.65f);
+	P.Text(FFuelLoc::T(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE")), X + 8.f, 510.f, 24.f, HC::Paper, 0, 0, 2.f, 0.65f);
 	P.Text(TEXT("原创致敬版  ·  开放地形  ·  极端天气  ·  AI 对手  ·  车辆涂装"), X + 9.f, 548.f, 20.f, HC::Dim, 9, 0, 1.5f);
 
 	static const TCHAR* Descs[5] =
@@ -684,7 +743,7 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 		if (bSel)
 		{
 			P.Tile(X + 618.f, Y - 10.f, 4.f, 56.f, HC::Orange);
-			P.Text(Descs[i], X + 58.f, Y + 29.f, 13.f, WithA(HC::Paper, 0.82f), 0, 0, 1.2f, 0.55f);
+			P.Text(FFuelLoc::T(Descs[i]), X + 58.f, Y + 29.f, 13.f, WithA(HC::Paper, 0.82f), 0, 0, 1.2f, 0.55f);
 		}
 	}
 
@@ -699,7 +758,7 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 		DrawLegend(P, 108.f, CY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("ADJUST") }, { TEXT("D"), TEXT("ADJUST") }, { TEXT("ENTER"), TEXT("CONFIRM") }, { TEXT("ESC"), TEXT("BACK") } });
 	}
 
-	P.Text(TEXT("PRIME RIDGE  //  BUILD 1.1  //  ORIGINAL FAN TRIBUTE"), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.42f), 6, 2);
+	P.Text(FFuelLoc::T(TEXT("PRIME RIDGE  //  BUILD 1.1  //  ORIGINAL FAN TRIBUTE")), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.42f), 6, 2);
 }
 
 void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -707,8 +766,8 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Text(TEXT("SELECT EVENT"), 94.f, 100.f, 64.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(TEXT("THREE LANDMARK ROUTES ACROSS PRIME RIDGE  //  PICK YOUR CHALLENGE"), 98.f, 178.f, 19.f, HC::Dim, 0);
+	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 94.f, 100.f, 64.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("THREE LANDMARK ROUTES ACROSS PRIME RIDGE  //  PICK YOUR CHALLENGE")), 98.f, 178.f, 19.f, HC::Dim, 0);
 
 	const int32 Count = FFuelEvents::Count();
 	const float CardX = 84.f, CardW = 656.f, CardTop = 246.f, CardH = 204.f, Gap = 18.f;
@@ -720,14 +779,18 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float AccA = bSel ? 1.f : 0.55f;
 		P.Panel(CardX, Y, CardW, CardH, bSel ? WithA(HC::Ink, 0.88f) : WithA(HC::Ink, 0.58f), bSel ? WithA(Def.Accent, 0.95f) : WithA(HC::Paper, 0.14f), bSel ? 2.2f : 1.2f, bSel ? 6.f : 0.f, Def.Accent);
 
-		P.Text(FString::Printf(TEXT("EVENT 0%d / 0%d"), i + 1, Count), CardX + 28.f, Y + 18.f, 13.f, WithA(Def.Accent, AccA), 6);
-		P.Text(Def.Name, CardX + 28.f, Y + 38.f, 40.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
-		P.Text(FString::Printf(TEXT("%s  //  %s"), *Def.WeatherName, *Def.Subtitle), CardX + 30.f, Y + 94.f, 18.f, WithA(Def.Accent, AccA), 2);
+		P.Text(FFuelLoc::Tf(TEXT("EVENT 0%d / 0%d"), i + 1, Count), CardX + 28.f, Y + 18.f, 13.f, WithA(Def.Accent, AccA), 6);
+		P.Text(FFuelLoc::T(Def.Name), CardX + 28.f, Y + 38.f, 40.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
+		P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), CardX + 30.f, Y + 94.f, 18.f, WithA(Def.Accent, AccA), 2);
 
 		const float LenM = FFuelTracks::Get(i).LengthMeters;
 		if (Def.bOpen)
 		{
-			P.Text(FString::Printf(TEXT("%d STAGES  ·  %.2f KM  ·  GOLD %s"), Def.GateControls.Num(), LenM / 1000.f, *FFuelText::FormatTime(Def.ParGold)), CardX + 30.f, Y + 128.f, 17.f, HC::Dim, 1);
+			P.Text(FFuelLoc::Tf(TEXT("%d STAGES  ·  %.2f KM  ·  GOLD %s"), Def.GateControls.Num(), LenM / 1000.f, *FFuelText::FormatTime(Def.ParGold)), CardX + 30.f, Y + 128.f, 17.f, HC::Dim, 1);
+		}
+		else if (FFuelLoc::IsZh())
+		{
+			P.Text(FFuelLoc::Tf(TEXT("%d 圈  ·  %.2f 公里  ·  金牌 %s"), Def.Laps, LenM / 1000.f, *FFuelText::FormatTime(Def.ParGold)), CardX + 30.f, Y + 128.f, 17.f, HC::Dim, 1);
 		}
 		else
 		{
@@ -735,7 +798,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		}
 
 		const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(i)) ? GM->Save->BestTimes[i] : -1.f;
-		const FString BestStr = Best > 0.f ? FString::Printf(TEXT("BEST  %s"), *FFuelText::FormatTime(Best)) : FString(TEXT("BEST  --:--.--"));
+		const FString BestStr = Best > 0.f ? FFuelLoc::Tf(TEXT("BEST  %s"), *FFuelText::FormatTime(Best)) : FFuelLoc::T(TEXT("BEST  --:--.--"));
 		const int32 Medal = (GM->Save && GM->Save->Medals.IsValidIndex(i)) ? GM->Save->Medals[i] : 0;
 		P.Text(BestStr, CardX + 30.f, Y + 164.f, 15.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 6);
 
@@ -760,12 +823,12 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Tile(DX, DY, DW, 4.f, Def.Accent);
 
 	const float LX = DX + 36.f;
-	P.Text(FString::Printf(TEXT("EVENT 0%d / 0%d"), EI + 1, Count), LX, DY + 24.f, 14.f, Def.Accent, 6);
-	P.Text(Def.Name, LX - 2.f, DY + 44.f, 56.f, HC::Paper, 4);
-	P.Text(FString::Printf(TEXT("%s  //  %s"), *Def.WeatherName, *Def.Subtitle), LX, DY + 120.f, 24.f, Def.Accent, 2);
+	P.Text(FFuelLoc::Tf(TEXT("EVENT 0%d / 0%d"), EI + 1, Count), LX, DY + 24.f, 14.f, Def.Accent, 6);
+	P.Text(FFuelLoc::T(Def.Name), LX - 2.f, DY + 44.f, 56.f, HC::Paper, 4);
+	P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), LX, DY + 120.f, 24.f, Def.Accent, 2);
 
 	TArray<FString> Lines;
-	WrapText(P, Def.Description, 508.f, 18.f, 0, Lines);
+	WrapText(P, FFuelLoc::T(Def.Description), 508.f, 18.f, 0, Lines);
 	float TY = DY + 166.f;
 	for (int32 l = 0; l < Lines.Num() && l < 4; ++l)
 	{
@@ -780,26 +843,26 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(Label, X, Y, 12.f, HC::Dim, 6);
 		P.Text(Value, X, Y + 20.f, 31.f, ValCol, 4);
 	};
-	StatCell(SX, SY, TEXT("DISTANCE"), FString::Printf(TEXT("%.2f KM"), LenM / 1000.f), HC::Paper);
-	StatCell(SX + 248.f, SY, Def.bOpen ? TEXT("STAGES") : TEXT("LAPS"), Def.bOpen ? FString::Printf(TEXT("%d"), Def.GateControls.Num()) : FString::Printf(TEXT("%d"), Def.Laps), HC::Paper);
-	StatCell(SX, SY + 92.f, TEXT("GOLD PAR"), FFuelText::FormatTime(Def.ParGold), Def.Accent);
-	StatCell(SX + 248.f, SY + 92.f, TEXT("PRIZE MONEY"), FString::Printf(TEXT("+%s"), *FormatInt(FMath::RoundToInt(Def.RewardGold))), HC::Paper);
+	StatCell(SX, SY, FFuelLoc::T(TEXT("DISTANCE")), FFuelLoc::Tf(TEXT("%.2f KM"), LenM / 1000.f), HC::Paper);
+	StatCell(SX + 248.f, SY, Def.bOpen ? FFuelLoc::T(TEXT("STAGES")) : FFuelLoc::T(TEXT("LAPS")), Def.bOpen ? FString::Printf(TEXT("%d"), Def.GateControls.Num()) : FString::Printf(TEXT("%d"), Def.Laps), HC::Paper);
+	StatCell(SX, SY + 92.f, FFuelLoc::T(TEXT("GOLD PAR")), FFuelText::FormatTime(Def.ParGold), Def.Accent);
+	StatCell(SX + 248.f, SY + 92.f, FFuelLoc::T(TEXT("PRIZE MONEY")), FString::Printf(TEXT("+%s"), *FormatInt(FMath::RoundToInt(Def.RewardGold))), HC::Paper);
 
 	const float BY = SY + 194.f;
 	const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(EI)) ? GM->Save->BestTimes[EI] : -1.f;
 	const int32 Medal = (GM->Save && GM->Save->Medals.IsValidIndex(EI)) ? GM->Save->Medals[EI] : 0;
 	P.Line(LX, BY - 10.f, LX + 520.f, BY - 10.f, WithA(HC::Paper, 0.14f), 1.2f);
-	P.Text(TEXT("PERSONAL BEST"), LX, BY + 4.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("PERSONAL BEST")), LX, BY + 4.f, 12.f, HC::Dim, 6);
 	P.Text(Best > 0.f ? FFuelText::FormatTime(Best) : FString(TEXT("--:--.--")), LX, BY + 24.f, 27.f, Best > 0.f ? HC::Paper : HC::Dim, 3);
-	P.Text(TEXT("MEDAL"), LX + 250.f, BY + 4.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("MEDAL")), LX + 250.f, BY + 4.f, 12.f, HC::Dim, 6);
 	P.Disc(LX + 268.f, BY + 42.f, 10.f, Medal > 0 ? MedalColor(Medal) : WithA(HC::Paper, 0.12f));
-	P.Text(Medal > 0 ? MedalName(Medal) : FString(TEXT("NOT EARNED YET")), LX + 288.f, BY + 26.f, 19.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 3);
+	P.Text(Medal > 0 ? MedalName(Medal) : FFuelLoc::T(TEXT("NOT EARNED YET")), LX + 288.f, BY + 26.f, 19.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 3);
 
 	// Route map sub panel (right)
 	const float MX = DX + 588.f, MY = DY + 44.f, MW = 432.f, MH = 466.f;
 	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.55f), WithA(HC::Paper, 0.13f), 1.2f);
-	P.Text(TEXT("ROUTE MAP"), MX + 18.f, MY + 14.f, 12.f, HC::Dim, 6);
-	P.Text(Def.bOpen ? FString::Printf(TEXT("%d STAGES"), Def.GateControls.Num()) : FString::Printf(TEXT("%d CHECKPOINTS"), Def.ControlMeters.Num() - 1), MX + MW - 18.f, MY + 14.f, 12.f, Def.Accent, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("ROUTE MAP")), MX + 18.f, MY + 14.f, 12.f, HC::Dim, 6);
+	P.Text(Def.bOpen ? FFuelLoc::Tf(TEXT("%d STAGES"), Def.GateControls.Num()) : FFuelLoc::Tf(TEXT("%d CHECKPOINTS"), Def.ControlMeters.Num() - 1), MX + MW - 18.f, MY + 14.f, 12.f, Def.Accent, 6, 2);
 	DrawEventRouteMap(P, EI, MX + 10.f, MY + 40.f, MW - 20.f, MH - 56.f, true, Def.Accent);
 
 	// Prompt bar
@@ -813,7 +876,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, LX, PY + 8.f, { { TEXT("W"), TEXT("SELECT EVENT") }, { TEXT("S"), TEXT("SELECT EVENT") }, { TEXT("ENTER"), TEXT("START EVENT") }, { TEXT("ESC"), TEXT("BACK") } });
 	}
-	P.Text(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT"), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT")), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
 }
 
 void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -821,8 +884,8 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Text(TEXT("GARAGE"), 92.f, 96.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE"), 96.f, 176.f, 18.f, HC::Dim, 0);
+	P.Text(FFuelLoc::T(TEXT("GARAGE")), 92.f, 96.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE")), 96.f, 176.f, 18.f, HC::Dim, 0);
 
 	const int32 VC = FFuelVehicles::Count();
 	const float CX = 76.f, CY = 232.f, CW = 540.f, CH = 152.f, Gap = 14.f;
@@ -833,9 +896,9 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 		const bool bSel = (GM->GarageVehicle == i);
 		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Ink, 0.88f) : WithA(HC::Ink, 0.56f), bSel ? WithA(HC::Orange, 0.95f) : WithA(HC::Paper, 0.14f), bSel ? 2.2f : 1.2f, bSel ? 6.f : 0.f, HC::Orange);
 		P.Text(FString::Printf(TEXT("0%d"), i + 1), CX + 26.f, Y + 20.f, 14.f, bSel ? HC::Orange : HC::Faint, 6);
-		P.Text(Sp.Name, CX + 26.f, Y + 40.f, 34.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
-		P.Text(Sp.ClassLabel, CX + 28.f, Y + 88.f, 17.f, bSel ? HC::Orange : HC::Dim, 2);
-		P.Text(Sp.Tagline, CX + 28.f, Y + 116.f, 14.f, HC::Dim, 0);
+		P.Text(FFuelLoc::T(Sp.Name), CX + 26.f, Y + 40.f, 34.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
+		P.Text(FFuelLoc::T(Sp.ClassLabel), CX + 28.f, Y + 88.f, 17.f, bSel ? HC::Orange : HC::Dim, 2);
+		P.Text(FFuelLoc::T(Sp.Tagline), CX + 28.f, Y + 116.f, 14.f, HC::Dim, 0);
 		if (bSel) P.Tile(CX + CW - 5.f, Y, 5.f, CH, HC::Orange);
 	}
 
@@ -845,9 +908,9 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 CI = FMath::Clamp(GM->GarageColor, 0, FMath::Max(0, Sp.Colors.Num() - 1));
 	const float PX = 76.f, PY = 734.f, PW = 540.f, PH = 258.f;
 	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Text(TEXT("LIVERY"), PX + 24.f, PY + 20.f, 13.f, HC::Dim, 6);
-	P.Text(FString::Printf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 20.f, 13.f, HC::Dim, 6, 2);
-	const FString ColorName = Sp.ColorNames.IsValidIndex(CI) ? Sp.ColorNames[CI] : FString(TEXT("CUSTOM"));
+	P.Text(FFuelLoc::T(TEXT("LIVERY")), PX + 24.f, PY + 20.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::Tf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 20.f, 13.f, HC::Dim, 6, 2);
+	const FString ColorName = FFuelLoc::T(Sp.ColorNames.IsValidIndex(CI) ? Sp.ColorNames[CI] : FString(TEXT("CUSTOM")));
 	P.Text(ColorName, PX + 24.f, PY + 42.f, 30.f, HC::Paper, 4);
 	const int32 ColCount = Sp.Colors.Num();
 	for (int32 c = 0; c < ColCount && c < 8; ++c)
@@ -867,15 +930,15 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float RX = P.DW - 560.f, RY = 592.f, RW = 500.f, RH = 400.f;
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, HC::Orange);
-	P.Text(Sp.Name, RX + 26.f, RY + 22.f, 34.f, HC::Paper, 4);
-	P.Text(Sp.ClassLabel, RX + 28.f, RY + 68.f, 17.f, HC::Orange, 2);
+	P.Text(FFuelLoc::T(Sp.Name), RX + 26.f, RY + 22.f, 34.f, HC::Paper, 4);
+	P.Text(FFuelLoc::T(Sp.ClassLabel), RX + 28.f, RY + 68.f, 17.f, HC::Orange, 2);
 
 	struct FStatRow { const TCHAR* Label; float Val; float MinV; float MaxV; FString Txt; };
 	const FStatRow Rows[5] =
 	{
-		{ TEXT("ENGINE"), Sp.EngineAccel, 9.0f, 14.0f, FString::Printf(TEXT("%.1f M/S2"), Sp.EngineAccel) },
-		{ TEXT("NITRO"), Sp.BoostAccel, 5.5f, 9.5f, FString::Printf(TEXT("%.1f M/S2"), Sp.BoostAccel) },
-		{ TEXT("TOP SPEED"), Sp.TopSpeed, 50.f, 62.f, FString::Printf(TEXT("%.0f KM/H"), Sp.TopSpeed * 3.6f) },
+		{ TEXT("ENGINE"), Sp.EngineAccel, 9.0f, 14.0f, FFuelLoc::Tf(TEXT("%.1f M/S2"), Sp.EngineAccel) },
+		{ TEXT("NITRO"), Sp.BoostAccel, 5.5f, 9.5f, FFuelLoc::Tf(TEXT("%.1f M/S2"), Sp.BoostAccel) },
+		{ TEXT("TOP SPEED"), Sp.TopSpeed, 50.f, 62.f, FFuelLoc::Tf(TEXT("%.0f KM/H"), Sp.TopSpeed * 3.6f) },
 		{ TEXT("GRIP"), Sp.Grip, 0.90f, 1.18f, FString::Printf(TEXT("%.2f"), Sp.Grip) },
 		{ TEXT("HANDLING"), Sp.Handling, 0.80f, 1.20f, FString::Printf(TEXT("%.2f"), Sp.Handling) }
 	};
@@ -884,7 +947,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		const float Y = RY + 114.f + r * 52.f;
 		const float T = FMath::Clamp((Rows[r].Val - Rows[r].MinV) / (Rows[r].MaxV - Rows[r].MinV), 0.05f, 1.f);
-		P.Text(Rows[r].Label, RX + 28.f, Y + 4.f, 14.f, HC::Dim, 6);
+		P.Text(FFuelLoc::T(Rows[r].Label), RX + 28.f, Y + 4.f, 14.f, HC::Dim, 6);
 		P.Tile(BarX, Y + 9.f, BarW, 8.f, WithA(HC::Paper, 0.12f));
 		P.Tile(BarX, Y + 9.f, BarW * T, 8.f, LerpC(HC::Orange, HC::Gold, T * 0.55f));
 		P.Text(Rows[r].Txt, RX + RW - 24.f, Y + 2.f, 16.f, HC::Paper, 2, 2);
@@ -900,7 +963,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, 96.f, BY, { { TEXT("W"), TEXT("VEHICLE") }, { TEXT("S"), TEXT("VEHICLE") }, { TEXT("A"), TEXT("PAINT") }, { TEXT("D"), TEXT("PAINT") }, { TEXT("ENTER"), TEXT("SAVE & BACK") } }, true);
 	}
-	P.Text(TEXT("LIVE SHOWROOM  //  ROTATING PREVIEW"), P.DW - 96.f, BY + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
+	P.Text(FFuelLoc::T(TEXT("LIVE SHOWROOM  //  ROTATING PREVIEW")), P.DW - 96.f, BY + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
 }
 
 void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -916,8 +979,8 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Text(TEXT("OPTIONS"), 92.f, 98.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(TEXT("GRAPHICS & DISPLAY  //  EVERY CHANGE APPLIES TO THE LIVE RENDERER INSTANTLY AND SAVES TO YOUR PROFILE"), 96.f, 178.f, 17.f, HC::Dim, 0);
+	P.Text(FFuelLoc::T(TEXT("OPTIONS")), 92.f, 98.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("GRAPHICS & DISPLAY  //  EVERY CHANGE APPLIES TO THE LIVE RENDERER INSTANTLY AND SAVES TO YOUR PROFILE")), 96.f, 178.f, 17.f, HC::Dim, 0);
 
 	auto PresetColor = [](int32 P) -> FLinearColor
 	{
@@ -939,27 +1002,28 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(LX, LY, 6.f, LH, Accent);
 
+	// 13 rows (11 render settings + language + reset) share the panel: 54 px pitch keeps the last row inside LH.
 	const int32 Rows = FFuelGraphics::RowCount;
 	for (int32 i = 0; i < Rows; ++i)
 	{
-		const float Top = LY + 10.f + i * 57.f;
+		const float Top = LY + 8.f + i * 54.f;
 		const bool bSel = (GM->OptionsIndex == i);
 		const bool bReset = (i == FFuelGraphics::RowReset);
 		const FLinearColor RowAccent = bReset ? HC::Gold : Accent;
 		if (bSel)
 		{
-			P.Tile(LX + 8.f, Top, LW - 16.f, 51.f, WithA(HC::Paper, 0.085f));
-			P.Tile(LX + 8.f, Top, 5.f, 51.f, RowAccent);
+			P.Tile(LX + 8.f, Top, LW - 16.f, 48.f, WithA(HC::Paper, 0.085f));
+			P.Tile(LX + 8.f, Top, 5.f, 48.f, RowAccent);
 		}
-		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 19.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
-		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 4.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
-		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 28.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
+		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 17.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
+		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 2.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
+		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 25.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
 
 		// meter
 		const float Meter = FFuelGraphics::RowMeter(S, i);
 		if (Meter >= 0.f)
 		{
-			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 45.f;
+			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 42.f;
 			P.Tile(MX0, MY, MW, 3.f, WithA(HC::Paper, 0.10f));
 			P.Tile(MX0, MY, MW * FMath::Clamp(Meter, 0.f, 1.f), 3.f, WithA(RowAccent, bSel ? 0.95f : 0.55f));
 		}
@@ -970,16 +1034,16 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float VW = P.TextW(Val, ValuePx, 4);
 		const float RB = LX + LW - 46.f;
 		const FLinearColor ValCol = bReset ? HC::Gold : (bSel ? RowAccent : WithA(HC::Paper, 0.84f));
-		P.Text(Val, RB, Top + 10.f, ValuePx, ValCol, 4, 2);
+		P.Text(Val, RB, Top + 8.f, ValuePx, ValCol, 4, 2);
 		if (bSel && !bReset)
 		{
-			const float ArrowY = Top + 10.f;
+			const float ArrowY = Top + 8.f;
 			P.Text(TEXT("<"), RB - VW - 34.f, ArrowY, 22.f, HC::Orange, 3, 1);
 			P.Text(TEXT(">"), RB + 6.f, ArrowY, 22.f, HC::Orange, 3, 0);
 		}
 		else if (bSel && bReset)
 		{
-			P.Text(TEXT(">>"), RB + 14.f, Top + 13.f, 20.f, HC::Gold, 3, 0);
+			P.Text(TEXT(">>"), RB + 14.f, Top + 11.f, 20.f, HC::Gold, 3, 0);
 		}
 	}
 
@@ -987,8 +1051,8 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float RX = 1060.f, RY = 216.f, RW = 788.f, RH = 708.f;
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, Accent);
-	P.Text(TEXT("LIVE RENDER TELEMETRY"), RX + 30.f, RY + 22.f, 13.f, HC::Dim, 6);
-	P.Text(TEXT("AUTO-SAVED  //  PROFILE"), RX + RW - 30.f, RY + 22.f, 12.f, HC::Faint, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("LIVE RENDER TELEMETRY")), RX + 30.f, RY + 22.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("AUTO-SAVED  //  PROFILE")), RX + RW - 30.f, RY + 22.f, 12.f, HC::Faint, 6, 2);
 
 	P.Text(FFuelGraphics::PresetName(Preset), RX + 26.f, RY + 44.f, 66.f, HC::Paper, 4, 0, 3.f, 0.55f);
 	P.Text(FFuelGraphics::PresetDesc(Preset), RX + 32.f, RY + 126.f, 13.5f, Accent, 2);
@@ -1000,28 +1064,28 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	struct FStat { const TCHAR* Label; FString Value; FLinearColor Col; };
 	const FStat Stats[3] =
 	{
-		{ TEXT("FRAME RATE"), FString::Printf(TEXT("%d FPS"), FMath::RoundToInt(SmoothedFPS)), HC::Paper },
-		{ TEXT("FRAME TIME"), FString::Printf(TEXT("%.1f MS"), SmoothedFrameMs), HC::Paper },
+		{ TEXT("FRAME RATE"), FFuelLoc::Tf(TEXT("%d FPS"), FMath::RoundToInt(SmoothedFPS)), HC::Paper },
+		{ TEXT("FRAME TIME"), FFuelLoc::Tf(TEXT("%.1f MS"), SmoothedFrameMs), HC::Paper },
 		{ TEXT("OUTPUT"), FString::Printf(TEXT("%d x %d"), OutW, OutH), Accent }
 	};
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const float SX = RX + 32.f + i * 248.f;
-		P.Text(Stats[i].Label, SX, RY + 176.f, 12.f, HC::Dim, 6);
+		P.Text(FFuelLoc::T(Stats[i].Label), SX, RY + 176.f, 12.f, HC::Dim, 6);
 		P.Text(Stats[i].Value, SX - 2.f, RY + 194.f, 34.f, Stats[i].Col, 4);
 	}
 	P.Line(RX + 30.f, RY + 262.f, RX + RW - 30.f, RY + 262.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Active render features
-	P.Text(TEXT("ACTIVE RENDER FEATURES"), RX + 30.f, RY + 276.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("ACTIVE RENDER FEATURES")), RX + 30.f, RY + 276.f, 12.f, HC::Dim, 6);
 	static const TCHAR* VDScale[4] = { TEXT("0.4x"), TEXT("0.6x"), TEXT("0.8x"), TEXT("1.0x") };
 	struct FFeat { const TCHAR* Name; FString Value; bool bOn; };
 	const FFeat Feats[8] =
 	{
-		{ TEXT("LUMEN GLOBAL ILLUMINATION"), Base >= 1 ? FString(TEXT("ON")) : FString(TEXT("OFF")), Base >= 1 },
-		{ TEXT("LUMEN REFLECTIONS"), Base >= 1 ? FString(TEXT("ON")) : FString(TEXT("OFF")), Base >= 1 },
+		{ TEXT("LUMEN GLOBAL ILLUMINATION"), Base >= 1 ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), Base >= 1 },
+		{ TEXT("LUMEN REFLECTIONS"), Base >= 1 ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), Base >= 1 },
 		{ TEXT("VIRTUAL SHADOW MAPS"), FFuelGraphics::QualityName(S->ShadowQuality), S->ShadowQuality >= 1 },
-		{ TEXT("TSR UPSCALING"), FString::Printf(TEXT("%d%% SCREEN"), S->ResolutionScale), true },
+		{ TEXT("TSR UPSCALING"), FFuelLoc::Tf(TEXT("%d%% SCREEN"), S->ResolutionScale), true },
 		{ TEXT("VIEW DISTANCE SCALE"), FFuelGraphics::QualityName(S->ViewDistanceQuality) + TEXT("  ") + VDScale[FMath::Clamp(S->ViewDistanceQuality, 0, 3)], true },
 		{ TEXT("POST PROCESSING"), FFuelGraphics::QualityName(S->PostProcessQuality), true },
 		{ TEXT("VISUAL EFFECTS"), FFuelGraphics::QualityName(S->EffectsQuality), true },
@@ -1034,14 +1098,14 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const FLinearColor DotCol = Feats[i].bOn ? HC::Green : WithA(HC::Paper, 0.22f);
 		P.Disc(ColX + 6.f, RowY + 10.f, 5.f, DotCol);
 		if (Feats[i].bOn) P.Ring(ColX + 6.f, RowY + 10.f, 8.5f, WithA(DotCol, 0.45f), 1.3f, 18);
-		P.Text(Feats[i].Name, ColX + 22.f, RowY + 2.f, 13.f, WithA(HC::Paper, 0.72f), 6);
+		P.Text(FFuelLoc::T(Feats[i].Name), ColX + 22.f, RowY + 2.f, 13.f, WithA(HC::Paper, 0.72f), 6);
 		P.Text(Feats[i].Value, ColX + 352.f, RowY, 16.f, Feats[i].bOn ? HC::Paper : HC::Faint, 3, 2);
 		P.Tile(ColX, RowY + 30.f, 352.f, 1.f, WithA(HC::Paper, 0.08f));
 	}
 	P.Line(RX + 30.f, RY + 490.f, RX + RW - 30.f, RY + 490.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live console variables straight from the engine (proves the values are really in effect)
-	P.Text(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES"), RX + 30.f, RY + 504.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES")), RX + 30.f, RY + 504.f, 12.f, HC::Dim, 6);
 	auto CVarVal = [](const TCHAR* Name) -> FString
 	{
 		if (const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) return V->GetString();
@@ -1060,7 +1124,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(CVarNames[i], ColX, RowY, 12.5f, HC::Faint, 6);
 		P.Text(CVarVal(CVarNames[i]), ColX + 352.f, RowY - 1.f, 14.f, HC::Cyan, 6, 2);
 	}
-	P.Text(TEXT("F2 QUICK-CYCLES THE QUALITY PRESET FROM ANY SCREEN  //  ESC / B RETURNS"), RX + 32.f, RY + RH - 38.f, 12.f, HC::Faint, 6);
+	P.Text(FFuelLoc::T(TEXT("F2 QUICK-CYCLES THE QUALITY PRESET FROM ANY SCREEN  //  ESC / B RETURNS")), RX + 32.f, RY + RH - 38.f, 12.f, HC::Faint, 6);
 
 	// ------------------------------------------------ Legend ------------------------------------------------
 	const float CY = 1012.f;
@@ -1072,8 +1136,8 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, 92.f, CY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("ADJUST") }, { TEXT("D"), TEXT("ADJUST") }, { TEXT("ENTER"), TEXT("TOGGLE / RESET") }, { TEXT("ESC"), TEXT("SAVE & BACK") } });
 	}
-	P.Disc(P.DW - 96.f - P.TextW(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE"), 13.f, 6) - 14.f, CY + 13.f, 5.f, bUsingGamepad ? HC::Green : HC::Cyan);
-	P.Text(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE"), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.65f), 6, 2);
+	P.Disc(P.DW - 96.f - P.TextW(FFuelLoc::T(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE")), 13.f, 6) - 14.f, CY + 13.f, 5.f, bUsingGamepad ? HC::Green : HC::Cyan);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE")), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.65f), 6, 2);
 }
 
 void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float Size, bool bFreeRide)
@@ -1182,7 +1246,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	P.Ring(PP.X, PP.Y, 7.5f, HC::Paper, 1.8f, 20);
 	P.Line(PP.X, PP.Y, PP.X + MapDir.X * 19.f, PP.Y + MapDir.Y * 19.f, HC::Paper, 2.6f);
 
-	P.Text(TEXT("N"), X + Size - 16.f, Y + 12.f, 13.f, HC::Dim, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("N")), X + Size - 16.f, Y + 12.f, 13.f, HC::Dim, 6, 2);
 	P.Tile(X + Size - 26.f, Y + 34.f, 2.f, 12.f, HC::Dim);
 	P.Tile(X + Size - 30.f, Y + 34.f, 10.f, 2.f, HC::Dim);
 }
@@ -1241,7 +1305,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// digital readout
 	P.Text(FString::Printf(TEXT("%.0f"), Kmh), CX, CY - 88.f, 66.f, HC::Paper, 4, 1, 2.f, 0.6f);
-	P.Text(TEXT("KM/H"), CX, CY + 24.f, 14.f, HC::Dim, 6, 1, 0.f);
+	P.Text(FFuelLoc::T(TEXT("KM/H")), CX, CY + 24.f, 14.f, HC::Dim, 6, 1, 0.f);
 	P.Text(Pl->SurfaceName, CX, CY + 46.f, 12.f, WithA(HC::Paper, 0.62f), 6, 1, 0.f);
 
 	// nitro bar
@@ -1251,7 +1315,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Line(BX, BY + BH, BX + BW, BY + BH, WithA(HC::Paper, 0.18f), 1.f);
 	const float BF = Pl->GetBoostFraction();
 	P.Tile(BX + 1.f, BY + 1.f, (BW - 2.f) * BF, BH - 2.f, BF > 0.25f ? HC::Cyan : HC::Red);
-	P.Text(TEXT("NITRO"), BX, BY + 18.f, 13.f, HC::Dim, 6, 0, 0.f);
+	P.Text(FFuelLoc::T(TEXT("NITRO")), BX, BY + 18.f, 13.f, HC::Dim, 6, 0, 0.f);
 	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(BF * 100.f)), BX + BW, BY + 18.f, 13.f, HC::Paper, 6, 2, 0.f);
 }
 
@@ -1271,9 +1335,20 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	const float Pop = 1.f + 0.10f * CellFrac;
 	P.Text(FString::Printf(TEXT("%d"), Digit), CX, CY - 112.f * Pop, 190.f * Pop, HC::Paper, 4, 1, 4.f, 0.6f);
-	P.Text(TEXT("GET READY"), CX, CY - 232.f, 18.f, HC::Dim, 6, 1);
-	P.Text(Def.Name, CX, CY + 212.f, 34.f, Def.Accent, 4, 1);
-	P.Text(FString::Printf(TEXT("%s  //  %d STAGES  //  %d AI RIVALS"), *Def.Subtitle, Def.GateControls.Num(), 3), CX, CY + 256.f, 16.f, HC::Dim, 6, 1);
+	P.Text(FFuelLoc::T(TEXT("GET READY")), CX, CY - 232.f, 18.f, HC::Dim, 6, 1);
+	P.Text(FFuelLoc::T(Def.Name), CX, CY + 212.f, 34.f, Def.Accent, 4, 1);
+	if (Def.bOpen)
+	{
+		P.Text(FFuelLoc::Tf(TEXT("%s  //  %d STAGES  //  %d AI RIVALS"), *FFuelLoc::T(Def.Subtitle), Def.GateControls.Num(), 3), CX, CY + 256.f, 16.f, HC::Dim, 6, 1);
+	}
+	else if (FFuelLoc::IsZh())
+	{
+		P.Text(FFuelLoc::Tf(TEXT("%s  //  %d 圈  //  %d 名 AI 对手"), *FFuelLoc::T(Def.Subtitle), Def.Laps, 3), CX, CY + 256.f, 16.f, HC::Dim, 6, 1);
+	}
+	else
+	{
+		P.Text(FString::Printf(TEXT("%s  //  %d LAPS  //  %d AI RIVALS"), *Def.Subtitle, Def.Laps, 3), CX, CY + 256.f, 16.f, HC::Dim, 6, 1);
+	}
 }
 
 void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -1322,7 +1397,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Top-left position / lap
-	P.Text(FString::Printf(TEXT("EVENT 0%d // %s"), GM->SelectedEvent + 1, *Def.Name), 54.f, 34.f, 14.f, Accent, 6);
+	P.Text(FFuelLoc::Tf(TEXT("EVENT 0%d // %s"), GM->SelectedEvent + 1, *FFuelLoc::T(Def.Name)), 54.f, 34.f, 14.f, Accent, 6);
 	const int32 Place = bCountdown ? 3 : GM->GetPlayerPlace();
 	const FString PlaceStr = FString::Printf(TEXT("P%d"), Place);
 	P.Text(PlaceStr, 50.f, 48.f, 68.f, HC::Paper, 4, 0, 2.5f, 0.55f);
@@ -1334,28 +1409,28 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		const int32 StageN = Def.GateControls.Num();
 		const int32 StageNow = FMath::Clamp(Pl->RaceSeq + 1, 1, StageN);
-		P.Text(FString::Printf(TEXT("STAGE  %d / %d"), StageNow, StageN), LX, 56.f, 13.f, HC::Dim, 6);
+		P.Text(FFuelLoc::Tf(TEXT("STAGE  %d / %d"), StageNow, StageN), LX, 56.f, 13.f, HC::Dim, 6);
 		const FString StageStr = FFuelText::StageName(StageNow - 1);
 		P.Text(StageStr, LX, 74.f, 26.f, HC::Paper, 4);
 		// Keep the ELAPSED clock clear of the stage label whatever its length (SS10 is the longest).
 		const float ClockX = LX + FMath::Max3(330.f, P.TextW(StageStr, 26.f, 4) + 34.f, StageStr.Len() * 13.8f + 34.f);
-		P.Text(TEXT("ELAPSED"), ClockX, 56.f, 13.f, HC::Dim, 6);
+		P.Text(FFuelLoc::T(TEXT("ELAPSED")), ClockX, 56.f, 13.f, HC::Dim, 6);
 		P.Text(FFuelText::FormatTime(GM->RaceTime), ClockX, 78.f, 26.f, HC::Paper, 2);
-		P.Text(FString::Printf(TEXT("CHECKPOINT  %d / %d  ·  %s"), FMath::Min(Pl->RaceSeq, StageN), StageN, *Pl->SurfaceName), 54.f, 136.f, 14.f, HC::Dim, 6);
+		P.Text(FFuelLoc::Tf(TEXT("CHECKPOINT  %d / %d  ·  %s"), FMath::Min(Pl->RaceSeq, StageN), StageN, *Pl->SurfaceName), 54.f, 136.f, 14.f, HC::Dim, 6);
 	}
 	else
 	{
-		P.Text(TEXT("LAP"), LX, 56.f, 13.f, HC::Dim, 6);
+		P.Text(FFuelLoc::T(TEXT("LAP")), LX, 56.f, 13.f, HC::Dim, 6);
 		P.Text(FString::Printf(TEXT("%d / %d"), FMath::Min(Pl->RaceLap + 1, Def.Laps), Def.Laps), LX, 74.f, 34.f, HC::Paper, 4);
-		P.Text(TEXT("LAP TIME"), LX + 132.f, 56.f, 13.f, HC::Dim, 6);
+		P.Text(FFuelLoc::T(TEXT("LAP TIME")), LX + 132.f, 56.f, 13.f, HC::Dim, 6);
 		P.Text(FFuelText::FormatTime(GM->RaceTime), LX + 132.f, 78.f, 26.f, HC::Paper, 2);
-		P.Text(FString::Printf(TEXT("CHECKPOINT  %d / %d"), FMath::Min(Pl->RaceSeq, N - 1), FMath::Max(1, N - 1)), 54.f, 136.f, 14.f, HC::Dim, 6);
+		P.Text(FFuelLoc::Tf(TEXT("CHECKPOINT  %d / %d"), FMath::Min(Pl->RaceSeq, N - 1), FMath::Max(1, N - 1)), 54.f, 136.f, 14.f, HC::Dim, 6);
 	}
 
 	// Top-centre timer
 	P.Text(FFuelText::FormatTime(GM->RaceTime), P.DW * 0.5f, 26.f, 48.f, HC::Paper, 4, 1, 2.5f, 0.6f);
 	const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(GM->SelectedEvent)) ? GM->Save->BestTimes[GM->SelectedEvent] : -1.f;
-	P.Text(FString::Printf(TEXT("BEST %s   //   GOLD %s"), Best > 0.f ? *FFuelText::FormatTime(Best) : TEXT("--:--.--"), *FFuelText::FormatTime(Def.ParGold)), P.DW * 0.5f, 86.f, 14.f, HC::Dim, 6, 1);
+	P.Text(FFuelLoc::Tf(TEXT("BEST %s   //   GOLD %s"), Best > 0.f ? *FFuelText::FormatTime(Best) : TEXT("--:--.--"), *FFuelText::FormatTime(Def.ParGold)), P.DW * 0.5f, 86.f, 14.f, HC::Dim, 6, 1);
 
 	// Weather chip top-right
 	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent);
@@ -1368,21 +1443,21 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	// Bottom hints (prompt set follows the active device: keyboard keycaps or Xbox glyphs)
 	if (bUsingGamepad)
 	{
-		P.Text(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  B RECOVER  ·  START PAUSE"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+		P.Text(FFuelLoc::T(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  B RECOVER  ·  START PAUSE")), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
 	}
 	else
 	{
-		P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  R RECOVER  ·  ESC PAUSE"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+		P.Text(FFuelLoc::T(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  R RECOVER  ·  ESC PAUSE")), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
 	}
 
 	// Air time
 	if (Pl->AirTime > 0.28f && GM->Flow == EFuelFlow::Racing)
 	{
-		P.Text(FString::Printf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime), 54.f, 162.f, 20.f, HC::Cyan, 3);
+		P.Text(FFuelLoc::Tf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime), 54.f, 162.f, 20.f, HC::Cyan, 3);
 	}
 	else if (Pl->SlipAmount > 0.55f && GM->Flow == EFuelFlow::Racing)
 	{
-		P.Text(TEXT("DRIFTING"), 54.f, 162.f, 18.f, HC::Gold, 6);
+		P.Text(FFuelLoc::T(TEXT("DRIFTING")), 54.f, 162.f, 18.f, HC::Gold, 6);
 	}
 
 	// Wrong way
@@ -1390,8 +1465,8 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		const float Blink = 0.55f + 0.45f * FMath::Abs(FMath::Sin((float)FPlatformTime::Seconds() * 8.f));
 		P.Panel(P.DW * 0.5f - 300.f, 250.f, 600.f, 124.f, WithA(HC::Ink, 0.78f), WithA(HC::Red, 0.85f * Blink), 2.f, 6.f, WithA(HC::Red, Blink));
-		P.Text(TEXT("WRONG WAY"), P.DW * 0.5f, 266.f, 62.f, WithA(HC::Red, 0.75f + 0.25f * Blink), 4, 1);
-		P.Text(bUsingGamepad ? TEXT("TURN AROUND  //  PRESS B TO RECOVER") : TEXT("TURN AROUND  //  PRESS R TO RECOVER"), P.DW * 0.5f, 338.f, 17.f, HC::Paper, 6, 1);
+		P.Text(FFuelLoc::T(TEXT("WRONG WAY")), P.DW * 0.5f, 266.f, 62.f, WithA(HC::Red, 0.75f + 0.25f * Blink), 4, 1);
+		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("TURN AROUND  //  PRESS B TO RECOVER") : TEXT("TURN AROUND  //  PRESS R TO RECOVER")), P.DW * 0.5f, 338.f, 17.f, HC::Paper, 6, 1);
 	}
 }
 
@@ -1403,14 +1478,14 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	const FLinearColor Accent = (Wx == EFuelWeather::Thunder || Wx == EFuelWeather::Blizzard) ? HC::Cyan : HC::Orange;
 
 	// Top-left
-	P.Text(TEXT("FREE RIDE // PRIME RIDGE"), 54.f, 34.f, 14.f, HC::Orange, 6);
-	P.Text(TEXT("OPEN WORLD"), 50.f, 48.f, 58.f, HC::Paper, 4, 0, 2.5f, 0.55f);
+	P.Text(FFuelLoc::T(TEXT("FREE RIDE // PRIME RIDGE")), 54.f, 34.f, 14.f, HC::Orange, 6);
+	P.Text(FFuelLoc::T(TEXT("OPEN WORLD")), 50.f, 48.f, 58.f, HC::Paper, 4, 0, 2.5f, 0.55f);
 	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, *FFuelText::WeatherName(Wx)), 54.f, 122.f, 19.f, HC::Dim, 2);
 
 	// Cache tracker panel
 	const float CX = 54.f, CY = 162.f, CW = 392.f, CH = 120.f;
 	P.Panel(CX, CY, CW, CH, WithA(HC::Ink, 0.72f), WithA(HC::Paper, 0.16f), 1.4f, 4.f, HC::Orange);
-	P.Text(TEXT("FUEL CACHES"), CX + 20.f, CY + 14.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("FUEL CACHES")), CX + 20.f, CY + 14.f, 13.f, HC::Dim, 6);
 	P.Text(FString::Printf(TEXT("%d / 12"), GM->FreeRideCaches), CX + CW - 18.f, CY + 8.f, 26.f, HC::Paper, 4, 2);
 	const int32 CacheMask = GM->Save ? GM->Save->CollectedMask : 0;
 	for (int32 i = 0; i < 12; ++i)
@@ -1421,30 +1496,30 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	FVector Nearest; float NDist = 0.f;
 	if (GM->GetNearestCacheInfo(Nearest, NDist))
 	{
-		P.Text(FString::Printf(TEXT("NEAREST CACHE  %d m"), FMath::RoundToInt(NDist)), CX + 20.f, CY + 80.f, 15.f, HC::Cyan, 6);
+		P.Text(FFuelLoc::Tf(TEXT("NEAREST CACHE  %d m"), FMath::RoundToInt(NDist)), CX + 20.f, CY + 80.f, 15.f, HC::Cyan, 6);
 	}
 	else
 	{
-		P.Text(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE"), CX + 20.f, CY + 80.f, 15.f, HC::Green, 6);
+		P.Text(FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE")), CX + 20.f, CY + 80.f, 15.f, HC::Green, 6);
 	}
 
-	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent, bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER"));
+	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent, FFuelLoc::T(bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER")));
 
 	DrawMinimap(P, GM, 48.f, P.DH - 320.f, 272.f, true);
 	DrawSpeedo(P, GM);
 
 	if (bUsingGamepad)
 	{
-		P.Text(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  VIEW WEATHER  ·  B RECOVER  ·  START MENU"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+		P.Text(FFuelLoc::T(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  VIEW WEATHER  ·  B RECOVER  ·  START MENU")), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
 	}
 	else
 	{
-		P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  V WEATHER  ·  R RECOVER  ·  ESC MENU"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+		P.Text(FFuelLoc::T(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  V WEATHER  ·  R RECOVER  ·  ESC MENU")), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
 	}
 
 	if (Pl->AirTime > 0.28f)
 	{
-		P.Text(FString::Printf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime), 54.f, 300.f, 20.f, HC::Cyan, 3);
+		P.Text(FFuelLoc::Tf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime), 54.f, 300.f, 20.f, HC::Cyan, 3);
 	}
 }
 
@@ -1457,9 +1532,9 @@ void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float Y = P.DH * 0.5f - H * 0.5f;
 	P.Panel(X, Y, W, H, WithA(HC::Ink, 0.92f), WithA(HC::Paper, 0.2f), 1.6f, 0.f);
 	P.Tile(X, Y, W, 4.f, Def.Accent);
-	P.Text(TEXT("PAUSED"), P.DW * 0.5f, Y + 30.f, 76.f, HC::Paper, 4, 1);
-	P.Text(FString::Printf(TEXT("%s  //  %s  //  STAGE %d / %d"), *Def.Name, *Def.WeatherName, FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), P.DW * 0.5f, Y + 128.f, 18.f, Def.Accent, 2, 1);
-	P.Text(FString::Printf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 160.f, 14.f, HC::Dim, 6, 1);
+	P.Text(FFuelLoc::T(TEXT("PAUSED")), P.DW * 0.5f, Y + 30.f, 76.f, HC::Paper, 4, 1);
+	P.Text(FFuelLoc::Tf(TEXT("%s  //  %s  //  STAGE %d / %d"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), P.DW * 0.5f, Y + 128.f, 18.f, Def.Accent, 2, 1);
+	P.Text(FFuelLoc::Tf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 160.f, 14.f, HC::Dim, 6, 1);
 	P.Line(X + 70.f, Y + 200.f, X + W - 70.f, Y + 200.f, WithA(HC::Paper, 0.14f), 1.2f);
 
 	for (int32 i = 0; i < 4; ++i)
@@ -1499,13 +1574,17 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.90f), WithA(HC::Paper, 0.2f), 1.6f, 0.f);
 	P.Tile(PX, PY, PW, 5.f, Accent);
 
-	P.Text(TEXT("EVENT COMPLETE"), P.DW * 0.5f, PY + 24.f, 62.f, HC::Paper, 4, 1);
-	P.Text(Def.bOpen ? FString::Printf(TEXT("%s  //  %s  //  %d STAGES"), *Def.Name, *Def.WeatherName, Def.GateControls.Num()) : FString::Printf(TEXT("%s  //  %s  //  %d LAP%s"), *Def.Name, *Def.WeatherName, Def.Laps, Def.Laps > 1 ? TEXT("S") : TEXT("")), P.DW * 0.5f, PY + 96.f, 22.f, Accent, 2, 1);
+	P.Text(FFuelLoc::T(TEXT("EVENT COMPLETE")), P.DW * 0.5f, PY + 24.f, 62.f, HC::Paper, 4, 1);
+	FString ResultSub;
+	if (Def.bOpen) ResultSub = FFuelLoc::Tf(TEXT("%s  //  %s  //  %d STAGES"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), Def.GateControls.Num());
+	else if (FFuelLoc::IsZh()) ResultSub = FFuelLoc::Tf(TEXT("%s  //  %s  //  %d 圈"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), Def.Laps);
+	else ResultSub = FString::Printf(TEXT("%s  //  %s  //  %d LAP%s"), *Def.Name, *Def.WeatherName, Def.Laps, Def.Laps > 1 ? TEXT("S") : TEXT(""));
+	P.Text(ResultSub, P.DW * 0.5f, PY + 96.f, 22.f, Accent, 2, 1);
 	P.Line(PX + 56.f, PY + 138.f, PX + PW - 56.f, PY + 138.f, WithA(HC::Paper, 0.14f), 1.2f);
 
 	// ----- left column -----
 	const float LX = PX + 56.f, LW = 680.f;
-	P.Text(TEXT("FINISH TIME"), LX, PY + 156.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("FINISH TIME")), LX, PY + 156.f, 13.f, HC::Dim, 6);
 	P.Text(FFuelText::FormatTime(GM->LastResultTime), LX - 4.f, PY + 170.f, 96.f, HC::Paper, 4, 0, 3.f, 0.55f);
 
 	const FLinearColor MC = MedalColor(GM->LastResultMedal);
@@ -1514,15 +1593,15 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(MedalName(GM->LastResultMedal), LX + 62.f, PY + 307.f, 29.f, MC, 4);
 	if (GM->bLastNewBest)
 	{
-		P.Text(TEXT("NEW PERSONAL BEST"), LX + LW - 20.f, PY + 313.f, 15.f, HC::Cyan, 6, 2);
+		P.Text(FFuelLoc::T(TEXT("NEW PERSONAL BEST")), LX + LW - 20.f, PY + 313.f, 15.f, HC::Cyan, 6, 2);
 	}
 	const float PrevBest = GM->LastResultPrevBest;
-	P.Text(PrevBest > 0.f ? FString::Printf(TEXT("PREVIOUS BEST  %s"), *FFuelText::FormatTime(PrevBest)) : FString(TEXT("FIRST RECORDED RUN ON THIS ROUTE")), LX + 2.f, PY + 366.f, 14.f, HC::Dim, 6);
+	P.Text(PrevBest > 0.f ? FFuelLoc::Tf(TEXT("PREVIOUS BEST  %s"), *FFuelText::FormatTime(PrevBest)) : FFuelLoc::T(TEXT("FIRST RECORDED RUN ON THIS ROUTE")), LX + 2.f, PY + 366.f, 14.f, HC::Dim, 6);
 
 	// position + medal thresholds side by side
-	P.Text(TEXT("POSITION"), LX, PY + 410.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("POSITION")), LX, PY + 410.f, 12.f, HC::Dim, 6);
 	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, 4), LX - 2.f, PY + 426.f, 48.f, Accent, 4);
-	P.Text(TEXT("CHEQUERED FLAG"), LX + 2.f, PY + 482.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("CHEQUERED FLAG")), LX + 2.f, PY + 482.f, 12.f, HC::Dim, 6);
 
 	const float TX = LX + 270.f, TW = 410.f;
 	const float Pars[3] = { Def.ParGold, Def.ParSilver, Def.ParBronze };
@@ -1534,27 +1613,27 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float RY = PY + 410.f + m * 50.f;
 		if (bGot) P.Tile(TX, RY, TW, 42.f, WithA(Col, 0.10f));
 		P.Disc(TX + 18.f, RY + 21.f, 9.f, bGot ? Col : WithA(HC::Paper, 0.12f));
-		P.Text(Level == 3 ? TEXT("GOLD") : (Level == 2 ? TEXT("SILVER") : TEXT("BRONZE")), TX + 40.f, RY + 9.f, 20.f, bGot ? Col : HC::Dim, 3);
+		P.Text(FFuelLoc::T(Level == 3 ? TEXT("GOLD") : (Level == 2 ? TEXT("SILVER") : TEXT("BRONZE"))), TX + 40.f, RY + 9.f, 20.f, bGot ? Col : HC::Dim, 3);
 		P.Text(FFuelText::FormatTime(Pars[m]), TX + 188.f, RY + 9.f, 20.f, bGot ? HC::Paper : HC::Dim, 2);
-		P.Text(bGot ? TEXT("EARNED") : TEXT("TARGET"), TX + TW - 8.f, RY + 13.f, 12.f, bGot ? Col : HC::Faint, 6, 2);
+		P.Text(FFuelLoc::T(bGot ? TEXT("EARNED") : TEXT("TARGET")), TX + TW - 8.f, RY + 13.f, 12.f, bGot ? Col : HC::Faint, 6, 2);
 	}
 
 	// Prize panel
 	const float PY2 = PY + 764.f, PH2 = 144.f;
 	P.Panel(LX, PY2, LW, PH2, WithA(HC::Orange, 0.13f), WithA(HC::Orange, 0.45f), 1.5f, 6.f, HC::Orange);
-	P.Text(TEXT("PURSE AWARDED"), LX + 28.f, PY2 + 16.f, 13.f, HC::Dim, 6);
-	P.Text(FString::Printf(TEXT("+%s CREDITS"), *FormatInt(FMath::RoundToInt(GM->LastResultReward))), LX + 26.f, PY2 + 34.f, 46.f, HC::Paper, 4);
-	P.Text(FString::Printf(TEXT("CREDIT BALANCE  %s"), GM->Save ? *FormatInt(GM->Save->Credits) : TEXT("0")), LX + 30.f, PY2 + 102.f, 14.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("PURSE AWARDED")), LX + 28.f, PY2 + 16.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::Tf(TEXT("+%s CREDITS"), *FormatInt(FMath::RoundToInt(GM->LastResultReward))), LX + 26.f, PY2 + 34.f, 46.f, HC::Paper, 4);
+	P.Text(FFuelLoc::Tf(TEXT("CREDIT BALANCE  %s"), GM->Save ? *FormatInt(GM->Save->Credits) : TEXT("0")), LX + 30.f, PY2 + 102.f, 14.f, HC::Dim, 6);
 
 	// ----- right column: standings -----
 	const float RX = PX + 800.f, RW = PW - 800.f - 56.f;
-	P.Text(TEXT("STANDINGS"), RX, PY + 156.f, 14.f, HC::Dim, 6);
-	P.Text(TEXT("FINAL CLASSIFICATION"), RX + RW, PY + 156.f, 12.f, HC::Faint, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("STANDINGS")), RX, PY + 156.f, 14.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("FINAL CLASSIFICATION")), RX + RW, PY + 156.f, 12.f, HC::Faint, 6, 2);
 	const float HY = PY + 194.f;
-	P.Text(TEXT("POS"), RX + 14.f, HY, 12.f, HC::Faint, 6);
-	P.Text(TEXT("DRIVER"), RX + 84.f, HY, 12.f, HC::Faint, 6);
-	P.Text(TEXT("VEHICLE"), RX + 398.f, HY, 12.f, HC::Faint, 6);
-	P.Text(TEXT("TIME"), RX + RW - 12.f, HY, 12.f, HC::Faint, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("POS")), RX + 14.f, HY, 12.f, HC::Faint, 6);
+	P.Text(FFuelLoc::T(TEXT("DRIVER")), RX + 84.f, HY, 12.f, HC::Faint, 6);
+	P.Text(FFuelLoc::T(TEXT("VEHICLE")), RX + 398.f, HY, 12.f, HC::Faint, 6);
+	P.Text(FFuelLoc::T(TEXT("TIME")), RX + RW - 12.f, HY, 12.f, HC::Faint, 6, 2);
 	P.Line(RX, HY + 26.f, RX + RW, HY + 26.f, WithA(HC::Paper, 0.16f), 1.2f);
 
 	for (int32 i = 0; i < GM->ResultNames.Num() && i < 4; ++i)
@@ -1573,10 +1652,10 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 		}
 		const FLinearColor PosCol = i == 0 ? HC::Gold : (i == 1 ? HC::Silver : (i == 2 ? HC::Bronze : HC::Dim));
 		P.Text(FString::Printf(TEXT("P%d"), i + 1), RX + 16.f, RY + 14.f, 28.f, PosCol, 4);
-		const FString Driver = GM->ResultNames[i];
+		const FString Driver = FFuelLoc::T(GM->ResultNames[i]);
 		P.Text(Driver, RX + 86.f, RY + 17.f, 24.f, bMe ? HC::Paper : WithA(HC::Paper, 0.82f), bMe ? 4 : 3);
 		const int32 VT = GM->ResultVehicles.IsValidIndex(i) ? FMath::Clamp(GM->ResultVehicles[i], 0, FFuelVehicles::Count() - 1) : 0;
-		P.Text(FFuelVehicles::Get(VT).Name, RX + 398.f, RY + 21.f, 16.f, HC::Dim, 2);
+		P.Text(FFuelLoc::T(FFuelVehicles::Get(VT).Name), RX + 398.f, RY + 21.f, 16.f, HC::Dim, 2);
 		const bool bFin = GM->ResultFinished.IsValidIndex(i) && GM->ResultFinished[i];
 		if (bFin && GM->ResultTimes.IsValidIndex(i))
 		{
@@ -1584,24 +1663,24 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 		}
 		else
 		{
-			P.Text(TEXT("ON TRACK"), RX + RW - 16.f, RY + 22.f, 15.f, HC::Faint, 6, 2);
+			P.Text(FFuelLoc::T(TEXT("ON TRACK")), RX + RW - 16.f, RY + 22.f, 15.f, HC::Faint, 6, 2);
 		}
 	}
 
 	// Telemetry panel
 	const float TY2 = PY + 552.f, TH2 = 260.f;
 	P.Panel(RX, TY2, RW, TH2, WithA(HC::Paper, 0.045f), WithA(HC::Paper, 0.13f), 1.2f);
-	P.Text(TEXT("RUN TELEMETRY"), RX + 22.f, TY2 + 16.f, 13.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("RUN TELEMETRY")), RX + 22.f, TY2 + 16.f, 13.f, HC::Dim, 6);
 	P.Line(RX + 22.f, TY2 + 42.f, RX + RW - 22.f, TY2 + 42.f, WithA(HC::Paper, 0.10f), 1.f);
 	struct FTel { FString Label; FString Value; };
 	const FTel Tel[6] =
 	{
-		{ TEXT("CHECKPOINTS PASSED"), FString::Printf(TEXT("%d"), Pl->CheckpointCount) },
-		{ TEXT("RESETS USED"), FString::Printf(TEXT("%d"), Pl->Resets) },
-		{ TEXT("VEHICLE"), FFuelVehicles::Get(Pl->GetVehicleType()).Name },
-		{ TEXT("WEATHER"), Def.WeatherName },
-		{ TEXT("BEST LAP"), Pl->BestLap > 0.f ? FFuelText::FormatTime(Pl->BestLap) : FString(TEXT("--:--.--")) },
-		{ TEXT("SURFACE AT FINISH"), Pl->SurfaceName }
+		{ FFuelLoc::T(TEXT("CHECKPOINTS PASSED")), FString::Printf(TEXT("%d"), Pl->CheckpointCount) },
+		{ FFuelLoc::T(TEXT("RESETS USED")), FString::Printf(TEXT("%d"), Pl->Resets) },
+		{ FFuelLoc::T(TEXT("VEHICLE")), FFuelLoc::T(FFuelVehicles::Get(Pl->GetVehicleType()).Name) },
+		{ FFuelLoc::T(TEXT("WEATHER")), FFuelLoc::T(Def.WeatherName) },
+		{ FFuelLoc::T(TEXT("BEST LAP")), Pl->BestLap > 0.f ? FFuelText::FormatTime(Pl->BestLap) : FString(TEXT("--:--.--")) },
+		{ FFuelLoc::T(TEXT("SURFACE AT FINISH")), Pl->SurfaceName }
 	};
 	for (int32 i = 0; i < 6; ++i)
 	{
@@ -1622,5 +1701,5 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, PX + 56.f, BY, { { TEXT("ENTER"), TEXT("BACK TO EVENTS") }, { TEXT("ESC"), TEXT("MAIN MENU") } }, true);
 	}
-	P.Text(TEXT("PROFILE SAVED"), PX + PW - 56.f, BY + 7.f, 12.f, HC::Green, 6, 2);
+	P.Text(FFuelLoc::T(TEXT("PROFILE SAVED")), PX + PW - 56.f, BY + 7.f, 12.f, HC::Green, 6, 2);
 }

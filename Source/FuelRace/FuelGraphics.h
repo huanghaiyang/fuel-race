@@ -28,6 +28,7 @@ namespace FFuelGraphics
 		RowWindowMode,
 		RowVSync,
 		RowFrameRateLimit,
+		RowLanguage,
 		RowReset,
 		RowCount
 	};
@@ -69,7 +70,7 @@ namespace FFuelGraphics
 	FString RowCvar(const UFuelSaveGame* S, int32 Row);
 
 	FString PresetName(int32 P);        // LOW / MEDIUM / HIGH / ULTRA / CUSTOM
-	const TCHAR* PresetDesc(int32 P);
+	FString PresetDesc(int32 P);
 	FString QualityName(int32 Q);       // LOW / MEDIUM / HIGH / EPIC
 	FString OnOffName(int32 B);
 	FString WindowModeName(int32 W);

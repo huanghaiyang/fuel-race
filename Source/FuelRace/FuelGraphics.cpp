@@ -1,4 +1,5 @@
 #include "FuelGraphics.h"
+#include "FuelLoc.h"
 #include "FuelSaveGame.h"
 #include "Engine/Engine.h"
 #include "GameFramework/GameUserSettings.h"
@@ -102,7 +103,8 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->VSync = 1;
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
-	S->GraphicsVersion = 1;
+	// Language is a preference, not a graphics setting: a defaults reset leaves it untouched.
+	S->GraphicsVersion = 2;
 }
 
 bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
@@ -114,6 +116,15 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		ResetDefaults(S);
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 2)
+	{
+		// Profiles written before the language row existed follow the system locale from now on.
+		if (S->Language < 0) S->Language = FFuelLoc::DetectSystemLanguage();
+		S->GraphicsVersion = 2;
+		bUpgraded = true;
+	}
+	if (S->Language < 0) S->Language = FFuelLoc::DetectSystemLanguage();
+	S->Language = FMath::Clamp(S->Language, 0, FFuelLoc::NumLanguages - 1);
 	S->QualityPreset = ClampPreset(S->QualityPreset);
 	S->BaseQuality = ClampLevel(S->BaseQuality);
 	S->ShadowQuality = ClampLevel(S->ShadowQuality);
@@ -268,6 +279,14 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		S->FrameRateLimit = GFrameLimitValues[Idx];
 		return S->FrameRateLimit != Old;
 	}
+	case RowLanguage:
+	{
+		// Two languages: left/right and confirm all flip to the other one and take effect immediately.
+		const int32 Old = FMath::Clamp(S->Language < 0 ? FFuelLoc::GetLanguage() : S->Language, 0, FFuelLoc::NumLanguages - 1);
+		S->Language = 1 - Old;
+		FFuelLoc::SetLanguage(S->Language);
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -275,35 +294,35 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 
 bool FFuelGraphics::RowConfirmable(int32 Row)
 {
-	return Row == RowPreset || Row == RowMotionBlur || Row == RowVSync || Row == RowReset;
+	return Row == RowPreset || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
-	return Row == RowMotionBlur || Row == RowVSync;
+	return Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage;
 }
 
 FString FFuelGraphics::PresetName(int32 P)
 {
 	switch (P)
 	{
-	case 0: return TEXT("LOW");
-	case 1: return TEXT("MEDIUM");
-	case 2: return TEXT("HIGH");
-	case 3: return TEXT("ULTRA");
-	default: return TEXT("CUSTOM");
+	case 0: return FFuelLoc::T(TEXT("LOW"));
+	case 1: return FFuelLoc::T(TEXT("MEDIUM"));
+	case 2: return FFuelLoc::T(TEXT("HIGH"));
+	case 3: return FFuelLoc::T(TEXT("ULTRA"));
+	default: return FFuelLoc::T(TEXT("CUSTOM"));
 	}
 }
 
-const TCHAR* FFuelGraphics::PresetDesc(int32 P)
+FString FFuelGraphics::PresetDesc(int32 P)
 {
 	switch (P)
 	{
-	case 0: return TEXT("PERFORMANCE  //  LUMEN GI + REFLECTIONS OFF  //  LOWEST SHADOW + VIEW DISTANCE");
-	case 1: return TEXT("BALANCED  //  IRRADIANCE-FIELD LUMEN GI  //  MEDIUM SHADOWS + VIEW DISTANCE");
-	case 2: return TEXT("RECOMMENDED  //  FULL LUMEN GI + REFLECTIONS  //  HIGH QUALITY VIRTUAL SHADOWS");
-	case 3: return TEXT("MAXIMUM  //  ULTRA SHADOWS + 200% TSR HISTORY  //  FULL VIEW DISTANCE");
-	default: return TEXT("CUSTOM  //  PER-GROUP OVERRIDES  //  GI / REFLECTIONS / AA FOLLOW THE BASE PRESET");
+	case 0: return FFuelLoc::T(TEXT("PERFORMANCE  //  LUMEN GI + REFLECTIONS OFF  //  LOWEST SHADOW + VIEW DISTANCE"));
+	case 1: return FFuelLoc::T(TEXT("BALANCED  //  IRRADIANCE-FIELD LUMEN GI  //  MEDIUM SHADOWS + VIEW DISTANCE"));
+	case 2: return FFuelLoc::T(TEXT("RECOMMENDED  //  FULL LUMEN GI + REFLECTIONS  //  HIGH QUALITY VIRTUAL SHADOWS"));
+	case 3: return FFuelLoc::T(TEXT("MAXIMUM  //  ULTRA SHADOWS + 200% TSR HISTORY  //  FULL VIEW DISTANCE"));
+	default: return FFuelLoc::T(TEXT("CUSTOM  //  PER-GROUP OVERRIDES  //  GI / REFLECTIONS / AA FOLLOW THE BASE PRESET"));
 	}
 }
 
@@ -311,28 +330,28 @@ FString FFuelGraphics::QualityName(int32 Q)
 {
 	switch (ClampLevel(Q))
 	{
-	case 0: return TEXT("LOW");
-	case 1: return TEXT("MEDIUM");
-	case 2: return TEXT("HIGH");
-	default: return TEXT("EPIC");
+	case 0: return FFuelLoc::T(TEXT("LOW"));
+	case 1: return FFuelLoc::T(TEXT("MEDIUM"));
+	case 2: return FFuelLoc::T(TEXT("HIGH"));
+	default: return FFuelLoc::T(TEXT("EPIC"));
 	}
 }
 
-FString FFuelGraphics::OnOffName(int32 B) { return B ? TEXT("ON") : TEXT("OFF"); }
+FString FFuelGraphics::OnOffName(int32 B) { return FFuelLoc::T(B ? TEXT("ON") : TEXT("OFF")); }
 
 FString FFuelGraphics::WindowModeName(int32 W)
 {
 	switch (W)
 	{
-	case 0: return TEXT("FULLSCREEN");
-	case 1: return TEXT("BORDERLESS");
-	default: return TEXT("WINDOWED");
+	case 0: return FFuelLoc::T(TEXT("FULLSCREEN"));
+	case 1: return FFuelLoc::T(TEXT("BORDERLESS"));
+	default: return FFuelLoc::T(TEXT("WINDOWED"));
 	}
 }
 
 FString FFuelGraphics::FrameLimitName(int32 F)
 {
-	return F > 0 ? FString::Printf(TEXT("%d FPS"), F) : FString(TEXT("UNLIMITED"));
+	return F > 0 ? FFuelLoc::Tf(TEXT("%d FPS"), F) : FFuelLoc::T(TEXT("UNLIMITED"));
 }
 
 FString FFuelGraphics::ResolutionName(int32 Index)
@@ -351,19 +370,20 @@ FString FFuelGraphics::RowLabel(int32 Row)
 {
 	switch (Row)
 	{
-	case RowPreset: return TEXT("QUALITY PRESET");
-	case RowResolutionScale: return TEXT("RESOLUTION SCALE");
-	case RowShadows: return TEXT("SHADOWS");
-	case RowViewDistance: return TEXT("VIEW DISTANCE");
-	case RowEffects: return TEXT("EFFECTS");
-	case RowPostProcess: return TEXT("POST PROCESSING");
-	case RowMotionBlur: return TEXT("MOTION BLUR");
-	case RowResolution: return TEXT("RENDER RESOLUTION");
-	case RowWindowMode: return TEXT("DISPLAY MODE");
-	case RowVSync: return TEXT("VERTICAL SYNC");
-	case RowFrameRateLimit: return TEXT("FRAME RATE LIMIT");
-	case RowReset: return TEXT("RESET TO DEFAULTS");
-	default: return TEXT("");
+	case RowPreset: return FFuelLoc::T(TEXT("QUALITY PRESET"));
+	case RowResolutionScale: return FFuelLoc::T(TEXT("RESOLUTION SCALE"));
+	case RowShadows: return FFuelLoc::T(TEXT("SHADOWS"));
+	case RowViewDistance: return FFuelLoc::T(TEXT("VIEW DISTANCE"));
+	case RowEffects: return FFuelLoc::T(TEXT("EFFECTS"));
+	case RowPostProcess: return FFuelLoc::T(TEXT("POST PROCESSING"));
+	case RowMotionBlur: return FFuelLoc::T(TEXT("MOTION BLUR"));
+	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION"));
+	case RowWindowMode: return FFuelLoc::T(TEXT("DISPLAY MODE"));
+	case RowVSync: return FFuelLoc::T(TEXT("VERTICAL SYNC"));
+	case RowFrameRateLimit: return FFuelLoc::T(TEXT("FRAME RATE LIMIT"));
+	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE"));
+	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
+	default: return FFuelLoc::T(TEXT(""));
 	}
 }
 
@@ -371,18 +391,19 @@ FString FFuelGraphics::RowHint(int32 Row)
 {
 	switch (Row)
 	{
-	case RowPreset: return TEXT("ONE CLICK PROFILE FOR EVERY RENDER GROUP  //  LOW · MEDIUM · HIGH · ULTRA");
-	case RowResolutionScale: return TEXT("INTERNAL RENDER PERCENTAGE UPSCALED BY TSR  //  r.ScreenPercentage");
-	case RowShadows: return TEXT("VIRTUAL SHADOW MAPS, CASCADES, VOLUMETRIC FOG + PCSS QUALITY");
-	case RowViewDistance: return TEXT("r.ViewDistanceScale FOR FOLIAGE, PROPS AND DISTANT GEOMETRY");
-	case RowEffects: return TEXT("PARTICLES, WHEEL DUST, WEATHER FX AND TRANSLUCENCY");
-	case RowPostProcess: return TEXT("BLOOM, AMBIENT OCCLUSION, DEPTH OF FIELD, TONEMAPPER");
-	case RowMotionBlur: return TEXT("CAMERA MOTION BLUR  //  r.MotionBlurQuality");
-	case RowResolution: return TEXT("RENDER RESOLUTION  //  APPLIES IMMEDIATELY");
-	case RowWindowMode: return TEXT("FULLSCREEN EXCLUSIVE · BORDERLESS DESKTOP · WINDOWED");
-	case RowVSync: return TEXT("SYNCHRONISES PRESENTATION WITH THE DISPLAY REFRESH");
-	case RowFrameRateLimit: return TEXT("CAP THE FRAME RATE INDEPENDENTLY OF VSYNC");
-	default: return TEXT("RESTORE HIGH PRESET, 100% SCALE, NATIVE BORDERLESS, VSYNC ON");
+	case RowPreset: return FFuelLoc::T(TEXT("ONE CLICK PROFILE FOR EVERY RENDER GROUP  //  LOW · MEDIUM · HIGH · ULTRA"));
+	case RowResolutionScale: return FFuelLoc::T(TEXT("INTERNAL RENDER PERCENTAGE UPSCALED BY TSR  //  r.ScreenPercentage"));
+	case RowShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS, CASCADES, VOLUMETRIC FOG + PCSS QUALITY"));
+	case RowViewDistance: return FFuelLoc::T(TEXT("r.ViewDistanceScale FOR FOLIAGE, PROPS AND DISTANT GEOMETRY"));
+	case RowEffects: return FFuelLoc::T(TEXT("PARTICLES, WHEEL DUST, WEATHER FX AND TRANSLUCENCY"));
+	case RowPostProcess: return FFuelLoc::T(TEXT("BLOOM, AMBIENT OCCLUSION, DEPTH OF FIELD, TONEMAPPER"));
+	case RowMotionBlur: return FFuelLoc::T(TEXT("CAMERA MOTION BLUR  //  r.MotionBlurQuality"));
+	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION  //  APPLIES IMMEDIATELY"));
+	case RowWindowMode: return FFuelLoc::T(TEXT("FULLSCREEN EXCLUSIVE · BORDERLESS DESKTOP · WINDOWED"));
+	case RowVSync: return FFuelLoc::T(TEXT("SYNCHRONISES PRESENTATION WITH THE DISPLAY REFRESH"));
+	case RowFrameRateLimit: return FFuelLoc::T(TEXT("CAP THE FRAME RATE INDEPENDENTLY OF VSYNC"));
+	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE  //  APPLIES INSTANTLY AND SAVES TO THE PROFILE"));
+	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 100% SCALE, NATIVE BORDERLESS, VSYNC ON"));
 	}
 }
 
@@ -402,7 +423,8 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	case RowWindowMode: return WindowModeName(S->WindowMode);
 	case RowVSync: return OnOffName(S->VSync);
 	case RowFrameRateLimit: return FrameLimitName(S->FrameRateLimit);
-	case RowReset: return TEXT("PRESS CONFIRM");
+	case RowLanguage: return FFuelLoc::LanguageName(S->Language < 0 ? FFuelLoc::GetLanguage() : S->Language);
+	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
 }

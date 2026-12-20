@@ -4,6 +4,7 @@
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
+#include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Kismet/GameplayStatics.h"
@@ -104,6 +105,14 @@ void AFuelGameMode::BeginPlay()
 		if (bUpgraded) SaveProfile();
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics profile loaded (upgraded=%d preset=%s)"), bUpgraded ? 1 : 0, *FFuelGraphics::PresetName(Save->QualityPreset));
 	}
+
+	// UI language: -Lang=en / -Lang=zh overrides everything; automated capture tours default to English so
+	// their screenshots stay deterministic; the interactive game follows the saved profile / system locale.
+	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
+	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
+	else if (bAutoDemo && AutoMode >= 1 && AutoMode <= 4) FFuelLoc::SetLanguage(FFuelLoc::EN);
+	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
 	// Build the open world
 	FActorSpawnParameters Sp;
@@ -652,7 +661,7 @@ void AFuelGameMode::StartFreeRide()
 		if (PC->GetPawn() != Player) PC->Possess(Player);
 		PC->SetViewTarget(Player);
 	}
-	ShowBanner(TEXT("FREE RIDE"), FString::Printf(TEXT("EXPLORE PRIME RIDGE  //  SECURE FUEL CACHES  //  %d / 12"), FreeRideCaches), 3.4f, FLinearColor(0.15f, 0.85f, 1.f));
+	ShowBanner(FFuelLoc::T(TEXT("FREE RIDE")), FFuelLoc::Tf(TEXT("EXPLORE PRIME RIDGE  //  SECURE FUEL CACHES  //  %d / 12"), FreeRideCaches), 3.4f, FLinearColor(0.15f, 0.85f, 1.f));
 	PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride started. Caches already collected: %d"), FreeRideCaches);
 }
@@ -666,7 +675,7 @@ void AFuelGameMode::CycleFreeRideWeather()
 	static const TCHAR* Desc[4] = { TEXT("GOLDEN HOUR ABOVE PRIME RIDGE"), TEXT("SANDSTORM WARNING  //  GRIP -7%"), TEXT("SUPERCELL OVERHEAD  //  VISIBILITY LOW"), TEXT("BLIZZARD  //  GRIP -22%") };
 	const FLinearColor Cols[4] = { FLinearColor(1.f, 0.42f, 0.08f), FLinearColor(1.f, 0.62f, 0.2f), FLinearColor(0.45f, 0.55f, 1.f), FLinearColor(0.7f, 0.92f, 1.f) };
 	World->SetWeather(W[Next], false);
-	ShowBanner(FFuelText::WeatherName(W[Next]), Desc[Next], 2.4f, Cols[Next]);
+	ShowBanner(FFuelText::WeatherName(W[Next]), FFuelLoc::T(Desc[Next]), 2.4f, Cols[Next]);
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride weather -> %s"), *FFuelText::WeatherName(W[Next]));
 }
@@ -685,7 +694,7 @@ void AFuelGameMode::ApplyGraphicsFromOptions(bool bDisplayRow)
 	// Resolution / window-mode / reset rows may resize the window; capture tours keep their command-line size.
 	const bool bDisplay = bDisplayRow && (!bAutoDemo || AutoMode == 5);
 	FFuelGraphics::Apply(Save, bDisplay);
-	ShowBanner(FString::Printf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.5f, FLinearColor(0.22f, 0.86f, 1.f));
+	ShowBanner(FFuelLoc::Tf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.5f, FLinearColor(0.22f, 0.86f, 1.f));
 }
 
 void AFuelGameMode::CycleQualityPreset(int32 Dir)
@@ -694,7 +703,7 @@ void AFuelGameMode::CycleQualityPreset(int32 Dir)
 	FFuelGraphics::CyclePreset(Save, Dir);
 	FFuelGraphics::Apply(Save, false);
 	SaveProfile();
-	ShowBanner(FString::Printf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
+	ShowBanner(FFuelLoc::Tf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Quality preset cycled -> %s (shadow=%d view=%d fx=%d post=%d scale=%d%% mb=%d)"),
 		*FFuelGraphics::PresetName(Save->QualityPreset), Save->ShadowQuality, Save->ViewDistanceQuality, Save->EffectsQuality, Save->PostProcessQuality, Save->ResolutionScale, Save->MotionBlur);
@@ -728,13 +737,13 @@ void AFuelGameMode::ResetPlayerToTrack()
 	{
 		Player->RecoverToTrack(true);
 		WrongWayTime = 0.f;
-		ShowBanner(TEXT("VEHICLE RECOVERED"), TEXT("RESET TO ROUTE  //  +1 RESET"), 1.3f, FLinearColor(0.85f, 0.85f, 0.85f));
+		ShowBanner(FFuelLoc::T(TEXT("VEHICLE RECOVERED")), FFuelLoc::T(TEXT("RESET TO ROUTE  //  +1 RESET")), 1.3f, FLinearColor(0.85f, 0.85f, 0.85f));
 		PlayUISound(TEXT("SFX_UIBack"), 0.55f);
 	}
 	else if (Player && Flow == EFuelFlow::FreeRide)
 	{
 		Player->RecoverToTrack(false);
-		ShowBanner(TEXT("VEHICLE RECOVERED"), TEXT("RESET TO NEAREST ROUTE POINT"), 1.5f, FLinearColor(0.85f, 0.85f, 0.85f));
+		ShowBanner(FFuelLoc::T(TEXT("VEHICLE RECOVERED")), FFuelLoc::T(TEXT("RESET TO NEAREST ROUTE POINT")), 1.5f, FLinearColor(0.85f, 0.85f, 0.85f));
 		PlayUISound(TEXT("SFX_UIBack"), 0.55f);
 	}
 }
@@ -788,11 +797,11 @@ FString AFuelGameMode::GetRootLabel(int32 Index) const
 {
 	switch (Index)
 	{
-	case 0: return TEXT("EVENTS  //  CAREER");
-	case 1: return TEXT("FREE RIDE  //  OPEN WORLD");
-	case 2: return TEXT("GARAGE  //  VEHICLES & PAINT");
-	case 3: return TEXT("OPTIONS  //  GRAPHICS & DISPLAY");
-	case 4: return TEXT("QUIT TO DESKTOP");
+	case 0: return FFuelLoc::T(TEXT("EVENTS  //  CAREER"));
+	case 1: return FFuelLoc::T(TEXT("FREE RIDE  //  OPEN WORLD"));
+	case 2: return FFuelLoc::T(TEXT("GARAGE  //  VEHICLES & PAINT"));
+	case 3: return FFuelLoc::T(TEXT("OPTIONS  //  GRAPHICS & DISPLAY"));
+	case 4: return FFuelLoc::T(TEXT("QUIT TO DESKTOP"));
 	default: return TEXT("");
 	}
 }
@@ -801,10 +810,10 @@ FString AFuelGameMode::GetPauseLabel(int32 Index) const
 {
 	switch (Index)
 	{
-	case 0: return TEXT("RESUME EVENT");
-	case 1: return TEXT("RESTART EVENT");
-	case 2: return TEXT("GRAPHICS & DISPLAY");
-	case 3: return TEXT("ABANDON TO EVENTS");
+	case 0: return FFuelLoc::T(TEXT("RESUME EVENT"));
+	case 1: return FFuelLoc::T(TEXT("RESTART EVENT"));
+	case 2: return FFuelLoc::T(TEXT("GRAPHICS & DISPLAY"));
+	case 3: return FFuelLoc::T(TEXT("ABANDON TO EVENTS"));
 	default: return TEXT("");
 	}
 }
@@ -843,7 +852,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 		}
 		if (bIsPlayer)
 		{
-			ShowBanner(FString::Printf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN), FFuelText::StageName(V->RaceSeq), 1.5f, Def.Accent);
+			ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN), FFuelText::StageName(V->RaceSeq), 1.5f, Def.Accent);
 			PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
 			World->SpawnBurst(CP, 16, 1.15f);
 		}
@@ -873,7 +882,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 			const float LapTime = RaceTime - V->LastLapStart;
 			if (V->BestLap < 0.f || LapTime < V->BestLap) V->BestLap = LapTime;
 			V->LastLapStart = RaceTime;
-			ShowBanner(FString::Printf(TEXT("LAP %d / %d"), V->RaceLap + 1, Def.Laps), FString::Printf(TEXT("LAP TIME %s  //  +18 BOOST"), *FFuelText::FormatTime(LapTime)), 1.9f, Def.Accent);
+			ShowBanner(FFuelLoc::Tf(TEXT("LAP %d / %d"), V->RaceLap + 1, Def.Laps), FFuelLoc::Tf(TEXT("LAP TIME %s  //  +18 BOOST"), *FFuelText::FormatTime(LapTime)), 1.9f, Def.Accent);
 			PlayUISound(TEXT("SFX_Checkpoint"), 0.85f);
 			World->SpawnBurst(CP, 18, 1.4f);
 		}
@@ -883,7 +892,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 		V->RaceSeq++;
 		if (bIsPlayer)
 		{
-			ShowBanner(FString::Printf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, FMath::Max(1, N - 1)), TEXT("+18 BOOST  //  KEEP THE PEDAL DOWN"), 1.3f, Def.Accent);
+			ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, FMath::Max(1, N - 1)), FFuelLoc::T(TEXT("+18 BOOST  //  KEEP THE PEDAL DOWN")), 1.3f, Def.Accent);
 			PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
 			World->SpawnBurst(CP, 12, 1.05f);
 		}
@@ -1023,9 +1032,9 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 			SaveProfile();
 			World->SpawnBurst(Caches[i], 22, 1.4f);
 			PlayUISound(TEXT("SFX_Checkpoint"), 0.85f);
-			FString Sub = FString::Printf(TEXT("+250 CREDITS  //  CACHE %d / 12"), FreeRideCaches);
-			if (FreeRideCaches >= Caches.Num() && Caches.Num() > 0) Sub = TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE");
-			ShowBanner(TEXT("FUEL CACHE SECURED"), Sub, 2.3f, FLinearColor(1.f, 0.38f, 0.04f));
+			FString Sub = FFuelLoc::Tf(TEXT("+250 CREDITS  //  CACHE %d / 12"), FreeRideCaches);
+			if (FreeRideCaches >= Caches.Num() && Caches.Num() > 0) Sub = FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE"));
+			ShowBanner(FFuelLoc::T(TEXT("FUEL CACHE SECURED")), Sub, 2.3f, FLinearColor(1.f, 0.38f, 0.04f));
 		}
 	}
 }
@@ -1057,7 +1066,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 			const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
 			Player->SetControlsEnabled(true);
 			for (AFuelVehicle* AI : AIVehicles) { if (AI) AI->SetControlsEnabled(true); }
-			ShowBanner(TEXT("GO!"), Def.Subtitle, 1.05f, Def.Accent);
+			ShowBanner(FFuelLoc::T(TEXT("GO!")), FFuelLoc::T(Def.Subtitle), 1.05f, Def.Accent);
 			PlayUISound(TEXT("SFX_Finish"), 0.9f);
 		}
 	}
@@ -1187,6 +1196,8 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			AutoShotIdx = 0;
 			FFuelGraphics::ResetDefaults(Save);
 			FFuelGraphics::Apply(Save, true);
+			// Keep the profile's language in sync with the running UI (-Lang= override or the saved choice).
+			Save->Language = FFuelLoc::GetLanguage();
 			SaveProfile();
 			Page = EFuelPage::Root;
 			RootIndex = 0;

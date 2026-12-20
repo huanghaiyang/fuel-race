@@ -146,6 +146,47 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - SS7 爬坡段在行驶镜头中，路面色带（顶点色绘制）边缘在 4.44 m 地形网格上呈锯齿状，且路面带与地形互相切割；photo 定点镜头不明显。
 - 远景程序化 `SM_Sinai_Spire` 仍为条纹明显的手工石柱外形，建议后续用 Poly Haven 更多扫描岩体替换。
 
+### 2.9 简体中文语言支持（2026-12-20 17:00–18:00）
+
+**实现摘要**
+
+| 模块 | 内容 |
+| --- | --- |
+| `FuelLoc.h/.cpp`（新） | `namespace FFuelLoc`：`ELang { EN=0, ZH=1 }`、`DetectSystemLanguage()`（先看 `FInternationalization` 当前 culture 是否以 `zh` 开头；Windows 上再回退 `GetUserDefaultUILanguage()`，`PRIMARYLANGID == LANG_CHINESE` 判中文，覆盖 Shipping 包 UE 默认 culture 恒为 `en` 的情况）、`ParseCommandLineLanguage()`（`-Lang=` 接受 `en/en-US/english` 与 `zh/zh-CN/zh-Hans/chinese/cn/中文`，未给返回 -1）、`GetLanguage / SetLanguage / IsZh / LanguageName / T(const TCHAR*) / T(const FString&)`；内置约 350 条英→简中对照表 `GZhTable`（惰性建 `TMap<FStringView, const TCHAR*>`，未命中回退英文）。`Tf(fmt, args...)` 先翻译模板再用 `FormatRuntime(const TCHAR*, ...)` 格式化（支持 `%% %d %i %u %c %x %X %s` 与 `%.0f–%.4f`）——UE 5.9 `FString::Printf` 带编译期格式检查（`TCheckedFormatStringPrivate`），运行期模板无法传入，`PrintfImpl`/`FCString::Sprintf` 均为私有或被 `static_assert` 拦截，故自带小型格式化器。 |
+| `FuelSaveGame.h` | 新增 `UPROPERTY() int32 Language = -1;`（-1 跟随系统 / 0 EN / 1 ZH）。 |
+| `FuelGraphics.h/.cpp` | `ERow` 在 `RowFrameRateLimit` 与 `RowReset` 之间插入 `RowLanguage`（`RowCount` 12→13，原 0–10 索引不变，11=LANGUAGE、12=RESET）；`ResetDefaults` 写 `GraphicsVersion = 2`；`EnsureValid` 对 `GraphicsVersion < 2` 的旧档补写 `Language = DetectSystemLanguage()` 并回写；`AdjustRow(RowLanguage)` 取反并立即 `FFuelLoc::SetLanguage`；`RowConfirmable/RowConfirmToggles` 纳入语言行（确认键重置为 ENGLISH）；`PresetName / PresetDesc（返回值改 FString）/ QualityName / OnOffName / WindowModeName / FrameLimitName / RowLabel / RowHint / RowValue` 全部经 `T` 本地化（`UNLIMITED → 不限`、`%d FPS → %d 帧/秒`、`PRESS CONFIRM → 按确认键`）。 |
+| `FuelTypes.cpp` / `FuelVehicle.cpp` | `WeatherName`（4 种 + UNKNOWN）、`StageName`（SS1…SS10 十段全名与副标题）、`BiomeName`（16 个）、`SinaiSurfaceName`（20 个路面名）、车辆 `SurfaceName`（5 个）在 getter 内 `T()`，数据字面量保持英文；车色 `SANDSTORM→SANDSTORM YELLOW`、`WHITEOUT→WHITEOUT WHITE` 消除与天气名的撞键。 |
+| `FuelPlayerController.cpp` | 全部界面文案（`DrawBrand / DrawProfile / DrawWeatherChip / DrawEventRouteMap / DrawRoot / DrawEvents / DrawGarage / DrawOptions / DrawMinimap / DrawSpeedo / DrawCountdown / DrawRaceHud / DrawFreeRideHud / DrawPause / DrawResults`、`DrawLegend` 标签、`MedalName`、车库加速单位 `%.1f M/S2 → 米/秒²`、遥测 `%d FPS → 帧/秒`）改走 `T/Tf`；`WrapText` 重写为 CJK 感知（CJK 字符 `>= U+2E80` 逐字断行、拉丁词按空格断行、常见标点不落行首、超长词硬断）；计数句（「%d 赛段 · %.2f 公里 · 金牌 %s」「%d 圈 · %.2f 公里 · 金牌 %s」「%s // %d 圈 // %d 名 AI 对手」「%s // %s // %d 圈」「每过一个检查点氮气回满」）按 `IsZh()` 分支而非共用英文语序；`DrawOptions` 行距 57→54，13 行（`Top = LY + 8 + i*54`，末行底 704 ≤ 面板 708），提示行/读数列同步上移。 |
+| `FuelGameMode.cpp` | `BeginPlay`：`CmdLang >= 0` 用命令行；否则自动巡演 `AutoMode 1–4` 固定 EN；否则存档 `Language`，再否则系统语言；日志 `[FuelRace] Language: %s (cmd=%d profile=%d)`。`GetRootLabel / GetPauseLabel` 与全部 11 处 `ShowBanner`（`QUALITY // %s`、`CHECKPOINT %d / %d`、`LAP %d / %d`、`LAP TIME %s // +18 BOOST`、`+250 CREDITS // CACHE %d / 12`、`FUEL CACHE SECURED`、`GO!`、`EXPLORE PRIME RIDGE // SECURE FUEL CACHES // %d / 12` 等）本地化；`ui` 巡演 stage0 在 `ResetDefaults + Apply` 后写 `Save->Language = GetLanguage()` 并保存（使 `-Lang=zh` 的 ui 巡演把中文选择持久化，供下一次无 `-Lang` 启动验证）。 |
+
+**实测记录**
+
+| 测试 | 结果 |
+| --- | --- |
+| 编辑器编译 `FuelRaceEditor Win64 Development` | **EXIT=0**，无 `error C / error LNK / warning C`。首轮失败：`FuelLoc.h(46): C2664 FString::Printf` 不能把运行期 `const TCHAR*` 转为 `TCheckedFormatStringPrivate`；依次尝试 `FString::PrintfImpl`（private）/ `FCString::Sprintf`（`static_assert` 要求数组字面量）后，改为自带 `FormatRuntime`；再次编译因模板两阶段查找找不到后置声明的 `FormatRuntime`，把声明前移后通过。 |
+| `-AutoDemo -AutoMode=ui -Lang=zh -windowed -ResX=1920 -ResY=1080`（编辑器 `-game`，115 s，exit 0） | 日志 `Language: 简体中文 (cmd=1 profile=1)`、`AutoDemo finished, exiting. shots=11`；`Screenshots\UI_zh\UI01…UI11` 11 张（UI06 为切窗口后 1920×1080，其余 2560×1440）。 |
+| 中文 UI 逐张目检（11 张） | **UI01** 标题：副标题「开放世界越野竞速致敬之作」、5 项主菜单「赛事 // 生涯 · 3 场地标赛事 // 西奈拉力、风暴追击、极地白障」「自由骑 // 开放世界」「车库 // 车辆与涂装」「选项 // 画质与显示」「退出游戏」、右上「信用点 21,600 / 奖牌 1/9」、底部 `W 导航 S 导航 A 调整 D 调整 ENTER 确认 ESC 返回`、页脚「PRIME RIDGE // 版本 1.1 // 原创致敬作品」；**UI02** 手柄一按图例切 `D-PAD 导航 A 确认 B 返回`、选中「选项 // 画质与显示」；**UI03** HIGH：标题「选项」、副标题「画质与显示 // 每项改动即时作用于渲染器并保存到存档」，左列 13 行「01 画质预设 / 02 分辨率缩放 / 03 阴影质量 / 04 视距 / 05 特效 / 06 后处理 / 07 动态模糊 / 08 渲染分辨率 / 09 显示模式 / 10 垂直同步 / 11 帧率上限 / 12 语言「简体中文」 / 13 恢复默认「按确认键」」，每行中文说明（「虚拟阴影贴图、级联阴影、体积雾与 PCSS 质量」「植被、道具与远景几何体的可见距离 // r.ViewDistanceScale」等），右列「实时渲染遥测 / 高 / 推荐 // 完整 Lumen 全局光照与反射 // 高质量虚拟阴影 / 帧率 32 帧/秒 / 帧时间 31.0 毫秒 / 输出分辨率 2560 x 1440 / 当前渲染特性 / Lumen 全局光照 开 … TSR 超分 100% 屏幕比例 / 引擎状态 // 实时控制台变量 … / 任意界面按 F2 快速切换画质预设 // ESC / B 返回」，无文字溢出、末行与面板底留 4 px；**UI04** LOW（60 帧/秒，低档）、**UI05** ULTRA（极致档）、**UI06** 窗口 1920×1080（「显示模式 窗口」「渲染分辨率 1920 x 1080」）；**UI07** 自由骑：「自由骑 // PRIME RIDGE / 开放世界 / 大本营 // 晴朗天空 / 燃料缓存 1/12 / 最近缓存 119 米」、天气「天气 // 实时 晴朗天空 抓地 100%」、「VIEW / RB 切换天气」、速度表「公里/时 / 松软沙地 / 氮气」、底部 `RT 油门 · LT 刹车 · LS 转向 · A 漂移 · X 氮气 · Y 视角 · B 复位 · START 菜单`；**UI08** Start 回标题选中「自由骑 // 开放世界」；**UI09** 暂停「已暂停 / 西奈沙漠拉力赛 // 金色时刻 // 赛段 0 / 10 / 比赛用时 00:01.799 // 名次 P4 / 继续比赛 / 重新开始 / 画质与显示 / 放弃并返回赛事 / D-PAD 导航 A 确认 START 继续」；**UI10** 暂停中选项（中文暗底）；**UI11** 比赛 HUD「赛事 01 // 西奈沙漠拉力赛 / P4 / 4 / 赛段 1 / 10 / SS1 · 苏伊士湾起点 / 检查点 0 / 10 · 沥青公路 / 已用时 / 最佳 01:31.913 // 金牌 06:25.000」、小地图「北」、速度表 44 公里/时、底部 `RT 油门 · LT 刹车 · LS 转向 · A 漂移 · X 氮气 · Y 视角 · B 复位 · START 暂停`。 |
+| 语言持久化：`-AutoDemo -AutoMode=ui`（**不带 `-Lang`**，111 s，exit 0） | 日志 `Language: 简体中文 (cmd=-1 profile=1)`：命令行未指定时读取上一轮写入 `FuelProfile_Auto` 的 `Language=1`；`.tmp\ui_persist` 11 张为中文，证明选择已持久化。 |
+| 英文回归 + 命令行覆盖存档：`-AutoDemo -AutoMode=ui -Lang=en`（111 s，exit 0） | 日志 `Language: ENGLISH (cmd=0 profile=1)`：`-Lang=en` 覆盖存档中的中文；`Screenshots\UI\UI01…UI11` 11 张刷新，UI03 目检 `OPTIONS / QUALITY PRESET … / 12 LANGUAGE ENGLISH / 13 RESET TO DEFAULTS PRESS CONFIRM / 32 FPS / 31.0 MS`，13 行英文排版与上一轮 12 行一致且无重叠。 |
+| photo 回归 `-AutoDemo -AutoMode=photo -Lang=en`（81 s，exit 0） | `Language: ENGLISH (cmd=0 profile=0)`、`shots=12`；`Screenshots\Photo\SS01_Start…SS10_FinishLine` 12 张 1920×1080 刷新，拼图目检与上一轮一致（英文 HUD 无回归）。 |
+| 中文全流程 `-AutoDemo -Lang=zh`（默认巡演，108 s，exit 0，7 张） | `Screenshots\Demo_zh\01_Title … 07_Race_Action`：标题同 UI01；**车库**「车库 / 选择你的座驾 // W/S 切换车辆 A/D 切换涂装 ENTER 保存」、车辆卡「沙丘收割者 BAJA 奖杯卡车 / 山脊破袭者 拉力四驱 4X4 双涡轮增压，钢铁般稳定，势不可挡。/ 沙海蝰蛇 中置引擎沙地越野车」、「涂装 钴蓝突击 / 4 种颜色」、性能「引擎 10.2 米/秒² · 氮气 6.8 米/秒² · 极速 214 公里/时 · 抓地 1.12 · 操控 0.88」、图例 `W 车辆 S 车辆 A 涂装 D 涂装 ENTER 保存并返回`、页脚「实时展厅 // 旋转预览」；**赛事**「选择赛事 / 三条地标路线横贯 PRIME RIDGE // 选择你的挑战」、三张卡「西奈沙漠拉力赛 金色时刻 // 苏伊士湾 // 沙姆沙伊赫 // 10 赛段 · 10 赛段 · 8.75 公里 · 金牌 06:25.000 · 最佳 01:31.913」「风暴追击 超级单体雷暴 // 黑盆火山区 // 2 圈环线 · 2 圈 · 2.03 公里 · 金牌 02:08.000」「极地白障 极地白障 // 高山隘口 // 暴风雪 · 1 圈 · 2.98 公里 · 金牌 02:32.000」、详情「距离 8.75 公里 / 赛段 10 / 金牌目标 06:25.000 / 奖金 +5,200 / 个人最佳 01:31.913 / 奖牌 金牌」、路线图「路线图 10 赛段 起点 终点」、图例 `W 选择赛事 S 选择赛事 ENTER 开始赛事 ESC 返回`、右下「3 名 AI 对手 // 每过一个检查点氮气回满」；**04–07 比赛实况**：HUD 全中文（赛段推进到「赛段 2 / 10 · SS2 · 沙丘高速段」）。注：默认巡演在 `-AutoRaceTime` 内未跑完 10 赛段，结算页另由下方 `sinai` 中文整程验证。 |
+| 中文结算/整程 `-AutoDemo -AutoMode=sinai -Lang=zh -AutoRaceTime=430`（1600×900，**437 s**，exit 0） | `Language: 简体中文 (cmd=1 profile=0)`；`RESULT event=0 time=338.77 place=2 medal=3 reward=5200 newBest=0`、`AutoDemo finished, exiting. shots=10`；`Screenshots\Sinai_zh\SS01_Start + SS02_Stage…SS10_Stage + SS10_Finish_Result` 11 张。目检：SS4 段实拍顶部 `赛事 01 // 西奈沙漠拉力赛 · P2 / 4 · 赛段 4 / 10 · SS4 · 红海海岸段 · 检查点 3 / 10 · 海岸砾石 · 已用时 01:38.167 · 最佳 01:31.913 // 金牌 06:25.000`、横幅「检查点 3 / 10 / SS4 · 红海海岸段」、天气「晴朗天空 抓地 100%」、速度表「公里/时 / 海岸砾石 / 氮气」、底部 `W/S 油门 · A/D 转向 · SPACE 漂移 · SHIFT 氮气 · C 视角 · R 复位 · ESC 暂停`；**结算页全中文**：「赛事完成 / 西奈沙漠拉力赛 // 金色时刻 // 10 赛段」、「完赛用时 05:38.765」、「金牌」、「此前最佳 01:31.913」、「名次 P2 / 4 冲线名次」、金/银/铜 06:25.000 / 07:05.000 / 08:00.000「已达成」、排名表列「名次 / 车手 / 车辆 / 用时」（P1 M. ADEYEMI 山脊破袭者 05:32.632；P2 你 沙丘收割者 05:38.765；P3 S. ROURKE 沙海蝰蛇 行驶中；P4 K. VOLKOV 沙丘收割者 行驶中）、「本局遥测：通过检查点 10 / 复位次数 0 / 车辆 沙丘收割者 / 天气 金色时刻 / 最佳圈速 --:--.-- / 冲线路面 城市沥青」、「奖金入账 +5,200 信用点 / 信用点余额 26,800」、`ENTER 返回赛事 ESC 主菜单`、「存档已保存」。 |
+| Shipping 重新打包 `BuildCookRun`（17:31–17:34，首版；17:55–17:58 最终版） | 首版 **BUILD SUCCESSFUL** 172.52 s；最终版（加入 Windows 系统语言回退后）**BUILD SUCCESSFUL**（BuildCookRun time **163.54 s**，`.tmp\package.log`）；`Packages Cooked: 729, Incrementally Skipped: 0, Skipped by Platform: 7, Total: 736`；`Build\Windows\FuelRace.exe` 最终版 17:58:35。 |
+| 打包版中文冒烟（最终包）`Build\Windows\FuelRace.exe -AutoDemo -AutoMode=ui -Lang=zh -AutoShotDir=…\Screenshots\PackagedUI_zh -UserDir=…\Saved\PackagedUser -windowed -ResX=1920 -ResY=1080` | exit 0，**87 s**；11 张 `PackagedUI_zh\UI01…UI11` 生成（UI01 4,335 KB 与编辑器版字节数相同）；拼图目检 11 张全中文，选项 13 行（12 语言「简体中文」）、遥测「33 帧/秒 / 29.9 毫秒」、暂停、比赛 HUD、自由骑 HUD 与编辑器版一致——证明 Shipping 包内 CJK 字体回退可用。 |
+| 打包版英文回归（最终包）`-AutoMode=ui -Lang=en`（`Screenshots\PackagedUI`） | exit 0，**78 s**；11 张 `PackagedUI\UI01…UI11` 刷新（13 行英文版）。 |
+| 系统语言自动检测 · 编辑器：删除 `Saved\SaveGames\FuelProfile_Auto.sav` 后 `-AutoDemo -AutoMode=ui`（**无 `-Lang`**，111 s，exit 0） | 新档走 `GraphicsVersion < 2` 升级：日志 `Graphics profile loaded (upgraded=1 preset=HIGH)`、`Language: 简体中文 (cmd=-1 profile=1)`——`DetectSystemLanguage()` 返回中文；`.tmp\ui_syslang_editor` 11 张为中文。 |
+| 系统语言自动检测 · Shipping：全新 `-UserDir=Saved\PackagedUser_SysLang`（先删目录）、**无 `-Lang`**（96 s，exit 0） | 11 张中文（`.tmp\pkg_syslang\UI01…UI11`）；UI01 目检「原创致敬版 · 开放地形 · 极端天气 · AI 对手 · 车辆涂装」「赛事 // 生涯 … 退出游戏」「W 导航 … 返回」。修复前同一用例为英文（见问题表），加入 Windows 系统显示语言回退后中文 Windows 首启即中文。 |
+
+**本轮发现并修复的问题**
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 编译失败 `C2664`：`FString::Printf<…>(TCheckedFormatStringPrivate<…>, …)` 无法从运行期 `const TCHAR*` 转换 | UE 5.9 对 `FString::Printf` 做编译期格式串校验，`Tf` 的模板来自运行期查表 | `FuelLoc.cpp` 新增 `FormatRuntime(const TCHAR* Fmt, ...)`（手写 `%` 解析 + 字面量分支 `FCString::Sprintf`），`Tf` 改为调用它；声明放在模板之前避开两阶段查找 |
+| 车库底栏仍显示英文 `A PAINT / D PAINT` | 对照表漏掉独立键 `PAINT`（只收录了 `VEHICLE / PAINT`） | 补 `PAINT → 涂装` |
+| 车库加速单位 `10.2 M/S2`、遥测 `32 FPS`、帧率上限 `60 FPS` 未随语言切换 | 这三处直接 `FString::Printf`，未走 `Tf` | 改为 `FFuelLoc::Tf(TEXT("%.1f M/S2"))` / `Tf(TEXT("%d FPS"))`，表补 `%.1f M/S2 → 米/秒²`、`%d FPS → 帧/秒`；静态审计（`.tmp\loc_audit.py`：抽取 5 个 UI 源码文件全部 `TEXT("…")` 字面量与对照表比对）确认剩余未命中仅为英文分支专用模板、品牌/按键/cvar/日志/AI 车手姓名 |
+| 默认巡演 `-AutoEvent=1 -Lang=zh -AutoRaceTime=220` 未跑完 STORM CHASE（298 s 退出，无 `08_Results`） | PR 环线赛事自动驾驶未在 220 s 内完赛，与本地化改动无关（本轮未改动物理与 AI） | 改用已验证能完赛的 `-AutoMode=sinai -Lang=zh` 整程来验证中文结算页 |
+| Shipping 包全新存档、不带 `-Lang` 首次启动进入英文（`.tmp\pkg_syslang\UI03` 目检 13 行英文） | Shipping 包未带 `-culture` 时 UE 默认 culture 恒为 `en`，`DetectSystemLanguage()` 仅看 `FInternationalization` 当前 culture 判不出中文 Windows | `FuelLoc.cpp` 的 `DetectSystemLanguage()` 在 Windows 上增加回退：`GetUserDefaultUILanguage()` 主语言为 `LANG_CHINESE` 即返回中文（`Windows/WindowsHWrapper.h`）；重编重打后编辑器删档（`upgraded=1`）与 Shipping 全新 `UserDir` 两条无 `-Lang` 用例均进入中文 |
+
 ## 3. 本轮修复的问题（均有回归验证）
 
 | 问题 | 根因 | 修复 |
@@ -236,6 +277,7 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 12 行设置页；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限逐项可调，改动即时生效（`Graphics applied` 日志 + 遥测 cvar 读数 + 实际窗口尺寸变化三重佐证）并写入存档（`FuelProfile_Auto` 存档含 13 个画质字段，旧存档 `GraphicsVersion<1` 自动升级）；`F2` 可全局循环预设（见 2.8）。
 - [x] **手柄完全支持**：Xbox 手柄（XInput 动态加载）驾驶 RT 油门 / LT 刹车 / LS 转向 / A 手刹漂移 / X·RB 氮气 / Y·LB 切镜头 / B 复位 / VIEW·RB 切天气 / Start 暂停与返回；菜单 D-Pad 与左摇杆导航（带连发）/ A 确认 / B 返回 / Start 暂停页返回；HUD 图例与提示随当前设备在键帽与 Xbox 字形间切换（UI01→UI02、UI07、UI09–UI11）；震动反馈代码路径（路感/氮气/离地/撞击/过点）经 `FFuelGamepad::SetRumble` 输出（见 2.8）。
 - [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` 11 张截图（`Screenshots/UI/UI01…UI11`）全流程走通（见 2.8）。
+- [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 13 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
 
 ## 5. 已知限制
 
@@ -246,3 +288,6 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - AI 不会在玩家完赛后继续被观战记录（结算面板按玩家完赛瞬间状态显示 `ON TRACK`）。
 - 单机单人；无在线排行榜。
 - 自由骑无检查点计时，仅缓存收集与探索。
+- 中文本地化为 `FuelLoc.cpp` 内置对照表（约 350 条），未接入 UE 的 `.po / FText` 管线（UI 全部为 Canvas 自绘）；仅 English 与简体中文两种语言；AI 车手姓名、按键名与引擎控制台变量名保留英文。
+- 系统语言自动检测：编辑器 `-game` 看 UE culture（`zh*`），Windows 上再回退到系统显示语言 `GetUserDefaultUILanguage()`；本机中文 Windows 下两条「无存档、无 `-Lang`」首次启动用例（编辑器 `upgraded=1`、Shipping 全新 `PackagedUser_SysLang`）均已实测进入中文；非中文 Windows 将回退英文（未在非中文系统上实测）。
+- 中文整程验证说明见 2.9 的 `Sinai_zh` 行；PR 环线赛事（STORM CHASE）自动驾驶未在 220 s 内完赛属既有行为，未在本轮处理。

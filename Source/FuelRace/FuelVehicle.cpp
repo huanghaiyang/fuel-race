@@ -1,5 +1,6 @@
 #include "FuelVehicle.h"
 #include "FuelGameMode.h"
+#include "FuelLoc.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -902,12 +903,12 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		bOnTrack = TM > 0.62f;
 		const float Snow = FFuelTerrain::SnowAmountAt(PX, PY);
 		SurfaceGrip = Spec.Grip * FFuelTerrain::GripAt(PX, PY);
-		if (Snow > 0.35f) SurfaceName = TEXT("SNOW & ICE");
+		if (Snow > 0.35f) SurfaceName = FFuelLoc::T(TEXT("SNOW & ICE"));
 		else if (Biome >= EFuelBiome::SinaiStart) SurfaceName = FFuelTerrain::SinaiSurfaceName(PX, PY);
-		else if (TM > 0.55f) SurfaceName = TEXT("PACKED DIRT");
-		else if (Biome == EFuelBiome::Canyon) SurfaceName = TEXT("SANDSTONE");
-		else if (Biome == EFuelBiome::Basalt) SurfaceName = TEXT("WET BASALT");
-		else SurfaceName = TEXT("LOOSE SAND");
+		else if (TM > 0.55f) SurfaceName = FFuelLoc::T(TEXT("PACKED DIRT"));
+		else if (Biome == EFuelBiome::Canyon) SurfaceName = FFuelLoc::T(TEXT("SANDSTONE"));
+		else if (Biome == EFuelBiome::Basalt) SurfaceName = FFuelLoc::T(TEXT("WET BASALT"));
+		else SurfaceName = FFuelLoc::T(TEXT("LOOSE SAND"));
 
 		if (NumGrounded == 0)
 		{

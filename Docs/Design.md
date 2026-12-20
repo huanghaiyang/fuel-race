@@ -125,8 +125,8 @@
 ## 7. 存档（`UFuelSaveGame`）
 
 - 槽名：`FuelProfile`（正常游戏）/ `FuelProfile_Auto`（自动试玩隔离）；保存于 `Saved/SaveGames/`。
-- 字段：信用点、奖牌数组（3 场）、最佳时间数组（3 场）、已收集缓存位掩码、当前车辆、当前涂装；**画质与显示（13 个 UPROPERTY）**：`QualityPreset`（0 LOW / 1 MEDIUM / 2 HIGH / 3 ULTRA / 4 CUSTOM）、`BaseQuality`（光照/反射/抗锯齿/贴图/植被/着色/地形的公共档）、`ShadowQuality`、`ViewDistanceQuality`、`EffectsQuality`、`PostProcessQuality`、`ResolutionScale`（50–100%）、`MotionBlur`、`ResolutionIndex`、`WindowMode`（0 全屏独占 / 1 无边框桌面 / 2 窗口）、`VSync`、`FrameRateLimit`、`GraphicsVersion`（旧存档 <1 自动升级为 HIGH 默认并回写）。
-- 触发保存：完赛结算、收集缓存、车库确认（Enter）、退出自由骑、**画质选项任一行改动（即时保存与生效）**。
+- 字段：信用点、奖牌数组（3 场）、最佳时间数组（3 场）、已收集缓存位掩码、当前车辆、当前涂装、**界面语言**（`Language`：-1 跟随系统 / 0 English / 1 简体中文）；**画质与显示（13 个 UPROPERTY）**：`QualityPreset`（0 LOW / 1 MEDIUM / 2 HIGH / 3 ULTRA / 4 CUSTOM）、`BaseQuality`（光照/反射/抗锯齿/贴图/植被/着色/地形的公共档）、`ShadowQuality`、`ViewDistanceQuality`、`EffectsQuality`、`PostProcessQuality`、`ResolutionScale`（50–100%）、`MotionBlur`、`ResolutionIndex`、`WindowMode`（0 全屏独占 / 1 无边框桌面 / 2 窗口）、`VSync`、`FrameRateLimit`、`GraphicsVersion`（`< 1` 旧存档自动升级为 HIGH 默认并回写；`< 2` 自动补写 `Language = 系统语言` 并回写）。
+- 触发保存：完赛结算、收集缓存、车库确认（Enter）、退出自由骑、**画质选项任一行改动（即时保存与生效）**、**语言行切换（即时保存并立即重绘全部界面）**。
 
 ## 8. 界面（HUD）
 
@@ -137,11 +137,20 @@
 - **赛事选择**：左侧 3 张赛事卡片（副标题、圈数/距离、金标、最佳成绩），右侧详情面板（描述、距离、圈数、金标、奖金、个人最佳、奖牌）与 SVG 风格路线图（标号检查点 + START / FINISH）、选中路线在 3D 世界中高亮显示。
 - **比赛 HUD**：名次 Pn/4、LAP n/N、LAP TIME、总计时、BEST / GOLD 目标、CHECKPOINT n/N、DRIFTING / BOOST / WRONG WAY / AIRBORNE 状态标签、天气与抓地、小地图（含检查点与玩家朝向）、圆形速度表（0–240，指针 + 氮气环 + 路面名 + 氮气 %）、倒计时大字、GO! 与检查点横幅、底部按键提示（随当前输入设备切换键帽 / Xbox 字形）。
 - **暂停**：RESUME EVENT / RESTART EVENT / GRAPHICS & DISPLAY / ABANDON TO EVENTS 菜单；可从暂停直接打开选项页（带暗底），返回后回到暂停。
-- **选项（OPTIONS // GRAPHICS & DISPLAY，`FFuelGraphics`）**：左列 12 行设置（01 QUALITY PRESET、02 RESOLUTION SCALE、03 SHADOWS、04 VIEW DISTANCE、05 EFFECTS、06 POST PROCESSING、07 MOTION BLUR、08 RENDER RESOLUTION、09 DISPLAY MODE、10 VERTICAL SYNC、11 FRAME RATE LIMIT、12 RESET TO DEFAULTS），每行带说明、< 值 > 与档位/进度条；右列「LIVE RENDER TELEMETRY」实时面板（预设名与描述、FPS / 帧时间 / 实时输出分辨率、8 项渲染特性开关与档位、8 个引擎 cvar 读数 `r.ScreenPercentage` / `r.ShadowQuality` / `r.MotionBlurQuality` / `r.VSync` / `r.ViewDistanceScale` / `t.MaxFPS` / `r.Shadow.Virtual.MaxPhysicalPages` / `r.Lumen.DiffuseIndirect.Allow`、AUTO-SAVED 标记）。预设 LOW/MEDIUM/HIGH/ULTRA 一键改全部档位；单独改 03–06 任一行自动回算为 CUSTOM。任何改动即时调用 `UGameUserSettings`（`ApplyNonResolutionSettings` / `ApplyResolutionSettings`）与 `r.MotionBlurQuality` cvar 生效并写入存档。
+- **选项（OPTIONS // GRAPHICS & DISPLAY，`FFuelGraphics`）**：左列 13 行设置（01 QUALITY PRESET、02 RESOLUTION SCALE、03 SHADOWS、04 VIEW DISTANCE、05 EFFECTS、06 POST PROCESSING、07 MOTION BLUR、08 RENDER RESOLUTION、09 DISPLAY MODE、10 VERTICAL SYNC、11 FRAME RATE LIMIT、12 LANGUAGE、13 RESET TO DEFAULTS；行距 54 px），每行带说明、< 值 > 与档位/进度条；右列「LIVE RENDER TELEMETRY」实时面板（预设名与描述、FPS / 帧时间 / 实时输出分辨率、8 项渲染特性开关与档位、8 个引擎 cvar 读数 `r.ScreenPercentage` / `r.ShadowQuality` / `r.MotionBlurQuality` / `r.VSync` / `r.ViewDistanceScale` / `t.MaxFPS` / `r.Shadow.Virtual.MaxPhysicalPages` / `r.Lumen.DiffuseIndirect.Allow`、AUTO-SAVED 标记）。预设 LOW/MEDIUM/HIGH/ULTRA 一键改全部档位；单独改 03–06 任一行自动回算为 CUSTOM。任何改动即时调用 `UGameUserSettings`（`ApplyNonResolutionSettings` / `ApplyResolutionSettings`）与 `r.MotionBlurQuality` cvar 生效并写入存档。
   - 分辨率缩放步进 50/60/70/80/90/100%（`r.ScreenPercentage`）；阴影/视距/特效/后处理档位 LOW…EPIC；动态模糊开关；分辨率 1280×720 / 1600×900 / 1920×1080 / 2560×1440 / 3440×1440 / 3840×2160；显示模式 FULLSCREEN EXCLUSIVE / BORDERLESS / WINDOWED；垂直同步开关；帧率上限 30/60/120/144/240/UNLIMITED。
   - 游戏内任意界面按 `F2` 可快速循环画质预设（LOW→MEDIUM→HIGH→ULTRA）并即时保存。
 - **输入设备自适应**：HUD 底部图例（`DrawLegend`）与各处按键提示按 `bUsingGamepad` 在键盘键帽（`W/S`、`ENTER`、`ESC`、`SPACE` 等）与 Xbox 手柄字形（`D-PAD`、`A`、`B`、`RT`、`LS`、`X` 等）之间即时切换；右下角 ACTIVE INPUT 指示同样随设备变化。
 - **结算**：EVENT COMPLETE 面板（大号用时、奖牌横幅、名次、金银铜标准、4 车最终排名表、奖金与余额、RUN TELEMETRY 遥测面板、PROFILE SAVED 提示）。
+
+### 8A. 中文本地化（`FuelLoc.h/.cpp`，`FFuelLoc`）
+
+- **范围**：全部可见界面文案——标题/主菜单、车库、赛事、选项（含 13 行标签/提示/数值/遥测/预设描述）、暂停、结算、比赛 HUD、自由骑 HUD、横幅（`ShowBanner`）、倒计时（3-2-1-GO）、按键图例、天气名、赛段名（SS1–SS10）、生物群系名、路面名、车辆名/定位/描述、涂装色名、AI 车手名保留原样。
+- **实现**：游戏全部 UI 为 Canvas 自绘（非 FText / .po 框架），因此采用轻量翻译层 `FFuelLoc`：`FuelLoc.cpp` 内置约 350 条「英文原文 → 简体中文」对照表（`TMap<FStringView, const TCHAR*>` 惰性构建）；`T(const TCHAR*/const FString&)` 查表，未命中回退英文；`Tf(fmt, args...)` 先翻译模板再用自带 `FormatRuntime`（`%d %s %u %c %x` 与 `%[width][.precision]f`、`%%`）格式化——UE 5.9 的 `FString::Printf` 带编译期格式串检查，运行期模板无法传入。数据层（`FuelTypes.cpp` 的 `StageName / BiomeName / SinaiSurfaceName / WeatherName`，`FuelVehicle.cpp` 的 `SurfaceName`）在 getter 内部调用 `T()`，数据字面量保持英文，因此切语言即时生效且无需重启。
+- **语言来源优先级**：命令行 `-Lang=en|zh`（也接受 `en-US / english / zh-CN / zh-Hans / chinese / cn / 中文`）> 未给出 `-Lang` 时：自动巡演 `-AutoMode=race|free|sinai|photo` 固定 English（保证回归截图与上一轮逐像素可比；需要中文实拍时显式带 `-Lang=zh`，如 `-AutoMode=sinai -Lang=zh`）> 存档 `Language`（0 EN / 1 ZH / -1 跟随系统）> 系统语言。系统语言判定：先看 `FInternationalization` 当前 culture 是否 `zh*`（编辑器 `-game` / 带 `-culture` 启动）；打包 Shipping 不带 `-culture` 时 UE 默认 culture 恒为 `en`，因此在 Windows 上再回退到系统显示语言 `GetUserDefaultUILanguage()`，主语言为 `LANG_CHINESE` 即判中文（本机中文 Windows 的 Shipping 包首次启动即中文）。启动时写日志 `[FuelRace] Language: <名称> (cmd=< -1|0|1> profile=<0|1>)`。新档创建时 `EnsureValid` 走 `GraphicsVersion < 2` 升级分支，把 `DetectSystemLanguage()` 的结果写入 `Language` 并保存。
+- **切换与持久化**：选项第 12 行「语言 / LANGUAGE」左右切换即时调用 `FFuelLoc::SetLanguage`，HUD 每帧重新取文案，同帧生效；选择写入存档 `Language` 并立即 `SaveProfile()`。
+- **中文排版**：`WrapText` 重写为 CJK 感知——CJK 字符（`>= U+2E80`）可逐字断行、拉丁词按空格断行、常见标点不落行首、超长词硬断；含计数的模板按 `FFuelLoc::IsZh()` 分支使用中/英各自语序（「10 赛段 · 8.75 公里 · 金牌 06:25.000」/「2 圈 · 2.03 公里 · 金牌 02:08.000」/「3 名 AI 对手」/「每过一个检查点氮气回满」）。中文字形走 Slate 默认字体的 CJK 回退，编辑器 `-game` 与 Shipping 打包版均可正常渲染（已由截图为证）。
+- **不译项**：品牌 `FUEL / AFTERBURN / FUEL: AFTERBURN`、按键名（`W/S/A/D/ENTER/ESC/RT/LT/LS/RB/START/D-PAD/VIEW…`）、引擎控制台变量名（`r.ScreenPercentage` 等）与 AI 车手姓名。
 
 ## 9. 音频
 
@@ -159,6 +168,7 @@
 | 比赛 / 自由骑驾驶 | `W`/`↑` 油门，`S`/`↓` 刹车/倒车，`A`/`D` 或 `←`/`→` 转向，`Space` 手刹漂移，`Shift` 氮气，`C` 切换镜头，`R` 复位，`Esc` 暂停（自由骑为返回主菜单） | `RT` 油门（0–1 模拟量），`LT` 刹车/倒车（0–1），`LS` 转向（左摇杆 X 轴，0.14 死区 + 1.35 幂曲线），`A` 手刹漂移，`X` 或 `RB` 氮气，`Y` 或 `LB` 切换镜头，`B` 复位到赛道，`Start` 暂停/返回主菜单 |
 | 自由骑天气 | `V` 切换天气 | `VIEW`（Back）或 `RB` 切换天气 |
 | 全局 | `F2` 快速循环画质预设 LOW→MEDIUM→HIGH→ULTRA | 无（在 OPTIONS 页调整） |
+| 语言切换 | OPTIONS 第 12 行「语言」按 `A`/`D`（或 `←`/`→`）即时切换 English ⇄ 简体中文 | 同左，`D-PAD L/R`。也可命令行 `-Lang=en|zh` 指定；未指定时跟随存档或系统语言 |
 
 - **XInput 层（`FuelGamepad.h/.cpp`）**：不链接导入库，运行时 `GetDllHandle` 依次尝试 `xinput1_4.dll → xinput1_3.dll → xinput9_1_0.dll` 取 `XInputGetState / XInputSetState`；`FFuelPadRaw`（原始按钮/扳机/摇杆）→ `FFuelGamepad::ProcessRaw` 归一化为 `FFuelPadFrame`（`bA/bB/bX/bY/bLB/bRB/bStart/bBack/bLS/bRS`、`bNavUp/Down/Left/Right`、`Steer/Throttle/Brake`、`bDriftHeld/bBoostHeld`、`RightX/Y`）。扳机死区 40（原始 0–255 映射到 0–1）；摇杆死区 0.14（左摇杆导航阈值 0.55）。
 - **驾驶输入合并（`AFuelVehicle::SetPadInput` + `ReadPlayerInput`）**：`Throttle = max(键盘, RT)`、`Brake = max(键盘, LT)`、`Steer = |PadSteer|>0.001 ? PadSteer : 键盘转向`、手刹/氮气为键盘与手柄的或；自动驾驶（`-AutoDemo` 整程）仍走 `UpdateAIInput`，不受手柄影响。
@@ -176,4 +186,5 @@
 | `FuelPlayerController.h/.cpp` | `AFuelPlayerController` 键鼠 + 手柄输入分派、设备切换、震动反馈 + `AFuelHUD` + `FFuelHudPainter` 全部界面绘制（含 OPTIONS 页） |
 | `FuelGraphics.h/.cpp` | 画质/显示选项：`ResetDefaults / EnsureValid / Apply / CyclePreset / AdjustRow / Row*`（行文案与读数）、预设/档位/分辨率名称表 |
 | `FuelGamepad.h/.cpp` | XInput 动态加载与轮询、`FFuelPadRaw → FFuelPadFrame` 映射（死区、幂曲线、连发）、震动输出、虚拟手柄注入开关 |
-| `FuelSaveGame.h/.cpp` | 存档对象（含画质/显示字段与 `GraphicsVersion`） |
+| `FuelLoc.h/.cpp` | 中英文本地化：约 350 条对照表、`T / Tf / FormatRuntime`、`GetLanguage / SetLanguage / IsZh`、系统语言检测与 `-Lang=` 解析 |
+| `FuelSaveGame.h/.cpp` | 存档对象（含画质/显示字段、`Language` 与 `GraphicsVersion`） |

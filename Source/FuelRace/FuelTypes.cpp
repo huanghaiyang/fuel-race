@@ -1,4 +1,5 @@
 #include "FuelTypes.h"
+#include "FuelLoc.h"
 
 namespace
 {
@@ -223,7 +224,7 @@ namespace
 		Ridge.BoostCapacity = 110.f; Ridge.RollInertia = 2500.f; Ridge.PitchInertia = 3900.f; Ridge.YawInertia = 2900.f;
 		Ridge.StatAccel = TEXT("7.9"); Ridge.StatSpeed = TEXT("214"); Ridge.StatGrip = TEXT("9.3"); Ridge.StatHandling = TEXT("7.7");
 		Ridge.Colors = { FLinearColor(0.55f, 0.025f, 0.018f), FLinearColor(0.02f, 0.13f, 0.62f), FLinearColor(0.045f, 0.05f, 0.06f), FLinearColor(0.62f, 0.37f, 0.14f) };
-		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM") };
+		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM YELLOW") };
 		V.Add(Ridge);
 
 		FVehicleSpec Viper;
@@ -238,7 +239,7 @@ namespace
 		Viper.BoostCapacity = 88.f; Viper.RollInertia = 1300.f; Viper.PitchInertia = 2100.f; Viper.YawInertia = 1600.f;
 		Viper.StatAccel = TEXT("9.6"); Viper.StatSpeed = TEXT("198"); Viper.StatGrip = TEXT("8.2"); Viper.StatHandling = TEXT("9.5");
 		Viper.Colors = { FLinearColor(0.95f, 0.62f, 0.015f), FLinearColor(0.66f, 0.035f, 0.36f), FLinearColor(0.025f, 0.46f, 0.34f), FLinearColor(0.72f, 0.75f, 0.80f) };
-		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT") };
+		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT WHITE") };
 		V.Add(Viper);
 
 		return V;
@@ -847,24 +848,25 @@ EFuelBiome FFuelTerrain::BiomeAt(float X, float Y)
 
 FString FFuelTerrain::BiomeName(EFuelBiome Biome)
 {
+	// Localised at the source: the HUD stores the returned name in CurrentZone / SurfaceName every tick.
 	switch (Biome)
 	{
-	case EFuelBiome::Hub: return TEXT("BASE CAMP");
-	case EFuelBiome::Dunes: return TEXT("EMBER DUNES");
-	case EFuelBiome::Canyon: return TEXT("RED MESA");
-	case EFuelBiome::Basalt: return TEXT("BLACK BASIN");
-	case EFuelBiome::Alpine: return TEXT("CROWN RANGE");
-	case EFuelBiome::SinaiStart: return TEXT("GULF OF SUEZ HIGHWAY");
-	case EFuelBiome::SinaiDunes: return TEXT("HIGH DUNES");
-	case EFuelBiome::SinaiCanyon: return TEXT("ROCK CANYON");
-	case EFuelBiome::SinaiCoast: return TEXT("RED SEA COAST");
-	case EFuelBiome::SinaiWadi: return TEXT("DRY RIVERBED");
-	case EFuelBiome::SinaiSalt: return TEXT("SALT FLAT");
-	case EFuelBiome::SinaiMountain: return TEXT("MOUNTAIN CLIMB");
-	case EFuelBiome::SinaiMaze: return TEXT("DUNE MAZE");
-	case EFuelBiome::SinaiGravel: return TEXT("GRAVEL ATTACK");
-	case EFuelBiome::SinaiCity: return TEXT("SHARM EL-SHEIKH");
-	default: return TEXT("WASTELAND");
+	case EFuelBiome::Hub: return FFuelLoc::T(TEXT("BASE CAMP"));
+	case EFuelBiome::Dunes: return FFuelLoc::T(TEXT("EMBER DUNES"));
+	case EFuelBiome::Canyon: return FFuelLoc::T(TEXT("RED MESA"));
+	case EFuelBiome::Basalt: return FFuelLoc::T(TEXT("BLACK BASIN"));
+	case EFuelBiome::Alpine: return FFuelLoc::T(TEXT("CROWN RANGE"));
+	case EFuelBiome::SinaiStart: return FFuelLoc::T(TEXT("GULF OF SUEZ HIGHWAY"));
+	case EFuelBiome::SinaiDunes: return FFuelLoc::T(TEXT("HIGH DUNES"));
+	case EFuelBiome::SinaiCanyon: return FFuelLoc::T(TEXT("ROCK CANYON"));
+	case EFuelBiome::SinaiCoast: return FFuelLoc::T(TEXT("RED SEA COAST"));
+	case EFuelBiome::SinaiWadi: return FFuelLoc::T(TEXT("DRY RIVERBED"));
+	case EFuelBiome::SinaiSalt: return FFuelLoc::T(TEXT("SALT FLAT"));
+	case EFuelBiome::SinaiMountain: return FFuelLoc::T(TEXT("MOUNTAIN CLIMB"));
+	case EFuelBiome::SinaiMaze: return FFuelLoc::T(TEXT("DUNE MAZE"));
+	case EFuelBiome::SinaiGravel: return FFuelLoc::T(TEXT("GRAVEL ATTACK"));
+	case EFuelBiome::SinaiCity: return FFuelLoc::T(TEXT("SHARM EL-SHEIKH"));
+	default: return FFuelLoc::T(TEXT("WASTELAND"));
 	}
 }
 
@@ -1009,16 +1011,16 @@ FString FFuelTerrain::SinaiSurfaceName(float X, float Y)
 	const bool bOn = Dist < SinaiRoadHalfWidthCm(K);
 	switch (K)
 	{
-	case 0: return bOn ? TEXT("ASPHALT HIGHWAY") : TEXT("COASTAL SAND");
-	case 1: return bOn ? TEXT("DUNE SAND TRACK") : TEXT("LOOSE DUNE SAND");
-	case 2: return bOn ? TEXT("CANYON GRAVEL") : TEXT("RED SANDSTONE");
-	case 3: return bOn ? TEXT("COASTAL GRAVEL") : TEXT("CORAL GRAVEL");
-	case 4: return bOn ? TEXT("CRACKED MUD") : TEXT("WADI SILT");
-	case 5: return bOn ? TEXT("SALT PAN") : TEXT("SABKHA CRUST");
-	case 6: return bOn ? TEXT("MOUNTAIN GRAVEL") : TEXT("ROCKY SLOPE");
-	case 7: return bOn ? TEXT("MAZE SAND TRACK") : TEXT("DUNE SAND");
-	case 8: return bOn ? TEXT("CRUSHED GRAVEL") : TEXT("GRAVEL FIELD");
-	default: return bOn ? TEXT("CITY ASPHALT") : TEXT("PAVED PLAZA");
+	case 0: return FFuelLoc::T(bOn ? TEXT("ASPHALT HIGHWAY") : TEXT("COASTAL SAND"));
+	case 1: return FFuelLoc::T(bOn ? TEXT("DUNE SAND TRACK") : TEXT("LOOSE DUNE SAND"));
+	case 2: return FFuelLoc::T(bOn ? TEXT("CANYON GRAVEL") : TEXT("RED SANDSTONE"));
+	case 3: return FFuelLoc::T(bOn ? TEXT("COASTAL GRAVEL") : TEXT("CORAL GRAVEL"));
+	case 4: return FFuelLoc::T(bOn ? TEXT("CRACKED MUD") : TEXT("WADI SILT"));
+	case 5: return FFuelLoc::T(bOn ? TEXT("SALT PAN") : TEXT("SABKHA CRUST"));
+	case 6: return FFuelLoc::T(bOn ? TEXT("MOUNTAIN GRAVEL") : TEXT("ROCKY SLOPE"));
+	case 7: return FFuelLoc::T(bOn ? TEXT("MAZE SAND TRACK") : TEXT("DUNE SAND"));
+	case 8: return FFuelLoc::T(bOn ? TEXT("CRUSHED GRAVEL") : TEXT("GRAVEL FIELD"));
+	default: return FFuelLoc::T(bOn ? TEXT("CITY ASPHALT") : TEXT("PAVED PLAZA"));
 	}
 }
 
@@ -1270,11 +1272,11 @@ namespace FFuelText
 	{
 		switch (Weather)
 		{
-		case EFuelWeather::Clear: return TEXT("CLEAR SKIES");
-		case EFuelWeather::Sandstorm: return TEXT("SANDSTORM");
-		case EFuelWeather::Thunder: return TEXT("THUNDERSTORM");
-		case EFuelWeather::Blizzard: return TEXT("BLIZZARD");
-		default: return TEXT("UNKNOWN");
+		case EFuelWeather::Clear: return FFuelLoc::T(TEXT("CLEAR SKIES"));
+		case EFuelWeather::Sandstorm: return FFuelLoc::T(TEXT("SANDSTORM"));
+		case EFuelWeather::Thunder: return FFuelLoc::T(TEXT("THUNDERSTORM"));
+		case EFuelWeather::Blizzard: return FFuelLoc::T(TEXT("BLIZZARD"));
+		default: return FFuelLoc::T(TEXT("UNKNOWN"));
 		}
 	}
 
@@ -1292,7 +1294,7 @@ namespace FFuelText
 	{
 		const FFuelEventDef& Def = FFuelEvents::Get(0);
 		const int32 K = FMath::Clamp(StageIdx, 0, Def.StageNames.Num() - 1);
-		if (Def.StageNames.IsValidIndex(K)) return Def.StageNames[K];
+		if (Def.StageNames.IsValidIndex(K)) return FFuelLoc::T(Def.StageNames[K]);
 		return FString::Printf(TEXT("SS%d"), K + 1);
 	}
 }

@@ -26,9 +26,11 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | 驾驶（比赛 / 自由骑） | `W`/`↑` 油门；`S`/`↓` 刹车/倒车；`A`/`D` 或 `←`/`→` 转向；`Space` 手刹漂移；`Shift` 氮气；`C` 切换镜头；`R` 复位到赛道/扶正；`Esc` 暂停 / 返回主菜单 | `RT` 油门；`LT` 刹车/倒车；左摇杆 `LS` 转向；`A` 手刹漂移；`X` 或 `RB` 氮气；`Y` 或 `LB` 切换镜头；`B` 复位；`Start` 暂停 / 返回主菜单 |
 | 自由骑专属 | `V` 切换天气（Clear → Sandstorm → Thunder → Blizzard） | `VIEW`（Back）或 `RB` 切换天气 |
 | 画质 | `F2` 快速循环画质预设 LOW→MEDIUM→HIGH→ULTRA（即时生效并保存） | 主菜单 `OPTIONS // GRAPHICS & DISPLAY` 或暂停菜单 `GRAPHICS & DISPLAY` |
+| 语言 | Options 第 12 行「语言 / LANGUAGE」按 `A`/`D` 切换 ENGLISH ⇄ 简体中文（即时生效并存档）；也可在命令行加 `-Lang=en` 或 `-Lang=zh` | 同左，`D-PAD L/R` 切换 |
 
 - 手柄震动：随车速的路感低频震动、氮气高频震动、离地/落地撞击/过检查点的脉冲震动。
-- 画质设置（OPTIONS 页，改动即时生效并写入存档）：画质预设（LOW / MEDIUM / HIGH / ULTRA / CUSTOM）、分辨率缩放 50–100%、阴影档位、视距档位、特效档位、后处理档位、动态模糊开关、渲染分辨率（1280×720 … 3840×2160）、显示模式（全屏独占 / 无边框桌面 / 窗口）、垂直同步、帧率上限（30/60/120/144/240/不限）；右侧实时遥测面板显示 FPS、帧时间、实时输出分辨率、渲染特性开关与 8 个引擎 cvar 读数。
+- 画质设置（OPTIONS 页，13 行，改动即时生效并写入存档）：01 画质预设（LOW / MEDIUM / HIGH / ULTRA / CUSTOM）、02 分辨率缩放 50–100%、03 阴影档位、04 视距档位、05 特效档位、06 后处理档位、07 动态模糊开关、08 渲染分辨率（1280×720 … 3840×2160）、09 显示模式（全屏独占 / 无边框桌面 / 窗口）、10 垂直同步、11 帧率上限（30/60/120/144/240/不限）、12 语言（ENGLISH / 简体中文）、13 恢复默认；右侧实时遥测面板显示 FPS、帧时间、实时输出分辨率、渲染特性开关与 8 个引擎 cvar 读数。
+- **简体中文**：全部界面（标题、车库、赛事、选项、暂停、结算、比赛 HUD、自由骑 HUD、横幅、按键提示、天气/赛段/路面/车辆/涂装名称）均提供英文原文与简体中文两套文案，切换立即全界面生效并写入存档；未指定 `-Lang` 且存档无记录时跟随系统语言（中文 Windows 自动进入中文）。
 
 ## 游戏内容
 
@@ -41,8 +43,8 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | AI 对手 | 每场 3 名 AI 车手（K. VOLKOV / S. ROURKE / M. ADEYEMI），技能与车辆各不相同，Pure-Pursuit 循迹 + 弯道降速 + 氮气策略 |
 | 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换。**车辆为高精度模型 + PBR 贴图集**：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；每车 4096² BaseColor 涂装图集（4 套）+ 2048² Normal/ORM/Emissive 图集，车轮 1024² BaseColor/Normal/ORM 图集；车名、号码、赞助标、轮胎侧壁字等全部文字/徽标均为贴图绘制，**不做文字几何** |
 | 自由探索 + 12 个燃料缓存 | FREE RIDE 模式全图自由行驶，12 个发光燃料缓存收集点（每个 +250 信用点，粒子+音效+横幅提示，集齐 12 个触发全图完成提示），小地图实时标注未收集缓存 |
-| 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装、画质与显示设置自动保存（`Saved/SaveGames/FuelProfile`） |
-| 界面 | 全自绘 Canvas 矢量风格 HUD：标题（5 项：EVENTS / FREE RIDE / GARAGE / OPTIONS / QUIT）、车库、赛事选择（含路线图）、**选项页 OPTIONS // GRAPHICS & DISPLAY（12 行画质/显示设置 + 实时渲染遥测面板）**、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气/随设备切换的按键提示）、倒计时与 GO!、检查点横幅、暂停菜单（4 项，可直达选项）、结算面板（用时/奖牌/名次/遥测/奖金） |
+| 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装、画质与显示设置、界面语言自动保存（`Saved/SaveGames/FuelProfile`） |
+| 界面 | 全自绘 Canvas 矢量风格 HUD：标题（5 项：EVENTS / FREE RIDE / GARAGE / OPTIONS / QUIT）、车库、赛事选择（含路线图）、**选项页 OPTIONS // GRAPHICS & DISPLAY（13 行画质/显示/语言设置 + 实时渲染遥测面板）**、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气/随设备切换的按键提示）、倒计时与 GO!、检查点横幅、暂停菜单（4 项，可直达选项）、结算面板（用时/奖牌/名次/遥测/奖金）；**全部界面支持 English ⇄ 简体中文即时切换**（中文字形经 Slate 默认字体 CJK 回退渲染，换行按中文逐字断行且标点不落行首） |
 | 音频 | 引擎/风噪/氮气 3 条循环 + 雷声、检查点、完赛、4 个 UI 音效（全部程序化合成） |
 
 ## 截图
@@ -61,10 +63,14 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | `FreeRide/Auto_Free_{Clear,Sandstorm,Thunder,Blizzard}.png` | 自由骑 4 种天气 |
 | `Event2_StormChase/Auto_Race_01..04.png` | STORM CHASE（雷暴 2 圈赛） |
 | `Event3_Whiteout/Auto_Race_01..04.png` | WHITEOUT（暴雪赛，含 CHECKPOINT 横幅） |
-| `UI/UI01_Root_Keyboard.png` … `UI/UI11_Race_GamepadHud.png` | **画质设置 + 虚拟 XInput 手柄巡演**（`-AutoMode=ui`，2560×1440，UI06 为切到窗口 1920×1080 后的实拍）：UI01 标题键盘图例 / UI02 手柄导航后图例切换 / UI03 HIGH 预设 / UI04 LOW 预设 / UI05 ULTRA 预设 / UI06 WINDOWED 1920×1080 / UI07 手柄 RT+LS 驾驶自由骑 / UI08 Start 返回标题 / UI09 暂停菜单（手柄图例）/ UI10 暂停中打开选项 / UI11 比赛 HUD 手柄提示 |
+| `UI/UI01_Root_Keyboard.png` … `UI/UI11_Race_GamepadHud.png` | **画质设置 + 虚拟 XInput 手柄巡演（English）**（`-AutoMode=ui -Lang=en`）：UI01 标题键盘图例 / UI02 手柄导航后图例切换 / UI03 HIGH 预设 / UI04 LOW 预设 / UI05 ULTRA 预设 / UI06 WINDOWED 1920×1080 / UI07 手柄 RT+LS 驾驶自由骑 / UI08 Start 返回标题 / UI09 暂停菜单（手柄图例）/ UI10 暂停中打开选项 / UI11 比赛 HUD 手柄提示 |
+| `UI_zh/UI01_Root_Keyboard.png` … `UI_zh/UI11_Race_GamepadHud.png` | 同一巡演的中文版（`-AutoMode=ui -Lang=zh`）：标题/选项 13 行（含「语言 简体中文」）/遥测/暂停/比赛 HUD/自由骑 HUD 全中文实拍 |
+| `Demo_zh/01_Title.png` … `Demo_zh/07_Race_Action.png` | 中文全流程巡演（`-AutoDemo -Lang=zh`）：中文标题 → 车库 → 赛事 → 比赛实况 |
+| `Sinai_zh/SS01_Start.png` … `Sinai_zh/SS10_Finish_Result.png` | 中文整程实拍（`-AutoMode=sinai -Lang=zh`，1600×900，05:38.765 金牌 P2/4）：10 赛段比赛 HUD、检查点横幅、全中文结算页 |
 | `Photo/SS01_Start.png` … `Photo/SS10_FinishLine.png` | 本轮回归的西奈定点 12 张（`-AutoMode=photo`，ULTRA 预设，1920×1080） |
 | `Packaged/` | 打包版 Shipping 可执行文件的冒烟测试截图（自由骑四天气 + 主流程 01–07） |
-| `PackagedUI/` | 打包版 Shipping 的 `-AutoMode=ui` 冒烟截图（画质选项 + 虚拟手柄巡演 11 张） |
+| `PackagedUI/` | 打包版 Shipping 的 `-AutoMode=ui` 冒烟截图（画质选项 + 虚拟手柄巡演 11 张，English） |
+| `PackagedUI_zh/` | 打包版 Shipping 的中文冒烟截图（`-AutoMode=ui -Lang=zh`，11 张） |
 
 ## 从源码构建
 
@@ -89,8 +95,10 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 ## 自动试玩 / QA 参数
 
 ```
-FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录]
+FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录] [-Lang=en|zh]
 ```
+
+- `-Lang=en|zh`：强制界面语言（也接受 `en-US / english / zh-CN / zh-Hans / chinese / cn`）；不带该参数时：`-AutoMode=race|free|sinai|photo` 固定英文以保证回归截图可比，默认巡演与 `ui` 巡演跟随存档 `Language`，存档为 -1 时跟随系统语言。启动日志会打印 `[FuelRace] Language: <名称> (cmd=… profile=…)`。
 
 - 默认（无 `-AutoMode`）：标题(2.8 s 截图) → 车库 → 赛事页 → 进入 Event 01 SINAI RALLY RAID 自动驾驶 → 定时抓拍 → 到达 `-AutoRaceTime` 或完赛时进入结算并截图 → 退出。
 - `-AutoMode=race`：跳过菜单直接开始 `-AutoEvent` 指定赛事，抓拍 `Auto_Race_01..04`，完赛时抓拍 `Auto_Race_Result`。
@@ -105,7 +113,7 @@ FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|
 ```
 Run_FuelRace.bat           一键启动打包版（存档/日志留在 D 盘）
 FuelRace.uproject          工程文件（模块 FuelRace，依赖 ProceduralMeshComponent）
-Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / Graphics / Gamepad / SaveGame
+Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / Graphics / Gamepad / Loc / SaveGame
 Config/                    DefaultEngine.ini（默认地图、GameMode、渲染设置）、DefaultGame.ini（项目信息、打包与 Cook 设置）
 ArtSource/Blender/         Blender 程序化建模脚本（fr_lib / build_vehicles / vehicle_textures / render_vehicle_previews / build_world / gen_textures / gen_sinai_textures / build_sinai / gen_audio）+ .blend 源文件
 ArtSource/Renders/         Blender Cycles 预览图（19 张，含 6 张西奈道具预览 Preview_Sinai_*.png 与 13 张车辆/世界预览）
@@ -138,3 +146,4 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 西奈 SS7 山脊高度定为 62 m（多次实测折中）：更高（104/122 m）时地形本身无障碍，但演示用自动驾驶（非 AI 车手）在坡中会因动力/重心后移而降速到 0 并触发自动复位；62 m 时整程仅在该段触发 2 次复位，5:38 完赛（金牌）。
 - 西奈低角度暖阳（GOLDEN HOUR）下 SS6 盐湖白色盐壳在实拍中略偏暖橙，属光照色彩，非贴图错误。
 - 自动驾驶整程测试（`-AutoMode=sinai`）保留每 2 s 一条 `[FuelRace] sinai diag` 诊断日志（仅该测试模式输出）。
+- 中文本地化采用内置对照表（`Source/FuelRace/FuelLoc.cpp`，约 350 条），未接入 UE 的 `.po / FText` 本地化管线（本项目 UI 全部为 Canvas 自绘）；AI 车手姓名（K. VOLKOV 等）、按键名（W/S/ENTER/RT/START…）与引擎控制台变量名（`r.ScreenPercentage` 等）保留英文原样。当前仅提供 English 与简体中文两种语言。

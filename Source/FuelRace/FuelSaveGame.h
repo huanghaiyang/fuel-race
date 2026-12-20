@@ -33,5 +33,7 @@ public:
 	UPROPERTY() int32 WindowMode = 1;             // 0 FULLSCREEN, 1 BORDERLESS, 2 WINDOWED
 	UPROPERTY() int32 VSync = 1;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
-	UPROPERTY() int32 GraphicsVersion = 0;        // < 1 means the profile predates the options menu
+	UPROPERTY() int32 GraphicsVersion = 0;        // < 2 means the profile predates the language row
+	// UI language (see FuelLoc.h): -1 = follow the system locale, 0 = English, 1 = Simplified Chinese
+	UPROPERTY() int32 Language = -1;
 };
