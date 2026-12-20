@@ -52,6 +52,36 @@ public:
 
 	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
 	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
+	// Length of Sinai sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
+	float SinaiStageLengthM(int32 Stage) const;
+
+	// ---------------------------------------------------------------------------------------------------------
+	// Scene collision (vehicle body vs static world + knockable small props)
+	// ---------------------------------------------------------------------------------------------------------
+	struct FFuelVehicleHit
+	{
+		float ImpactMps = 0.f;      // strongest normal impact speed resolved this step
+		bool bStaticHit = false;    // pushed back by a solid collider (wall, gantry leg, building, cliff, tree...)
+		bool bPropKnocked = false;  // a small knockable prop was sent flying
+	};
+
+	/** Resolve the vehicle body against every registered scene collider. The body is modelled as three circles
+	 *  along the chassis (front / centre / rear). Solid colliders push the car out and reflect its velocity;
+	 *  knockable small props (barriers, markers, flag poles, tire stacks, roadside boards, small containers) are
+	 *  launched away and stop blocking the car. PosM / VelM / OmegaW use the vehicle's units (m, m/s, rad/s). */
+	FFuelVehicleHit ResolveVehicleCollisions(FVector& PosM, FVector& VelM, FVector& OmegaW, const FQuat& RotQ,
+		float HalfWidthM, float FrontM, float RearM, float MassKg);
+
+	/** Integrate every knocked prop (gravity, tumbling, ground bounce, friction). Called from Tick. */
+	void UpdateKnockables(float Dt);
+	/** Restore every knockable prop to its rest pose and re-arm its collider (new event / free ride / reset). */
+	void ResetKnockables();
+	int32 GetColliderCount() const { return Colliders.Num(); }
+	int32 GetKnockableCount() const { return Knockables.Num(); }
+	int32 CountKnockedProps() const;
+	void LogCollidersNear(const FVector& FromCm, float RadiusCm) const;
+	/** Centre (cm) + current transform (cm) of the nearest knockable prop, for QA scripting. */
+	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
@@ -124,6 +154,61 @@ private:
 		bool bActive = false;
 	};
 
+	/** Analytic collision primitive (world cm). Round = vertical cylinder (HalfExt.X = radius), otherwise an
+	 *  upright oriented box (HalfExt = local half extents, YawRad around Z). ZMin / ZMax bound the vertical span. */
+	struct FFuelCollider
+	{
+		FVector Center = FVector::ZeroVector;
+		FVector HalfExt = FVector::ZeroVector;
+		float YawRad = 0.f;
+		float BoundRadius = 0.f;
+		float ZMin = 0.f;
+		float ZMax = 0.f;
+		int32 KnockIdx = -1;
+		bool bRound = false;
+		bool bEnabled = true;
+	};
+
+	/** Small prop that can be launched away by a vehicle impact (ISM instance or standalone component). */
+	struct FFuelKnockable
+	{
+		UInstancedStaticMeshComponent* ISM = nullptr;
+		UStaticMeshComponent* Comp = nullptr;
+		int32 InstanceIdx = -1;
+		int32 ColliderIdx = -1;
+		FTransform RestXf;                           // original source transform (component or ISM instance, world space)
+		FVector HalfExtCm = FVector::ZeroVector;     // body-frame half extents (cm, scaled)
+		FVector LocalCenterCm = FVector::ZeroVector; // mesh-local bounds centre (cm, unscaled)
+		FVector Scale = FVector::OneVector;
+		FVector RestCenter = FVector::ZeroVector;    // world cm
+		FQuat RestQ = FQuat::Identity;
+		FVector CurCenter = FVector::ZeroVector;
+		FQuat CurQ = FQuat::Identity;
+		FVector LinVel = FVector::ZeroVector;        // cm/s
+		FVector AngVel = FVector::ZeroVector;        // rad/s (world axis)
+		float MassKg = 40.f;
+		bool bActive = false;
+		bool bSettled = false;
+	};
+
+	int32 AddBoxCollider(const FVector& CenterCm, const FVector& HalfExtCm, float YawRad, float ZMinCm, float ZMaxCm, int32 KnockIdx = -1, bool bEnabled = true);
+	int32 AddRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 KnockIdx = -1, bool bEnabled = true);
+	void RegisterPropCollider(UStaticMeshComponent* Comp);                 // solid OBB from the mesh bounds
+	void RegisterPropRoundCollider(UStaticMeshComponent* Comp, float RadiusCm);
+	void RegisterPropKnockable(UStaticMeshComponent* Comp, float MassKg); // knockable OBB from the mesh bounds
+	void RegisterISMColliders(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, bool bRound, float RoundRadiusCm, float RoundFactor);
+	void RegisterISMKnockables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float MassKg);
+	void RegisterGantryLegs(UStaticMeshComponent* Comp, float HalfSpanM, float LegHalfXM, float LegHalfYM, float LegHeightM);
+	void RegisterBillboardPosts(UStaticMeshComponent* Comp);
+	void KnockProp(int32 KnockIdx, const FVector& Normal, float ImpactCmS, const FVector& ContactCm, const FVector& VehicleVelCmS);
+	void RawRegisterKnockable(UInstancedStaticMeshComponent* ISM, UStaticMeshComponent* Comp, int32 InstanceIdx, const FTransform& WorldXf, float MassKg);
+	void ApplyKnockableTransform(FFuelKnockable& K, const FVector& CenterCm, const FQuat& Q);
+
+	TArray<FFuelCollider> Colliders;
+	TArray<FFuelKnockable> Knockables;
+	int32 PylonColliderL = -1;
+	int32 PylonColliderR = -1;
+
 	void BuildTerrain();
 	void BuildRouteRibbon(int32 EventIdx);
 	void BuildSinaiTerrain();
@@ -151,7 +236,7 @@ private:
 	UInstancedStaticMeshComponent* SpawnSinaiTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
 	UMaterialInstanceDynamic* MakeSinaiSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f);
 	UInstancedStaticMeshComponent* MakeScatterISM(const FString& MeshPath, const FString& MatKey, const FLinearColor& RockColor, bool bSnowCap, const FLinearColor& FoliageColor = FLinearColor(0.05f, 0.14f, 0.035f));
-	void ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance = 3000.f);
+	void ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance = 3000.f, int32 ColliderKind = 0);
 
 	TArray<FVector> CachePositions;
 	TArray<bool> CacheCollected;

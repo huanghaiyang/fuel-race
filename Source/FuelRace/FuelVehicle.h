@@ -38,6 +38,21 @@ public:
 	void ResetVehicleState();
 	void SetTargetControl(int32 InControlIdx);
 	void OnBoostPickup(float Amount);
+	/** QA scripted driving (AutoMode 6 / 7): overrides the player input while active (AI is unaffected). */
+	void SetScriptedInput(float InTh, float InBr, float InSt, bool bInHb, bool bInBst);
+	void ClearScriptedInput() { bScriptedDrive = false; }
+	/** Zero the pitch / collision QA counters (called on spawn, place and before an AutoMode 6 / 7 phase). */
+	void ResetQaStats();
+	// QA telemetry (read by the autopilot pitch test and the collision test)
+	float QaPitchPeakDeg = 0.f;      // max |body pitch relative to the terrain plane| while 2+ wheels are planted
+	float QaPitchSumDeg = 0.f;       // integral of |pitch| over grounded time (divide by QaPitchTime for the mean)
+	float QaPitchTime = 0.f;
+	float QaPitchRatePeak = 0.f;     // max |pitch angular rate| rad/s while grounded
+	float QaAirTimePeak = 0.f;
+	int32 QaStaticHits = 0;
+	int32 QaKnockHits = 0;
+	float QaMaxImpactMps = 0.f;
+	float QaTopSpeedMps = 0.f;
 
 	FVector GetForward2D() const;
 	FVector GetRight2D() const;
@@ -163,6 +178,14 @@ private:
 	bool bWheelContact[4] = { false, false, false, false };
 	FVector WheelContactWorld[4];
 	float WheelLoad[4] = { 0.f, 0.f, 0.f, 0.f };
+	// Symmetric (zero-phase) terrain pre-filter state: effective contact height per wheel after smoothing the
+	// high-frequency road chatter so rough stages cannot kick the chassis into wheelies / nose dives.
+	float WheelGroundFiltered[4] = { 0.f, 0.f, 0.f, 0.f };
+	bool bWheelGroundValid[4] = { false, false, false, false };
+	// QA scripted input (AutoMode 6 / 7)
+	bool bScriptedDrive = false;
+	float ScriptTh = 0.f, ScriptBr = 0.f, ScriptSt = 0.f;
+	bool bScriptHb = false, bScriptBst = false;
 	int32 NumGrounded = 0;
 	float AirborneTimer = 0.f;
 	float IdleTime = 0.f;

@@ -23,29 +23,38 @@ namespace FFuelGraphics
 		RowViewDistance,
 		RowEffects,
 		RowPostProcess,
+		RowTextureClarity,
 		RowMotionBlur,
 		RowResolution,
 		RowWindowMode,
 		RowVSync,
 		RowFrameRateLimit,
 		RowLanguage,
+		// Advanced rendering rows: every one of these can be adjusted on its own and switched fully OFF.
+		RowGI,
+		RowReflections,
+		RowVirtualShadows,
+		RowAntiAliasing,
 		RowReset,
 		RowCount
 	};
 
+	/** Rows of the options list visible at once; the list scrolls when the selection leaves the window. */
+	const int32 VisibleRows = 12;
+
 	/** Selectable render resolutions (16:9 + ultrawide). */
 	const TArray<FIntPoint>& Resolutions();
 
-	/** Reset every graphics field to the shipped defaults (HIGH preset, native borderless, 100% scale, vsync on). */
+	/** Reset every graphics field to the shipped defaults (HIGH preset, 4K texture clarity, native borderless, 100% scale, vsync on, full GI + reflections + VSM + TSR). */
 	void ResetDefaults(UFuelSaveGame* S);
 
-	/** Clamp values, upgrade legacy profiles (GraphicsVersion < 1) to the defaults. Returns true if the profile was upgraded. */
+	/** Clamp values, upgrade legacy profiles (GraphicsVersion < 4: adds the advanced rendering defaults). Returns true if the profile was upgraded. */
 	bool EnsureValid(UFuelSaveGame* S);
 
 	/** Push the stored settings to the engine. bApplyDisplay also applies render resolution / window mode. */
 	void Apply(UFuelSaveGame* S, bool bApplyDisplay);
 
-	/** Step the quality preset by Dir (-1 / +1). PRESET and individual rows are kept in sync. */
+	/** Step the quality preset by Dir (-1 / +1). PRESET and individual rows (incl. GI / reflections / VSM / AA) are kept in sync. */
 	void CyclePreset(UFuelSaveGame* S, int32 Dir);
 
 	/**

@@ -44,6 +44,7 @@ public:
 	int32 SelectedEvent = 0;
 	// Options page (graphics & display)
 	int32 OptionsIndex = 0;
+	int32 OptionsScroll = 0; // first visible row of the scrolling options list
 	bool bOptionsFromPause = false;
 
 	// Race timing
@@ -130,6 +131,16 @@ public:
 	// AutoMode 5 (UI + gamepad tour): synthetic pad state fed to the controller each frame
 	bool bAutoPadActive = false;
 	FFuelPadRaw AutoPadRaw;
+	// AutoMode 6 (pitch test on a Sinai stage) / AutoMode 7 (collision test): scripted phase timer
+	int32 AutoPhase = 0;
+	float AutoPhaseTime = 0.f;
+	bool bAutoTestInit = false;
+	int32 AutoBaseKnock = 0;
+	int32 AutoBaseStatic = 0;
+	int32 AutoBaseProps = 0;
+	float AutoStatA = 0.f;
+	float AutoStatB = 0.f;
+	int32 AutoPitchStage = 1;
 
 private:
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);

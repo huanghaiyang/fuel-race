@@ -1,6 +1,7 @@
 """FUEL: AFTERBURN - procedural tiling detail textures (numpy + zlib PNG writer).
 Run:  blender\5.2\python\bin\python.exe gen_textures.py
-Outputs: RawAssets/Textures/T_TerrainDetail.png, T_TrackDetail.png, T_Noise.png
+Outputs: RawAssets/Textures/T_TerrainDetail.png (4096^2), T_TrackDetail.png (4096^2), T_Noise.png (1024^2)
+(v6 2026-12-20: 4K detail textures; frequency bands scaled with resolution so micro-detail is real, not upscaled)
 """
 import os, struct, zlib
 import numpy as np
@@ -22,7 +23,7 @@ def write_png(path, rgb):
 
     png = b'\x89PNG\r\n\x1a\n'
     png += chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
-    png += chunk(b'IDAT', zlib.compress(raw, 9))
+    png += chunk(b'IDAT', zlib.compress(raw, 6))
     png += chunk(b'IEND', b'')
     with open(path, 'wb') as f:
         f.write(png)
@@ -52,22 +53,23 @@ def norm01(x, lo=-2.5, hi=2.5):
 
 
 def make_terrain():
-    n = 1024
-    big = fft_noise(n, 2.1, 11, fmin=1, fmax=24)
-    mid = fft_noise(n, 1.7, 23, fmin=6, fmax=120)
-    fine = fft_noise(n, 1.1, 37, fmin=40, fmax=400)
-    grit = fft_noise(n, 0.2, 51, fmin=120, fmax=510)
+    n = 4096
+    R = n / 1024.0
+    big = fft_noise(n, 2.1, 11, fmin=1, fmax=24 * R)
+    mid = fft_noise(n, 1.7, 23, fmin=6 * R, fmax=120 * R)
+    fine = fft_noise(n, 1.1, 37, fmin=40 * R, fmax=400 * R)
+    grit = fft_noise(n, 0.2, 51, fmin=120 * R, fmax=2040)
     v = 0.50 + 0.16 * big + 0.10 * mid + 0.055 * fine + 0.035 * grit
     # wind ripples: slightly wavy diagonal bands, tileable (integer wave numbers)
     yy, xx = np.mgrid[0:n, 0:n] / float(n)
-    warp = 0.018 * fft_noise(n, 2.2, 77, fmin=1, fmax=8)
+    warp = 0.018 * fft_noise(n, 2.2, 77, fmin=1, fmax=8 * R)
     phase = 2 * np.pi * (xx * 26 + yy * 9) + warp * 2 * np.pi * 2.0
     rip = 0.5 + 0.5 * np.sin(phase)
     rip = rip * rip
     v += (rip - 0.5) * 0.085 * (0.6 + 0.4 * norm01(mid))
     v = np.clip(v, 0.0, 1.0)
     # subtle warm/cool hue drift so tinted vertex colors keep life
-    warm = fft_noise(n, 2.0, 91, fmin=1, fmax=16) * 0.035
+    warm = fft_noise(n, 2.0, 91, fmin=1, fmax=16 * R) * 0.035
     r = np.clip(v * 1.02 + warm, 0, 1)
     g = np.clip(v * 1.00, 0, 1)
     b = np.clip(v * 0.96 - warm, 0, 1)
@@ -75,12 +77,13 @@ def make_terrain():
 
 
 def make_track():
-    n = 1024
+    n = 4096
+    R = n / 1024.0
     # Track ribbon UV: U = along the road, V (image Y) = across the road.
     # Tarmac/gravel base with aggregate speckle.
-    base = fft_noise(n, 1.9, 101, aniso=(1.0, 2.2), fmin=1, fmax=40)   # stretched along U
-    agg = fft_noise(n, 0.35, 113, fmin=60, fmax=500)
-    agg2 = fft_noise(n, 0.9, 127, fmin=20, fmax=180)
+    base = fft_noise(n, 1.9, 101, aniso=(1.0, 2.2), fmin=1, fmax=40 * R)   # stretched along U
+    agg = fft_noise(n, 0.35, 113, fmin=60 * R, fmax=500 * R)
+    agg2 = fft_noise(n, 0.9, 127, fmin=20 * R, fmax=180 * R)
     v = 0.72 + 0.075 * base + 0.085 * agg2 + 0.06 * agg
     yy, xx = np.mgrid[0:n, 0:n] / float(n)       # xx: along road, yy: across
     # two compacted tyre lines across the road width
@@ -92,14 +95,14 @@ def make_track():
     # centre strip slightly lighter (blown dust), edges ragged dirt
     v += 0.06 * np.exp(-((yy - 0.5) / 0.05) ** 2)
     edge = np.exp(-((np.minimum(yy, 1.0 - yy)) / 0.055) ** 2)
-    ragged = 0.5 + 0.5 * fft_noise(n, 1.8, 131, aniso=(1.0, 0.35), fmin=1, fmax=60)
+    ragged = 0.5 + 0.5 * fft_noise(n, 1.8, 131, aniso=(1.0, 0.35), fmin=1, fmax=60 * R)
     v = v * (1.0 - 0.22 * edge * ragged) + 0.03 * edge * ragged
     # cracks: sparse dark thin ridges from ridge-noise
-    cr = np.abs(fft_noise(n, 2.0, 149, fmin=2, fmax=90))
+    cr = np.abs(fft_noise(n, 2.0, 149, fmin=2 * R, fmax=90 * R))
     crack = np.exp(-(cr / 0.05) ** 2)
     v -= 0.16 * crack
     # faint repairs / patch bands
-    patch = 0.5 + 0.5 * fft_noise(n, 2.4, 157, aniso=(0.3, 1.0), fmin=1, fmax=20)
+    patch = 0.5 + 0.5 * fft_noise(n, 2.4, 157, aniso=(0.3, 1.0), fmin=1, fmax=20 * R)
     v += 0.05 * (patch - 0.5)
     v = np.clip(v, 0.0, 1.0)
     r = np.clip(v * 1.01, 0, 1)
@@ -109,10 +112,10 @@ def make_track():
 
 
 def make_noise():
-    n = 512
-    r = norm01(fft_noise(n, 1.6, 201, fmin=1, fmax=160))
-    g = norm01(fft_noise(n, 1.3, 211, fmin=1, fmax=220))
-    b = norm01(fft_noise(n, 1.0, 223, fmin=1, fmax=250))
+    n = 1024
+    r = norm01(fft_noise(n, 1.6, 201, fmin=1, fmax=320))
+    g = norm01(fft_noise(n, 1.3, 211, fmin=1, fmax=440))
+    b = norm01(fft_noise(n, 1.0, 223, fmin=1, fmax=500))
     write_png(os.path.join(OUT, 'T_Noise.png'), np.dstack([r, g, b]))
 
 

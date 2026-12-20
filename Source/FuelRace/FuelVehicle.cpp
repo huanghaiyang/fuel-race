@@ -1,5 +1,6 @@
 #include "FuelVehicle.h"
 #include "FuelGameMode.h"
+#include "FuelWorld.h"
 #include "FuelLoc.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
@@ -14,10 +15,56 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Misc/Paths.h"
+#include "Misc/Parse.h"
+#include "Misc/CommandLine.h"
 
 namespace VehicleLocal
 {
 	const FVector2D AxleSigns[4] = { FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, -1), FVector2D(-1, 1) };
+
+	// Rough-road pitch guard: (1) an active pitch damper while >= 2 wheels are planted (damps the suspension's
+	// fore/aft rocking mode, the lateral twin of the anti-roll bar, without adding spring stiffness) and (2) an
+	// airborne auto-level that gently aligns the chassis with the slope it is about to land on, so dune launches
+	// and ridge jumps land flat instead of tail-first / nose-first. The QA pitch test can pass -NoPitchFix to
+	// measure the unguarded behaviour as an A/B reference; normal play always keeps it enabled. Every gain can be
+	// overridden from the command line so a tuning sweep does not need a rebuild:
+	// -PitchK= -PitchC= -PitchDead= -PitchAirK= -PitchAirC= -PitchLoadG= -PitchCap= -PitchFilter=1
+	struct FPitchFixParams
+	{
+		bool bEnabled = true;
+		float GainK = 0.f;       // grounded attitude stiffness (rad/s^2 per unit excess sin(pitch)); 0 = pure damper
+		float GainC = 10.f;      // grounded pitch-rate damping (1/s), halved on 2-wheel contact
+		float DeadSin = 0.045f;  // attitude dead-zone in sin(pitch): ~2.6 degrees of free chassis pitch (GainK / AirK only)
+		float MaxLoadG = 3.2f;   // per-wheel suspension bump-stop ceiling in g (3.2 = stock value)
+		float RateCap = 0.f;     // hard cap on grounded pitch rate (rad/s); 0 disables
+		float AirK = 16.f;       // airborne auto-level stiffness toward the landing slope (0 = leave the car free)
+		float AirC = 4.f;        // airborne pitch-rate damping (1/s)
+		bool bFilter = false;    // optional zero-phase terrain pre-filter (off: it unloaded wheels in dune dips)
+	};
+	const FPitchFixParams& PitchFix()
+	{
+		static FPitchFixParams P = []()
+		{
+			FPitchFixParams Q;
+			const TCHAR* Cmd = FCommandLine::Get();
+			Q.bEnabled = !FParse::Param(Cmd, TEXT("NoPitchFix"));
+			FParse::Value(Cmd, TEXT("PitchK="), Q.GainK);
+			FParse::Value(Cmd, TEXT("PitchC="), Q.GainC);
+			FParse::Value(Cmd, TEXT("PitchDead="), Q.DeadSin);
+			FParse::Value(Cmd, TEXT("PitchLoadG="), Q.MaxLoadG);
+			FParse::Value(Cmd, TEXT("PitchCap="), Q.RateCap);
+			FParse::Value(Cmd, TEXT("PitchAirK="), Q.AirK);
+			FParse::Value(Cmd, TEXT("PitchAirC="), Q.AirC);
+			int32 F = 0; FParse::Value(Cmd, TEXT("PitchFilter="), F); Q.bFilter = F != 0;
+			return Q;
+		}();
+		return P;
+	}
+	bool bPitchFilterOn()
+	{
+		const FPitchFixParams& P = PitchFix();
+		return P.bEnabled && P.bFilter;
+	}
 
 	FString SlotKey(FName Slot)
 	{
@@ -400,7 +447,7 @@ void AFuelVehicle::ResetVehicleState()
 	const FVehicleSpec& Spec = GetSpec();
 	MaxBoost = Spec.BoostCapacity;
 	BoostMeter = MaxBoost;
-	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; }
+	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; }
 }
 
 void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow)
@@ -418,7 +465,8 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	StuckTimer = 0.f;
 	WrongWayTimer = 0.f;
 	AirborneTimer = 0.f;
-	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; bWheelContact[I] = false; }
+	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; bWheelContact[I] = false; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; }
+	ResetQaStats();
 	SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::TeleportPhysics);
 	for (int32 I = 0; I < 4; ++I) UpdateWheelVisual(I);
 	if (bSnapCamNow) bHasCamState = false;
@@ -508,6 +556,29 @@ void AFuelVehicle::OnBoostPickup(float Amount)
 	BoostMeter = FMath::Clamp(BoostMeter + Amount, 0.f, MaxBoost);
 }
 
+void AFuelVehicle::SetScriptedInput(float InTh, float InBr, float InSt, bool bInHb, bool bInBst)
+{
+	bScriptedDrive = true;
+	ScriptTh = FMath::Clamp(InTh, 0.f, 1.f);
+	ScriptBr = FMath::Clamp(InBr, 0.f, 1.f);
+	ScriptSt = FMath::Clamp(InSt, -1.f, 1.f);
+	bScriptHb = bInHb;
+	bScriptBst = bInBst;
+}
+
+void AFuelVehicle::ResetQaStats()
+{
+	QaPitchPeakDeg = 0.f;
+	QaPitchSumDeg = 0.f;
+	QaPitchTime = 0.f;
+	QaPitchRatePeak = 0.f;
+	QaAirTimePeak = 0.f;
+	QaStaticHits = 0;
+	QaKnockHits = 0;
+	QaMaxImpactMps = 0.f;
+	QaTopSpeedMps = 0.f;
+}
+
 FVector AFuelVehicle::GetForward2D() const
 {
 	FVector F = RotQ.GetForwardVector();
@@ -549,6 +620,12 @@ void AFuelVehicle::ReadPlayerInput(float Dt)
 	if (!PC || !bControlsEnabled || bFrozen)
 	{
 		InThrottle = 0.f; InBrake = 0.f; InSteer = 0.f; bInBoost = false; bInHandbrake = true;
+		return;
+	}
+	if (bScriptedDrive)
+	{
+		// QA scripted drive (AutoMode 6 / 7): deterministic throttle / brake / steer regardless of input devices.
+		InThrottle = ScriptTh; InBrake = ScriptBr; InSteer = ScriptSt; bInHandbrake = bScriptHb; bInBoost = bScriptBst;
 		return;
 	}
 	auto Down = [PC](const FKey& Key) { return PC->IsInputKeyDown(Key); };
@@ -675,8 +752,31 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float AxleX = bFront ? Spec.FrontAxle : Spec.RearAxle;
 		const FVector AnchorLocalM(AxleX, SideSign * Spec.TrackHalf, 0.f);
 		const FVector AnchorW = PosM + RotQ.RotateVector(AnchorLocalM);
-		const float GroundZ = FFuelTerrain::HeightCm(AnchorW.X * 100.f, AnchorW.Y * 100.f) * 0.01f;
+		float GroundZ = FFuelTerrain::HeightCm(AnchorW.X * 100.f, AnchorW.Y * 100.f) * 0.01f;
 		const FVector GN = FFuelTerrain::NormalAt(AnchorW.X * 100.f, AnchorW.Y * 100.f);
+		if (VehicleLocal::bPitchFilterOn())
+		{
+			// Optional (off by default): wide zero-phase terrain average; kept only for A/B tuning experiments.
+			const FVector2D Vel2D(VelM.X, VelM.Y);
+			const float Speed2D = Vel2D.Size();
+			if (Speed2D > 2.5f)
+			{
+				const FVector2D Dir = Vel2D / Speed2D;
+				const float L = FMath::Clamp(Speed2D * 0.028f, 0.25f, 1.5f);
+				const float Hf = FFuelTerrain::HeightCm((AnchorW.X + Dir.X * L) * 100.f, (AnchorW.Y + Dir.Y * L) * 100.f) * 0.01f;
+				const float Hb = FFuelTerrain::HeightCm((AnchorW.X - Dir.X * L) * 100.f, (AnchorW.Y - Dir.Y * L) * 100.f) * 0.01f;
+				const float AvgZ = GroundZ * 0.5f + (Hf + Hb) * 0.25f;
+				const float Residual = FMath::Clamp(AvgZ - GroundZ, -0.22f, 0.30f);
+				if (!bWheelGroundValid[I]) { WheelGroundFiltered[I] = Residual; bWheelGroundValid[I] = true; }
+				else WheelGroundFiltered[I] += (Residual - WheelGroundFiltered[I]) * (1.f - FMath::Exp(-Dt * 26.f));
+				GroundZ += WheelGroundFiltered[I];
+			}
+			else
+			{
+				bWheelGroundValid[I] = false;
+				WheelGroundFiltered[I] = 0.f;
+			}
+		}
 
 		const float RawSuspLen = AnchorW.Z - GroundZ - Spec.WheelRadius;
 		const float Compression = Spec.RestLength - RawSuspLen;
@@ -700,7 +800,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float SuspVel = FVector::DotProduct(PointVel, GN);
 		const float CompClamped = FMath::Min(Compression, Spec.RestLength + 0.12f);
 		float Fz = Spec.SpringK * CompClamped - Spec.SpringC * SuspVel;
-		Fz = FMath::Clamp(Fz, 0.f, Spec.Mass * 9.81f * 3.2f);
+		// Per-wheel load ceiling: a single crest bump can no longer launch the nose with an unlimited spring spike.
+		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 3.2f;
+		const float MaxWheelLoad = Spec.Mass * 9.81f * LoadCapG;
+		Fz = FMath::Clamp(Fz, 0.f, MaxWheelLoad);
 		WheelLoad[I] = Fz;
 
 		FVector WF = FVector::VectorPlaneProject(BodyFwd, GN).GetSafeNormal();
@@ -771,6 +874,45 @@ void AFuelVehicle::SimulateStep(float Dt)
 		TorqueSum += Fwd2D * (-RollExcess * RollK - RollRate * RollC);
 	}
 
+	// Pitch stabiliser (rough-road wheelie / nose-dive guard): the lateral-axis twin of the anti-roll bar.
+	// While at least two wheels are planted it pulls the chassis back parallel to the terrain plane under the car
+	// with strong damping, so gravel chatter, wadi rocks and sharp crests cannot throw the nose skywards or dig it
+	// into the ground. Airborne cars (dune launches, jumps) keep their full pitch freedom.
+	if (VehicleLocal::PitchFix().bEnabled)
+	{
+		const VehicleLocal::FPitchFixParams& PF = VehicleLocal::PitchFix();
+		const FVector RightAxis = RotQ.GetRightVector();
+		const float PitchRate = FVector::DotProduct(OmegaW, RightAxis);
+		if (Grounded >= 2)
+		{
+			// Grounded: active pitch damper (pure damping of the suspension's fore/aft rocking mode, no extra
+			// stiffness that would fight the springs) + optional dead-zoned attitude spring if GainK > 0.
+			// Sign convention: a positive rotation about the right axis (+Y) tilts the nose DOWN, so SinPitch > 0
+			// (nose up relative to the ground plane) needs a positive restoring torque; a nose-up pitch rate is
+			// negative about the right axis and must be opposed by a positive damping torque.
+			const float DampC = Spec.PitchInertia * PF.GainC * (Grounded >= 3 ? 1.f : 0.5f);
+			float TorqueP = -PitchRate * DampC;
+			if (PF.GainK > 0.f)
+			{
+				const FVector GN0 = FFuelTerrain::NormalAt(PosXcm, PosYcm);
+				const float SinPitch = FVector::DotProduct(BodyFwd, GN0); // >0: nose up relative to the ground plane
+				const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
+				TorqueP += PitchExcess * PF.GainK * Spec.PitchInertia;
+			}
+			TorqueSum += RightAxis * TorqueP;
+		}
+		else if (Grounded == 0 && PF.AirK > 0.f)
+		{
+			// Airborne auto-level: gently rotate the chassis toward the slope it is about to land on, so dune
+			// launches and ridge jumps land flat instead of tail-first / nose-first.
+			const FVector Predict = PosM + VelM * 0.25f;
+			const FVector GNA = FFuelTerrain::NormalAt(Predict.X * 100.f, Predict.Y * 100.f);
+			const float SinPitch = FVector::DotProduct(BodyFwd, GNA);
+			const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
+			TorqueSum += RightAxis * ((PitchExcess * PF.AirK - PitchRate * PF.AirC) * Spec.PitchInertia);
+		}
+	}
+
 	// Aerodynamic drag tuned so the envelope + drag converge around the spec top speed.
 	const float Speed3D = VelM.Size();
 	if (Speed3D > 0.05f)
@@ -792,6 +934,17 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const float AngDamp = Grounded > 0 ? 1.15f : 0.35f;
 	OmegaW *= FMath::Exp(-AngDamp * Dt);
 	if (OmegaW.SizeSquared() > 36.f) OmegaW = OmegaW.GetSafeNormal() * 6.f;
+	if (Grounded >= 2 && VehicleLocal::PitchFix().bEnabled && VehicleLocal::PitchFix().RateCap > 0.f)
+	{
+		// Safety cap on chassis pitch rate while the wheels are planted (airborne flips are untouched).
+		const FVector RightAxis = RotQ.GetRightVector();
+		const float PitchOmega = FVector::DotProduct(OmegaW, RightAxis);
+		const float MaxPitchOmega = VehicleLocal::PitchFix().RateCap;
+		if (FMath::Abs(PitchOmega) > MaxPitchOmega)
+		{
+			OmegaW -= RightAxis * (PitchOmega - FMath::Clamp(PitchOmega, -MaxPitchOmega, MaxPitchOmega));
+		}
+	}
 
 	const float OmegaLen = OmegaW.Size();
 	if (OmegaLen > 1e-5f)
@@ -829,6 +982,30 @@ void AFuelVehicle::SimulateStep(float Dt)
 		if (PosM.X < -LimM) { PosM.X = -LimM; VelM.X = FMath::Abs(VelM.X) * 0.25f; }
 		if (PosM.Y > LimM) { PosM.Y = LimM; VelM.Y = -FMath::Abs(VelM.Y) * 0.25f; }
 		if (PosM.Y < -LimM) { PosM.Y = -LimM; VelM.Y = FMath::Abs(VelM.Y) * 0.25f; }
+	}
+
+	// Scene collision: solid colliders (terrain ridges, gantry legs, walls, grandstands, cliffs, trees...) push
+	// the car out and bounce it; knockable small props (water barriers, markers, flag poles, tire stacks, boards)
+	// are launched away and stop blocking the car.
+	if (AFuelGameMode* GM2 = GetWorld()->GetAuthGameMode<AFuelGameMode>())
+	{
+		if (AFuelWorld* W = GM2->World)
+		{
+			const float HalfW = Spec.TrackHalf + 0.10f;
+			const AFuelWorld::FFuelVehicleHit Hit = W->ResolveVehicleCollisions(PosM, VelM, OmegaW, RotQ, HalfW, Spec.FrontAxle, Spec.RearAxle, Spec.Mass);
+			if (Hit.bStaticHit)
+			{
+				++QaStaticHits;
+				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
+				if (Hit.ImpactMps > 2.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.035f, 0.12f, 0.42f));
+			}
+			if (Hit.bPropKnocked)
+			{
+				++QaKnockHits;
+				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
+				if (Hit.ImpactMps > 3.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.018f, 0.08f, 0.22f));
+			}
+		}
 	}
 }
 
@@ -885,6 +1062,20 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const int32 Steps = 3;
 		const float SDt = Dt / static_cast<float>(Steps);
 		for (int32 S = 0; S < Steps; ++S) SimulateStep(SDt);
+
+		// QA telemetry: chassis pitch relative to the terrain plane under the car (wheelie / nose-dive magnitude).
+		if (NumGrounded >= 2)
+		{
+			const FVector GN0 = FFuelTerrain::NormalAt(PosM.X * 100.f, PosM.Y * 100.f);
+			const float SinPitch = FVector::DotProduct(RotQ.GetForwardVector(), GN0);
+			const float PitchDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(SinPitch, -1.f, 1.f)));
+			QaPitchPeakDeg = FMath::Max(QaPitchPeakDeg, FMath::Abs(PitchDeg));
+			QaPitchSumDeg += FMath::Abs(PitchDeg) * Dt;
+			QaPitchTime += Dt;
+			QaPitchRatePeak = FMath::Max(QaPitchRatePeak, FMath::Abs(FVector::DotProduct(OmegaW, RotQ.GetRightVector())));
+		}
+		QaTopSpeedMps = FMath::Max(QaTopSpeedMps, VelM.Size());
+		QaAirTimePeak = FMath::Max(QaAirTimePeak, AirTime);
 
 		// Telemetry
 		const FVector Fwd2D = GetForward2D();
@@ -973,6 +1164,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	UpdateCamera(Dt);
 	UpdateAudio(Dt);
 	UpdateHeadlights();
+	CameraShakeTime = FMath::Max(0.f, CameraShakeTime - Dt);
 }
 
 void AFuelVehicle::UpdateWheelVisual(int32 Index)
@@ -1089,6 +1281,7 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		const float T = GetWorld()->GetTimeSeconds();
 		float ShakeAmp = (bBoosting ? 3.2f : 0.f) + (SpeedFrac > 0.8f ? (SpeedFrac - 0.8f) * 6.f : 0.f);
 		if (LastLanding > 0.f && LastLanding < 0.6f) { ShakeAmp += 10.f * (1.f - LastLanding / 0.6f); }
+		if (CameraShakeTime > 0.f) { ShakeAmp += 13.f * FMath::Clamp(CameraShakeTime / 0.35f, 0.f, 1.f); }
 		if (ShakeAmp > 0.01f)
 		{
 			CamPos += FVector(FMath::Sin(T * 43.f), FMath::Sin(T * 37.f + 1.3f), FMath::Sin(T * 51.f + 2.1f)) * ShakeAmp;

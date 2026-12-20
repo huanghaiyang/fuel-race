@@ -27,13 +27,24 @@ public:
 	UPROPERTY() int32 ViewDistanceQuality = 2;
 	UPROPERTY() int32 EffectsQuality = 2;
 	UPROPERTY() int32 PostProcessQuality = 2;
+	// Streamed texture clarity (max texture resolution actually sampled): 0 = 1K, 1 = 2K, 2 = 4K (default)
+	UPROPERTY() int32 TextureClarity = 2;
 	UPROPERTY() int32 ResolutionScale = 100;      // r.ScreenPercentage, 50..100
 	UPROPERTY() int32 MotionBlur = 1;             // 0 off, 1 on
+	// Advanced rendering rows (each independently adjustable, level 0 = OFF):
+	// 0 OFF, 1 LOW, 2 HIGH, 3 EPIC  -> sg.GlobalIlluminationQuality / r.Lumen.DiffuseIndirect.Allow
+	UPROPERTY() int32 GIQuality = 2;
+	// 0 OFF, 1 LOW (SSR only), 2 HIGH, 3 EPIC -> sg.ReflectionQuality / r.Lumen.Reflections.Allow
+	UPROPERTY() int32 ReflectionQuality = 2;
+	// 0 OFF (cascaded shadow maps), 1 ON (virtual shadow maps) -> r.Shadow.Virtual.Enable
+	UPROPERTY() int32 VirtualShadows = 1;
+	// 0 OFF (no AA), 1 LOW, 2 HIGH, 3 EPIC (TSR) -> sg.AntiAliasingQuality + r.AntiAliasingMethod
+	UPROPERTY() int32 AntiAliasingQuality = 2;
 	UPROPERTY() int32 ResolutionIndex = 3;        // index into FFuelGraphics::Resolutions()
 	UPROPERTY() int32 WindowMode = 1;             // 0 FULLSCREEN, 1 BORDERLESS, 2 WINDOWED
 	UPROPERTY() int32 VSync = 1;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
-	UPROPERTY() int32 GraphicsVersion = 0;        // < 2 means the profile predates the language row
+	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)
 	// UI language (see FuelLoc.h): -1 = follow the system locale, 0 = English, 1 = Simplified Chinese
 	UPROPERTY() int32 Language = -1;
 };

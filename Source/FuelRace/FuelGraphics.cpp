@@ -17,6 +17,30 @@ namespace
 	int32 ClampPreset(int32 P) { return FMath::Clamp(P, 0, 4); }
 	int32 ClampLevel(int32 Q) { return FMath::Clamp(Q, 0, 3); }
 
+	/** Texture clarity tiers (0 = 1K, 1 = 2K, 2 = 4K). Every shipped ground / road / vehicle texture is 4K, so a mip bias
+	 *  of (2 - tier) samples the set at exactly 1024 / 2048 / 4096 px: no separate asset copies are needed and the switch is instant. */
+	const TCHAR* ClarityName(int32 C)
+	{
+		switch (FMath::Clamp(C, 0, 2))
+		{
+		case 0: return TEXT("1K");
+		case 1: return TEXT("2K");
+		default: return TEXT("4K");
+		}
+	}
+	int32 ClarityMipBias(int32 C) { return 2 - FMath::Clamp(C, 0, 2); }
+
+	/** Streamer pool budget for the chosen texture clarity; 4K needs headroom, 1K stays light on 6 GB cards. */
+	int32 ClarityPoolMB(int32 Base, int32 C)
+	{
+		switch (FMath::Clamp(C, 0, 2))
+		{
+		case 0: return Base >= 2 ? 1200 : 800;
+		case 1: return Base >= 2 ? 2200 : 1400;
+		default: return Base >= 2 ? 3200 : 1800;
+		}
+	}
+
 	void PickDesktopDefaults(UFuelSaveGame* S)
 	{
 		int32 DeskX = 2560, DeskY = 1440;
@@ -37,11 +61,13 @@ namespace
 		S->ResolutionIndex = Best;
 	}
 
-	/** Keep the coarse preset in sync with the four individual quality rows. */
+	/** Keep the coarse preset in sync with every individual quality row. */
 	void SyncPresetFromRows(UFuelSaveGame* S)
 	{
 		const int32 Q = ClampLevel(S->ShadowQuality);
-		if (ClampLevel(S->ViewDistanceQuality) == Q && ClampLevel(S->EffectsQuality) == Q && ClampLevel(S->PostProcessQuality) == Q)
+		if (ClampLevel(S->ViewDistanceQuality) == Q && ClampLevel(S->EffectsQuality) == Q && ClampLevel(S->PostProcessQuality) == Q
+			&& ClampLevel(S->GIQuality) == Q && ClampLevel(S->ReflectionQuality) == Q && ClampLevel(S->AntiAliasingQuality) == Q
+			&& S->VirtualShadows == (Q >= 1 ? 1 : 0))
 		{
 			S->QualityPreset = Q;
 			S->BaseQuality = Q;
@@ -49,6 +75,29 @@ namespace
 		else
 		{
 			S->QualityPreset = 4;
+		}
+	}
+
+	/** TSR history resolution for the AA quality level (OFF / LOW 100%, HIGH 150%, EPIC 200%). */
+	int32 TSRHistoryPercent(int32 AAQ)
+	{
+		switch (ClampLevel(AAQ))
+		{
+		case 0:
+		case 1: return 100;
+		case 2: return 150;
+		default: return 200;
+		}
+	}
+
+	FString AdvLevelName(int32 Q)
+	{
+		switch (ClampLevel(Q))
+		{
+		case 0: return FFuelLoc::T(TEXT("OFF"));
+		case 1: return FFuelLoc::T(TEXT("LOW"));
+		case 2: return FFuelLoc::T(TEXT("HIGH"));
+		default: return FFuelLoc::T(TEXT("EPIC"));
 		}
 	}
 
@@ -97,6 +146,11 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->ViewDistanceQuality = 2;
 	S->EffectsQuality = 2;
 	S->PostProcessQuality = 2;
+	S->TextureClarity = 2; // 4K textures
+	S->GIQuality = 2;
+	S->ReflectionQuality = 2;
+	S->VirtualShadows = 1;
+	S->AntiAliasingQuality = 2;
 	S->ResolutionScale = 100;
 	S->MotionBlur = 1;
 	S->WindowMode = 1; // borderless at desktop resolution
@@ -104,7 +158,7 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
 	// Language is a preference, not a graphics setting: a defaults reset leaves it untouched.
-	S->GraphicsVersion = 2;
+	S->GraphicsVersion = 4;
 }
 
 bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
@@ -123,6 +177,30 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->GraphicsVersion = 2;
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 3)
+	{
+		// Profiles written before the texture clarity row existed default to the full 4K texture set.
+		S->TextureClarity = 2;
+		S->GraphicsVersion = 3;
+		bUpgraded = true;
+	}
+	if (S->GraphicsVersion < 4)
+	{
+		// Profiles written before the advanced rendering rows existed inherit the preset's GI / reflection / AA
+		// levels and keep virtual shadow maps on (cascaded shadows for the LOW preset).
+		const int32 L = FMath::Clamp(S->BaseQuality, 0, 3);
+		S->GIQuality = L;
+		S->ReflectionQuality = L;
+		S->AntiAliasingQuality = L;
+		S->VirtualShadows = L >= 1 ? 1 : 0;
+		S->GraphicsVersion = 4;
+		bUpgraded = true;
+	}
+	S->TextureClarity = FMath::Clamp(S->TextureClarity, 0, 2);
+	S->GIQuality = ClampLevel(S->GIQuality);
+	S->ReflectionQuality = ClampLevel(S->ReflectionQuality);
+	S->AntiAliasingQuality = ClampLevel(S->AntiAliasingQuality);
+	S->VirtualShadows = S->VirtualShadows ? 1 : 0;
 	if (S->Language < 0) S->Language = FFuelLoc::DetectSystemLanguage();
 	S->Language = FMath::Clamp(S->Language, 0, FFuelLoc::NumLanguages - 1);
 	S->QualityPreset = ClampPreset(S->QualityPreset);
@@ -153,12 +231,16 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	const int32 ViewDist = ClampLevel(S->ViewDistanceQuality);
 	const int32 Effects = ClampLevel(S->EffectsQuality);
 	const int32 PostProc = ClampLevel(S->PostProcessQuality);
+	const int32 GI = ClampLevel(S->GIQuality);
+	const int32 Refl = ClampLevel(S->ReflectionQuality);
+	const int32 AA = ClampLevel(S->AntiAliasingQuality);
+	const int32 VSM = S->VirtualShadows ? 1 : 0;
 
 	GUS->SetViewDistanceQuality(ViewDist);
 	GUS->SetShadowQuality(Shadow);
-	GUS->SetGlobalIlluminationQuality(Base);
-	GUS->SetReflectionQuality(Base);
-	GUS->SetAntiAliasingQuality(Base);
+	GUS->SetGlobalIlluminationQuality(GI);
+	GUS->SetReflectionQuality(Refl);
+	GUS->SetAntiAliasingQuality(AA);
 	GUS->SetTextureQuality(FMath::Clamp(Base, 1, 3));
 	GUS->SetVisualEffectQuality(Effects);
 	GUS->SetPostProcessingQuality(PostProc);
@@ -176,6 +258,68 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		MB->Set(S->MotionBlur ? 3 : 0, ECVF_SetByGameSetting);
 	}
+	// ---- Advanced rendering overrides (live, each one independently switchable OFF) --------------------------
+	// Lumen GI: the scalability group already turns r.Lumen.DiffuseIndirect.Allow off at level 0; the explicit
+	// override keeps the state deterministic after a preset change or a console tweak.
+	if (IConsoleVariable* GIAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow")))
+	{
+		GIAllow->Set(GI > 0 ? 1 : 0, ECVF_SetByGameSetting);
+	}
+	// Lumen reflections (level 1 = screen-space reflections only, level 0 = no reflections at all).
+	if (IConsoleVariable* ReflAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow")))
+	{
+		ReflAllow->Set(Refl >= 2 ? 1 : 0, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* SSRAmt = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SSR.Quality")))
+	{
+		SSRAmt->Set(Refl == 0 ? 0 : (Refl >= 3 ? 3 : 2), ECVF_SetByGameSetting);
+	}
+	// Virtual shadow maps toggle (OFF falls back to cascaded shadow maps).
+	if (IConsoleVariable* VSMVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
+	{
+		VSMVar->Set(VSM, ECVF_SetByGameSetting);
+	}
+	// Anti-aliasing: OFF selects no AA at all (method 0); LOW / HIGH / EPIC use TSR with increasing quality.
+	if (IConsoleVariable* AAMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+	{
+		AAMethod->Set(AA > 0 ? 4 : 0, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* PPAA = IConsoleManager::Get().FindConsoleVariable(TEXT("r.PostProcessAAQuality")))
+	{
+		PPAA->Set(AA > 0 ? (AA == 1 ? 2 : (AA == 2 ? 4 : 6)) : 0, ECVF_SetByGameSetting);
+	}
+	// v6 sharpness pass (4K textures): full anisotropic filtering on the ground / road / rock photo textures (the
+	// road ribbon and desert floor are viewed at very grazing angles, where trilinear filtering smeared them), and a
+	// higher TSR history resolution at HIGH/ULTRA so the temporal upscaler never softens the 4K detail.
+	if (IConsoleVariable* AF = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MaxAnisotropy")))
+	{
+		AF->Set(Base >= 2 ? 16 : (Base == 1 ? 8 : 4), ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* TSR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.History.ScreenPercentage")))
+	{
+		TSR->Set(TSRHistoryPercent(AA), ECVF_SetByGameSetting);
+	}
+	// 4K texture clarity control (1K / 2K / 4K): all world, road, scanned-rock and vehicle sets ship at 4096 px. The tier
+	// drives the engine's global material mip bias r.MipMapLODBias (0 = full 4K, 1 = 2K mips, 2 = 1K mips). It is fed into
+	// View.MaterialTextureMipBias every frame, so it takes effect instantly in editor -game and Shipping builds alike, keeps
+	// anisotropic filtering intact on the shared world sampler, and also covers never_stream textures (shader-side bias).
+	// r.Streaming.MipBias stays at 0 (it is ignored in editor builds and would double-blur cooked builds); the streamer pool
+	// budget is sized per tier so 1K / 2K also free VRAM instead of keeping every 4K mip resident.
+	const int32 Clarity = FMath::Clamp(S->TextureClarity, 0, 2);
+	const int32 MipBias = ClarityMipBias(Clarity);
+	const int32 PoolMB = ClarityPoolMB(Base, Clarity);
+	if (IConsoleVariable* GlobalBias = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MipMapLODBias")))
+	{
+		GlobalBias->Set((float)MipBias, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
+	{
+		Pool->Set(PoolMB, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* Bias = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.MipBias")))
+	{
+		Bias->Set(0, ECVF_SetByGameSetting);
+	}
 
 	const TArray<FIntPoint>& R = Resolutions();
 	const FIntPoint Res = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
@@ -189,9 +333,18 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		GUS->ApplyResolutionSettings(false);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d"),
-		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, S->ResolutionScale, S->MotionBlur,
-		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0);
+	auto CVal = [](const TCHAR* Name) -> int32
+	{
+		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
+		return V ? V->GetInt() : -1;
+	};
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%d pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d aniso=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d ppaa=%d tsrpct=%d mb=%d"),
+		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, S->MotionBlur,
+		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
+		Base >= 2 ? 16 : (Base == 1 ? 8 : 4), TSRHistoryPercent(AA),
+		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.SSR.Quality")),
+		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.PostProcessAAQuality")),
+		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MotionBlurQuality")));
 }
 
 void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
@@ -207,6 +360,10 @@ void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
 	S->ViewDistanceQuality = P;
 	S->EffectsQuality = P;
 	S->PostProcessQuality = P;
+	S->GIQuality = P;
+	S->ReflectionQuality = P;
+	S->AntiAliasingQuality = P;
+	S->VirtualShadows = P >= 1 ? 1 : 0;
 }
 
 bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
@@ -253,6 +410,13 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		SyncPresetFromRows(S);
 		return S->PostProcessQuality != Old;
 	}
+	case RowTextureClarity:
+	{
+		// 3-state cycle: 1K -> 2K -> 4K -> 1K (confirm cycles forward as well).
+		const int32 Old = FMath::Clamp(S->TextureClarity, 0, 2);
+		S->TextureClarity = (Old + (DX > 0 ? 1 : 2)) % 3;
+		return S->TextureClarity != Old;
+	}
 	case RowMotionBlur:
 		S->MotionBlur = S->MotionBlur ? 0 : 1;
 		return true;
@@ -287,6 +451,32 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		FFuelLoc::SetLanguage(S->Language);
 		return true;
 	}
+	case RowGI:
+	{
+		// 4-state advanced row: OFF -> LOW -> HIGH -> EPIC
+		const int32 Old = ClampLevel(S->GIQuality);
+		S->GIQuality = ClampLevel(Old + (DX > 0 ? 1 : -1));
+		SyncPresetFromRows(S);
+		return S->GIQuality != Old;
+	}
+	case RowReflections:
+	{
+		const int32 Old = ClampLevel(S->ReflectionQuality);
+		S->ReflectionQuality = ClampLevel(Old + (DX > 0 ? 1 : -1));
+		SyncPresetFromRows(S);
+		return S->ReflectionQuality != Old;
+	}
+	case RowVirtualShadows:
+		S->VirtualShadows = S->VirtualShadows ? 0 : 1;
+		SyncPresetFromRows(S);
+		return true;
+	case RowAntiAliasing:
+	{
+		const int32 Old = ClampLevel(S->AntiAliasingQuality);
+		S->AntiAliasingQuality = ClampLevel(Old + (DX > 0 ? 1 : -1));
+		SyncPresetFromRows(S);
+		return S->AntiAliasingQuality != Old;
+	}
 	default:
 		return false;
 	}
@@ -294,12 +484,14 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 
 bool FFuelGraphics::RowConfirmable(int32 Row)
 {
-	return Row == RowPreset || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage || Row == RowReset;
+	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
-	return Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage;
+	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing;
 }
 
 FString FFuelGraphics::PresetName(int32 P)
@@ -322,7 +514,7 @@ FString FFuelGraphics::PresetDesc(int32 P)
 	case 1: return FFuelLoc::T(TEXT("BALANCED  //  IRRADIANCE-FIELD LUMEN GI  //  MEDIUM SHADOWS + VIEW DISTANCE"));
 	case 2: return FFuelLoc::T(TEXT("RECOMMENDED  //  FULL LUMEN GI + REFLECTIONS  //  HIGH QUALITY VIRTUAL SHADOWS"));
 	case 3: return FFuelLoc::T(TEXT("MAXIMUM  //  ULTRA SHADOWS + 200% TSR HISTORY  //  FULL VIEW DISTANCE"));
-	default: return FFuelLoc::T(TEXT("CUSTOM  //  PER-GROUP OVERRIDES  //  GI / REFLECTIONS / AA FOLLOW THE BASE PRESET"));
+	default: return FFuelLoc::T(TEXT("CUSTOM  //  PER-GROUP OVERRIDES  //  EVERY RENDER FEATURE TUNED INDIVIDUALLY"));
 	}
 }
 
@@ -376,12 +568,17 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowViewDistance: return FFuelLoc::T(TEXT("VIEW DISTANCE"));
 	case RowEffects: return FFuelLoc::T(TEXT("EFFECTS"));
 	case RowPostProcess: return FFuelLoc::T(TEXT("POST PROCESSING"));
+	case RowTextureClarity: return FFuelLoc::T(TEXT("TEXTURE CLARITY"));
 	case RowMotionBlur: return FFuelLoc::T(TEXT("MOTION BLUR"));
 	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION"));
 	case RowWindowMode: return FFuelLoc::T(TEXT("DISPLAY MODE"));
 	case RowVSync: return FFuelLoc::T(TEXT("VERTICAL SYNC"));
 	case RowFrameRateLimit: return FFuelLoc::T(TEXT("FRAME RATE LIMIT"));
 	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE"));
+	case RowGI: return FFuelLoc::T(TEXT("LUMEN GLOBAL ILLUMINATION"));
+	case RowReflections: return FFuelLoc::T(TEXT("LUMEN REFLECTIONS"));
+	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS"));
+	case RowAntiAliasing: return FFuelLoc::T(TEXT("ANTI-ALIASING (TSR)"));
 	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
 	default: return FFuelLoc::T(TEXT(""));
 	}
@@ -393,17 +590,22 @@ FString FFuelGraphics::RowHint(int32 Row)
 	{
 	case RowPreset: return FFuelLoc::T(TEXT("ONE CLICK PROFILE FOR EVERY RENDER GROUP  //  LOW · MEDIUM · HIGH · ULTRA"));
 	case RowResolutionScale: return FFuelLoc::T(TEXT("INTERNAL RENDER PERCENTAGE UPSCALED BY TSR  //  r.ScreenPercentage"));
-	case RowShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS, CASCADES, VOLUMETRIC FOG + PCSS QUALITY"));
+	case RowShadows: return FFuelLoc::T(TEXT("SHADOW MAPS, CASCADES, VOLUMETRIC FOG + PCSS QUALITY"));
 	case RowViewDistance: return FFuelLoc::T(TEXT("r.ViewDistanceScale FOR FOLIAGE, PROPS AND DISTANT GEOMETRY"));
 	case RowEffects: return FFuelLoc::T(TEXT("PARTICLES, WHEEL DUST, WEATHER FX AND TRANSLUCENCY"));
 	case RowPostProcess: return FFuelLoc::T(TEXT("BLOOM, AMBIENT OCCLUSION, DEPTH OF FIELD, TONEMAPPER"));
+	case RowTextureClarity: return FFuelLoc::T(TEXT("MAX TEXTURE RESOLUTION SAMPLED  //  r.MipMapLODBias  //  1K · 2K · 4K"));
 	case RowMotionBlur: return FFuelLoc::T(TEXT("CAMERA MOTION BLUR  //  r.MotionBlurQuality"));
 	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION  //  APPLIES IMMEDIATELY"));
 	case RowWindowMode: return FFuelLoc::T(TEXT("FULLSCREEN EXCLUSIVE · BORDERLESS DESKTOP · WINDOWED"));
 	case RowVSync: return FFuelLoc::T(TEXT("SYNCHRONISES PRESENTATION WITH THE DISPLAY REFRESH"));
 	case RowFrameRateLimit: return FFuelLoc::T(TEXT("CAP THE FRAME RATE INDEPENDENTLY OF VSYNC"));
 	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE  //  APPLIES INSTANTLY AND SAVES TO THE PROFILE"));
-	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 100% SCALE, NATIVE BORDERLESS, VSYNC ON"));
+	case RowGI: return FFuelLoc::T(TEXT("LUMEN DIFFUSE GI  //  sg.GlobalIlluminationQuality  //  OFF = NO LUMEN GI"));
+	case RowReflections: return FFuelLoc::T(TEXT("LUMEN + SCREEN-SPACE REFLECTIONS  //  OFF = NO REFLECTIONS"));
+	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS  //  OFF = CASCADED SHADOW MAPS"));
+	case RowAntiAliasing: return FFuelLoc::T(TEXT("TEMPORAL SUPER-RESOLUTION (TSR)  //  OFF = NO ANTI-ALIASING"));
+	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 4K TEXTURE CLARITY, 100% SCALE, NATIVE BORDERLESS, VSYNC ON, FULL GI + REFLECTIONS + VSM + TSR"));
 	}
 }
 
@@ -418,12 +620,17 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	case RowViewDistance: return QualityName(S->ViewDistanceQuality);
 	case RowEffects: return QualityName(S->EffectsQuality);
 	case RowPostProcess: return QualityName(S->PostProcessQuality);
+	case RowTextureClarity: return FString(ClarityName(S->TextureClarity));
 	case RowMotionBlur: return OnOffName(S->MotionBlur);
 	case RowResolution: return ResolutionName(S->ResolutionIndex);
 	case RowWindowMode: return WindowModeName(S->WindowMode);
 	case RowVSync: return OnOffName(S->VSync);
 	case RowFrameRateLimit: return FrameLimitName(S->FrameRateLimit);
 	case RowLanguage: return FFuelLoc::LanguageName(S->Language < 0 ? FFuelLoc::GetLanguage() : S->Language);
+	case RowGI: return AdvLevelName(S->GIQuality);
+	case RowReflections: return AdvLevelName(S->ReflectionQuality);
+	case RowVirtualShadows: return OnOffName(S->VirtualShadows);
+	case RowAntiAliasing: return AdvLevelName(S->AntiAliasingQuality);
 	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
@@ -444,6 +651,11 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowViewDistance: return (ClampLevel(S->ViewDistanceQuality) + 1) / 4.f;
 	case RowEffects: return (ClampLevel(S->EffectsQuality) + 1) / 4.f;
 	case RowPostProcess: return (ClampLevel(S->PostProcessQuality) + 1) / 4.f;
+	case RowTextureClarity: return (FMath::Clamp(S->TextureClarity, 0, 2) + 1) / 3.f;
+	case RowGI: return (ClampLevel(S->GIQuality) + 1) / 4.f;
+	case RowReflections: return (ClampLevel(S->ReflectionQuality) + 1) / 4.f;
+	case RowVirtualShadows: return S->VirtualShadows ? 1.f : 0.25f;
+	case RowAntiAliasing: return (ClampLevel(S->AntiAliasingQuality) + 1) / 4.f;
 	case RowResolution: return (S->ResolutionIndex + 1.f) / (float)Resolutions().Num();
 	case RowFrameRateLimit: return (IndexOfFrameLimit(S->FrameRateLimit) + 1.f) / (float)GNumFrameLimits;
 	default: return -1.f;
@@ -461,11 +673,21 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	case RowViewDistance: return FString::Printf(TEXT("sg.ViewDistanceQuality %d"), S->ViewDistanceQuality);
 	case RowEffects: return FString::Printf(TEXT("sg.EffectsQuality %d"), S->EffectsQuality);
 	case RowPostProcess: return FString::Printf(TEXT("sg.PostProcessQuality %d"), S->PostProcessQuality);
+	case RowTextureClarity:
+	{
+		const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : ClampLevel(S->BaseQuality);
+		const int32 C = FMath::Clamp(S->TextureClarity, 0, 2);
+		return FString::Printf(TEXT("r.MipMapLODBias %d   r.Streaming.PoolSize %d"), ClarityMipBias(C), ClarityPoolMB(Base, C));
+	}
 	case RowMotionBlur: return FString::Printf(TEXT("r.MotionBlurQuality %d"), S->MotionBlur ? 3 : 0);
 	case RowResolution: return TEXT("UGameUserSettings::SetScreenResolution");
 	case RowWindowMode: return TEXT("UGameUserSettings::SetFullscreenMode");
 	case RowVSync: return FString::Printf(TEXT("r.VSync %d"), S->VSync);
 	case RowFrameRateLimit: return FString::Printf(TEXT("t.MaxFPS %d"), S->FrameRateLimit);
+	case RowGI: return FString::Printf(TEXT("sg.GlobalIlluminationQuality %d   r.Lumen.DiffuseIndirect.Allow %d"), S->GIQuality, S->GIQuality > 0 ? 1 : 0);
+	case RowReflections: return FString::Printf(TEXT("sg.ReflectionQuality %d   r.Lumen.Reflections.Allow %d"), S->ReflectionQuality, S->ReflectionQuality >= 2 ? 1 : 0);
+	case RowVirtualShadows: return FString::Printf(TEXT("r.Shadow.Virtual.Enable %d"), S->VirtualShadows);
+	case RowAntiAliasing: return FString::Printf(TEXT("sg.AntiAliasingQuality %d   r.AntiAliasingMethod %d"), S->AntiAliasingQuality, S->AntiAliasingQuality > 0 ? 4 : 0);
 	default: return TEXT("");
 	}
 }

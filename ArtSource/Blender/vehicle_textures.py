@@ -793,7 +793,7 @@ def bake_car(obj, car_key, liveries, out_dir, cfg):
         if first:
             _save_rgb(acc.nrm, os.path.join(out_dir, 'T_Car%s_N.png' % car_key), shared_sz)
             _save_rgb(acc.orm, os.path.join(out_dir, 'T_Car%s_ORM.png' % car_key), shared_sz)
-            _save_rgb(acc.emis, os.path.join(out_dir, 'T_Car%s_E.png' % car_key), shared_sz)
+            _save_rgb(acc.emis, os.path.join(out_dir, 'T_Car%s_E.png' % car_key), cfg.get('emis_size', 2048))
         print('[FuelRace] baked %s livery %d -> %s' % (car_key, li, bc_path))
         del acc
 

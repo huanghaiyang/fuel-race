@@ -1517,15 +1517,15 @@ LIVERIES = {
 }
 
 CAR_CFG = {
-    'DuneReaper': dict(axles=(1.55, -1.50), gfx_kinds=('paint', 'secondary', 'decal'), atlas=4096, shared_size=2048),
-    'RidgeBreaker': dict(axles=(1.62, -1.58), gfx_kinds=('paint', 'secondary', 'decal'), atlas=4096, shared_size=2048),
-    'SandViper': dict(axles=(1.35, -1.30), gfx_kinds=('paint', 'secondary', 'carbon', 'decal'), atlas=4096, shared_size=2048),
+    'DuneReaper': dict(axles=(1.55, -1.50), gfx_kinds=('paint', 'secondary', 'decal'), atlas=4096, shared_size=4096, emis_size=2048),
+    'RidgeBreaker': dict(axles=(1.62, -1.58), gfx_kinds=('paint', 'secondary', 'decal'), atlas=4096, shared_size=4096, emis_size=2048),
+    'SandViper': dict(axles=(1.35, -1.30), gfx_kinds=('paint', 'secondary', 'carbon', 'decal'), atlas=4096, shared_size=4096, emis_size=2048),
 }
 
 WHEEL_CFG = {
-    'Dune': dict(R=0.46, Rr=0.27, brand='AFTERBURN', model='GRIP-X  M/T', size_txt='35X12.50 R15', atlas=1024),
-    'Ridge': dict(R=0.50, Rr=0.295, brand='AFTERBURN', model='GRIP-X  A/T', size_txt='37X12.50 R17', atlas=1024),
-    'Viper': dict(R=0.44, Rr=0.255, brand='AFTERBURN', model='GRIP-X  SAND', size_txt='33X11.50 R15', atlas=1024),
+    'Dune': dict(R=0.46, Rr=0.27, brand='AFTERBURN', model='GRIP-X  M/T', size_txt='35X12.50 R15', atlas=2048),
+    'Ridge': dict(R=0.50, Rr=0.295, brand='AFTERBURN', model='GRIP-X  A/T', size_txt='37X12.50 R17', atlas=2048),
+    'Viper': dict(R=0.44, Rr=0.255, brand='AFTERBURN', model='GRIP-X  SAND', size_txt='33X11.50 R15', atlas=2048),
 }
 
 
@@ -1572,7 +1572,7 @@ def main():
     print('[FuelRace] geometry built in %.1fs' % (time.time() - t0))
 
     # --- box-projected UVs must exist BEFORE FBX export (bake re-applies them idempotently) ---
-    wviews = vt.wheel_views(1024)
+    wviews = vt.wheel_views(2048)
     for _wkey, w in wheel_specs:
         vt.apply_box_uv(w, wviews)
     for _ckey, obj, _rinfo in cars:
@@ -1588,7 +1588,7 @@ def main():
     if do_bake:
         t1 = time.time()
         for wkey, w in wheel_specs:
-            vt.bake_wheel(w, wkey, WHEEL_CFG[wkey], WHEEL_TEX_DIR, dict(atlas=1024))
+            vt.bake_wheel(w, wkey, WHEEL_CFG[wkey], WHEEL_TEX_DIR, dict(atlas=2048))
         for ckey, obj, rinfo in cars:
             vt.bake_car(obj, ckey, LIVERIES[ckey], TEX_DIR, CAR_CFG[ckey])
         print('[FuelRace] textures baked in %.1fs' % (time.time() - t1))

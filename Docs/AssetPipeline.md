@@ -1,6 +1,6 @@
 # FUEL: AFTERBURN — 资产清单与生产管线
 
-所有游戏资产（模型、贴图、材质、音频）均由本工程脚本在本地程序化生成，**未使用任何第三方付费/免费素材包**（Fab 免费素材评估见第 6 节），也未从原作《Fuel》提取任何资源。
+除 **Poly Haven CC0 实拍贴图/扫描模型**（第 6.1 节）外，所有游戏资产（模型、贴图、材质、音频）均由本工程脚本在本地程序化生成；未使用任何付费素材包（Fab 免费素材评估见第 6 节），也未从原作《Fuel》提取任何资源。
 
 ## 1. 生产流程总览
 
@@ -10,10 +10,13 @@ ArtSource/Blender/*.py   ──(Blender 5.2.2 --background --python)──►  R
                         （FR_BAKE=1 同时烘焙 PBR 贴图集到 RawAssets/Textures/Vehicles 与 Textures/Wheels）
    render_vehicle_previews.py → ArtSource/Renders/Preview_{DuneReaper,DuneReaper_Rear,RidgeBreaker,SandViper}.png（装轮 Cycles 美化图；Preview_Wheels.png 由主脚本生成）
    build_world.py     → RawAssets/Meshes/SM_{Rock_01..05,Cactus,Pine,DeadTree,Scrub,Arch_01,Container,Observatory,RadioTower,WindTurbine,Refuel,StartGate,FlarePylon,FuelCache,Billboard_01..03}.fbx
-   gen_textures.py    → RawAssets/Textures/T_{TerrainDetail,TrackDetail,Noise}.png   (numpy + 自写 PNG 编码)
-   gen_sinai_textures.py → RawAssets/Textures/Sinai/T_Sinai_*.png（57 张：路面/地面/横幅/路牌/人群/旗帜 + 14 张 `_N` 法线 + Grain/Flat）
-   build_sinai.py     → RawAssets/Meshes/SM_Sinai_*.fbx（16 个道具）+ ArtSource/Renders/Preview_Sinai_*.png（6 张）+ ArtSource/Blender/Sinai.blend
+   gen_textures.py    → RawAssets/Textures/T_{TerrainDetail,TrackDetail,Noise}.png   (4096² / 4096² / 1024²，numpy + 自写 PNG 编码)
+   gen_sinai_textures.py → RawAssets/Textures/Sinai/T_Sinai_*.png（57 张，4K 规格：横幅 4096×1024、牌面 4096×2048、赞助 2048×1024、人群 2048×1024、CheckFlag/Flag 1024²、Barrier 1024×512 + 14 张 `_N` 法线 + Grain/Flat）
+   build_sinai.py     → RawAssets/Meshes/SM_Sinai_*.fbx（22 个道具 FBX）+ ArtSource/Renders/Preview_Sinai_*.png（6 张）+ ArtSource/Blender/Sinai.blend
    gen_audio.py       → RawAssets/Audio/SFX_*.wav                                    (numpy + wave)
+
+Tools/fetch_polyhaven.py（2K + 4K 源） → RawAssets/PolyHaven/{Textures,Models}/
+Tools/build_ph_textures.py（v6，4K 版） → RawAssets/Textures/Sinai/T_Sinai_*（4K 平铺/道路条带/叠加层）与 T_PH_*（4K diff/nor）
                                    │
 Tools/import_assets.py             ▼ (UnrealEditor-Cmd -run=pythonscript)
    FBX → /Game/FuelRace/Meshes/*   (Interchange 导入，米→厘米 ×100，X 前向 / Y 右向 / Z 上向，含 UVMap 通道)
@@ -29,7 +32,7 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
    其余：按槽名创建 M_FuelParam 动态材质实例（MID）、程序化组装地形/赛道/粒子/天气/地标实例
 ```
 
-- 西奈资产重建顺序（改贴图/FBX 后）：`& $env:BLENDER_PY ArtSource\Blender\gen_sinai_textures.py`（约 40 s）→ `& $env:BLENDER -b --python ArtSource\Blender\build_sinai.py`（约 2–3 min，16 FBX + 6 预览 + 存 Sinai.blend）→ `& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=D:\sgames\fuel-race\Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（约 5–6 min，幂等）→ 重编 C++（如改了代码）→ 实拍 `-AutoDemo -AutoMode=photo`（12 张定点图）/ `-AutoMode=sinai`（整程自动驾驶）。
+- 西奈资产重建顺序（改贴图/FBX 后）：`& $env:BLENDER_PY ArtSource\Blender\gen_sinai_textures.py`（约 40 s）→ `& $env:BLENDER_PY Tools\build_ph_textures.py`（4K 实拍贴图，约 2–3 min）→ `& $env:BLENDER -b --python ArtSource\Blender\build_sinai.py`（约 2–3 min，22 FBX + 6 预览 + 存 Sinai.blend）→ `& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=D:\sgames\fuel-race\Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（全量约 5–6 min，幂等；仅重导贴图可用 `FR_IMPORT_ONLY=import_textures`，约 2.5 min）→ 重编 C++（如改了代码）→ 实拍 `-AutoDemo -AutoMode=photo`（12 张定点图）/ `-AutoMode=sinai`（整程自动驾驶）。**注意**：重导贴图后首次 `-game` 运行会触发纹理平台构建（`LogTexture: Building texture …`），需等其完成或再跑一次，避免实拍拍到未上贴图的临时状态。
 
 - 固定工具链入口：`Tools/Env.ps1`（把 TEMP/TMP/PIP_CACHE/UE DDC/Blender 用户目录/Python 缓存全部重定向到工程内目录，**不向 C 盘写入任何资源或临时文件**；并导出 `UE_EDITOR_CMD`、`UE_BUILD_BAT`、`RUNUAT`、`BLENDER`、`BLENDER_PY`、`UE_SDKS_ROOT`）。
 - 重跑命令（PowerShell）：
@@ -37,7 +40,7 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
   - 世界：`& $env:BLENDER --background --python ArtSource\Blender\build_world.py`（约 142 s）；贴图/音频用 `& $env:BLENDER_PY ArtSource\Blender\gen_textures.py` / `gen_audio.py`。
   - 导入：`& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=D:\sgames\fuel-race\Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（约 3–4 min，幂等；**不要加 `-AllowCommandletRendering`**）。校验脚本：`Tools\verify_vehicle_assets.py`（打印 6 个车辆网格尺寸/槽位、9 张抽样贴图属性、M_FuelVehiclePBR 的 6 路引脚接线）。
 
-## 2. 3D 模型（43 个 FBX → `/Game/FuelRace/Meshes/`：27 基础 + 16 西奈）
+## 2. 3D 模型（56 个 FBX → `/Game/FuelRace/Meshes/`：27 基础 + 22 西奈 + 7 Poly Haven）
 
 ### 2.1 车辆（6 个，高精度硬表面 + 烘焙 PBR 贴图集）
 
@@ -64,8 +67,8 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 | 资产 | 文件（`RawAssets/Textures/…`） | 分辨率 | 内容 |
 | --- | --- | --- | --- |
 | 车身涂装 | `Vehicles/T_Car{DuneReaper,RidgeBreaker,SandViper}_BC_{0..3}.png` | 4096² × 12 张 | 每车 4 套涂装（SOLAR ORANGE/ION CYAN/ACID LIME/GHOST WHITE；HEMATITE RED/COBALT STRIKE/OBSIDIAN/SANDSTORM；SIGNAL YELLOW/PLASMA MAGENTA/TOXIC TEAL/WHITEOUT）：车漆/碳纤维斜纹/金属拉丝/玻璃/橡胶颗粒/涂装拉花与全部文字、尘土与轴部喷溅风化、深度 cavity AO 压暗 |
-| 车身共享 | `Vehicles/T_Car*_N.png` / `_ORM.png` / `_E.png` | 2048² × 9 张 | 切线空间法线（高度场 Sobel）、ORM（R=AO, G=Roughness, B=Metallic）、自发光（头灯/尾灯/日行灯，UE 侧 ×6 强度） |
-| 车轮 | `Wheels/T_Wheel{Dune,Ridge,Viper}_{BC,N,ORM}.png` | 1024² × 9 张 | 6 视图立方体图集：胎侧文字、胎面颗粒、轮辋拉丝、钻孔刹车盘沟槽、螺栓/防脱圈、胎侧尘土 |
+| 车身共享 | `Vehicles/T_Car*_N.png` / `_ORM.png`（4096² × 6 张）与 `_E.png`（2048² × 3 张） | 4096² / 2048² × 9 张 | 切线空间法线（高度场 Sobel）、ORM（R=AO, G=Roughness, B=Metallic）、自发光（头灯/尾灯/日行灯，UE 侧 ×6 强度；`emis_size=2048`） |
+| 车轮 | `Wheels/T_Wheel{Dune,Ridge,Viper}_{BC,N,ORM}.png` | 2048² × 9 张 | 6 视图立方体图集：胎侧文字、胎面颗粒、轮辋拉丝、钻孔刹车盘沟槽、螺栓/防脱圈、胎侧尘土（`WHEEL_CFG atlas=2048`） |
 
 - 贴图通道约定：`_BC` sRGB；`_N` Linear + `TC_NORMALMAP`；`_ORM` / `_E` Linear（`srgb=False`）。全部由 `Tools/import_assets.py` 导入到 `/Game/FuelRace/Textures/`。
 
@@ -97,32 +100,45 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 | SM_Sinai_Building_A..D | 沙姆城市建筑 4 款（窗格发光贴图 `M_Sign` 或参数材质） |
 | SM_Sinai_RoadBoard | 路侧告示/赞助牌（朝 −X，贴图由 `M_Sign` 变体切换：`signboard` / `signsponsor`） |
 
-### 2.5 西奈贴图（57 张，`gen_sinai_textures.py` → `RawAssets/Textures/Sinai/`）
+### 2.5 西奈贴图（85 张，`gen_sinai_textures.py` + `Tools/build_ph_textures.py` → `RawAssets/Textures/Sinai/`，4K 规格）
 
 | 类别 | 文件 | 内容 |
 | --- | --- | --- |
-| 路面 | `T_Sinai_RoadSS1..SS10` + `_N`（SS2..9 等） | 沥青（起终点）、沙地车辙、峡谷碎石、海岸砾石、干河床泥、盐壳、山路碎石、迷宫沙地、碎石攻击、城市沥青；配 4.5 强度 Sobel 法线 |
-| 地面叠加 | `T_Sinai_{WadiMud,SaltPan,GravelField,CityPaving}` + `_N` | 龟裂泥床（法线 20）、盐壳盐板（16）、碎石场（14，2700 颗石子 1.8–8.5 px 半径）、城市铺装（9） |
-| 地形 | `T_Sinai_Grain` + `_N`、`T_Sinai_Flat_N` | 砂砾颗粒（均值 0.798 / std 0.098）+ 法线 4.2；单位法线占位 |
-| 横幅 | `T_Sinai_Banner_SS1..SS10` | 龙门横幅（SS10 = "SS10 FINAL SHARM EL-SHEIKH / CITY FINISH"），方向正常（非镜像） |
-| 牌面 | `T_Sinai_Board_SS1..SS10`、`T_Sinai_Sponsor_*` | 赛段告示牌与赞助商牌（RED SEA OIL / NITRO COLA / GRIP TYRES / TURBINE / AFTERBURN …） |
-| 看台/旗帜 | `T_Sinai_Crowd`、`T_Sinai_CheckFlag`、`T_Sinai_Barrier`、`T_Sinai_Flag` | 成排观众（UV 沿面板本地轴，斜板不斜切）、方格旗、红白斜纹、拉力旗 |
+| 路面 | `T_Sinai_RoadSS1..SS10`（4096×2048，4K 源重建）+ `_N`（2048×1024，SS2..9 等） | 沥青（起终点）、沙地车辙、峡谷碎石、海岸砾石、干河床泥、盐壳、山路碎石、迷宫沙地、碎石攻击、城市沥青；配 4.5 强度 Sobel 法线；`ROAD_N` 法线 2048×1024 |
+| 地面叠加 | `T_Sinai_{WadiMud,SaltPan,GravelField,CityPaving}` + `_N`（4096² 平铺） | 龟裂泥床、盐壳盐板、碎石场（2700 颗石子按 4K 比例重采样）、城市铺装 |
+| 地形 | `T_Sinai_Grain` + `_N`（4K 平铺）、`T_Sinai_Flat_N` | 砂砾颗粒（4K，1K 版为均值 0.798 / std 0.098）；单位法线占位 |
+| Poly Haven 实拍 | `T_PH_DuneSand / CoastSand / CanyonFloor / RockFace / Rubble` + `_N`（4096²）、`T_PH_*_diff / _N`（模型 4K，24 个文件） | 实拍源：Poly Haven 13 套 4K JPG（`*_4k.jpg`）与 7 个模型的 4K diff/nor |
+| 横幅 | `T_Sinai_Banner_SS1..SS10`（4096×1024） | 龙门横幅（SS10 = "SS10 FINAL SHARM EL-SHEIKH / CITY FINISH"），方向正常（非镜像） |
+| 牌面 | `T_Sinai_Board_SS1..SS10`（4096×2048）、`T_Sinai_Sponsor_*`（2048×1024） | 赛段告示牌与赞助商牌（RED SEA OIL / NITRO COLA / GRIP TYRES / TURBINE / AFTERBURN …） |
+| 看台/旗帜 | `T_Sinai_Crowd`（2048×1024）、`T_Sinai_CheckFlag` / `T_Sinai_Flag`（1024²）、`T_Sinai_Barrier`（1024×512） | 成排观众（UV 沿面板本地轴，斜板不斜切）、方格旗、红白斜纹、拉力旗 |
 | 法线 | `T_Sinai_*_N` × 14 | DirectX 约定（nx=−dx, ny=−dy），导入为 `TC_NORMALMAP` |
 
 - 文字全部为 `PIL.ImageDraw` 画入贴图，无任何文字几何。`fr_lib.finalize()` 的 `sign*` 面板 UV：`vax = n × u` 归一并在 `vax.z < 0` 时取反（垂直面板等价世界 Z 向上），使斜置面板 UV 不被斜切。
 - 西奈材质（`Tools/import_assets.py`）：`M_SinaiRoad`（Tex + NormalTex，Rough/Spec 参数）、`M_SinaiGround`（叠加层，Tex + NormalTex 默认 SaltPan_N）、`M_SinaiTerrain`（VertexColor × T_Sinai_Grain × macro(0.55+0.42·TexMacro) + Grain_N，Rough 0.92，Spec 0.22，TwoSided）、`M_Sign`（Unlit/自发光牌面与旗帜）、`M_Sea`（红海）。
 
-## 3. 贴图（90 张 → `/Game/FuelRace/Textures/`：世界 3 + 车辆 30 + 西奈 57）
+## 3. 贴图（118 张 → `/Game/FuelRace/Textures/`：世界 3 + 车辆 30 + 西奈 85，4K 升级版）
 
 世界贴图（3 张，`RawAssets/Textures/` 根目录）：
 
 | 贴图 | 分辨率 | 用途 | 生成方式 |
 | --- | --- | --- | --- |
-| T_TerrainDetail.png | 1024² | 地形细节（`M_Terrain`）：`VertexColor × Saturate(Tex×0.85+0.50)` | FFT 可平铺噪声（numpy） |
-| T_TrackDetail.png | 1024² | 赛道路面（`M_Track`）：双车辙位于 V≈0.315 / 0.685，`Saturate(Tex×1.55) × Tint`，双面 | FFT 可平铺噪声 + 车辙压痕 |
-| T_Noise.png | 512² | 通用噪声（粒子/辅助） | FFT 噪声 |
+| T_TerrainDetail.png | 4096² | 地形细节（`M_Terrain`）：`VertexColor × Saturate(Tex×0.85+0.50)` | FFT 可平铺噪声（numpy） |
+| T_TrackDetail.png | 4096² | 赛道路面（`M_Track`）：双车辙位于 V≈0.315 / 0.685，`Saturate(Tex×1.55) × Tint`，双面 | FFT 可平铺噪声 + 车辙压痕 |
+| T_Noise.png | 1024² | 通用噪声（粒子/辅助） | FFT 噪声 |
 
-车辆 PBR 贴图（30 张，`RawAssets/Textures/Vehicles/` 与 `Wheels/`，详见 2.1 节）：12 张 4096² 车身 BaseColor（3 车 × 4 涂装）+ 9 张 2048² 共享 Normal/ORM/Emissive + 9 张 1024² 车轮 BaseColor/Normal/ORM。导入时按后缀设置采样属性：`_BC` sRGB + `TC_DEFAULT`；`_N` 非 sRGB + `TC_NORMALMAP`；`_ORM` / `_E` 非 sRGB + `TC_DEFAULT`（Linear）。
+车辆 PBR 贴图（30 张，`RawAssets/Textures/Vehicles/` 与 `Wheels/`，详见 2.1 节）：12 张 4096² 车身 BaseColor（3 车 × 4 涂装）+ 6 张 4096² 共享 Normal/ORM + 3 张 2048² Emissive + 9 张 2048² 车轮 BaseColor/Normal/ORM。导入时按后缀设置采样属性：`_BC` sRGB + `TC_DEFAULT`；`_N` 非 sRGB + `TC_NORMALMAP`；`_ORM` / `_E` 非 sRGB + `TC_DEFAULT`（Linear）。
+
+**4K 升级分辨率分布**（`RawAssets/Textures/**/*.png`，118 张 / 1213.5 MB）：4096² × 56、4096×2048 × 18、2048×1024 × 17、2048² × 12、4096×1024 × 10、1024² × 3（Noise / CheckFlag / Flag）、1024×512 × 1（Barrier）、16×16 × 1（Flat_N）。`Content/FuelRace/Textures` 118 个 `.uasset` 共 1311.3 MB。
+
+导入属性（`Tools/import_assets.py::import_textures`）：`_N` → `srgb=False` + `TC_NORMALMAP` + `TEXTUREGROUP_WORLD_NORMAL_MAP`；`_ORM/_E` → `srgb=False` + `TC_DEFAULT`；其余 `srgb=True` + `TEXTUREGROUP_WORLD`；`max_texture_size=0`；`T_Sinai_*` / `T_PH_*` / `T_TerrainDetail` / `T_TrackDetail` 设 `never_stream=True`。`Config/DefaultEngine.ini` 新增 `[SystemSettings]`：`r.MaxAnisotropy=16`、`r.Streaming.PoolSize=2500`、`r.Streaming.LimitPoolSizeToVRAM=1`、`r.Streaming.MipBias=0`、`r.Streaming.UseAllMips=0`、`r.TextureStreaming=1`、`r.ScreenPercentage=100`。
+
+### 3.1 贴图清晰度 1K / 2K / 4K 与旧贴图归档（v6）
+
+- 诊断（用户反馈“游戏很模糊，是否贴图只有 1K”）：旧管线把 Poly Haven 2K 源缩为 1024² 平铺、2048×1024 路面（≈85 px/m），地形 2K/24 m（≈85 px/m），程序化贴图如车轮 1024²、Detail 1024²、Noise 512²、横幅 1024×256、路牌 768×384、赞助 512×256、人群 1024×512、方格旗 512²、护栏 512×256、拉力旗 256² 仅 1K；渲染侧未设 `lod_group` / `never_stream` / `max_texture_size`，`DefaultEngine.ini` 无 `[SystemSettings]`，后处理 Sharpen=0 / Fringe 0.3 / Bloom 0.4 / Vignette 0.3 / MotionBlur 0.10×1.6，TSR History 较低。
+- 修复：贴图全量升级 4K（上述分布）；`FuelWorld.cpp` 地形 UV 24 m/张（`X/1600` 系数）并调整叠加层重复距离（SS2/SS7 DuneSand 34→24 m、SS4 CoastSand 30→24 m、SS9 CityPaving 3.0→4.0 m）；`BuildLighting` 调优后处理（Bloom 0.32、Vignette 0.26、MotionBlur 0.05 / Max 0.8、SceneFringe 0.06、`bOverride_Sharpen=true; Sharpen=0.5f`）。
+- 游戏内选项第 07 行「贴图清晰度 / TEXTURE CLARITY」三态 1K / 2K / 4K（默认 4K，存 `UFuelSaveGame::TextureClarity`，`GraphicsVersion=3` 升级旧档）：`FFuelGraphics::Apply` 设引擎全局材质 mip 偏置 `r.MipMapLODBias`（1K→2、2K→1、4K→0，`ECVF_SetByGameSetting`，驱动全材质采样并保留各向异性）、`r.Streaming.PoolSize`（1200 / 2200 / 3200 MB，按档位与 `BaseQuality` 微调）与各向异性（1K→8、2K/4K→16；Base≥2）；TSR History 200%/150%/100%。命令行 `-TextureClarity=1k|2k|4k` 仅自动试玩生效。
+- （记录）曾试 `r.Streaming.MipBias` 与材质 MPC `TMVM_MipBias`：前者在编辑器 `-game` 被引擎强制置 0 且对 `never_stream` 贴图无效，后者会禁用各向异性，均弃用。
+- **旧贴图不删**：升级前的 1K/2K 贴图（116 个资源文件 + README，共 117 文件 / 255.3 MB，原路径结构 `Sinai/`、`Vehicles/`、`Wheels/`、`T_TerrainDetail.png`、`T_TrackDetail.png`、`T_Noise.png`）从 `0e6aa32` 恢复归档到 `RawAssets/LegacyTextures_1K2K/`，仅作归档，不参与导入与加载；游戏内清晰度切换在运行时完成，不替换/不删除任何 4K 资产。
 
 ## 4. 材质（5 个 → `/Game/FuelRace/Materials/`）
 
@@ -161,10 +177,10 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 - 已检查本机 Fab 库缓存（`D:\unreal objects\VaultCache`，7 个内容包：Destruction System、Midgardr、Modular Fantasy House、PlantsPack、Polar SciFi facility、SciFi Mega…、FabLibrary）：均为奇幻/北欧/科幻题材的二进制 `.uasset` 内容包，与本作「沙漠—红岩—火山—雪山越野」主题和自研 C++ 程序化世界（高度场地形、运行时拼接路线、参数化材质槽）不兼容，且无法满足"不得低模 / 高精度"与无版权风险要求。
 - 因此本作选择自建高精度资产：Blender 脚本参数化建模（倒角/修改器/细节件），全部以米制尺寸导出 FBX；车辆为本轮重建的超高面硬表面模型（车身 9.7–13.4 万面、车轮 2.2–2.4 万面）+ 30 张内程序化烘焙 PBR 贴图（见 2.1 节），车体全部文字/徽标均绘制在贴图上，不含任何文字/徽标几何。若后续需要替换，可直接把 Fab 的 FBX/glTF 资源按相同命名放入 `RawAssets/Meshes/` 并重跑 `Tools/import_assets.py`（材质槽名保持一致即可自动套用涂装逻辑；车辆贴图路径命名需匹配 `T_Car<车型>_BC_<涂装>` / `_N` / `_ORM` / `_E` 与 `T_Wheel<车型>_{BC,N,ORM}`）。
 
-### 6.1 Poly Haven CC0 实拍资产管线（2026-12-20，v5）
+### 6.1 Poly Haven CC0 实拍资产管线（2026-12-20，v6 / 4K）
 
-- 来源：<https://polyhaven.com/>（全部 CC0）。`Tools/fetch_polyhaven.py` 走官方 API `https://api.polyhaven.com/files/<id>` 拉取 2K `diff` + `nor_dx` JPG（贴图 13 套）与 FBX + 贴图（模型 7 个：`namaqualand_cliff_01/02`、`namaqualand_boulder_02..06`），落盘 `RawAssets/PolyHaven/`（含 `manifest.json`）。
-- 贴图：`Tools/build_ph_textures.py`（Blender 自带 python + PIL/numpy）按实拍覆盖米数调色/压缩对比后输出 1024² 平铺图（`T_Sinai_Grain/Cliff/WadiMud/SaltPan/GravelField/CityPaving` + `_N`，Coverage：aerial_sand 15 m、cliff_side 1.83 m、mud_cracked_dry_03 1.5 m 等）、2K 叠加层（`T_PH_DuneSand / CoastSand / CanyonFloor / RockFace / Rubble`）与 10 套 2048×1024 道路条带 `T_Sinai_RoadSS1..10`（+SS2..9 `_N`），并拷贝模型 FBX 为 `RawAssets/Meshes/SM_PH_Cliff01/Cliff02/Boulder1..5`（含 2K `T_PH_*_diff/_N`）。
+- 来源：<https://polyhaven.com/>（全部 CC0）。`Tools/fetch_polyhaven.py` 走官方 API `https://api.polyhaven.com/files/<id>`，支持 `2k` / `4k` / 两者（`FR_PH_SIZES` 或参数）：已下载 2K 与 4K 两套源（`RawAssets/PolyHaven/Textures/*_{2k,4k}.jpg` 26 张 ×2、`Models/<id>/*_{2k,4k}.jpg` 14 张 ×2，共 80 张 JPG，其中 4K 40 张 508 MB）与 7 个模型 FBX（`namaqualand_cliff_01/02`、`namaqualand_boulder_02..06`），落盘 `RawAssets/PolyHaven/`（含 `manifest.json`）。
+- 贴图：`Tools/build_ph_textures.py`（v6，Blender 自带 python + PIL/numpy；`TILE=4096`、`ROAD_W,ROAD_H=4096,2048`、`ROAD_N=2048×1024`、模型 `diff/nor` 4K）按实拍覆盖米数调色/压缩对比后输出 4K 平铺图（`T_Sinai_Grain/Cliff/WadiMud/SaltPan/GravelField/CityPaving` + `_N`，Coverage：aerial_sand 15 m、cliff_side 1.83 m、mud_cracked_dry_03 1.5 m 等）、4K 叠加层（`T_PH_DuneSand / CoastSand / CanyonFloor / RockFace / Rubble`）与 10 套 4096×2048 道路条带 `T_Sinai_RoadSS1..10`（+SS2..9 `_N` 2048×1024），并拷贝模型 FBX 为 `RawAssets/Meshes/SM_PH_Cliff01/Cliff02/Boulder1..5`（含 4K `T_PH_*_diff/_N`）。
 - 导入：`Tools/import_assets.py`（`M_SinaiGround` 增加 `UVScale` 标量；`SM_PH_*` 设 `build_nanite=True`；支持 `FR_IMPORT_ONLY` 只跑指定步骤）；`Tools/enable_nanite.py` 对 7 个 SM_PH 资产写 `nanite_settings.enabled` 并保存。
 - 布置：`AFuelWorld::BuildSinaiProps` 中 `PHCliff(...)` / `PHBoulders(...)` 按赛道里程-横向偏移（米）实例化进 `SinaiISMs` ISM（材质 `MakeSinaiSurfaceMID("T_PH_<model>_diff")` 自动匹配 `_N`）。
 
@@ -172,11 +188,11 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 
 | 目录 | 内容 |
 | --- | --- |
-| `ArtSource/Blender/` | Blender 生成脚本（`fr_lib.py`、`build_vehicles.py`、`vehicle_textures.py`、`render_vehicle_previews.py`、`build_world.py`、`gen_textures.py`、`gen_audio.py`）+ `Vehicles.blend` / `World.blend` 源文件 |
+| `ArtSource/Blender/` | Blender 生成脚本（`fr_lib.py`、`build_vehicles.py`、`vehicle_textures.py`、`upgrade_vehicle_textures.py`（单独重烘车辆/车轮 4K 贴图）、`render_vehicle_previews.py`、`build_world.py`、`gen_textures.py`、`gen_sinai_textures.py`、`build_sinai.py`、`gen_audio.py`）+ `Vehicles.blend` / `World.blend` 源文件 |
 | `ArtSource/Renders/` | Blender Cycles 预览渲染（13 张；车辆 5 张为带 PBR 贴图的装轮美化图：DuneReaper / DuneReaper_Rear / RidgeBreaker / SandViper / Wheels） |
-| `RawAssets/{Meshes,Textures,Audio}/` | 导入前的原始资产：FBX 27、PNG 33（世界 3 + 车辆 30）、WAV 10 |
-| `Content/FuelRace/` | 已导入的 UE 资产（Meshes 27、Textures 33、Materials 5、Audio 10、Maps/PrimeRidge） |
-| `Tools/` | `Env.ps1`（环境变量与工具路径）、`import_assets.py`（导入/材质/地图）、`verify_vehicle_assets.py`（车辆资产校验）、`ue_test.py` |
+| `RawAssets/{Meshes,Textures,Audio}/` | 导入前的原始资产：FBX 56（27 基础 + 22 西奈 + 7 Poly Haven）、PNG 118（世界 3 + 车辆 30 + 西奈 85，4K 规格，1213.5 MB）、WAV 10；另有 `RawAssets/PolyHaven/`（80 JPG 2K/4K 源 + 模型 FBX）与 `RawAssets/LegacyTextures_1K2K/`（旧 1K/2K 贴图 117 文件 / 255.3 MB 归档，不加载） |
+| `Content/FuelRace/` | 已导入的 UE 资产（Meshes 56、Textures 118（1311.3 MB）、Materials 10、Audio 10、Maps/PrimeRidge） |
+| `Tools/` | `Env.ps1`（环境变量与工具路径）、`fetch_polyhaven.py`、`build_ph_textures.py`（4K v6）、`import_assets.py`（导入/材质/地图）、`verify_vehicle_assets.py`（车辆资产校验）、`enable_nanite.py`、`ue_test.py` |
 | `Screenshots/` | 自动试玩截图（主流程 01–08、FreeRide 四天气、Event2 风暴、Event3 暴雪、Packaged 打包版冒烟） |
 | `Build/` | 打包后的 Windows Shipping 版本 |
 | `Docs/` | 设计文档、资产管线、QA 报告 |

@@ -251,7 +251,7 @@ void AFuelWorld::BuildWorld()
 	ShowRoute(-1);
 	SetCachesVisible(false);
 	bWeatherBuilt = true;
-	UE_LOG(LogTemp, Display, TEXT("[FuelRace] World built: %d terrain cells, %d props, %d scatter comps, %d caches."), FuelConst::TerrainCells, PropComponents.Num(), ScatterISMs.Num(), CacheComponents.Num());
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] World built: %d terrain cells, %d props, %d scatter comps, %d caches, %d colliders (%d knockable props)."), FuelConst::TerrainCells, PropComponents.Num(), ScatterISMs.Num(), CacheComponents.Num(), Colliders.Num(), Knockables.Num());
 }
 
 void AFuelWorld::BuildTerrain()
@@ -381,6 +381,14 @@ FVector AFuelWorld::SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutD
 	return RS.PosAt(K, RS.StageLen(K) * FMath::Clamp(Fraction, 0.f, 1.f), OutDir);
 }
 
+float AFuelWorld::SinaiStageLengthM(int32 Stage) const
+{
+	FuelWorldLocal::FSinaiRouteSampler RS;
+	RS.Init();
+	const int32 K = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
+	return RS.StageLen(K);
+}
+
 void AFuelWorld::BuildSinaiTerrain()
 {
 	using namespace FuelWorldLocal;
@@ -412,7 +420,7 @@ void AFuelWorld::BuildSinaiTerrain()
 			const float Z = FFuelTerrain::HeightCm(X, Y);
 			Zs[IY * V + IX] = Z;
 			Verts.Add(FVector(X, Y, Z));
-			UVs.Add(FVector2D(X / 2400.f, Y / 2400.f)); // world-planar 24 m grain tiles
+			UVs.Add(FVector2D(X / 1600.f, Y / 1600.f)); // world-planar 16 m grain tiles (4K T_Sinai_Grain -> 256 px/m)
 			Colors.Add(FFuelTerrain::ColorAt(X, Y));
 		}
 	}
@@ -685,14 +693,15 @@ void AFuelWorld::BuildSinaiOverlays()
 	// Poly Haven CC0 photo textures (cracked mud, salt crust, crushed rock, brick pavers, wind-rippled dune sand,
 	// gravelly beach, red canyon floor) tile in real-world metres (see Tools/build_ph_textures.py for the coverage).
 	// SS3 canyon floor, SS2 dune highway, SS4 shoreline, SS5 wadi mud, SS6 salt pan, SS8 maze dunes, SS9 gravel, SS10 paving.
+	// v6 (4K textures): every photo layer is 4096^2 now, so the tiling distances were pulled in to ~170-1100 px/m.
 	AddStrips(2, 46.f, 4.6f, TEXT("T_PH_CanyonFloor"));
-	AddStrips(1, 74.f, 34.f, TEXT("T_PH_DuneSand"));
-	AddStrips(3, 70.f, 30.f, TEXT("T_PH_CoastSand"));
+	AddStrips(1, 74.f, 24.f, TEXT("T_PH_DuneSand"));
+	AddStrips(3, 70.f, 24.f, TEXT("T_PH_CoastSand"));
 	AddStrips(4, 36.f, 5.0f, TEXT("T_Sinai_WadiMud"));
 	AddStrips(5, 74.f, 6.0f, TEXT("T_Sinai_SaltPan"));
-	AddStrips(7, 74.f, 34.f, TEXT("T_PH_DuneSand"));
+	AddStrips(7, 74.f, 24.f, TEXT("T_PH_DuneSand"));
 	AddStrips(8, 62.f, 5.0f, TEXT("T_Sinai_GravelField"));
-	AddStrips(9, 46.f, 3.0f, TEXT("T_Sinai_CityPaving"));
+	AddStrips(9, 46.f, 4.0f, TEXT("T_Sinai_CityPaving"));
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
 	{
@@ -700,7 +709,7 @@ void AFuelWorld::BuildSinaiOverlays()
 		FVector D = FVector::ForwardVector;
 		RS.PosAt(0, 46.f, &D);
 		const FVector R(-D.Y, D.X, 0.f);
-		const float HL = 64.f, HW = 24.f, TileM = 3.0f; // 2 m brick pavers tiled every 3 m so the apron reads as real paving
+		const float HL = 64.f, HW = 24.f, TileM = 4.0f; // 4K brick pavers tiled every 4 m (~1024 px/m) so the apron reads as real paving
 		const int32 NX = 8, NY = 4;
 		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 		for (int32 IY = 0; IY <= NY; ++IY)
@@ -739,15 +748,18 @@ void AFuelWorld::BuildLighting()
 {
 	FPostProcessSettings& S = PostProcess->Settings;
 	S.bOverride_AutoExposureBias = true; S.AutoExposureBias = 0.2f;
-	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.4f;
-	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.3f;
+	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.32f;
+	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.26f;
 	S.bOverride_FilmSlope = true; S.FilmSlope = 0.9f;
 	S.bOverride_FilmToe = true; S.FilmToe = 0.55f;
 	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(0.97, 0.97, 0.97, 1.0);
 	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.03, 1.03, 1.03, 1.0);
-	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.10f;
-	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 1.6f;
-	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.3f;
+	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.05f;
+	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.8f;
+	// v6 sharpness pass: the 0.3 chromatic fringe + 0.4 bloom + TSR were reading as "out of focus" over the 4K ground.
+	// A tuned tonemapper sharpen (post-process Sharpen) restores crisp aggregate / gravel edges without haloing.
+	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.06f;
+	S.bOverride_Sharpen = true; S.Sharpen = 0.5f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.0f;
 }
@@ -1118,6 +1130,64 @@ void AFuelWorld::BuildProps()
 	}
 	GatePylonL->SetVisibility(false);
 	GatePylonR->SetVisibility(false);
+
+	// ---------------------------------------------------------------------------------------------------------
+	// Scene collision for every Prime Ridge prop (this function only creates PR props; Sinai props come later).
+	// ---------------------------------------------------------------------------------------------------------
+	for (int32 I = 0; I < PropComponents.Num(); ++I)
+	{
+		UStaticMeshComponent* C = PropComponents[I];
+		if (!C || !C->GetStaticMesh()) continue;
+		const FString Name = C->GetStaticMesh()->GetName();
+		const FBoxSphereBounds LB = C->GetStaticMesh()->GetBounds();
+		const FTransform Xf = C->GetComponentTransform();
+		const FVector S = Xf.GetScale3D().GetAbs();
+		const float Sc = FMath::Max3(S.X, S.Y, S.Z);
+		if (Name == TEXT("SM_StartGate"))
+		{
+			// Festival start gantry: only the two pylon legs (plinth 3x3 m at span 15.2 m) are solid.
+			RegisterGantryLegs(C, 15.2f, 1.55f, 1.70f, 11.0f);
+		}
+		else if (Name == TEXT("SM_Arch_01"))
+		{
+			// Natural sandstone arch: two rock legs at half-span 9.5 m; the opening stays drivable.
+			RegisterGantryLegs(C, 8.9f, 2.3f, 2.3f, 8.6f);
+		}
+		else if (Name.StartsWith(TEXT("SM_Billboard")))
+		{
+			// Elevated billboards: the support posts are solid, the space under the panel stays open.
+			RegisterBillboardPosts(C);
+		}
+		else if (Name == TEXT("SM_WindTurbine"))
+		{
+			// Tower base only (the rotor radius is huge and must not become an invisible wall).
+			const float HalfZ = LB.BoxExtent.Z * S.Z;
+			const FVector Base = Xf.GetLocation();
+			AddRoundCollider(FVector(Base.X, Base.Y, Base.Z + HalfZ), 250.f * FMath::Max(S.X, S.Y), HalfZ);
+		}
+		else if (Name == TEXT("SM_RadioTower"))
+		{
+			const float R = FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y) * 0.72f;
+			RegisterPropRoundCollider(C, R);
+		}
+		else if (Name == TEXT("SM_Container") && Sc < 0.5f)
+		{
+			// The 0.28-scale cargo boxes lining the hub lane are small enough to be sent flying.
+			RegisterPropKnockable(C, 85.f);
+		}
+		else
+		{
+			// Refuel station, cargo containers, observatory: solid oriented boxes from their mesh bounds.
+			RegisterPropCollider(C);
+		}
+	}
+	// Checkpoint flare pylons: colliders follow the active checkpoint (disabled while hidden).
+	if (GatePylonL && GatePylonL->GetStaticMesh())
+	{
+		const FBoxSphereBounds LB = GatePylonL->GetStaticMesh()->GetBounds();
+		PylonColliderL = AddRoundCollider(FVector::ZeroVector, LB.BoxExtent.X * 1.25f * 0.9f, LB.BoxExtent.Z * 1.25f, -1, false);
+		PylonColliderR = AddRoundCollider(FVector::ZeroVector, LB.BoxExtent.X * 1.25f * 0.9f, LB.BoxExtent.Z * 1.25f, -1, false);
+	}
 }
 
 // =================================================================================================
@@ -1148,21 +1218,31 @@ void AFuelWorld::BuildSinaiProps()
 	{
 		const FVector P0 = FFuelTracks::ControlPosCm(0, 0);
 		const FVector D0 = FFuelTracks::ControlDir(0, 0);
-		AddProp(TEXT("SM_Sinai_Gantry"), FVector(P0.X, P0.Y, FFuelTerrain::SinaiMeshHeightCm(P0.X, P0.Y) - 12.f), YawOf(D0), 1.0f, GateSteel, 0);
+		if (UStaticMeshComponent* G = AddProp(TEXT("SM_Sinai_Gantry"), FVector(P0.X, P0.Y, FFuelTerrain::SinaiMeshHeightCm(P0.X, P0.Y) - 12.f), YawOf(D0), 1.0f, GateSteel, 0))
+			RegisterGantryLegs(G, 8.5f, 0.98f, 1.35f, 4.2f);
 		for (int32 B = 1; B <= 9; ++B)
 		{
 			const int32 Ctrl = FFuelTracks::GateControl(0, B - 1);
 			const FVector P = FFuelTracks::ControlPosCm(0, Ctrl);
 			const FVector D = FFuelTracks::ControlDir(0, Ctrl);
 			const float Sc = (B == 9) ? 1.34f : 1.0f; // SS10 boulevard is 17 m wide: wider gate frame
-			AddProp(TEXT("SM_Sinai_Gantry"), FVector(P.X, P.Y, FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) - 12.f), YawOf(D), Sc, GateSteel, B);
+			if (UStaticMeshComponent* G = AddProp(TEXT("SM_Sinai_Gantry"), FVector(P.X, P.Y, FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) - 12.f), YawOf(D), Sc, GateSteel, B))
+				RegisterGantryLegs(G, 8.5f, 0.98f, 1.35f, 4.2f);
 		}
 		{
 			const FVector P = FFuelTracks::ControlPosCm(0, FFuelTracks::GateControl(0, 9));
 			const FVector D = FFuelTracks::ControlDir(0, FFuelTracks::GateControl(0, 9));
-			AddProp(TEXT("SM_Sinai_FinishGate"), FVector(P.X, P.Y, FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) - 12.f), YawOf(D), 1.0f, GateSteel, 9);
+			if (UStaticMeshComponent* G = AddProp(TEXT("SM_Sinai_FinishGate"), FVector(P.X, P.Y, FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) - 12.f), YawOf(D), 1.0f, GateSteel, 9))
+				RegisterGantryLegs(G, 11.0f, 1.32f, 1.45f, 4.6f);
 		}
 	}
+
+	// Road boards are roadside furniture with light bracing: a car hit knocks them flying.
+	auto AddBoard = [&](const FVector& P, float YawDeg, float Scale, int32 Variant)
+	{
+		if (UStaticMeshComponent* C = AddProp(TEXT("SM_Sinai_RoadBoard"), P, YawDeg, Scale, GateSteel, Variant))
+			RegisterPropKnockable(C, 85.f);
+	};
 
 	// ---------------------------------------------------------------- Stage road boards (SS2..SS9) + sponsor hoardings
 	{
@@ -1173,8 +1253,8 @@ void AFuelWorld::BuildSinaiProps()
 			FVector D1, D2;
 			const FVector P1 = RS.PosAt(Stage, FMath::Min(14.f, Len * 0.2f), &D1, HW + 4.6f);
 			const FVector P2 = RS.PosAt(Stage, FMath::Min(Len * 0.5f, Len - 25.f), &D2, -(HW + 4.6f));
-			AddProp(TEXT("SM_Sinai_RoadBoard"), FVector(P1.X, P1.Y, P1.Z - 6.f), YawOf(D1), 1.0f, GateSteel, Stage);
-			AddProp(TEXT("SM_Sinai_RoadBoard"), FVector(P2.X, P2.Y, P2.Z - 6.f), YawOf(D2), 1.0f, GateSteel, Stage);
+			AddBoard(FVector(P1.X, P1.Y, P1.Z - 6.f), YawOf(D1), 1.0f, Stage);
+			AddBoard(FVector(P2.X, P2.Y, P2.Z - 6.f), YawOf(D2), 1.0f, Stage);
 		}
 		// Sponsor hoarding rows: SS9 gravel attack, salt flat straight, dune highway.
 		auto SponsorRow = [&](int32 Stage, float StartM, float StepM, int32 Count, int32 Seed)
@@ -1188,7 +1268,7 @@ void AFuelWorld::BuildSinaiProps()
 				const float Side = ((I + Seed) & 1) ? 1.f : -1.f;
 				FVector D;
 				const FVector P = RS.PosAt(Stage, At, &D, Side * (HW + 4.4f));
-				AddProp(TEXT("SM_Sinai_RoadBoard"), FVector(P.X, P.Y, P.Z - 6.f), YawOf(D), 1.05f, GateSteel, 100 + ((I + Seed) % 6));
+				AddBoard(FVector(P.X, P.Y, P.Z - 6.f), YawOf(D), 1.05f, 100 + ((I + Seed) % 6));
 			}
 		};
 		SponsorRow(8, 10.f, 34.f, 16, 0);     // SS9 gravel attack: dense hoarding line
@@ -1204,7 +1284,9 @@ void AFuelWorld::BuildSinaiProps()
 			FVector D;
 			const FVector P = RS.PosAt(Stage, AtM, &D, LateralM);
 			const float Yaw = YawOf(D) + (LateralM > 0.f ? -90.f : 90.f);
-			AddProp(TEXT("SM_Sinai_Grandstand"), FVector(P.X, P.Y, P.Z - 16.f), Yaw, Scale, StandRock, -1);
+			// Concrete grandstand block: solid oriented box collider.
+			if (UStaticMeshComponent* C = AddProp(TEXT("SM_Sinai_Grandstand"), FVector(P.X, P.Y, P.Z - 16.f), Yaw, Scale, StandRock, -1))
+				RegisterPropCollider(C);
 		};
 		// SS1 start arena
 		AddStand(0, 16.f, 21.f, 1.0f);
@@ -1616,36 +1698,38 @@ void AFuelWorld::BuildSinaiProps()
 		PHBoulders(8, 14, 7.f, 26.f, 0.8f, 2.2f, 14.f);    // SS9 gravel
 		PHBoulders(5, 5, 55.f, 105.f, 0.8f, 1.6f, 14.f);   // SS6 salt pan rim
 	// (西奈不再散布 PR 的低模 SM_Scrub 灌木：轮廓与高精度道具不协调。)
-	// Flush the instanced batches.
-	SpawnSinaiISM(TEXT("SM_Sinai_Barrier"), XBarrier, GateSteel);
-	SpawnSinaiISM(TEXT("SM_Sinai_FlagPole"), XFlag, GateSteel);
-	SpawnSinaiISM(TEXT("SM_Sinai_DuneMarker"), XMarker, GateSteel);
-	SpawnSinaiISM(TEXT("SM_Sinai_LampPost"), XLamp, GateSteel);
-	SpawnSinaiISM(TEXT("SM_Sinai_Tent"), XTent, CityRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_TireStack"), XTire, GateSteel);
-	SpawnSinaiISM(TEXT("SM_Sinai_Palm"), XPalm, PalmRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_Building_A"), XBldA, CityRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_Building_B"), XBldB, CityRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_Building_C"), XBldC, CityRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_Building_D"), XBldD, CityRock);
-	SpawnSinaiISM(TEXT("SM_Sinai_Mosque"), XMosque, CityRock);
+	// ---- Scene collision: every instanced prop type gets colliders (solid statics vs knockable small props) --------
+	// Knockable small props (launched flying on impact): water barriers, flag poles, dune markers, tire stacks.
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Barrier"), XBarrier, GateSteel)) RegisterISMKnockables(M, XBarrier, 55.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_FlagPole"), XFlag, GateSteel)) RegisterISMKnockables(M, XFlag, 38.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_DuneMarker"), XMarker, GateSteel)) RegisterISMKnockables(M, XMarker, 10.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_TireStack"), XTire, GateSteel)) RegisterISMKnockables(M, XTire, 70.f);
+	// Solid statics: thin round colliders for posts / trunks, oriented boxes for buildings, tents and rocks.
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_LampPost"), XLamp, GateSteel)) RegisterISMColliders(M, XLamp, true, 34.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Tent"), XTent, CityRock)) RegisterISMColliders(M, XTent, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Palm"), XPalm, PalmRock)) RegisterISMColliders(M, XPalm, true, 52.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Building_A"), XBldA, CityRock)) RegisterISMColliders(M, XBldA, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Building_B"), XBldB, CityRock)) RegisterISMColliders(M, XBldB, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Building_C"), XBldC, CityRock)) RegisterISMColliders(M, XBldC, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Building_D"), XBldD, CityRock)) RegisterISMColliders(M, XBldD, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Sinai_Mosque"), XMosque, CityRock)) RegisterISMColliders(M, XMosque, false, 0.f, 1.f);
 	// UVScale densifies the Poly Haven cliff_side photo texture (1.83 m real coverage) over the box-mapped rocks.
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Boulder_A"), XRock1, TEXT("T_Sinai_Cliff"), 1.2f);
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Boulder_B"), XRock2, TEXT("T_Sinai_Cliff"), 1.2f);
-	SpawnSinaiISM(TEXT("SM_Rock_04"), XRock4, RedRockS);
-	SpawnSinaiISM(TEXT("SM_Rock_05"), XRock5, RedRockS);
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f);
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f);
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 6.0f);
-	SpawnSinaiTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Boulder_A"), XRock1, TEXT("T_Sinai_Cliff"), 1.2f)) RegisterISMColliders(M, XRock1, true, 0.f, 0.76f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Boulder_B"), XRock2, TEXT("T_Sinai_Cliff"), 1.2f)) RegisterISMColliders(M, XRock2, true, 0.f, 0.76f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Rock_04"), XRock4, RedRockS)) RegisterISMColliders(M, XRock4, true, 0.f, 0.76f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Rock_05"), XRock5, RedRockS)) RegisterISMColliders(M, XRock5, true, 0.f, 0.76f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterISMColliders(M, XCliffA, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterISMColliders(M, XCliffB, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 6.0f)) RegisterISMColliders(M, XMesa, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f)) RegisterISMColliders(M, XSpire, false, 0.f, 1.f);
 	// Poly Haven scanned models (own UVs + 2K photo textures, UVScale 1).
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff02"), XPHCliff02, TEXT("T_PH_Cliff02_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder1"), XPHB1, TEXT("T_PH_Boulder1_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder2"), XPHB2, TEXT("T_PH_Boulder2_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder3"), XPHB3, TEXT("T_PH_Boulder3_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder4"), XPHB4, TEXT("T_PH_Boulder4_diff"));
-	SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder5"), XPHB5, TEXT("T_PH_Boulder5_diff"));
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"))) RegisterISMColliders(M, XPHCliff01, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff02"), XPHCliff02, TEXT("T_PH_Cliff02_diff"))) RegisterISMColliders(M, XPHCliff02, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder1"), XPHB1, TEXT("T_PH_Boulder1_diff"))) RegisterISMColliders(M, XPHB1, true, 0.f, 0.72f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder2"), XPHB2, TEXT("T_PH_Boulder2_diff"))) RegisterISMColliders(M, XPHB2, true, 0.f, 0.72f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder3"), XPHB3, TEXT("T_PH_Boulder3_diff"))) RegisterISMColliders(M, XPHB3, true, 0.f, 0.72f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder4"), XPHB4, TEXT("T_PH_Boulder4_diff"))) RegisterISMColliders(M, XPHB4, true, 0.f, 0.72f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder5"), XPHB5, TEXT("T_PH_Boulder5_diff"))) RegisterISMColliders(M, XPHB5, true, 0.f, 0.72f);
 	}
 }
 
@@ -1699,7 +1783,7 @@ UInstancedStaticMeshComponent* AFuelWorld::MakeScatterISM(const FString& MeshPat
 	return ISM;
 }
 
-void AFuelWorld::ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance)
+void AFuelWorld::ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance, int32 ColliderKind)
 {
 	if (!ISM) return;
 	FRandomStream R(Seed);
@@ -1726,7 +1810,13 @@ void AFuelWorld::ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Coun
 		const float Sink = (B == EFuelBiome::Alpine ? 18.f : 12.f) * Scale;
 		Xf.Add(FTransform(FRotator(0.f, Yaw, 0.f), FVector(X, Y, Ground - Sink), FVector(Scale, Scale, Scale * R.FRandRange(0.88f, 1.12f))));
 	}
-	if (Xf.Num() > 0) ISM->AddInstances(Xf, false, true, false);
+	if (Xf.Num() > 0)
+	{
+		ISM->AddInstances(Xf, false, true, false);
+		// Scene collision for scattered props: 1 = boulder (round, 0.75 x bounds radius), 2 = tree / cactus trunk.
+		if (ColliderKind == 1) RegisterISMColliders(ISM, Xf, true, 0.f, 0.75f);
+		else if (ColliderKind == 2) RegisterISMColliders(ISM, Xf, true, 0.f, 0.16f);
+	}
 }
 
 void AFuelWorld::BuildScatter()
@@ -1738,29 +1828,29 @@ void AFuelWorld::BuildScatter()
 	for (int32 K = 1; K <= 3; ++K)
 	{
 		const FString P = MP(*FString::Printf(TEXT("SM_Rock_0%d"), K));
-		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), SandRock, false), 42, 90.f, 1000.f, 1.3f, 5.4f, 1, 100 + K, 2800.f);
-		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), RedRock, false), 30, 160.f, 980.f, 1.8f, 6.2f, 2, 200 + K, 3200.f);
-		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), DarkRock, false), 27, 120.f, 950.f, 1.4f, 5.2f, 4, 300 + K, 3000.f);
-		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), AlpineRockSnow, true), 25, 140.f, 1040.f, 1.6f, 5.8f, 8, 400 + K, 3200.f);
+		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), SandRock, false), 42, 90.f, 1000.f, 1.3f, 5.4f, 1, 100 + K, 2800.f, 1);
+		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), RedRock, false), 30, 160.f, 980.f, 1.8f, 6.2f, 2, 200 + K, 3200.f, 1);
+		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), DarkRock, false), 27, 120.f, 950.f, 1.4f, 5.2f, 4, 300 + K, 3000.f, 1);
+		ScatterInstances(MakeScatterISM(P, TEXT("Rock"), AlpineRockSnow, true), 25, 140.f, 1040.f, 1.6f, 5.8f, 8, 400 + K, 3200.f, 1);
 	}
 	// Hero boulders 04 / 05
 	const FString GiantA = MP(TEXT("SM_Rock_04"));
 	const FString GiantB = MP(TEXT("SM_Rock_05"));
-	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), SandRock, false), 7, 340.f, 1000.f, 7.f, 15.f, 1, 501, 9500.f);
-	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), RedRock, false), 6, 280.f, 980.f, 7.f, 16.f, 2, 502, 10000.f);
-	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), DarkRock, false), 5, 300.f, 920.f, 7.f, 14.f, 4, 503, 10000.f);
-	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), AlpineRockSnow, true), 6, 260.f, 1000.f, 8.f, 17.f, 8, 504, 10500.f);
-	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), SandRock, false), 6, 360.f, 1000.f, 7.f, 15.f, 1, 511, 9500.f);
-	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), RedRock, false), 6, 260.f, 980.f, 8.f, 17.f, 2, 512, 10000.f);
-	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), DarkRock, false), 5, 280.f, 920.f, 7.f, 15.f, 4, 513, 10000.f);
-	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), AlpineRock, true), 7, 260.f, 1000.f, 8.f, 18.f, 8, 514, 10500.f);
+	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), SandRock, false), 7, 340.f, 1000.f, 7.f, 15.f, 1, 501, 9500.f, 1);
+	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), RedRock, false), 6, 280.f, 980.f, 7.f, 16.f, 2, 502, 10000.f, 1);
+	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), DarkRock, false), 5, 300.f, 920.f, 7.f, 14.f, 4, 503, 10000.f, 1);
+	ScatterInstances(MakeScatterISM(GiantA, TEXT("Rock"), AlpineRockSnow, true), 6, 260.f, 1000.f, 8.f, 17.f, 8, 504, 10500.f, 1);
+	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), SandRock, false), 6, 360.f, 1000.f, 7.f, 15.f, 1, 511, 9500.f, 1);
+	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), RedRock, false), 6, 260.f, 980.f, 8.f, 17.f, 2, 512, 10000.f, 1);
+	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), DarkRock, false), 5, 280.f, 920.f, 7.f, 15.f, 4, 513, 10000.f, 1);
+	ScatterInstances(MakeScatterISM(GiantB, TEXT("Rock"), AlpineRock, true), 7, 260.f, 1000.f, 8.f, 18.f, 8, 514, 10500.f, 1);
 
-	// Vegetation and desert details
-	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Cactus")), TEXT("Plant"), SandRock, false), 95, 80.f, 1000.f, 0.8f, 1.9f, 1, 601, 2300.f);
-	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Pine")), TEXT("Plant"), AlpineRock, true), 160, 130.f, 1030.f, 0.85f, 1.9f, 8, 602, 2600.f);
-	ScatterInstances(MakeScatterISM(MP(TEXT("SM_DeadTree")), TEXT("Plant"), RedRock, false), 42, 100.f, 1000.f, 0.8f, 1.7f, 6, 603, 2500.f);
-	ScatterInstances(MakeScatterISM(MP(TEXT("SM_DeadTree")), TEXT("Plant"), SandRock, false), 28, 90.f, 1000.f, 0.7f, 1.4f, 1, 604, 2500.f);
-	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Scrub")), TEXT("Plant"), SandRock, false), 170, 60.f, 1000.f, 0.7f, 1.5f, 3, 605, 1700.f);
+	// Vegetation and desert details (trees / cacti collide with a thin trunk collider; scrub is soft and passable)
+	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Cactus")), TEXT("Plant"), SandRock, false), 95, 80.f, 1000.f, 0.8f, 1.9f, 1, 601, 2300.f, 2);
+	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Pine")), TEXT("Plant"), AlpineRock, true), 160, 130.f, 1030.f, 0.85f, 1.9f, 8, 602, 2600.f, 2);
+	ScatterInstances(MakeScatterISM(MP(TEXT("SM_DeadTree")), TEXT("Plant"), RedRock, false), 42, 100.f, 1000.f, 0.8f, 1.7f, 6, 603, 2500.f, 2);
+	ScatterInstances(MakeScatterISM(MP(TEXT("SM_DeadTree")), TEXT("Plant"), SandRock, false), 28, 90.f, 1000.f, 0.7f, 1.4f, 1, 604, 2500.f, 2);
+	ScatterInstances(MakeScatterISM(MP(TEXT("SM_Scrub")), TEXT("Plant"), SandRock, false), 170, 60.f, 1000.f, 0.7f, 1.5f, 3, 605, 1700.f, 0);
 }
 
 void AFuelWorld::BuildWeatherFX()
@@ -2006,7 +2096,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	{
 		FPostProcessSettings& S = PostProcess->Settings;
 		S.AutoExposureBias = CurParams.ExposureBias;
-		S.VignetteIntensity = (TargetWeather == EFuelWeather::Clear) ? 0.34f : 0.45f;
+		S.VignetteIntensity = (TargetWeather == EFuelWeather::Clear) ? 0.26f : 0.34f;
 	}
 }
 
@@ -2159,6 +2249,20 @@ void AFuelWorld::SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVis
 		GatePylonR->SetWorldLocationAndRotation(CP + Rt * 1650.f, FRotator(0.f, Yaw, 0.f));
 		GatePylonL->SetVisibility(bGateShow);
 		GatePylonR->SetVisibility(bGateShow);
+		// Keep the pylon colliders on the active checkpoint (solid only while the pylons are shown).
+		auto SyncPylonCollider = [&](int32 ColIdx, UStaticMeshComponent* Pylon)
+		{
+			if (!Colliders.IsValidIndex(ColIdx) || !Pylon || !Pylon->GetStaticMesh()) return;
+			const FBoxSphereBounds LB = Pylon->GetStaticMesh()->GetBounds();
+			const FTransform Xf = Pylon->GetComponentTransform();
+			FFuelCollider& C = Colliders[ColIdx];
+			C.Center = Xf.TransformPosition(LB.Origin);
+			C.ZMin = C.Center.Z - C.HalfExt.Z;
+			C.ZMax = C.Center.Z + C.HalfExt.Z;
+			C.bEnabled = bGateShow;
+		};
+		SyncPylonCollider(PylonColliderL, GatePylonL);
+		SyncPylonCollider(PylonColliderR, GatePylonR);
 	}
 	if (bVisible)
 	{
@@ -2219,4 +2323,478 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	}
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
+	UpdateKnockables(Dt);
+}
+
+// =================================================================================================
+// Scene collision: analytic colliders + knockable small props
+// =================================================================================================
+
+int32 AFuelWorld::AddBoxCollider(const FVector& CenterCm, const FVector& HalfExtCm, float YawRad, float ZMinCm, float ZMaxCm, int32 KnockIdx, bool bEnabled)
+{
+	FFuelCollider C;
+	C.Center = CenterCm;
+	C.HalfExt = FVector(FMath::Max(HalfExtCm.X, 6.f), FMath::Max(HalfExtCm.Y, 6.f), FMath::Max(HalfExtCm.Z, 6.f));
+	C.YawRad = YawRad;
+	C.bRound = false;
+	C.ZMin = ZMinCm;
+	C.ZMax = ZMaxCm;
+	C.BoundRadius = FMath::Sqrt(C.HalfExt.X * C.HalfExt.X + C.HalfExt.Y * C.HalfExt.Y);
+	C.KnockIdx = KnockIdx;
+	C.bEnabled = bEnabled;
+	return Colliders.Add(C);
+}
+
+int32 AFuelWorld::AddRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 KnockIdx, bool bEnabled)
+{
+	FFuelCollider C;
+	C.Center = CenterCm;
+	C.HalfExt = FVector(FMath::Max(RadiusCm, 6.f), FMath::Max(RadiusCm, 6.f), FMath::Max(HalfHeightCm, 6.f));
+	C.YawRad = 0.f;
+	C.bRound = true;
+	C.ZMin = CenterCm.Z - C.HalfExt.Z;
+	C.ZMax = CenterCm.Z + C.HalfExt.Z;
+	C.BoundRadius = C.HalfExt.X;
+	C.KnockIdx = KnockIdx;
+	C.bEnabled = bEnabled;
+	return Colliders.Add(C);
+}
+
+void AFuelWorld::RegisterPropCollider(UStaticMeshComponent* Comp)
+{
+	if (!Comp || !Comp->GetStaticMesh()) return;
+	const FBoxSphereBounds LB = Comp->GetStaticMesh()->GetBounds();
+	const FTransform Xf = Comp->GetComponentTransform();
+	const FVector S = Xf.GetScale3D().GetAbs();
+	const FVector Center = Xf.TransformPosition(LB.Origin);
+	const FVector Half(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y, LB.BoxExtent.Z * S.Z);
+	const float Yaw = FMath::DegreesToRadians(Xf.Rotator().Yaw);
+	AddBoxCollider(Center, Half, Yaw, Center.Z - Half.Z, Center.Z + Half.Z);
+}
+
+void AFuelWorld::RegisterPropRoundCollider(UStaticMeshComponent* Comp, float RadiusCm)
+{
+	if (!Comp || !Comp->GetStaticMesh()) return;
+	const FBoxSphereBounds LB = Comp->GetStaticMesh()->GetBounds();
+	const FTransform Xf = Comp->GetComponentTransform();
+	const FVector S = Xf.GetScale3D().GetAbs();
+	const FVector Center = Xf.TransformPosition(LB.Origin);
+	AddRoundCollider(Center, RadiusCm, LB.BoxExtent.Z * S.Z);
+}
+
+void AFuelWorld::RawRegisterKnockable(UInstancedStaticMeshComponent* ISM, UStaticMeshComponent* Comp, int32 InstanceIdx, const FTransform& WorldXf, float MassKg)
+{
+	UStaticMesh* SM = ISM ? ISM->GetStaticMesh() : (Comp ? Comp->GetStaticMesh() : nullptr);
+	if (!SM) return;
+	const FBoxSphereBounds LB = SM->GetBounds();
+	const FVector S = WorldXf.GetScale3D().GetAbs();
+	const FVector Half(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y, LB.BoxExtent.Z * S.Z);
+	FFuelKnockable K;
+	K.ISM = ISM;
+	K.Comp = Comp;
+	K.InstanceIdx = InstanceIdx;
+	K.RestXf = WorldXf;
+	K.Scale = WorldXf.GetScale3D();
+	K.LocalCenterCm = LB.Origin;
+	K.HalfExtCm = Half;
+	K.RestCenter = WorldXf.TransformPosition(LB.Origin);
+	K.RestQ = WorldXf.GetRotation();
+	K.CurCenter = K.RestCenter;
+	K.CurQ = K.RestQ;
+	K.MassKg = MassKg;
+	const int32 KnockIdx = Knockables.Add(K);
+	const float YawRad = FMath::DegreesToRadians(WorldXf.Rotator().Yaw);
+	const int32 ColIdx = AddBoxCollider(K.RestCenter, Half, YawRad, K.RestCenter.Z - Half.Z, K.RestCenter.Z + Half.Z, KnockIdx);
+	Knockables[KnockIdx].ColliderIdx = ColIdx;
+}
+
+void AFuelWorld::RegisterPropKnockable(UStaticMeshComponent* Comp, float MassKg)
+{
+	if (!Comp) return;
+	RawRegisterKnockable(nullptr, Comp, -1, Comp->GetComponentTransform(), MassKg);
+}
+
+void AFuelWorld::RegisterISMColliders(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, bool bRound, float RoundRadiusCm, float RoundFactor)
+{
+	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return;
+	const FBoxSphereBounds LB = ISM->GetStaticMesh()->GetBounds();
+	for (const FTransform& T : Xf)
+	{
+		const FVector S = T.GetScale3D().GetAbs();
+		const FVector C = T.TransformPosition(LB.Origin);
+		if (bRound)
+		{
+			const float R = RoundRadiusCm > 0.f ? RoundRadiusCm * FMath::Max(S.X, S.Y) : RoundFactor * FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
+			AddRoundCollider(C, R, LB.BoxExtent.Z * S.Z);
+		}
+		else
+		{
+			const FVector Half(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y, LB.BoxExtent.Z * S.Z);
+			const float Yaw = FMath::DegreesToRadians(T.Rotator().Yaw);
+			AddBoxCollider(C, Half, Yaw, C.Z - Half.Z, C.Z + Half.Z);
+		}
+	}
+}
+
+void AFuelWorld::RegisterISMKnockables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float MassKg)
+{
+	if (!ISM) return;
+	for (int32 I = 0; I < Xf.Num(); ++I) RawRegisterKnockable(ISM, nullptr, I, Xf[I], MassKg);
+}
+
+void AFuelWorld::RegisterGantryLegs(UStaticMeshComponent* Comp, float HalfSpanM, float LegHalfXM, float LegHalfYM, float LegHeightM)
+{
+	if (!Comp) return;
+	const FTransform Xf = Comp->GetComponentTransform();
+	const FVector S = Xf.GetScale3D().GetAbs();
+	const float K = (S.X + S.Y + S.Z) / 3.f;
+	const float Yaw = FMath::DegreesToRadians(Xf.Rotator().Yaw);
+	const float HalfZ = LegHeightM * 50.f * K;
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		const FVector Local(0.f, Side * HalfSpanM * 100.f * K, HalfZ);
+		const FVector W = Xf.TransformPosition(Local);
+		AddBoxCollider(W, FVector(LegHalfXM * 100.f * K, LegHalfYM * 100.f * K, HalfZ), Yaw, W.Z - HalfZ, W.Z + HalfZ);
+	}
+}
+
+void AFuelWorld::RegisterBillboardPosts(UStaticMeshComponent* Comp)
+{
+	if (!Comp || !Comp->GetStaticMesh()) return;
+	const FBoxSphereBounds LB = Comp->GetStaticMesh()->GetBounds();
+	const FTransform Xf = Comp->GetComponentTransform();
+	const FVector S = Xf.GetScale3D().GetAbs();
+	const float K = (S.X + S.Y + S.Z) / 3.f;
+	const float HalfZ = LB.BoxExtent.Z * S.Z;
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		for (int32 Row = 0; Row < 2; ++Row)
+		{
+			const float F = Row == 0 ? 0.55f : 0.72f;
+			const FVector Local(LB.Origin.X, LB.Origin.Y + Side * LB.BoxExtent.Y * F, 0.f);
+			const FVector W = Xf.TransformPosition(Local);
+			const float BaseZ = Comp->GetComponentLocation().Z;
+			AddRoundCollider(FVector(W.X, W.Y, BaseZ + HalfZ), 44.f * K, HalfZ);
+		}
+	}
+}
+
+void AFuelWorld::ApplyKnockableTransform(FFuelKnockable& K, const FVector& CenterCm, const FQuat& Q)
+{
+	// The body rotates around its geometric centre; the mesh pivot sits at -LocalCenter from it.
+	const FVector Pivot = CenterCm - Q.RotateVector(K.LocalCenterCm * K.Scale);
+	const FTransform Xf(Q, Pivot, K.Scale);
+	if (K.ISM && K.ISM->IsValidInstance(K.InstanceIdx))
+	{
+		K.ISM->UpdateInstanceTransform(K.InstanceIdx, Xf, true, true, true);
+	}
+	else if (K.Comp)
+	{
+		K.Comp->SetWorldTransform(Xf, false, nullptr, ETeleportType::None);
+	}
+}
+
+void AFuelWorld::ResetKnockables()
+{
+	for (FFuelKnockable& K : Knockables)
+	{
+		K.bActive = false;
+		K.bSettled = false;
+		K.CurCenter = K.RestCenter;
+		K.CurQ = K.RestQ;
+		K.LinVel = FVector::ZeroVector;
+		K.AngVel = FVector::ZeroVector;
+		if (Colliders.IsValidIndex(K.ColliderIdx)) Colliders[K.ColliderIdx].bEnabled = true;
+		if (K.ISM && K.ISM->IsValidInstance(K.InstanceIdx)) K.ISM->UpdateInstanceTransform(K.InstanceIdx, K.RestXf, true, true, true);
+		else if (K.Comp) K.Comp->SetWorldTransform(K.RestXf, false, nullptr, ETeleportType::None);
+	}
+}
+
+void AFuelWorld::LogCollidersNear(const FVector& FromCm, float RadiusCm) const
+{
+	int32 N = 0;
+	for (int32 I = 0; I < Colliders.Num(); ++I)
+	{
+		const FFuelCollider& C = Colliders[I];
+		const float D = FVector::Dist2D(FromCm, C.Center);
+		if (D > RadiusCm) continue;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace]   col#%d center=(%.0f,%.0f,%.0f) half=(%.0f,%.0f,%.0f) yaw=%.0f round=%d knock=%d en=%d dist=%.0f"),
+			I, C.Center.X, C.Center.Y, C.Center.Z, C.HalfExt.X, C.HalfExt.Y, C.HalfExt.Z, FMath::RadiansToDegrees(C.YawRad), C.bRound ? 1 : 0, C.KnockIdx, C.bEnabled ? 1 : 0, D);
+		++N;
+		if (N >= 36) break;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace]   ... %d colliders within %.0f cm of (%.0f,%.0f)"), N, RadiusCm, FromCm.X, FromCm.Y);
+}
+
+int32 AFuelWorld::CountKnockedProps() const
+{
+	int32 N = 0;
+	for (const FFuelKnockable& K : Knockables)
+	{
+		if (K.bActive || K.bSettled) ++N;
+	}
+	return N;
+}
+
+bool AFuelWorld::GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const
+{
+	float Best = MaxDistCm * MaxDistCm;
+	int32 BestI = -1;
+	for (int32 I = 0; I < Knockables.Num(); ++I)
+	{
+		const float D2 = FVector::DistSquared2D(FromCm, Knockables[I].CurCenter);
+		if (D2 < Best) { Best = D2; BestI = I; }
+	}
+	if (BestI < 0) return false;
+	OutCenterCm = Knockables[BestI].CurCenter;
+	OutRot = Knockables[BestI].CurQ;
+	return true;
+}
+
+void AFuelWorld::KnockProp(int32 KnockIdx, const FVector& Normal, float ImpactCmS, const FVector& ContactCm, const FVector& VehicleVelCmS)
+{
+	if (!Knockables.IsValidIndex(KnockIdx)) return;
+	FFuelKnockable& K = Knockables[KnockIdx];
+	if (K.bActive || K.bSettled) return;
+	K.bActive = true;
+	if (Colliders.IsValidIndex(K.ColliderIdx)) Colliders[K.ColliderIdx].bEnabled = false;
+	// Lighter props fly further; the car keeps most of its momentum.
+	const float Lightness = FMath::Clamp(45.f / FMath::Max(K.MassKg, 8.f), 0.45f, 1.35f);
+	FVector V = VehicleVelCmS * 0.78f + Normal * FMath::Clamp(ImpactCmS * 0.5f, 160.f, 900.f) * Lightness;
+	V.Z = FMath::Clamp(120.f + ImpactCmS * 0.30f, 160.f, 720.f) * Lightness;
+	K.LinVel = V;
+	const FVector Travel = VehicleVelCmS.GetSafeNormal2D();
+	FVector SpinAxis = FVector::CrossProduct(FVector::UpVector, Travel.IsNearlyZero() ? -Normal : Travel).GetSafeNormal();
+	SpinAxis = (SpinAxis + FVector(FMath::FRandRange(-0.25f, 0.25f), FMath::FRandRange(-0.25f, 0.25f), FMath::FRandRange(-0.30f, 0.30f))).GetSafeNormal();
+	if (SpinAxis.IsNearlyZero()) SpinAxis = FVector::RightVector;
+	const float Spin = FMath::Clamp(1.4f + ImpactCmS * 0.05f, 2.0f, 10.f) * Lightness;
+	K.AngVel = SpinAxis * Spin;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const FVector Off(FMath::FRandRange(-30.f, 30.f), FMath::FRandRange(-30.f, 30.f), FMath::FRandRange(10.f, 60.f));
+		const FVector PV = K.LinVel * 0.18f + FVector(FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(40.f, 130.f));
+		SpawnDustPuff(ContactCm + Off, PV, FMath::FRandRange(0.6f, 1.1f), 26.f, FMath::FRandRange(130.f, 210.f));
+	}
+}
+
+void AFuelWorld::UpdateKnockables(float Dt)
+{
+	if (Dt <= 0.f || Knockables.Num() == 0) return;
+	for (FFuelKnockable& K : Knockables)
+	{
+		if (!K.bActive) continue;
+		K.LinVel.Z -= 980.f * Dt;
+		K.LinVel *= FMath::Exp(-0.10f * Dt);
+		K.AngVel *= FMath::Exp(-0.45f * Dt);
+		FVector C = K.CurCenter + K.LinVel * Dt;
+		const float W = K.AngVel.Size();
+		if (W > 1e-4f)
+		{
+			const FQuat DQ(K.AngVel / W, W * Dt);
+			K.CurQ = (DQ * K.CurQ).GetNormalized();
+		}
+		// Half height of the oriented box along world Z: gives the lowest corner so tumbling props rest on the ground.
+		const FVector QX = K.CurQ.RotateVector(FVector::ForwardVector);
+		const FVector QY = K.CurQ.RotateVector(FVector::RightVector);
+		const FVector QZ = K.CurQ.RotateVector(FVector::UpVector);
+		const float EZ = FMath::Abs(QX.Z) * K.HalfExtCm.X + FMath::Abs(QY.Z) * K.HalfExtCm.Y + FMath::Abs(QZ.Z) * K.HalfExtCm.Z;
+		const bool bSinai = FFuelTerrain::IsSinaiX(C.X);
+		const float GZ = bSinai ? FFuelTerrain::SinaiMeshHeightCm(C.X, C.Y) : FFuelTerrain::HeightCm(C.X, C.Y);
+		const float RestZ = GZ + EZ;
+		if (C.Z <= RestZ)
+		{
+			C.Z = RestZ;
+			if (K.LinVel.Z < 0.f)
+			{
+				const float Impact = -K.LinVel.Z;
+				K.LinVel.Z = Impact * 0.26f;
+				K.LinVel.X *= 0.70f;
+				K.LinVel.Y *= 0.70f;
+				K.AngVel *= 0.62f;
+				if (Impact > 180.f && bSinai)
+				{
+					SpawnDustPuff(FVector(C.X, C.Y, GZ + 14.f), FVector(K.LinVel.X * 0.2f, K.LinVel.Y * 0.2f, 70.f), 0.8f, 38.f, 170.f);
+				}
+			}
+			const float Fr = FMath::Exp(-2.4f * Dt);
+			K.LinVel.X *= Fr;
+			K.LinVel.Y *= Fr;
+			K.AngVel *= FMath::Exp(-1.9f * Dt);
+			if (K.LinVel.SizeSquared2D() < 900.f && FMath::Abs(K.LinVel.Z) < 55.f && K.AngVel.SizeSquared() < 0.16f)
+			{
+				K.bActive = false;
+				K.bSettled = true;
+				K.LinVel = FVector::ZeroVector;
+				K.AngVel = FVector::ZeroVector;
+			}
+		}
+		K.CurCenter = C;
+		ApplyKnockableTransform(K, K.CurCenter, K.CurQ);
+	}
+}
+
+AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, FVector& VelM, FVector& OmegaW, const FQuat& RotQ,
+	float HalfWidthM, float FrontM, float RearM, float MassKg)
+{
+	FFuelVehicleHit Hit;
+	if (Colliders.Num() == 0) return Hit;
+	const float CarRadiusCm = FMath::Clamp(HalfWidthM, 0.55f, 1.35f) * 100.f * 0.90f;
+	const FVector PosCm = PosM * 100.f;
+	const FVector VelCm = VelM * 100.f;
+	FVector Fwd = RotQ.GetForwardVector();
+	Fwd.Z = 0.f;
+	if (!Fwd.Normalize()) Fwd = FVector::ForwardVector;
+	const float Offsets[3] = { FrontM * 100.f * 0.62f, 0.f, RearM * 100.f * 0.62f };
+	const float CarZLow = PosCm.Z - 85.f;
+	const float CarZHigh = PosCm.Z + 105.f;
+	const float ReachExtra = FMath::Max(FMath::Abs(FrontM), FMath::Abs(RearM)) * 100.f;
+
+	float BestPen = 0.f;
+	FVector BestNormal = FVector::ZeroVector;
+	int32 BestCol = -1;
+	FVector BestContact = FVector::ZeroVector;
+
+	for (int32 CI = 0; CI < Colliders.Num(); ++CI)
+	{
+		const FFuelCollider& C = Colliders[CI];
+		if (!C.bEnabled) continue;
+		if (C.ZMax < CarZLow || C.ZMin > CarZHigh) continue;
+		const float DX = PosCm.X - C.Center.X;
+		const float DY = PosCm.Y - C.Center.Y;
+		const float Reach = C.BoundRadius + CarRadiusCm + ReachExtra;
+		if (DX * DX + DY * DY > Reach * Reach) continue;
+		for (int32 W = 0; W < 3; ++W)
+		{
+			const FVector Circle = PosCm + Fwd * Offsets[W];
+			float Pen = 0.f;
+			FVector N = FVector::ZeroVector;
+			FVector Contact = FVector::ZeroVector;
+			if (C.bRound)
+			{
+				const float R = C.HalfExt.X;
+				const float EX = Circle.X - C.Center.X;
+				const float EY = Circle.Y - C.Center.Y;
+				const float D2 = EX * EX + EY * EY;
+				const float Sum = R + CarRadiusCm;
+				if (D2 >= Sum * Sum) continue;
+				const float D = FMath::Sqrt(D2);
+				if (D > 1.f)
+				{
+					N = FVector(EX / D, EY / D, 0.f);
+					Pen = Sum - D;
+					Contact = FVector(C.Center.X + N.X * R, C.Center.Y + N.Y * R, 0.f);
+				}
+				else
+				{
+					N = Fwd;
+					Pen = Sum;
+					Contact = FVector(C.Center.X, C.Center.Y, 0.f);
+				}
+			}
+			else
+			{
+				const float cs = FMath::Cos(C.YawRad);
+				const float sn = FMath::Sin(C.YawRad);
+				const float RX = Circle.X - C.Center.X;
+				const float RY = Circle.Y - C.Center.Y;
+				// world -> collider local (inverse yaw)
+				const float LX = RX * cs + RY * sn;
+				const float LY = -RX * sn + RY * cs;
+				const float HX = C.HalfExt.X;
+				const float HY = C.HalfExt.Y;
+				const float QX = FMath::Clamp(LX, -HX, HX);
+				const float QY = FMath::Clamp(LY, -HY, HY);
+				const float DiffX = LX - QX;
+				const float DiffY = LY - QY;
+				const float D2 = DiffX * DiffX + DiffY * DiffY;
+				float NLX = 0.f, NLY = 0.f;
+				if (D2 > 1.f)
+				{
+					if (D2 >= CarRadiusCm * CarRadiusCm) continue;
+					const float D = FMath::Sqrt(D2);
+					NLX = DiffX / D;
+					NLY = DiffY / D;
+					Pen = CarRadiusCm - D;
+				}
+				else
+				{
+					// Circle centre is inside the box: leave through the nearest face.
+					const float PX = HX - FMath::Abs(LX);
+					const float PY = HY - FMath::Abs(LY);
+					if (PX < PY) { NLX = LX >= 0.f ? 1.f : -1.f; Pen = PX + CarRadiusCm; }
+					else { NLY = LY >= 0.f ? 1.f : -1.f; Pen = PY + CarRadiusCm; }
+				}
+				// local -> world (forward yaw)
+				N = FVector(NLX * cs - NLY * sn, NLX * sn + NLY * cs, 0.f);
+				Contact = FVector(C.Center.X + QX * cs - QY * sn, C.Center.Y + QX * sn + QY * cs, 0.f);
+			}
+			if (Pen > BestPen)
+			{
+				BestPen = Pen;
+				BestNormal = N;
+				BestCol = CI;
+				BestContact = Contact;
+			}
+		}
+	}
+	if (BestCol < 0 || BestPen <= 0.f || BestNormal.IsNearlyZero()) return Hit;
+
+	FFuelCollider& C = Colliders[BestCol];
+	BestContact.Z = FMath::Clamp(PosCm.Z - 5.f, C.ZMin, C.ZMax);
+
+	// Push the chassis out of the collider.
+	PosM += BestNormal * (BestPen * 0.01f);
+	const FVector ContactM = BestContact * 0.01f;
+	const FVector R = ContactM - PosM;
+	const FVector Vc = VelM + FVector::CrossProduct(OmegaW, R);
+	const float Vn = FVector::DotProduct(Vc, BestNormal);
+	const float ImpactMps = FMath::Max(0.f, -Vn);
+	Hit.ImpactMps = ImpactMps;
+	if (Vn >= 0.f) return Hit;
+
+	if (C.KnockIdx >= 0 && Knockables.IsValidIndex(C.KnockIdx))
+	{
+		// Small knockable prop: launch it and let the car carry on with a small speed penalty.
+		const float PropMass = Knockables[C.KnockIdx].MassKg;
+		KnockProp(C.KnockIdx, BestNormal, ImpactMps * 100.f, BestContact, VelCm);
+		const float Slow = FMath::Clamp(PropMass / (PropMass + MassKg) * 0.55f, 0.01f, 0.30f);
+		VelM *= (1.f - Slow);
+		OmegaW.Z += FMath::Clamp(FVector::CrossProduct(R, BestNormal).Z, -1.f, 1.f) * ImpactMps * 0.02f;
+		Hit.bPropKnocked = true;
+		if (ImpactMps > 2.f)
+		{
+			for (int32 I = 0; I < 2; ++I)
+			{
+				SpawnDustPuff(BestContact + FVector(FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(-25.f, 25.f), 20.f),
+					VelCm * 0.15f + FVector(FMath::FRandRange(-50.f, 50.f), FMath::FRandRange(-50.f, 50.f), FMath::FRandRange(50.f, 140.f)), 0.8f, 26.f, 150.f);
+			}
+		}
+	}
+	else
+	{
+		// Solid collider: bounce, scrub speed and (for off-centre hits) spin the car.
+		const float Restitution = 0.22f;
+		const FVector Vt = Vc - BestNormal * Vn;
+		VelM -= BestNormal * ((1.f + Restitution) * Vn);
+		VelM -= Vt * 0.12f;
+		const FVector TorqueImp = FVector::CrossProduct(R, BestNormal) * (ImpactMps * MassKg * 0.20f);
+		const FVector TorqueLocal = RotQ.UnrotateVector(TorqueImp);
+		const float InertiaScalar = FMath::Max(MassKg * 1.5f, 100.f);
+		FVector DL = RotQ.RotateVector(TorqueLocal / InertiaScalar);
+		const float DLMax = 2.4f;
+		if (DL.SizeSquared() > DLMax * DLMax) DL = DL.GetSafeNormal() * DLMax;
+		OmegaW += DL;
+		Hit.bStaticHit = true;
+		if (ImpactMps > 3.f)
+		{
+			const int32 Puffs = 3 + FMath::Clamp((int32)(ImpactMps * 0.25f), 0, 4);
+			for (int32 I = 0; I < Puffs; ++I)
+			{
+				const FVector PV = BestNormal * FMath::FRandRange(60.f, 220.f) + VelCm * 0.12f + FVector(0.f, 0.f, FMath::FRandRange(60.f, 200.f));
+				SpawnDustPuff(BestContact + FVector(FMath::FRandRange(-30.f, 30.f), FMath::FRandRange(-30.f, 30.f), FMath::FRandRange(5.f, 40.f)),
+					PV, FMath::FRandRange(0.6f, 1.1f), 34.f, FMath::FRandRange(170.f, 280.f));
+			}
+		}
+	}
+	return Hit;
 }

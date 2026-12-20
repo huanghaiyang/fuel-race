@@ -1002,28 +1002,40 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(LX, LY, 6.f, LH, Accent);
 
-	// 13 rows (11 render settings + language + reset) share the panel: 54 px pitch keeps the last row inside LH.
+	// 18 rows share the panel through a scrolling window: 12 rows visible at once
+	// (6 px top inset + 11 * 50 px pitch + 45 px row = 601 px) + a 107 px footer with scroll position.
 	const int32 Rows = FFuelGraphics::RowCount;
-	for (int32 i = 0; i < Rows; ++i)
+	const int32 Visible = FFuelGraphics::VisibleRows;
+	const int32 First = FMath::Clamp(GM->OptionsScroll, 0, FMath::Max(0, Rows - Visible));
+	const int32 Last = FMath::Min(Rows, First + Visible);
+	if (GM->OptionsIndex >= 0 && GM->OptionsIndex < Rows && (GM->OptionsIndex < First || GM->OptionsIndex >= Last))
 	{
-		const float Top = LY + 8.f + i * 54.f;
+		// Defensive: the selection can never sit outside the visible window.
+		GM->OptionsScroll = FMath::Clamp(GM->OptionsIndex < First ? GM->OptionsIndex : GM->OptionsIndex - Visible + 1, 0, FMath::Max(0, Rows - Visible));
+	}
+	const int32 FirstRow = FMath::Clamp(GM->OptionsScroll, 0, FMath::Max(0, Rows - Visible));
+	for (int32 i = FirstRow; i < FMath::Min(Rows, FirstRow + Visible); ++i)
+	{
+		const float Top = LY + 6.f + (i - FirstRow) * 50.f;
 		const bool bSel = (GM->OptionsIndex == i);
 		const bool bReset = (i == FFuelGraphics::RowReset);
-		const FLinearColor RowAccent = bReset ? HC::Gold : Accent;
+		const bool bAdv = (i >= FFuelGraphics::RowGI && i <= FFuelGraphics::RowAntiAliasing);
+		const FLinearColor RowAccent = bReset ? HC::Gold : (bAdv ? HC::Cyan : Accent);
 		if (bSel)
 		{
-			P.Tile(LX + 8.f, Top, LW - 16.f, 48.f, WithA(HC::Paper, 0.085f));
-			P.Tile(LX + 8.f, Top, 5.f, 48.f, RowAccent);
+			P.Tile(LX + 8.f, Top, LW - 16.f, 45.f, WithA(HC::Paper, 0.085f));
+			P.Tile(LX + 8.f, Top, 5.f, 45.f, RowAccent);
+			P.Tile(LX + 13.f, Top, LW - 21.f, 1.f, WithA(RowAccent, 0.35f));
 		}
-		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 17.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
-		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 2.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
-		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 25.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
+		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 15.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
+		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 1.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
+		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 23.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
 
 		// meter
 		const float Meter = FFuelGraphics::RowMeter(S, i);
 		if (Meter >= 0.f)
 		{
-			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 42.f;
+			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 39.f;
 			P.Tile(MX0, MY, MW, 3.f, WithA(HC::Paper, 0.10f));
 			P.Tile(MX0, MY, MW * FMath::Clamp(Meter, 0.f, 1.f), 3.f, WithA(RowAccent, bSel ? 0.95f : 0.55f));
 		}
@@ -1034,17 +1046,35 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float VW = P.TextW(Val, ValuePx, 4);
 		const float RB = LX + LW - 46.f;
 		const FLinearColor ValCol = bReset ? HC::Gold : (bSel ? RowAccent : WithA(HC::Paper, 0.84f));
-		P.Text(Val, RB, Top + 8.f, ValuePx, ValCol, 4, 2);
+		P.Text(Val, RB, Top + 6.f, ValuePx, ValCol, 4, 2);
 		if (bSel && !bReset)
 		{
-			const float ArrowY = Top + 8.f;
+			const float ArrowY = Top + 6.f;
 			P.Text(TEXT("<"), RB - VW - 34.f, ArrowY, 22.f, HC::Orange, 3, 1);
 			P.Text(TEXT(">"), RB + 6.f, ArrowY, 22.f, HC::Orange, 3, 0);
 		}
 		else if (bSel && bReset)
 		{
-			P.Text(TEXT(">>"), RB + 14.f, Top + 11.f, 20.f, HC::Gold, 3, 0);
+			P.Text(TEXT(">>"), RB + 14.f, Top + 9.f, 20.f, HC::Gold, 3, 0);
 		}
+	}
+
+	// Scroll footer: position readout, scroll hint and a proportional scrollbar on the panel's right edge.
+	P.Line(LX + 10.f, LY + 609.f, LX + LW - 26.f, LY + 609.f, WithA(HC::Paper, 0.10f), 1.1f);
+	P.Text(FFuelLoc::Tf(TEXT("ROWS %02d-%02d OF %02d"), FirstRow + 1, FMath::Min(Rows, FirstRow + Visible), Rows), LX + 24.f, LY + 626.f, 13.f, WithA(Accent, 0.92f), 6);
+	if (Rows > Visible)
+	{
+		if (FirstRow + Visible < Rows)
+		{
+			P.Text(FFuelLoc::T(TEXT("SCROLL  //  MORE SETTINGS BELOW")), LX + LW - 46.f, LY + 626.f, 12.f, HC::Faint, 6, 2);
+		}
+		const float TrackX = LX + LW - 16.f, TrackY = LY + 12.f, TrackH = LH - 24.f;
+		const float ThumbH = FMath::Max(46.f, TrackH * (float)Visible / (float)Rows);
+		const float ThumbY = TrackY + (TrackH - ThumbH) * ((float)FirstRow / (float)FMath::Max(1, Rows - Visible));
+		P.Tile(TrackX, TrackY, 3.f, TrackH, WithA(HC::Paper, 0.12f));
+		P.Tile(TrackX - 1.f, ThumbY, 5.f, ThumbH, WithA(Accent, 0.95f));
+		P.Text(TEXT("^"), TrackX - 5.f, TrackY - 4.f, 12.f, FirstRow > 0 ? WithA(HC::Paper, 0.75f) : WithA(HC::Paper, 0.16f), 3, 1);
+		P.Text(TEXT("v"), TrackX - 5.f, TrackY + TrackH - 10.f, 12.f, FirstRow + Visible < Rows ? WithA(HC::Paper, 0.75f) : WithA(HC::Paper, 0.16f), 3, 1);
 	}
 
 	// ------------------------------------------------ Right: live renderer telemetry ------------------------------------------------
@@ -1076,25 +1106,42 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 	P.Line(RX + 30.f, RY + 262.f, RX + RW - 30.f, RY + 262.f, WithA(HC::Paper, 0.12f), 1.2f);
 
-	// Active render features
+	// Active render features (mirrors the 4 advanced rows: GI / reflections / VSM / TSR can each be switched OFF)
 	P.Text(FFuelLoc::T(TEXT("ACTIVE RENDER FEATURES")), RX + 30.f, RY + 276.f, 12.f, HC::Dim, 6);
 	static const TCHAR* VDScale[4] = { TEXT("0.4x"), TEXT("0.6x"), TEXT("0.8x"), TEXT("1.0x") };
-	struct FFeat { const TCHAR* Name; FString Value; bool bOn; };
-	const FFeat Feats[8] =
+	auto AdvName = [](int32 Q) -> FString
 	{
-		{ TEXT("LUMEN GLOBAL ILLUMINATION"), Base >= 1 ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), Base >= 1 },
-		{ TEXT("LUMEN REFLECTIONS"), Base >= 1 ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), Base >= 1 },
-		{ TEXT("VIRTUAL SHADOW MAPS"), FFuelGraphics::QualityName(S->ShadowQuality), S->ShadowQuality >= 1 },
-		{ TEXT("TSR UPSCALING"), FFuelLoc::Tf(TEXT("%d%% SCREEN"), S->ResolutionScale), true },
+		switch (FMath::Clamp(Q, 0, 3))
+		{
+		case 1: return FFuelLoc::T(TEXT("LOW"));
+		case 2: return FFuelLoc::T(TEXT("HIGH"));
+		case 3: return FFuelLoc::T(TEXT("EPIC"));
+		default: return FFuelLoc::T(TEXT("OFF"));
+		}
+	};
+	const int32 GIQ = FMath::Clamp(S->GIQuality, 0, 3);
+	const int32 ReflQ = FMath::Clamp(S->ReflectionQuality, 0, 3);
+	const int32 AAQ = FMath::Clamp(S->AntiAliasingQuality, 0, 3);
+	const int32 VSM = S->VirtualShadows ? 1 : 0;
+	const int32 ShadowQ = FMath::Clamp(S->ShadowQuality, 0, 3);
+	struct FFeat { const TCHAR* Name; FString Value; bool bOn; };
+	const FFeat Feats[10] =
+	{
+		{ TEXT("LUMEN GLOBAL ILLUMINATION"), AdvName(GIQ), GIQ > 0 },
+		{ TEXT("LUMEN REFLECTIONS"), AdvName(ReflQ), ReflQ > 0 },
+		{ TEXT("VIRTUAL SHADOW MAPS"), VSM ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), VSM != 0 },
+		{ TEXT("ANTI-ALIASING (TSR)"), AdvName(AAQ), AAQ > 0 },
+		{ TEXT("TSR UPSCALING"), AAQ > 0 ? FFuelLoc::Tf(TEXT("%d%% SCREEN"), S->ResolutionScale) : FFuelLoc::T(TEXT("OFF")), AAQ > 0 },
 		{ TEXT("VIEW DISTANCE SCALE"), FFuelGraphics::QualityName(S->ViewDistanceQuality) + TEXT("  ") + VDScale[FMath::Clamp(S->ViewDistanceQuality, 0, 3)], true },
 		{ TEXT("POST PROCESSING"), FFuelGraphics::QualityName(S->PostProcessQuality), true },
 		{ TEXT("VISUAL EFFECTS"), FFuelGraphics::QualityName(S->EffectsQuality), true },
-		{ TEXT("MOTION BLUR"), FFuelGraphics::OnOffName(S->MotionBlur), S->MotionBlur != 0 }
+		{ TEXT("MOTION BLUR"), FFuelGraphics::OnOffName(S->MotionBlur), S->MotionBlur != 0 },
+		{ TEXT("TEXTURE CLARITY"), FFuelGraphics::RowValue(S, FFuelGraphics::RowTextureClarity), true }
 	};
-	for (int32 i = 0; i < 8; ++i)
+	for (int32 i = 0; i < 10; ++i)
 	{
 		const float ColX = RX + 32.f + (i % 2) * 372.f;
-		const float RowY = RY + 304.f + (i / 2) * 44.f;
+		const float RowY = RY + 304.f + (i / 2) * 37.f;
 		const FLinearColor DotCol = Feats[i].bOn ? HC::Green : WithA(HC::Paper, 0.22f);
 		P.Disc(ColX + 6.f, RowY + 10.f, 5.f, DotCol);
 		if (Feats[i].bOn) P.Ring(ColX + 6.f, RowY + 10.f, 8.5f, WithA(DotCol, 0.45f), 1.3f, 18);
@@ -1102,25 +1149,25 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(Feats[i].Value, ColX + 352.f, RowY, 16.f, Feats[i].bOn ? HC::Paper : HC::Faint, 3, 2);
 		P.Tile(ColX, RowY + 30.f, 352.f, 1.f, WithA(HC::Paper, 0.08f));
 	}
-	P.Line(RX + 30.f, RY + 490.f, RX + RW - 30.f, RY + 490.f, WithA(HC::Paper, 0.12f), 1.2f);
+	P.Line(RX + 30.f, RY + 499.f, RX + RW - 30.f, RY + 499.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live console variables straight from the engine (proves the values are really in effect)
-	P.Text(FFuelLoc::T(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES")), RX + 30.f, RY + 504.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES")), RX + 30.f, RY + 510.f, 12.f, HC::Dim, 6);
 	auto CVarVal = [](const TCHAR* Name) -> FString
 	{
 		if (const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) return V->GetString();
 		return FString(TEXT("-"));
 	};
 	const TCHAR* CVarNames[8] = {
-		TEXT("r.ScreenPercentage"), TEXT("r.ShadowQuality"),
-		TEXT("r.MotionBlurQuality"), TEXT("r.VSync"),
-		TEXT("r.ViewDistanceScale"), TEXT("t.MaxFPS"),
-		TEXT("r.Shadow.Virtual.MaxPhysicalPages"), TEXT("r.Lumen.DiffuseIndirect.Allow")
+		TEXT("r.Lumen.DiffuseIndirect.Allow"), TEXT("r.Lumen.Reflections.Allow"),
+		TEXT("r.Shadow.Virtual.Enable"), TEXT("r.AntiAliasingMethod"),
+		TEXT("r.TSR.History.ScreenPercentage"), TEXT("r.MotionBlurQuality"),
+		TEXT("r.ShadowQuality"), TEXT("r.MipMapLODBias")
 	};
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const float ColX = RX + 32.f + (i % 2) * 372.f;
-		const float RowY = RY + 532.f + (i / 2) * 30.f;
+		const float RowY = RY + 534.f + (i / 2) * 27.f;
 		P.Text(CVarNames[i], ColX, RowY, 12.5f, HC::Faint, 6);
 		P.Text(CVarVal(CVarNames[i]), ColX + 352.f, RowY - 1.f, 14.f, HC::Cyan, 6, 2);
 	}

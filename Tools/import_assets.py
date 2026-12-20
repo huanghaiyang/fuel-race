@@ -132,18 +132,46 @@ def import_textures():
                 if kind == 'N':
                     tex.set_editor_property('srgb', False)
                     tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_NORMALMAP)
+                    try:
+                        tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_WORLD_NORMAL_MAP)
+                    except Exception:
+                        pass
                 elif kind in ('ORM', 'E'):
                     tex.set_editor_property('srgb', False)
                     try:
                         tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT)
                     except Exception:
                         pass
+                    try:
+                        tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_WORLD)
+                    except Exception:
+                        pass
                 else:
                     tex.set_editor_property('srgb', True)
+                    try:
+                        tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_WORLD)
+                    except Exception:
+                        pass
+                # v6 (4K texture pass): never cap the imported size, keep full mip chains, and pin the hero world /
+                # ground / road / scanned-rock textures in GPU memory (never_stream) so streaming can never swap in
+                # blurry low mips while driving or during the capture tour.
+                try:
+                    tex.set_editor_property('max_texture_size', 0)
+                except Exception:
+                    pass
+                try:
+                    if kind != 'E' and (name.startswith('T_Sinai_') or name.startswith('T_PH_') or name in ('T_TerrainDetail', 'T_TrackDetail')):
+                        tex.set_editor_property('never_stream', True)
+                except Exception:
+                    pass
                 EAL.save_loaded_asset(tex)
             except Exception as e:
                 log('tex setting fail %s: %s' % (name, e))
-            log('TEX  %-26s kind=%s -> %s' % (name, kind, tex.get_class().get_name()))
+            try:
+                w, h = tex.blueprint_get_size_x(), tex.blueprint_get_size_y()
+                log('TEX  %-26s kind=%-3s %dx%d never_stream=%s -> %s' % (name, kind, w, h, tex.get_editor_property('never_stream'), tex.get_class().get_name()))
+            except Exception:
+                log('TEX  %-26s kind=%s -> %s' % (name, kind, tex.get_class().get_name()))
         else:
             log('TEX MISSING: ' + name)
 

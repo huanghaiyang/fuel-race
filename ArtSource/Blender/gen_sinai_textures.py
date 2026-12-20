@@ -1,11 +1,10 @@
-"""FUEL: AFTERBURN - Sinai desert rally texture generator (numpy + Pillow).
+"""FUEL: AFTERBURN - Sinai desert rally sign / crowd / flag texture generator (numpy + Pillow).
 Outputs into RawAssets/Textures/Sinai/:
-  roads      T_Sinai_RoadSS1..SS10  (1024x1024, U along the road, V across the width)
-  ground     T_Sinai_SaltPan / WadiMud / GravelField / CityPaving (1024x1024 tiling)
-  banners    T_Sinai_Banner_SS1..SS10 (1024x256)
-  boards     T_Sinai_Board_SS2..SS9 (768x384)
-  sponsors   T_Sinai_Sponsor_0..5 (512x256)
-  misc       T_Sinai_Crowd (1024x512), T_Sinai_CheckFlag (512x512)
+  banners    T_Sinai_Banner_SS1..SS10 (4096x1024)
+  boards     T_Sinai_Board_SS2..SS9 (4096x2048)
+  sponsors   T_Sinai_Sponsor_0..5 (2048x1024)
+  misc       T_Sinai_Crowd (2048x1024), T_Sinai_CheckFlag (1024^2), T_Sinai_Barrier (1024x512), T_Sinai_Flag (1024^2)
+Road / ground / cliff textures are built at 4K from Poly Haven photo scans by Tools/build_ph_textures.py.
 Run:  blender/5.2/python/bin/python.exe gen_sinai_textures.py
 """
 import os, sys, math, random
@@ -484,63 +483,75 @@ STAGES = [
 
 
 def make_banners():
-    W, H = 1024, 256
+    W, H = 4096, 1024
+    S = W / 1024.0
+
+    def P(v):
+        return int(round(v * S))
     for i, (ss, title, sub, acc) in enumerate(STAGES):
         im = Image.new('RGB', (W, H), (14, 20, 40))
         d = ImageDraw.Draw(im)
         # subtle vertical gradient
         for y in range(H):
-            t = y / H
+            t = y / float(H)
             d.line([(0, y), (W, y)], fill=(int(14 + 10 * t), int(20 + 12 * t), int(40 + 18 * t)))
         # hazard ends
-        hazard_rect(im, (0, 0, 104, H), 26, (244, 190, 24), (205, 38, 28), 1 if i % 2 == 0 else -1)
-        hazard_rect(im, (W - 104, 0, W, H), 26, (240, 240, 236), (20, 26, 46), -1 if i % 2 == 0 else 1)
+        hazard_rect(im, (0, 0, P(104), H), P(26), (244, 190, 24), (205, 38, 28), 1 if i % 2 == 0 else -1)
+        hazard_rect(im, (W - P(104), 0, W, H), P(26), (240, 240, 236), (20, 26, 46), -1 if i % 2 == 0 else 1)
         d = ImageDraw.Draw(im)
-        d.rectangle([0, 0, W - 1, H - 1], outline=acc, width=5)
-        d.rectangle([104, 0, W - 104, 0], fill=acc)
+        d.rectangle([0, 0, W - 1, H - 1], outline=acc, width=P(5))
+        d.rectangle([P(104), 0, W - P(104), P(5)], fill=acc)
         # accent chevrons
         for k in range(3):
-            x = 112 + k * 13
-            d.polygon([(x, 16), (x + 7, 16), (x + 17, 28), (x + 7, 40), (x, 40), (x + 10, 28)], fill=acc)
+            x = P(112) + k * P(13)
+            d.polygon([(x, P(16)), (x + P(7), P(16)), (x + P(17), P(28)), (x + P(7), P(40)), (x, P(40)), (x + P(10), P(28))], fill=acc)
         label = '%s  %s' % (ss, title)
-        f, bb = fit_font(d, label, FONT_IMPACT, W - 104 * 2 - 80, 108)
-        txt_center(d, W // 2, 104, label, f, (248, 246, 240), stroke=2, stroke_fill=(0, 0, 0))
-        f2, _ = fit_font(d, sub, FONT_COND, W - 104 * 2 - 120, 34, 16)
-        txt_center(d, W // 2, 196, sub, f2, acc)
-        txt_center(d, W // 2, 230, 'SINAI DESERT RALLY RAID', font(FONT_COND, 22), (150, 158, 178))
+        f, bb = fit_font(d, label, FONT_IMPACT, W - P(104) * 2 - P(80), P(108), P(20))
+        txt_center(d, W // 2, P(104), label, f, (248, 246, 240), stroke=P(2), stroke_fill=(0, 0, 0))
+        f2, _ = fit_font(d, sub, FONT_COND, W - P(104) * 2 - P(120), P(34), P(16))
+        txt_center(d, W // 2, P(196), sub, f2, acc)
+        txt_center(d, W // 2, P(230), 'SINAI DESERT RALLY RAID', font(FONT_COND, P(22)), (150, 158, 178))
         save_img('T_Sinai_Banner_%s' % ss, im)
 
 
 def make_boards():
-    W, H = 768, 384
+    W, H = 4096, 2048
+    S = W / 768.0
+
+    def P(v):
+        return int(round(v * S))
     for i, (ss, title, sub, acc) in enumerate(STAGES):
         if ss in ('SS1', 'SS10'):
             continue
         im = Image.new('RGB', (W, H), (238, 232, 216))
         d = ImageDraw.Draw(im)
         # frame
-        d.rectangle([0, 0, W - 1, H - 1], outline=(24, 26, 32), width=12)
-        d.rectangle([12, 12, W - 13, 52], fill=(24, 26, 32))
-        txt_center(d, W // 2, 32, 'SINAI DESERT RALLY RAID', font(FONT_COND, 26), (236, 232, 216))
+        d.rectangle([0, 0, W - 1, H - 1], outline=(24, 26, 32), width=P(12))
+        d.rectangle([P(12), P(12), W - P(13), P(52)], fill=(24, 26, 32))
+        txt_center(d, W // 2, P(32), 'SINAI DESERT RALLY RAID', font(FONT_COND, P(26)), (236, 232, 216))
         # big SS number left
-        fss = font(FONT_IMPACT, 124)
-        txt_center(d, 150, 150, ss, fss, acc if sum(acc) < 420 else (24, 26, 32), stroke=4, stroke_fill=(20, 22, 28))
+        fss = font(FONT_IMPACT, P(124))
+        txt_center(d, P(150), P(150), ss, fss, acc if sum(acc) < 420 else (24, 26, 32), stroke=P(4), stroke_fill=(20, 22, 28))
         # title right
-        ft, _ = fit_font(d, title, FONT_IMPACT, 430, 74, 30)
-        txt_center(d, 492, 128, title, ft, (20, 22, 28))
-        d.line([(296, 186), (W - 40, 186)], fill=(20, 22, 28), width=5)
-        ft2, _ = fit_font(d, sub, FONT_COND, 430, 34, 16)
-        txt_center(d, 492, 222, sub, ft2, (70, 72, 80))
+        ft, _ = fit_font(d, title, FONT_IMPACT, P(430), P(74), P(30))
+        txt_center(d, P(492), P(128), title, ft, (20, 22, 28))
+        d.line([P(296), P(186), W - P(40), P(186)], fill=(20, 22, 28), width=P(5))
+        ft2, _ = fit_font(d, sub, FONT_COND, P(430), P(34), P(16))
+        txt_center(d, P(492), P(222), sub, ft2, (70, 72, 80))
         # chevrons pointing right
         for k in range(4):
-            x = 296 + k * 104
+            x = P(296) + k * P(104)
             c = acc if k < 3 else (20, 22, 28)
-            d.polygon([(x, 270), (x + 44, 270), (x + 80, 312), (x + 44, 354), (x, 354), (x + 36, 312)], fill=c)
+            d.polygon([(x, P(270)), (x + P(44), P(270)), (x + P(80), P(312)), (x + P(44), P(354)), (x, P(354)), (x + P(36), P(312))], fill=c)
         save_img('T_Sinai_Board_%s' % ss, im)
 
 
 def make_sponsors():
-    W, H = 512, 256
+    W, H = 2048, 1024
+    S = W / 512.0
+
+    def P(v):
+        return int(round(v * S))
     specs = [
         ('AFTERBURN', 'FUEL', (228, 74, 20), (255, 150, 30), (255, 246, 232)),
         ('SINAI RALLY', 'OFFICIAL PARTNER', (244, 196, 30), (20, 22, 28), (20, 22, 28)),
@@ -553,27 +564,31 @@ def make_sponsors():
         im = Image.new('RGB', (W, H), bg)
         d = ImageDraw.Draw(im)
         if i == 1:
-            hazard_rect(im, (0, 0, W, 34), 24, acc, bg, 1)
-            hazard_rect(im, (0, H - 34, W, H), 24, acc, bg, -1)
+            hazard_rect(im, (0, 0, W, P(34)), P(24), acc, bg, 1)
+            hazard_rect(im, (0, H - P(34), W, H), P(24), acc, bg, -1)
             d = ImageDraw.Draw(im)
         if i == 2:
             for k in range(5):
-                pts = [(x, H - 10 - int(18 * math.sin((x + k * 40) / 70.0 + k))) for x in range(0, W + 1, 16)]
-                d.line(pts, fill=acc, width=6)
+                pts = [(x, H - P(10) - int(P(18) * math.sin((x + k * P(40)) / (70.0 * S) + k))) for x in range(0, W + 1, P(16))]
+                d.line(pts, fill=acc, width=P(6))
         if i == 3:
-            d.rectangle([0, 0, 26, H], fill=acc)
-            d.rectangle([W - 26, 0, W, H], fill=acc)
-        d.rectangle([8, 8, W - 9, H - 9], outline=acc, width=4)
-        f, _ = fit_font(d, big, FONT_IMPACT, W - 70, 118)
-        txt_center(d, W // 2, H // 2 - 22, big, f, fg, stroke=2, stroke_fill=(0, 0, 0) if sum(fg) > 500 else fg)
-        fs, _ = fit_font(d, small, FONT_COND, W - 120, 34, 14)
-        txt_center(d, W // 2, H // 2 + 66, small, fs, acc if sum(acc) < 560 else fg)
+            d.rectangle([0, 0, P(26), H], fill=acc)
+            d.rectangle([W - P(26), 0, W, H], fill=acc)
+        d.rectangle([P(8), P(8), W - P(9), H - P(9)], outline=acc, width=P(4))
+        f, _ = fit_font(d, big, FONT_IMPACT, W - P(70), P(118), P(20))
+        txt_center(d, W // 2, H // 2 - P(22), big, f, fg, stroke=P(2), stroke_fill=(0, 0, 0) if sum(fg) > 500 else fg)
+        fs, _ = fit_font(d, small, FONT_COND, W - P(120), P(34), P(14))
+        txt_center(d, W // 2, H // 2 + P(66), small, fs, acc if sum(acc) < 560 else fg)
         save_img('T_Sinai_Sponsor_%d' % i, im)
 
 
 def make_misc():
-    # ---- crowd strip (tileable horizontally)
-    W, H = 1024, 512
+    # ---- crowd strip (tileable horizontally), 2048x1024
+    W, H = 2048, 1024
+    S = W / 1024.0
+
+    def P(v):
+        return int(round(v * S))
     rng = random.Random(777)
     im = Image.new('RGB', (W, H), (34, 32, 36))
     d = ImageDraw.Draw(im)
@@ -585,9 +600,9 @@ def make_misc():
         y0 = r * rh
         # seat back / shadow band
         d.rectangle([0, y0, W, y0 + rh * 0.96], fill=(44 + r * 3, 40 + r * 2, 46 + r * 2))
-        x = -rng.uniform(0, 18)
-        while x < W + 20:
-            bw = rng.uniform(20, 27)
+        x = -rng.uniform(0, P(18))
+        while x < W + P(20):
+            bw = rng.uniform(P(20), P(27))
             bh = rng.uniform(0.50, 0.62) * rh
             cx = x + bw / 2
             col = rng.choice(clothes)
@@ -595,34 +610,34 @@ def make_misc():
             col = tuple(int(min(255, c * j)) for c in col)
             # torso
             for ox in (-W, 0, W):
-                d.rounded_rectangle([cx - bw * 0.52 + ox, y0 + rh * 0.46, cx + bw * 0.52 + ox, y0 + rh * 1.02], radius=6, fill=col)
+                d.rounded_rectangle([cx - bw * 0.52 + ox, y0 + rh * 0.46, cx + bw * 0.52 + ox, y0 + rh * 1.02], radius=P(6), fill=col)
             # head
             sk = rng.choice(skins)
             jj = rng.uniform(0.78, 1.02)
             sk = tuple(int(min(255, c * jj)) for c in sk)
-            hr = rng.uniform(7.5, 9.5)
+            hr = rng.uniform(P(7.5), P(9.5))
             hy = y0 + rh * 0.30
             for ox in (-W, 0, W):
                 d.ellipse([cx - hr + ox, hy - hr, cx + hr + ox, hy + hr], fill=sk)
                 # hair / cap
                 if rng.random() < 0.75:
                     hc = rng.choice([(30, 24, 20), (60, 40, 24), (20, 20, 24), col])
-                    d.pieslice([cx - hr - 1 + ox, hy - hr - 2, cx + hr + 1 + ox, hy + hr], 180, 360, fill=hc)
+                    d.pieslice([cx - hr - P(1) + ox, hy - hr - P(2), cx + hr + P(1) + ox, hy + hr], 180, 360, fill=hc)
             # occasional raised arms / phone / flag
             if rng.random() < 0.18:
                 ax = cx + rng.choice([-1, 1]) * bw * 0.45
                 ay = y0 + rh * 0.12
                 for ox in (-W, 0, W):
-                    d.line([(ax + ox, y0 + rh * 0.52), (ax + ox + rng.uniform(-4, 4), ay)], fill=col, width=6)
-                    d.ellipse([ax - 4 + ox, ay - 5, ax + 4 + ox, ay + 3], fill=sk)
-            x += bw + rng.uniform(3, 7)
+                    d.line([(ax + ox, y0 + rh * 0.52), (ax + ox + rng.uniform(-P(4), P(4)), ay)], fill=col, width=P(6))
+                    d.ellipse([ax - P(4) + ox, ay - P(5), ax + P(4) + ox, ay + P(3)], fill=sk)
+            x += bw + rng.uniform(P(3), P(7))
         # dark gap line between rows
-        d.rectangle([0, y0 - 2, W, y0 + 2], fill=(22, 20, 24))
-    im = im.filter(ImageFilter.GaussianBlur(0.6))
+        d.rectangle([0, y0 - P(2), W, y0 + P(2)], fill=(22, 20, 24))
+    im = im.filter(ImageFilter.GaussianBlur(1.2))
     save_img('T_Sinai_Crowd', im)
 
-    # ---- checkered flag
-    n = 512
+    # ---- checkered flag (1024^2)
+    n = 1024
     a = np.zeros((n, n, 3), np.uint8)
     cells = 8
     cs = n // cells
@@ -636,11 +651,11 @@ def make_misc():
     a = np.clip(a.astype(np.float32) * sh[..., None], 0, 255).astype(np.uint8)
     save_rgb('T_Sinai_CheckFlag', a)
 
-    # ---- barrier stripes (red / white diagonal, tiles horizontally)
-    W2, H2 = 512, 256
+    # ---- barrier stripes (red / white diagonal, tiles horizontally), 1024x512
+    W2, H2 = 1024, 512
     bm = Image.new('RGB', (W2, H2), (236, 232, 224))
     bd = ImageDraw.Draw(bm)
-    step = 64
+    step = 128
     for k in range(-H2, W2 + step, step * 2):
         bd.polygon([(k, H2), (k + step, H2), (k + step + H2, 0), (k + H2, 0)], fill=(204, 44, 32))
     # subtle grime
@@ -648,13 +663,13 @@ def make_misc():
     arr *= (0.92 + 0.08 * norm01(fft_noise(W2, 1.6, 4242, w=W2, h=H2)))[..., None]
     save_rgb('T_Sinai_Barrier', np.clip(arr, 0, 1))
 
-    # ---- rally flag
-    fm = Image.new('RGB', (256, 256), (238, 92, 24))
+    # ---- rally flag (1024^2)
+    fm = Image.new('RGB', (1024, 1024), (238, 92, 24))
     fd = ImageDraw.Draw(fm)
-    fd.polygon([(0, 150), (256, 90), (256, 150), (0, 210)], fill=(246, 240, 228))
-    fd.polygon([(0, 0), (256, 0), (256, 34), (0, 34)], fill=(20, 22, 28))
-    txt_center(fd, 128, 190, 'SINAI', font(FONT_IMPACT, 62), (20, 22, 28))
-    txt_center(fd, 128, 60, 'RALLY', font(FONT_IMPACT, 44), (246, 240, 228))
+    fd.polygon([(0, 600), (1024, 360), (1024, 600), (0, 840)], fill=(246, 240, 228))
+    fd.polygon([(0, 0), (1024, 0), (1024, 136), (0, 136)], fill=(20, 22, 28))
+    txt_center(fd, 512, 760, 'SINAI', font(FONT_IMPACT, 248), (20, 22, 28))
+    txt_center(fd, 512, 240, 'RALLY', font(FONT_IMPACT, 176), (246, 240, 228))
     save_img('T_Sinai_Flag', fm)
 
 
@@ -702,11 +717,13 @@ def make_cliff():
 
 
 if __name__ == '__main__':
-    make_roads()
-    make_grounds()
-    make_cliff()
+    # NOTE (v6, 2026-12-20): the road / ground / cliff textures were superseded by the 4K Poly Haven photo pipeline
+    # (Tools/build_ph_textures.py). Do NOT run make_roads()/make_grounds()/make_cliff() here any more - they would
+    # overwrite the 4K T_Sinai_* textures with 1K procedural stand-ins. Only the vector-style sign artwork is
+    # generated from this script, now at 2K-4K (banners 4096x1024, boards 4096x2048, sponsors 2048x1024,
+    # crowd 2048x1024, flags 1024^2, barrier 1024x512).
     make_banners()
     make_boards()
     make_sponsors()
     make_misc()
-    print('[sinai-tex] done ->', OUT)
+    print('[sinai-tex] done (signs) ->', OUT)

@@ -1,6 +1,6 @@
 # FUEL: AFTERBURN — 测试与验证报告
 
-测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修；Poly Haven 资产；画质设置 + Xbox 手柄支持） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
+测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修；Poly Haven 资产；画质设置 + Xbox 手柄支持；中文支持；4K 贴图升级与贴图清晰度 1K–4K） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
 
 ## 1. 构建验证
 
@@ -260,6 +260,51 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 | 检查点烟柱与爆点粒子是一串大黄色圆盘 | 粒子球体过大、橙色不透明度过高，贴近镜头时被近裁面切成大圆片 | 粒子改为沙色 `(0.78, 0.60, 0.42)`、透明度 0.30，尺寸 26→88 cm（烟柱）/ 16→46 cm（爆点），实拍为小团扬尘 |
 | SS7 路旁出现「黑色冷杉」与低模灌木（实拍放大确认） | 西奈岩石散布随机选了 PR 时代的 `SM_Rock_03`（深灰层状尖岩，逆光轮廓极像冷杉）；灌木散布用的是 PR 低模 `SM_Scrub` | 西奈岩石散布只取 `SM_Rock_01/02`（圆润砂岩）+ 巨型 `SM_Rock_04/05`，移除 `SM_Rock_03` 与 `SM_Scrub` 的西奈实例；重拍 `SS07_Mountain` 等确认已消失 |
 
+### 3.3 画面模糊诊断与 4K 贴图清晰度升级（2026-12-20，v6）
+
+用户反馈：游戏看起来很模糊，是否因为贴图只有 1K？要求补齐 2K/4K 贴图；**旧贴图不要删，游戏要支持贴图清晰度调整，最高 4K、最低 1K**。
+
+**诊断（多因素叠加）**
+
+| 因素 | 现象 | 证据 |
+| --- | --- | --- |
+| 旧管线把实拍源缩小 | Poly Haven 2K 源被缩为 1024² 平铺层、2048×1024 路面（24 m × 路宽 ≈ 85 px/m）；地形 2K / 24 m（≈ 85 px/m） | `Tools/build_ph_textures.py` v5、`FuelWorld.cpp` 地形 UV |
+| 程序化贴图只有 1K | 车轮 1024²、T_TerrainDetail / T_TrackDetail 1024²、T_Noise 512²、横幅 1024×256、路牌 768×384、赞助 512×256、人群 1024×512、方格旗 512²、护栏 512×256、拉力旗 256² | Blender 生成器配置 |
+| 导入/渲染管线未针对高分贴图调优 | 未设 `lod_group` / `never_stream` / `max_texture_size`；`DefaultEngine.ini` 无 `[SystemSettings]`；TextureQuality@2/@3 仅 Pool 800/1000 MB、Aniso 4/8；4K 集会被流送降 mip | `Tools/import_assets.py`、`Config/DefaultEngine.ini` |
+| 后处理偏软 | Sharpen=0、Fringe 0.3、Bloom 0.4、Vignette 0.3、MotionBlur 0.10/1.6、TSR History 偏低 | `FuelWorld.cpp::BuildLighting` |
+
+**修复**
+
+1. **贴图升级 4K**：`Tools/fetch_polyhaven.py` 支持 2k/4k/两者，下载 40 张 4K JPG（508 MB，总源 80 张 JPG）；`Tools/build_ph_textures.py` v6（`TILE=4096`、道路 4096×2048、道路法线 2048×1024、SS 法线 2K、模型 diff/nor 4K）；`gen_sinai_textures.py` → 横幅 4096×1024、牌面 4096×2048、赞助 2048×1024、人群 2048×1024、CheckFlag/Flag 1024²、Barrier 1024×512；`gen_textures.py` → TerrainDetail/TrackDetail 4096²、Noise 1024²；车辆 `shared_size=4096`（N/ORM 4096²、E 2048²、BC 4096²×12）、车轮 `atlas=2048`（9 张 2048²），新脚本 `ArtSource/Blender/upgrade_vehicle_textures.py` 单独重烘（837.3 s）。`RawAssets/Textures` 118 张 PNG 共 1213.5 MB；分辨率分布：4096² × 56、4096×2048 × 18、2048×1024 × 17、2048² × 12（E×3 + 轮×9）、4096×1024 × 10、1024² × 3（Noise / CheckFlag / Flag）、1024×512 × 1（Barrier）、16×16 × 1（Flat_N）。
+2. **旧贴图不删（归档）**：升级前 1K/2K 贴图 116 个资源文件从 `0e6aa32` 用 `git archive` 恢复到 `RawAssets/LegacyTextures_1K2K/`（Sinai/、Vehicles/、Wheels/、T_TerrainDetail/T_TrackDetail/T_Noise，共 117 文件 255.3 MB，含 README.md 说明仅作归档、不参与加载）。
+3. **导入与渲染配置**：`import_assets.py::import_textures` 按后缀设 `TC_NORMALMAP`/`TEXTUREGROUP_WORLD_NORMAL_MAP`（`_N`）、Linear（`_ORM/_E`）、`max_texture_size=0`、`never_stream=True`（`T_Sinai_*` / `T_PH_*` / `T_TerrainDetail` / `T_TrackDetail`）；`DefaultEngine.ini` 新增 `[SystemSettings]`：`r.MaxAnisotropy=16`、`r.Streaming.PoolSize=2500`、`r.Streaming.LimitPoolSizeToVRAM=1`、`r.Streaming.MipBias=0`、`r.Streaming.UseAllMips=0`、`r.TextureStreaming=1`、`r.ScreenPercentage=100`；`FuelWorld.cpp` 地形 UV 24 m/张（`X/1600,Y/1600`），叠加层重复米数调整（SS2/SS7 DuneSand 34→24 m、SS4 CoastSand 30→24 m、SS9 CityPaving 3.0→4.0 m、起点 pad 4 m），后处理 Bloom 0.32、Vignette 0.26/0.34、MotionBlur 0.05 / Max 0.8、SceneFringe 0.06、`Sharpen=0.5f`。
+4. **游戏内贴图清晰度 1K / 2K / 4K**（选项第 07 行，14 行面板，默认 4K）：`UFuelSaveGame::TextureClarity`（0/1/2，`GraphicsVersion=3` 旧档自动补 2）；`FFuelGraphics::Apply` 设 `r.MipMapLODBias`（1K→2、2K→1、4K→0，`ECVF_SetByGameSetting`，驱动全材质采样并保留各向异性）、`r.Streaming.PoolSize`（1K 1200/800、2K 2200/1400、4K 3200/1800 MB，随 `BaseQuality`）、各向异性（1K→8、2K/4K→16；Base≥2）、`r.TSR.History.ScreenPercentage`（Base≥3→200、2→150、否则 100）；日志 `[FuelRace] Graphics applied:` 打印 `clarity=… mipBias=… pool=…`。中文行名「贴图清晰度」，提示「贴图最高采样分辨率 // r.MipMapLODBias // 1K · 2K · 4K」。自动试玩参数 `-TextureClarity=1k|2k|4k`；UI 巡演 `-AutoMode=ui` 时间线重排为约 48 s（先在第 07 行切 4K→2K→1K 拍 UI03 再回 4K）。
+5. **未采用的方案（记录）**：`r.Streaming.MipBias` 在编辑器 `-game`（GIsEditor）被引擎强制置 0 且对 `never_stream` 贴图无效；材质 MPC `TMVM_MipBias` 会禁用各向异性。两者均弃用，改用 `r.MipMapLODBias`。
+
+**验证结果**
+
+- **4K 前后锐度对比**（`-AutoMode=photo` 1920×1080 ULTRA，全图 Laplacian 方差 old→new，`.tmp/sharp_cmp.py`，裁剪对比图 `.tmp/sharp4k/*_old_vs_new.jpg`）：
+
+| 机位 | 旧 (1K/2K) | 新 (4K) | 提升 |
+| --- | --- | --- | --- |
+| SS01_Start | 1193.3 | 1857.4 | 1.56× |
+| SS02_Dunes | 891.2 | 1035.1 | 1.16× |
+| SS03_Canyon | 1118.2 | 1627.2 | 1.46× |
+| SS04_Coast | 1011.8 | 1362.6 | 1.35× |
+| SS05_Wadi | 1012.8 | 1397.3 | 1.38× |
+| SS06_SaltFlat | 1041.9 | 1488.9 | 1.43× |
+| SS07_Mountain | 985.0 | 1285.8 | 1.31× |
+| SS08_Maze | 887.2 | 1057.2 | 1.19× |
+| SS09_Gravel | 1391.4 | 2410.8 | 1.73× |
+| SS10_City | 1366.8 | 1987.3 | 1.45× |
+| SS10_Finish | 1329.4 | 1991.1 | 1.50× |
+| SS10_FinishLine | 1318.6 | 1920.7 | 1.46× |
+
+- **编辑器三档清晰度实拍**（`-TextureClarity=1k|2k|4k`，`.tmp/clarity_1k`、`.tmp/clarity_2k`、`Screenshots/Photo`）：SS05 1K 896.1 / 2K 1090.2 / 4K 1451.4；SS09 1144.6 / 1610.5 / 2436.9；SS01 1382.6 / 1522.5 / 1817.0 —— 三档单调，1K 明显模糊、4K 最锐（`.tmp/clarity_cmp/SS05_Wadi_1k_2k_4k.jpg`、`SS09_Gravel_1k_2k_4k.jpg`）。
+- **Shipping 打包版验证（单实例运行）**：`BuildCookRun` `BUILD SUCCESSFUL`（`FuelRace.exe` 19:07:08，pak 839.7 MB，`Build\Windows` 1.32 GB）。打包版 `-AutoMode=photo -TextureClarity=1k|4k`（`.tmp/pack_1k`、`.tmp/pack_4k`）：SS05 1K 908 → 4K 1434（1.58×）、SS09 1157 → 2442（2.11×）、SS01 1364 → 1903（1.40×），证明非编辑器构建下清晰度档位确实生效且差异明显。
+- **UI 巡演（14 行）**：编辑器 `-AutoMode=ui -Lang=zh|en` 与打包版 `PackagedUI_zh` / `PackagedUI` 各 11 张（打包版单实例 88 s，exit 0；2560×1440，UI06 为窗口 1920×1080）。目检中文 UI03：14 行完整，第 07 行「贴图清晰度 < 1K >」高亮，第 14 行「恢复默认」在面板内；UI06 显示「贴图清晰度 4K」；UI11 比赛 HUD 中文正常。英文 UI03/UI06 同布局。
+- **回归注意**：重导 118 张 4K 贴图后首次 `-game` 运行会触发纹理平台构建（`LogTexture: Building texture …`），新包首次启动会有一段加载；实拍/测试请勿同时运行多个游戏实例（多实例会互相抢占 GPU 导致 UI 巡演截图延迟或漏帧）。
+
 ## 4. 功能自检清单
 
 - [x] 标题 → 赛事 → 倒计时 → 比赛 → 结算 → 返回 全流程可走通并自动完赛（HD 重测：106.74 s，银牌，P3/4；初版 96.40 s 金牌）。
@@ -274,10 +319,11 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - [x] 西奈 10 赛段定点实拍 12 张 1920×1080（`-AutoMode=photo`），每张 HUD 赛段号与画面一致，车停在路面上。
 - [x] 西奈美术：4 km×4 km 高精度地形（顶点色分区 + 砂砾法线 + 4 种叠加层）、10 套赛段路面贴图 + 法线、红海海面与海岸线、16 个 Blender 道具（龙门 / 终点门 / 看台 / 水马 / 旗杆 / 导向杆 / 路灯 / 帐篷 / 轮胎堆 / 棕榈 / 清真寺 / 4 建筑 / 告示牌）；横幅/牌面/观众/旗帜/车辙/龟裂均为贴图，文字零几何。
 - [x] 西奈打包版 Shipping 冒烟（见 2.6）。
-- [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 12 行设置页；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限逐项可调，改动即时生效（`Graphics applied` 日志 + 遥测 cvar 读数 + 实际窗口尺寸变化三重佐证）并写入存档（`FuelProfile_Auto` 存档含 13 个画质字段，旧存档 `GraphicsVersion<1` 自动升级）；`F2` 可全局循环预设（见 2.8）。
+- [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 14 行设置页；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、贴图清晰度（1K/2K/4K，见 3.3）、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限逐项可调，改动即时生效（`Graphics applied` 日志 + 遥测 cvar 读数 + 实际窗口尺寸变化三重佐证）并写入存档（`FuelProfile_Auto` 存档含 14 个画质字段，旧存档按 `GraphicsVersion<1/<2/<3` 自动升级）；`F2` 可全局循环预设（见 2.8）。
 - [x] **手柄完全支持**：Xbox 手柄（XInput 动态加载）驾驶 RT 油门 / LT 刹车 / LS 转向 / A 手刹漂移 / X·RB 氮气 / Y·LB 切镜头 / B 复位 / VIEW·RB 切天气 / Start 暂停与返回；菜单 D-Pad 与左摇杆导航（带连发）/ A 确认 / B 返回 / Start 暂停页返回；HUD 图例与提示随当前设备在键帽与 Xbox 字形间切换（UI01→UI02、UI07、UI09–UI11）；震动反馈代码路径（路感/氮气/离地/撞击/过点）经 `FFuelGamepad::SetRumble` 输出（见 2.8）。
 - [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` 11 张截图（`Screenshots/UI/UI01…UI11`）全流程走通（见 2.8）。
-- [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 13 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
+- [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 14 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
+- [x] **贴图 4K 升级 + 贴图清晰度 1K/2K/4K**：118 张世界/车辆/西奈贴图升级至 4K 规格（旧 1K/2K 贴图保留归档于 `RawAssets/LegacyTextures_1K2K/`）；选项第 07 行「贴图清晰度」默认 4K，可切 1K/2K/4K 并即时生效、写入存档；4K vs 旧图 Laplacian 锐度提升 1.16×–1.73×，编辑器与 Shipping 打包版三档对比单调（见 3.3）。
 
 ## 5. 已知限制
 
