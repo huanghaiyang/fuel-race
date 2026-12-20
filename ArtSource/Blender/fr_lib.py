@@ -112,9 +112,31 @@ def get_mat(name):
 # ----------------------------------------------------------------------------
 #  Mesh builder
 # ----------------------------------------------------------------------------
+def _catmull_path(pts, closed, sub=3):
+    """Catmull-Rom resample of a polyline (Vectors)."""
+    n = len(pts)
+    if n < 3:
+        return pts
+    def P(i):
+        if closed:
+            return pts[i % n]
+        return pts[max(0, min(n - 1, i))]
+    out = []
+    segs = n if closed else n - 1
+    for i in range(segs):
+        p0, p1, p2, p3 = P(i - 1), P(i), P(i + 1), P(i + 2)
+        for k in range(sub):
+            t = k / float(sub); t2 = t * t; t3 = t2 * t
+            out.append(0.5 * (2.0 * p1 + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3))
+    if not closed:
+        out.append(pts[-1])
+    return out
+
+
 class Builder:
-    def __init__(self, name):
+    def __init__(self, name, hd=False):
         self.name = name
+        self.hd = hd          # high-detail (hero vehicle) tessellation mode
         self.verts = []
         self.faces = []
         self.fmat = []
@@ -164,6 +186,9 @@ class Builder:
             v.co.y *= size[1]
             v.co.z *= size[2]
         if bevel > 0.0:
+            if self.hd:
+                segs = max(segs, 4 if bevel >= 0.020 else 3)
+                bevel = min(max(bevel, 0.0032), min(size) * 0.42)
             b = min(bevel, min(size) * 0.42)
             try:
                 bmesh.ops.bevel(bm, geom=list(bm.edges), offset=b, offset_type='OFFSET', segments=segs,
@@ -184,6 +209,12 @@ class Builder:
         n = len(pts)
         if n < 2:
             return
+        if self.hd:
+            if smooth:
+                sides = max(sides, 16)
+            if smooth and radii is None and (len(pts) >= 3 or closed):
+                pts = _catmull_path(pts, closed, 3)
+                n = len(pts)
         tangents = []
         for i in range(n):
             if closed:
@@ -237,11 +268,15 @@ class Builder:
         self.add_raw(verts, faces, mat, smooth=smooth)
 
     def cyl(self, p0, p1, r0, mat, r1=None, segs=20, smooth=True, caps=True):
+        if self.hd and smooth:
+            segs = max(segs, 32)
         self.tube([p0, p1], r0, mat, sides=segs, smooth=smooth, caps=caps,
                   radii=[r0, r0 if r1 is None else r1])
 
     def lathe(self, profile, mat, axis='y', origin=(0, 0, 0), segs=36, smooth=True, closed=True,
               arc0=0.0, arc1=TAU):
+        if self.hd:
+            segs = max(segs, 84)
         ox, oy, oz = origin
         verts = []
         faces = []
@@ -303,8 +338,51 @@ class Builder:
             rings.append(self.ring_yz(x, hwb, hwt, zb, zt, cb, ct, yb, yt))
         self.loft(rings, mat, smooth=smooth, caps=caps)
 
+    def ring_loft_hd(self, sections, mat, ring_pts=32, sub=3, smooth=True, caps=True):
+        """High-resolution variant of ring_loft: Catmull-Rom resamples the stations and the
+        8-point cross section is smoothed into a closed ring of `ring_pts` points."""
+        secs = []
+        for s in sections:
+            v = list(s[:9])
+            while len(v) < 9:
+                v.append(0.0)
+            secs.append(v)
+        if self.hd and sub < 3:
+            sub = 3
+        if self.hd and ring_pts < 32:
+            ring_pts = 32
+        # station interpolation (component-wise Catmull-Rom)
+        ns = len(secs)
+        stations = []
+        for i in range(ns - 1):
+            p0 = secs[max(0, i - 1)]; p1 = secs[i]; p2 = secs[i + 1]; p3 = secs[min(ns - 1, i + 2)]
+            for k in range(sub):
+                t = k / float(sub); t2 = t * t; t3 = t2 * t
+                stations.append([0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t3) for c in range(9)])
+        stations.append(secs[-1])
+        rings = []
+        for st in stations:
+            x, hwb, hwt, zb, zt, cb, ct, yb, yt = st
+            hwb = max(hwb, 0.002); hwt = max(hwt, 0.002)
+            raw = self.ring_yz(0.0, hwb, hwt, zb, zt, cb, ct, yb, yt)
+            # smooth the closed 8-point (y,z) loop
+            out = []
+            for k in range(ring_pts):
+                f = k / float(ring_pts) * 8.0
+                i1 = int(math.floor(f)) % 8
+                t = f - math.floor(f)
+                p0 = raw[(i1 - 1) % 8]; p1 = raw[i1]; p2 = raw[(i1 + 1) % 8]; p3 = raw[(i1 + 2) % 8]
+                t2 = t * t; t3 = t2 * t
+                y = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+                z = 0.5 * (2 * p1[2] + (-p0[2] + p2[2]) * t + (2 * p0[2] - 5 * p1[2] + 4 * p2[2] - p3[2]) * t2 + (-p0[2] + 3 * p1[2] - 3 * p2[2] + p3[2]) * t3)
+                out.append((x, y, z))
+            rings.append(out)
+        self.loft(rings, mat, smooth=smooth, caps=caps)
+
     def arch(self, cx, cz, r_in, r_out, y0, y1, a0, a1, mat, steps=24, smooth=True, taper=0.35, tilt=0.0):
         """Curved fender/arch band in XZ plane extruded across Y (y0..y1). Angles in degrees, 0=+X, 90=+Z."""
+        if self.hd:
+            steps = max(steps, 60)
         ring = []
         rings = []
         a0r, a1r = math.radians(a0), math.radians(a1)
@@ -327,6 +405,8 @@ class Builder:
         self.loft(rings, mat, smooth=smooth, caps=True)
 
     def sphere(self, center, radius, mat, subdiv=2, smooth=True, scale=(1, 1, 1), rot=None, segs=None):
+        if self.hd and subdiv >= 2:
+            subdiv = max(subdiv, 3)
         bm = bmesh.new()
         try:
             bmesh.ops.create_icosphere(bm, subdivisions=subdiv, radius=radius)
@@ -359,6 +439,22 @@ class Builder:
         bm = bmesh.new()
         bm.from_mesh(mesh)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        # Triangulate n-gons (lathe/loft ring caps) and purge zero-area triangles so the UE
+        # FBX/Interchange importer never rejects the mesh ("Bad MeshDescription / edges without triangles").
+        ng = [f for f in bm.faces if len(f.verts) > 4]
+        if ng:
+            bmesh.ops.triangulate(bm, faces=ng, quad_method='BEAUTY', ngon_method='EAR_CLIP')
+        # collinear runs on the ring caps make EAR_CLIP emit zero-area triangles -> drop them
+        # (note: dissolve_degenerate must NOT be used here, it re-creates n-gons)
+        zf = [f for f in bm.faces if f.calc_area() < 1e-8]
+        if zf:
+            bmesh.ops.delete(bm, geom=zf, context='FACES_ONLY')
+        le = [e for e in bm.edges if not e.link_faces]
+        if le:
+            bmesh.ops.delete(bm, geom=le, context='EDGES')
+        lv = [v for v in bm.verts if not v.link_edges]
+        if lv:
+            bmesh.ops.delete(bm, geom=lv, context='VERTS')
         bm.to_mesh(mesh)
         bm.free()
         mesh.update()

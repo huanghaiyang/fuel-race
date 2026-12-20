@@ -82,31 +82,63 @@ def import_meshes():
 
 
 # ------------------------------------------------------------------ textures
+def _tex_kind(name):
+    if name.endswith('_BC') or '_BC_' in name:
+        return 'BC'
+    if name.endswith('_N'):
+        return 'N'
+    if name.endswith('_ORM'):
+        return 'ORM'
+    if name.endswith('_E'):
+        return 'E'
+    return 'DEFAULT'
+
+
 def import_textures():
     src_dir = os.path.join(RAW, 'Textures')
-    files = sorted(f for f in os.listdir(src_dir) if f.lower().endswith('.png'))
+    files = []
+    for base, _dirs, fns in os.walk(src_dir):
+        for fn in sorted(fns):
+            if fn.lower().endswith('.png'):
+                files.append(os.path.join(base, fn))
+    files.sort()
     tasks = []
-    for fn in files:
+    for fp in files:
+        fn = os.path.basename(fp)
         name = os.path.splitext(fn)[0]
         task = unreal.AssetImportTask()
-        task.filename = os.path.join(src_dir, fn)
+        task.filename = fp
         task.destination_path = BASE + '/Textures'
         task.destination_name = name
         task.replace_existing = True
         task.automated = True
         task.save = True
         tasks.append(task)
-    AT.import_asset_tasks(tasks)
-    for fn in files:
+    # import in batches of 8 to keep memory / time per task sane for 4K atlases
+    for i in range(0, len(tasks), 8):
+        AT.import_asset_tasks(tasks[i:i + 8])
+    for fp in files:
+        fn = os.path.basename(fp)
         name = os.path.splitext(fn)[0]
+        kind = _tex_kind(name)
         tex = EAL.load_asset(BASE + '/Textures/' + name)
         if tex:
             try:
-                tex.set_editor_property('srgb', True)
+                if kind == 'N':
+                    tex.set_editor_property('srgb', False)
+                    tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_NORMALMAP)
+                elif kind in ('ORM', 'E'):
+                    tex.set_editor_property('srgb', False)
+                    try:
+                        tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT)
+                    except Exception:
+                        pass
+                else:
+                    tex.set_editor_property('srgb', True)
                 EAL.save_loaded_asset(tex)
             except Exception as e:
-                log('tex setting fail %s' % e)
-            log('TEX  ' + name + ' -> ' + str(tex.get_class().get_name()))
+                log('tex setting fail %s: %s' % (name, e))
+            log('TEX  %-26s kind=%s -> %s' % (name, kind, tex.get_class().get_name()))
         else:
             log('TEX MISSING: ' + name)
 
@@ -186,6 +218,45 @@ def build_materials():
     MEL.connect_material_property(met, '', unreal.MaterialProperty.MP_METALLIC)
     MEL.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(emul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
+    # ---- M_FuelVehiclePBR (hero vehicle material: baked BaseColor / Normal / ORM / Emissive atlases)
+    m = new_material('M_FuelVehiclePBR')
+    def tex_param(mat, pname, default_tex, sampler, x, y):
+        e = expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, x, y)
+        e.set_editor_property('parameter_name', pname)
+        if default_tex:
+            try:
+                e.set_editor_property('texture', default_tex)
+            except Exception as ex:
+                log('tex_param default fail %s: %s' % (pname, ex))
+        try:
+            e.set_editor_property('sampler_type', sampler)
+        except Exception as ex:
+            log('tex_param sampler fail %s: %s' % (pname, ex))
+        return e
+    t_bc = tex_param(m, 'BaseColorTex', EAL.load_asset(BASE + '/Textures/T_CarDuneReaper_BC_0'),
+                     unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -340)
+    t_orm = tex_param(m, 'ORMTex', EAL.load_asset(BASE + '/Textures/T_CarDuneReaper_ORM'),
+                      unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -760, -100)
+    t_n = tex_param(m, 'NormalTex', EAL.load_asset(BASE + '/Textures/T_CarDuneReaper_N'),
+                    unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 140)
+    t_e = tex_param(m, 'EmissiveTex', EAL.load_asset(BASE + '/Textures/T_CarDuneReaper_E'),
+                    unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -760, 380)
+    estr = scalar_param(m, 'EmissiveStrength', 6.0, -460, 520)
+    emul = mul(m, t_e, estr, -400, 420)
+    MEL.connect_material_property(t_bc, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(t_orm, 'R', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    MEL.connect_material_property(t_orm, 'G', unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(t_orm, 'B', unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(t_n, 'RGB', unreal.MaterialProperty.MP_NORMAL)
+    MEL.connect_material_property(emul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    try:
+        m.set_editor_property('two_sided', False)
+    except Exception:
+        pass
     set_usage(m)
     try_recompile(m)
     EAL.save_loaded_asset(m)

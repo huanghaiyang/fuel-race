@@ -179,8 +179,56 @@ void AFuelVehicle::ApplyAppearance()
 
 	BodyMesh->EmptyOverrideMaterials();
 	PaintMIDs.Reset();
+
+	// --- PBR texture path: baked BaseColor / Normal / ORM / Emissive atlases (text & livery painted in texture) ---
+	UMaterialInterface* PBRMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelVehiclePBR.M_FuelVehiclePBR"));
+	auto TexPath = [](const FString& TexName) { return FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName); };
+	auto BuildPBR = [&](const FString& BCPath, const FString& NPath, const FString& ORMPath, const FString& EPath) -> UMaterialInstanceDynamic*
+	{
+		if (!PBRMaster) return nullptr;
+		UTexture2D* TBC = LoadObject<UTexture2D>(nullptr, *BCPath);
+		UTexture2D* TN = LoadObject<UTexture2D>(nullptr, *NPath);
+		UTexture2D* TORM = LoadObject<UTexture2D>(nullptr, *ORMPath);
+		if (!TBC || !TN || !TORM) return nullptr;
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(PBRMaster, this);
+		MID->SetTextureParameterValue(TEXT("BaseColorTex"), TBC);
+		MID->SetTextureParameterValue(TEXT("NormalTex"), TN);
+		MID->SetTextureParameterValue(TEXT("ORMTex"), TORM);
+		UTexture2D* TE = EPath.IsEmpty() ? nullptr : LoadObject<UTexture2D>(nullptr, *EPath);
+		if (TE) MID->SetTextureParameterValue(TEXT("EmissiveTex"), TE);
+		MID->SetScalarParameterValue(TEXT("EmissiveStrength"), TE ? 6.0f : 0.0f);
+		return MID;
+	};
+	FString CarKey;
+	if (Spec.BodyAsset.Contains(TEXT("DuneReaper"))) CarKey = TEXT("DuneReaper");
+	else if (Spec.BodyAsset.Contains(TEXT("RidgeBreaker"))) CarKey = TEXT("RidgeBreaker");
+	else if (Spec.BodyAsset.Contains(TEXT("SandViper"))) CarKey = TEXT("SandViper");
+	FString WheelKey;
+	if (Spec.WheelAsset.Contains(TEXT("Wheel_Dune"))) WheelKey = TEXT("Dune");
+	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Ridge"))) WheelKey = TEXT("Ridge");
+	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Viper"))) WheelKey = TEXT("Viper");
+
+	const int32 LiveryIdx = FMath::Clamp(ColorIndex, 0, 3);
+	UMaterialInstanceDynamic* BodyPBR = nullptr;
+	if (CarKey.Len() > 0)
+	{
+		const FString BCName = FString::Printf(TEXT("T_Car%s_BC_%d"), *CarKey, LiveryIdx);
+		BodyPBR = BuildPBR(TexPath(BCName),
+			TexPath(FString::Printf(TEXT("T_Car%s_N"), *CarKey)),
+			TexPath(FString::Printf(TEXT("T_Car%s_ORM"), *CarKey)),
+			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)));
+	}
+
 	TArray<FName> Slots = BodyMesh->GetMaterialSlotNames();
-	if (Slots.Num() == 0)
+	if (BodyPBR)
+	{
+		for (int32 I = 0; I < Slots.Num(); ++I)
+		{
+			BodyMesh->SetMaterial(I, BodyPBR);
+		}
+		PaintMIDs.Add(BodyPBR);
+	}
+	else if (Slots.Num() == 0)
 	{
 		UMaterialInstanceDynamic* MID = MakeParamMaterial(Paint, 0.62f, 0.3f, 0.f);
 		BodyMesh->SetMaterial(0, MID);
@@ -242,6 +290,13 @@ void AFuelVehicle::ApplyAppearance()
 	UStaticMesh* WheelSM = LoadObject<UStaticMesh>(nullptr, *Spec.WheelAsset);
 	if (!WheelSM) WheelSM = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	WheelMIDs.Reset();
+	UMaterialInstanceDynamic* WheelPBR = nullptr;
+	if (WheelKey.Len() > 0)
+	{
+		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
+			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
+			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString());
+	}
 	for (int32 W = 0; W < 4; ++W)
 	{
 		if (!WheelMeshes.IsValidIndex(W)) continue;
@@ -250,6 +305,15 @@ void AFuelVehicle::ApplyAppearance()
 		WC->EmptyOverrideMaterials();
 		TArray<FName> WSlots = WC->GetMaterialSlotNames();
 		if (WSlots.Num() == 0) WSlots.Add(TEXT("Rubber"));
+		if (WheelPBR)
+		{
+			for (int32 I = 0; I < WSlots.Num(); ++I)
+			{
+				WC->SetMaterial(I, WheelPBR);
+			}
+			WheelMIDs.Add(WheelPBR);
+			continue;
+		}
 		for (int32 I = 0; I < WSlots.Num(); ++I)
 		{
 			const FString Key = VehicleLocal::SlotKey(WSlots[I]);

@@ -7,40 +7,61 @@
 ```
 ArtSource/Blender/*.py   ──(Blender 5.2.2 --background --python)──►  RawAssets/
    build_vehicles.py  → RawAssets/Meshes/SM_{DuneReaper,RidgeBreaker,SandViper,Wheel_Dune,Wheel_Ridge,Wheel_Viper}.fbx
+                        （FR_BAKE=1 同时烘焙 PBR 贴图集到 RawAssets/Textures/Vehicles 与 Textures/Wheels）
+   render_vehicle_previews.py → ArtSource/Renders/Preview_{DuneReaper,DuneReaper_Rear,RidgeBreaker,SandViper}.png（装轮 Cycles 美化图；Preview_Wheels.png 由主脚本生成）
    build_world.py     → RawAssets/Meshes/SM_{Rock_01..05,Cactus,Pine,DeadTree,Scrub,Arch_01,Container,Observatory,RadioTower,WindTurbine,Refuel,StartGate,FlarePylon,FuelCache,Billboard_01..03}.fbx
    gen_textures.py    → RawAssets/Textures/T_{TerrainDetail,TrackDetail,Noise}.png   (numpy + 自写 PNG 编码)
    gen_audio.py       → RawAssets/Audio/SFX_*.wav                                    (numpy + wave)
                                    │
 Tools/import_assets.py             ▼ (UnrealEditor-Cmd -run=pythonscript)
-   FBX → /Game/FuelRace/Meshes/*   (Interchange 导入，米→厘米 ×100，X 前向 / Y 右向 / Z 上向)
-   PNG → /Game/FuelRace/Textures/*
-   材质 → /Game/FuelRace/Materials/{M_FuelParam, M_FuelParticle, M_Terrain, M_Track}
+   FBX → /Game/FuelRace/Meshes/*   (Interchange 导入，米→厘米 ×100，X 前向 / Y 右向 / Z 上向，含 UVMap 通道)
+   PNG → /Game/FuelRace/Textures/* （按后缀区分 sRGB / 法线压缩：_BC sRGB，_N TC_NORMALMAP，_ORM/_E Linear）
+   材质 → /Game/FuelRace/Materials/{M_FuelParam, M_FuelVehiclePBR, M_FuelParticle, M_Terrain, M_Track}
    WAV → /Game/FuelRace/Audio/*    (Engine/Wind/Boost 设置 looping)
    地图 → /Game/FuelRace/Maps/PrimeRidge
                                    │
 Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRace/...)
-   运行时按槽名创建动态材质实例（MID）上色、程序化组装地形/赛道/粒子/天气/地标实例
+   车辆：按车型/涂装载入 PBR 贴图集 → M_FuelVehiclePBR 的 MID（全槽统一），缺失时回退按槽名逐槽上色
+   其余：按槽名创建 M_FuelParam 动态材质实例（MID）、程序化组装地形/赛道/粒子/天气/地标实例
 ```
 
 - 固定工具链入口：`Tools/Env.ps1`（把 TEMP/TMP/PIP_CACHE/UE DDC/Blender 用户目录/Python 缓存全部重定向到工程内目录，**不向 C 盘写入任何资源或临时文件**；并导出 `UE_EDITOR_CMD`、`UE_BUILD_BAT`、`RUNUAT`、`BLENDER`、`BLENDER_PY`、`UE_SDKS_ROOT`）。
 - 重跑命令（PowerShell）：
-  - 资产生成：`& $env:BLENDER --background --python ArtSource\Blender\build_vehicles.py`（约 105 s）、`build_world.py`（约 142 s）；贴图/音频用 `& $env:BLENDER_PY ArtSource\Blender\gen_textures.py` / `gen_audio.py`。
-  - 导入：`& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（约 47–107 s，幂等；不要加 `-AllowCommandletRendering`）。
+  - 车辆（完整：建模 + 烘焙 30 张 PBR 贴图 + Cycles 预览，约 21 min）：`& $env:BLENDER --background --python ArtSource\Blender\build_vehicles.py`；仅几何 + FBX 导出（约 40–80 s）：`$env:FR_BAKE='0'; $env:FR_RENDER='0'; & $env:BLENDER --background --python ArtSource\Blender\build_vehicles.py`；装轮美化图（约 4 min）：`& $env:BLENDER --background --python ArtSource\Blender\render_vehicle_previews.py`。
+  - 世界：`& $env:BLENDER --background --python ArtSource\Blender\build_world.py`（约 142 s）；贴图/音频用 `& $env:BLENDER_PY ArtSource\Blender\gen_textures.py` / `gen_audio.py`。
+  - 导入：`& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=D:\sgames\fuel-race\Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（约 3–4 min，幂等；**不要加 `-AllowCommandletRendering`**）。校验脚本：`Tools\verify_vehicle_assets.py`（打印 6 个车辆网格尺寸/槽位、9 张抽样贴图属性、M_FuelVehiclePBR 的 6 路引脚接线）。
 
 ## 2. 3D 模型（27 个 FBX → `/Game/FuelRace/Meshes/`）
 
-### 2.1 车辆（6 个，高精度硬表面建模，含倒角、分缝、灯组、进气、防滚架/备胎/尾翼等细节）
+### 2.1 车辆（6 个，高精度硬表面 + 烘焙 PBR 贴图集）
 
-| 资产 | 说明 | 关键尺寸（UE 内，米） |
-| --- | --- | --- |
-| SM_DuneReaper | 橙色 Baja 奖杯卡车（双排座皮卡体、防滚架、车顶灯排、天线、备胎架） | 4.60 × 2.44 × 2.65 |
-| SM_RidgeBreaker | 拉力四驱 4×4（硬顶越野车体、行李架、探照灯组、外挂备胎） | 约 4.7 × 2.2 × 2.3 |
-| SM_SandViper | 中置引擎沙地 Buggy（管阵车身、大尾翼、外露引擎） | 约 4.3 × 2.1 × 1.9 |
-| SM_Wheel_Dune / SM_Wheel_Ridge / SM_Wheel_Viper | 对应车型的越野轮（带胎纹块、轮辋、辐条、轮毂），轴心在原点，轴沿 Y | 直径 0.92–1.00 |
+`ArtSource/Blender/build_vehicles.py` + `fr_lib.py`（`Builder(hd=True)` 高清模式：倒角 3–4 段、圆管 ≥16 边 + Catmull-Rom 路径重采样、圆柱 ≥32 边、车削 ≥84 段、`ring_loft_hd` 车身截面 32–56 点环）+ `vehicle_textures.py`（盒投影 UV + numpy 软光栅 PBR 烘焙）。
 
-- 车身模型：厘米级导入，原点位于轮心平面（z=0），+X 为车头方向，轮轴沿 Y；每车 4 个车轮独立网格组件 + 氮气火焰网格 + 车灯发光材质槽。
-- 材质槽（导入后名称小写）：`paint, trim, chrome, glass, headlight, tail, rubber, accent, decal, under, black, carbon, cage` 等；`AFuelVehicle::ApplyAppearance` 按槽名创建 MID 并赋予车漆/涂装色、玻璃、灯、橡胶、金属等参数。
-- 涂装配色由 `M_FuelParam` 参数（BaseColor / Metallic / Roughness / EmissiveColor / EmissiveStrength）驱动，无需额外贴图。
+| 资产 | 说明 | 多边形数（Blender faces） | 顶点数 | 尺寸（UE 内，米） |
+| --- | --- | --- | --- | --- |
+| SM_DuneReaper | 橙色 Baja 奖杯卡车（双排座皮卡体、防滚架、车顶 6 联灯排、双天线、绞盘、备胎、双绞牙减震） | 119,856 | 104,362 | 4.79 × 2.44 × 2.68 |
+| SM_RidgeBreaker | 拉力四驱 4×4（硬顶越野车体、行李架+梯子、探照灯组、后挂备胎） | 134,370 | 116,118 | 5.03 × 2.58 × 3.02 |
+| SM_SandViper | 中置引擎沙地 Buggy（管阵车身、多片尾翼、外露引擎+排气、外露绞牙） | 97,472 | 83,760 | 4.46 × 2.12 × 1.64 |
+| SM_Wheel_Dune | 越野轮：30 排交错胎块 + 中央肋块、18 颗防脱圈螺栓、6 分叉辐条、钻孔刹车盘、双面轮毂 | 22,260 | 21,012 | 0.93 × 0.36 × 0.93 |
+| SM_Wheel_Ridge | 32 排胎块、20 颗防脱圈螺栓、8 辐、双面轮毂 | 23,666 | 22,356 | 1.01 × 0.39 × 1.01 |
+| SM_Wheel_Viper | 26 排胎块、16 颗防脱圈螺栓、10 辐、双面轮毂 | 21,544 | 20,260 | 0.89 × 0.41 × 0.89 |
+
+- 三车合计 35.2 万面车身 + 6.7 万面车轮（旧版为 1.1–1.5 万面车身 / 0.7–0.8 万面车轮的着色建模）。
+- **车体文字/徽标一律贴图，绝不做几何**：`DUNE REAPER / 07 / BAJA TROPHY TRUCK / AFTERBURN`、`RIDGE BREAKER / 24 / AFTERBURN`、`SAND VIPER / 31 / AFTERBURN`、轮胎侧壁 `AFTERBURN / 4X4 / 35X12.50 R15 / GRIP-X M/T` 等全部由 `vehicle_textures.py` 的 PIL 图层绘入 BaseColor 图集；导出 FBX 不含任何 `decal` 材质槽或文字几何。
+- 车身槽位：Dune `trim, chrome, black, paint, headlight, tail, secondary, glass, cage, rubber, rim, accent`（12）；Ridge `trim, chrome, black, paint, glass, secondary, cage, rubber, headlight, tail, rim, accent`（12）；Viper `cage, paint, trim, chrome, carbon, black, headlight, glass, secondary, tail, accent`（11）；车轮 `rubber, rim, brake, chrome, black, trim`（6）。
+- 原点位于轮心平面（z=0），+X 为车头方向，轮轴沿 Y；FBX 携带 `UVMap`（按面法线主轴投影到 5 视图 / 6 视图图集，与烘焙光栅化使用同一套有符号投影，所以左右两侧/车头车尾各自独立、文字从车外看不镜像）。
+- 导出前 `fr_lib.Builder.finalize()` 统一做：外法线重算 → 多边形（n-gon）耳切三角化 → 删除零面积三角形（旧版轮毂环盖在 UE Interchange 里会报 `Bad MeshDescription`）→ 清理孤立点边。
+- 运行时 `AFuelVehicle::ApplyAppearance()` 根据 `Spec.BodyAsset / WheelAsset` 自动识别车型与涂装序号（0–3），为车身与 4 个车轮创建 `M_FuelVehiclePBR` 的 MID 并套到全部材质槽；任何贴图缺失时回退到旧版按槽名逐槽上色的 `M_FuelParam` 逻辑。
+
+#### PBR 贴图集（Blender 内程序化烘焙，numpy + PIL）
+
+| 资产 | 文件（`RawAssets/Textures/…`） | 分辨率 | 内容 |
+| --- | --- | --- | --- |
+| 车身涂装 | `Vehicles/T_Car{DuneReaper,RidgeBreaker,SandViper}_BC_{0..3}.png` | 4096² × 12 张 | 每车 4 套涂装（SOLAR ORANGE/ION CYAN/ACID LIME/GHOST WHITE；HEMATITE RED/COBALT STRIKE/OBSIDIAN/SANDSTORM；SIGNAL YELLOW/PLASMA MAGENTA/TOXIC TEAL/WHITEOUT）：车漆/碳纤维斜纹/金属拉丝/玻璃/橡胶颗粒/涂装拉花与全部文字、尘土与轴部喷溅风化、深度 cavity AO 压暗 |
+| 车身共享 | `Vehicles/T_Car*_N.png` / `_ORM.png` / `_E.png` | 2048² × 9 张 | 切线空间法线（高度场 Sobel）、ORM（R=AO, G=Roughness, B=Metallic）、自发光（头灯/尾灯/日行灯，UE 侧 ×6 强度） |
+| 车轮 | `Wheels/T_Wheel{Dune,Ridge,Viper}_{BC,N,ORM}.png` | 1024² × 9 张 | 6 视图立方体图集：胎侧文字、胎面颗粒、轮辋拉丝、钻孔刹车盘沟槽、螺栓/防脱圈、胎侧尘土 |
+
+- 贴图通道约定：`_BC` sRGB；`_N` Linear + `TC_NORMALMAP`；`_ORM` / `_E` Linear（`srgb=False`）。全部由 `Tools/import_assets.py` 导入到 `/Game/FuelRace/Textures/`。
 
 ### 2.2 世界地标与道具（21 个）
 
@@ -53,9 +74,11 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 
 ### 2.3 预览渲染
 
-`ArtSource/Renders/Preview_*.png` 共 12 张（Blender Cycles 预览）：DuneReaper、RidgeBreaker、SandViper、Wheels、PropsLineup、Rocks、ArchRocks、StartGate、Refuel、Observatory、TowerTurbine、Billboard01。
+`ArtSource/Renders/Preview_*.png` 共 13 张（Blender Cycles 预览）：车辆 5 张为带 PBR 贴图集的装轮美化图 —— DuneReaper（前 3/4）、DuneReaper_Rear（后 3/4）、RidgeBreaker、SandViper、Wheels（三轮列阵，胎侧文字）；世界 8 张 —— PropsLineup、Rocks、ArchRocks、StartGate、Refuel、Observatory、TowerTurbine、Billboard01。
 
-## 3. 贴图（3 张 → `/Game/FuelRace/Textures/`）
+## 3. 贴图（33 张 → `/Game/FuelRace/Textures/`）
+
+世界贴图（3 张，`RawAssets/Textures/` 根目录）：
 
 | 贴图 | 分辨率 | 用途 | 生成方式 |
 | --- | --- | --- | --- |
@@ -63,11 +86,14 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 | T_TrackDetail.png | 1024² | 赛道路面（`M_Track`）：双车辙位于 V≈0.315 / 0.685，`Saturate(Tex×1.55) × Tint`，双面 | FFT 可平铺噪声 + 车辙压痕 |
 | T_Noise.png | 512² | 通用噪声（粒子/辅助） | FFT 噪声 |
 
-## 4. 材质（4 个 → `/Game/FuelRace/Materials/`）
+车辆 PBR 贴图（30 张，`RawAssets/Textures/Vehicles/` 与 `Wheels/`，详见 2.1 节）：12 张 4096² 车身 BaseColor（3 车 × 4 涂装）+ 9 张 2048² 共享 Normal/ORM/Emissive + 9 张 1024² 车轮 BaseColor/Normal/ORM。导入时按后缀设置采样属性：`_BC` sRGB + `TC_DEFAULT`；`_N` 非 sRGB + `TC_NORMALMAP`；`_ORM` / `_E` 非 sRGB + `TC_DEFAULT`（Linear）。
+
+## 4. 材质（5 个 → `/Game/FuelRace/Materials/`）
 
 | 材质 | 类型 | 关键参数 / 逻辑 |
 | --- | --- | --- |
-| M_FuelParam | 参数化不透明 PBR | BaseColor、Metallic、Roughness、EmissiveColor、EmissiveStrength；用于车辆、道具、岩石、植被等所有顶点色/纯色资产（库存主材质） |
+| M_FuelVehiclePBR | 贴图驱动 PBR（车辆专用） | `BaseColorTex`→BaseColor；`ORMTex` 的 R→AO、G→Roughness、B→Metallic；`NormalTex`→Normal；`EmissiveTex × EmissiveStrength(6.0)`→Emissive。车辆运行时为车身/车轮各建一个 MID（按车型+涂装选贴图）并套到全部槽 |
+| M_FuelParam | 参数化不透明 PBR | BaseColor、Metallic、Roughness、EmissiveColor、EmissiveStrength；用于道具/岩石/植被等世界资产，以及车辆在贴图缺失时的回退上色 |
 | M_FuelParticle | Unlit + Translucent + TwoSided | 粒子/光柱/烟雾/雨雪条（`M_FuelParticle`） |
 | M_Terrain | 顶点色 × 细节贴图 | `VertexColor × Saturate(T_TerrainDetail × 0.85 + 0.50)` |
 | M_Track | 车辙贴图 × Tint | `Saturate(T_TrackDetail × 1.55) × Tint`，TwoSided，路面带状网格 |
@@ -92,18 +118,18 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 
 - 需求方允许从 Fab 商城下载免费 3D 资源，仅商城没有的才用 Blender 建模，且 Blender 建模必须高精度。
 - 已检查本机 Fab 库缓存（`D:\unreal objects\VaultCache`，7 个内容包：Destruction System、Midgardr、Modular Fantasy House、PlantsPack、Polar SciFi facility、SciFi Mega…、FabLibrary）：均为奇幻/北欧/科幻题材的二进制 `.uasset` 内容包，与本作「沙漠—红岩—火山—雪山越野」主题和自研 C++ 程序化世界（高度场地形、运行时拼接路线、参数化材质槽）不兼容，且无法满足"不得低模 / 高精度"与无版权风险要求。
-- 因此本作选择自建高精度资产：Blender 脚本参数化建模（倒角/修改器/细节件），全部以米制尺寸导出 FBX；车辆为多材质槽硬表面高模。若后续需要替换，可直接把 Fab 的 FBX/glTF 资源按相同命名放入 `RawAssets/Meshes/` 并重跑 `Tools/import_assets.py`（材质槽名保持一致即可自动套用涂装逻辑）。
+- 因此本作选择自建高精度资产：Blender 脚本参数化建模（倒角/修改器/细节件），全部以米制尺寸导出 FBX；车辆为本轮重建的超高面硬表面模型（车身 9.7–13.4 万面、车轮 2.2–2.4 万面）+ 30 张内程序化烘焙 PBR 贴图（见 2.1 节），车体全部文字/徽标均绘制在贴图上，不含任何文字/徽标几何。若后续需要替换，可直接把 Fab 的 FBX/glTF 资源按相同命名放入 `RawAssets/Meshes/` 并重跑 `Tools/import_assets.py`（材质槽名保持一致即可自动套用涂装逻辑；车辆贴图路径命名需匹配 `T_Car<车型>_BC_<涂装>` / `_N` / `_ORM` / `_E` 与 `T_Wheel<车型>_{BC,N,ORM}`）。
 
 ## 7. 目录约定
 
 | 目录 | 内容 |
 | --- | --- |
-| `ArtSource/Blender/` | Blender 生成脚本 + `Vehicles.blend` / `World.blend` 源文件 |
-| `ArtSource/Renders/` | Blender Cycles 预览渲染（12 张） |
-| `RawAssets/{Meshes,Textures,Audio}/` | 导入前的原始 FBX / PNG / WAV |
-| `Content/FuelRace/` | 已导入的 UE 资产（Meshes 27、Textures 3、Materials 4、Audio 10、Maps/PrimeRidge） |
-| `Tools/` | `Env.ps1`（环境变量与工具路径）、`import_assets.py`（导入/材质/地图）、`ue_test.py` |
-| `Screenshots/` | 自动试玩截图（主流程 01–08、FreeRide 四天气、Event2 风暴、Event3 暴雪） |
+| `ArtSource/Blender/` | Blender 生成脚本（`fr_lib.py`、`build_vehicles.py`、`vehicle_textures.py`、`render_vehicle_previews.py`、`build_world.py`、`gen_textures.py`、`gen_audio.py`）+ `Vehicles.blend` / `World.blend` 源文件 |
+| `ArtSource/Renders/` | Blender Cycles 预览渲染（13 张；车辆 5 张为带 PBR 贴图的装轮美化图：DuneReaper / DuneReaper_Rear / RidgeBreaker / SandViper / Wheels） |
+| `RawAssets/{Meshes,Textures,Audio}/` | 导入前的原始资产：FBX 27、PNG 33（世界 3 + 车辆 30）、WAV 10 |
+| `Content/FuelRace/` | 已导入的 UE 资产（Meshes 27、Textures 33、Materials 5、Audio 10、Maps/PrimeRidge） |
+| `Tools/` | `Env.ps1`（环境变量与工具路径）、`import_assets.py`（导入/材质/地图）、`verify_vehicle_assets.py`（车辆资产校验）、`ue_test.py` |
+| `Screenshots/` | 自动试玩截图（主流程 01–08、FreeRide 四天气、Event2 风暴、Event3 暴雪、Packaged 打包版冒烟） |
 | `Build/` | 打包后的 Windows Shipping 版本 |
 | `Docs/` | 设计文档、资产管线、QA 报告 |
 | `.tmp/` | 构建/运行日志（临时文件，全部在 D 盘工程内） |

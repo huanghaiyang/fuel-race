@@ -49,7 +49,9 @@
 | SAND VIPER | MID-ENGINE DUNE BUGGY | 1050 | 12.8 | 8.5 | 55.0 (198) | 1.14 / 0.98 | 88 | SIGNAL YELLOW / PLASMA MAGENTA / TOXIC TEAL / WHITEOUT |
 
 - 氮气：SHIFT 触发，消耗 BoostMeter（23/s），回充 8/s，过检查点额外回充；HUD 环形表盘右下显示氮气百分比。
-- 车身模型由 `BodyMesh` + 4 个 `WheelMeshes` + 氮气火焰网格组成；`ApplyAppearance` 按材质槽名（paint/glass/headlight/tail/rubber/chrome/accent/trim…）创建动态材质实例并上色。
+- 车身模型由 `BodyMesh` + 4 个 `WheelMeshes` + 氮气火焰网格组成。车身与车轮均为 Blender 高精度硬表面模型（车身 9.7–13.4 万面、车轮 2.1–2.4 万面），带全套 PBR 贴图集：每车 4096² BaseColor 涂装图集（4 套涂装各占一个 UV 区域）、2048² Normal/ORM/Emissive 图集，车轮 1024² BaseColor/Normal/ORM 图集。
+- 外观渲染：`ApplyAppearance` 为车身/车轮各创建一个 `M_FuelVehiclePBR` 动态材质实例（贴图驱动：BaseColor、ORM 通道 R/G/B → AO/Roughness/Metallic、Normal、Emissive×6），按车型 + 当前涂装选择对应贴图；所有材质槽统一使用该实例。贴图缺失时回退为按槽名（paint/glass/headlight/tail/rubber/chrome/accent/trim…）的 `M_FuelParam` 逐槽上色。
+- 车体上的全部文字与徽标（车名、赛车号码、AFTERBURN 标识、赞助条、轮胎侧壁规格等）只以贴图形式绘制在 BaseColor 图集中，模型几何不含任何文字。
 - 3 套相机：Chase（默认追尾）、Hood/Far（C 键循环）以及车库/结算 Showroom 环绕相机。
 
 ## 4. 赛事

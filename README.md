@@ -12,7 +12,7 @@ Run_FuelRace.bat            ← 推荐：自动把存档/日志重定向到 D �
 Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用户目录）
 ```
 
-- 打包产物位于 `Build\Windows\`（Windows Shipping，约 683 MB，IoStore + Pak）。
+- 打包产物位于 `Build\Windows\`（Windows Shipping，约 718 MB，IoStore + Pak；含车辆 HD 网格与 30 张 PBR 贴图）。
 - 若从源码运行：先 `. D:\sgames\fuel-race\Tools\Env.ps1`，再 `& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -game -windowed -ResX=1920 -ResY=1080`。
 - 需要 Windows 10/11 x64、支持 DirectX 12 (SM6) 的显卡。首次启动会编译着色器，请耐心等待。
 
@@ -32,7 +32,7 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | 3 场赛事 | **CANYON RUSH**（2.54 km，1 圈，金色时刻，10 检查点，金标 01:44.000，奖金 3,000）<br>**STORM CHASE**（2.03 km，2 圈，雷暴，9 检查点，金标 02:08.000，奖金 4,200）<br>**WHITEOUT**（2.98 km，1 圈，暴雪，12 检查点，金标 02:32.000，奖金 5,600） |
 | 极端天气 | CLEAR（金色时刻）/ SANDSTORM（沙尘暴，抓地 92%）/ THUNDERSTORM（雷雨 + 闪电 + 雨幕，抓地 82%）/ BLIZZARD（暴雪白雾 + 雪粒，抓地 72%）；天气实时插值，影响抓地、能见度、车灯、粒子与 HUD |
 | AI 对手 | 每场 3 名 AI 车手（K. VOLKOV / S. ROURKE / M. ADEYEMI），技能与车辆各不相同，Pure-Pursuit 循迹 + 弯道降速 + 氮气策略 |
-| 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换 |
+| 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换。**车辆为高精度模型 + PBR 贴图集**：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；每车 4096² BaseColor 涂装图集（4 套）+ 2048² Normal/ORM/Emissive 图集，车轮 1024² BaseColor/Normal/ORM 图集；车名、号码、赞助标、轮胎侧壁字等全部文字/徽标均为贴图绘制，**不做文字几何** |
 | 自由探索 + 12 个燃料缓存 | FREE RIDE 模式全图自由行驶，12 个发光燃料缓存收集点（每个 +250 信用点，粒子+音效+横幅提示，集齐 12 个触发全图完成提示），小地图实时标注未收集缓存 |
 | 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装自动保存（`Saved/SaveGames/FuelProfile`） |
 | 界面 | 全自绘 Canvas 矢量风格 HUD：标题、车库、赛事选择（含路线图）、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气）、倒计时与 GO!、检查点横幅、暂停菜单、结算面板（用时/奖牌/名次/遥测/奖金） |
@@ -48,11 +48,11 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | `02_Garage.png` | 车库（车辆列表、涂装色板、性能面板、旋转展车） |
 | `03_Events.png` | 赛事选择（赛事卡片 + 路线图） |
 | `04_Race_Action.png` ~ `07_Race_Action.png` | CANYON RUSH 比赛实况（发车、128 km/h、途中、过弯） |
-| `08_Results.png` | 完赛结算（金牌、P1/4、+3,000 信用点、遥测） |
+| `08_Results.png` | 完赛结算（银牌、P3/4、用时 01:46.743、+1,950 信用点、遥测） |
 | `FreeRide/Auto_Free_{Clear,Sandstorm,Thunder,Blizzard}.png` | 自由骑 4 种天气 |
-| `Event2_StormChase/Auto_Race_01..03.png` | STORM CHASE（雷暴 2 圈赛） |
-| `Event3_Whiteout/Auto_Race_01..03.png` | WHITEOUT（暴雪赛，含 CHECKPOINT 横幅） |
-| `Packaged/` | 打包版 Shipping 可执行文件的冒烟测试截图（四天气 + 主流程 01–07） |
+| `Event2_StormChase/Auto_Race_01..04.png` | STORM CHASE（雷暴 2 圈赛） |
+| `Event3_Whiteout/Auto_Race_01..04.png` | WHITEOUT（暴雪赛，含 CHECKPOINT 横幅） |
+| `Packaged/` | 打包版 Shipping 可执行文件的冒烟测试截图（自由骑四天气 + 主流程 01–07） |
 
 ## 从源码构建
 
@@ -92,11 +92,11 @@ Run_FuelRace.bat           一键启动打包版（存档/日志留在 D 盘）
 FuelRace.uproject          工程文件（模块 FuelRace，依赖 ProceduralMeshComponent）
 Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / SaveGame
 Config/                    DefaultEngine.ini（默认地图、GameMode、渲染设置）、DefaultGame.ini（项目信息、打包与 Cook 设置）
-ArtSource/Blender/         Blender 程序化建模脚本 + .blend 源文件
-ArtSource/Renders/         Blender Cycles 预览图（12 张）
-RawAssets/                 导入前原始资产：Meshes(27 FBX) / Textures(3 PNG) / Audio(10 WAV)
+ArtSource/Blender/         Blender 程序化建模脚本（fr_lib / build_vehicles / vehicle_textures / render_vehicle_previews / build_world / gen_textures / gen_audio）+ .blend 源文件
+ArtSource/Renders/         Blender Cycles 预览图（13 张，车辆 5 张为带 PBR 贴图的装轮美化图）
+RawAssets/                 导入前原始资产：Meshes(27 FBX) / Textures(33 PNG：世界 3 + 车辆 PBR 30) / Audio(10 WAV)
 Content/FuelRace/          UE 资产：Meshes / Textures / Materials / Audio / Maps/PrimeRidge
-Tools/                     Env.ps1（环境脚本）、import_assets.py（导入/材质/地图）、ue_test.py
+Tools/                     Env.ps1（环境脚本）、import_assets.py（导入/材质/地图）、verify_vehicle_assets.py（车辆资产校验）、ue_test.py
 Screenshots/               自动试玩截图
 Docs/                      Design.md（设计文档）、AssetPipeline.md（资产管线）、QA_Report.md（测试报告）
 Build/                     Windows Shipping 打包产物
@@ -106,7 +106,7 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 
 ## 素材来源与版权声明
 
-- **全部原创**：27 个 3D 模型由 `ArtSource/Blender/*.py` 在 Blender 5.2.2 中程序化建模并导出 FBX；3 张贴图与 10 个音效由 numpy 程序化合成；所有材质在 UE 内由 `Tools/import_assets.py` 创建。
+- **全部原创**：27 个 3D 模型由 `ArtSource/Blender/*.py` 在 Blender 5.2.2 中程序化建模并导出 FBX（车辆为高精度硬表面网格：车身 9.7–13.4 万面、车轮 2.1–2.4 万面）；33 张贴图（世界 3 张 + 车辆 PBR 贴图集 30 张）与 10 个音效由 numpy/PIL 程序化合成；所有材质在 UE 内由 `Tools/import_assets.py` 创建（含贴图驱动 PBR 主材质 `M_FuelVehiclePBR`）。车体全部文字与徽标（车名、号码、AFTERBURN、轮胎侧壁规格等）只存在于 BaseColor 贴图中，模型不含任何文字几何。
 - **Fab 免费素材**：已按要求优先评估本机 Fab 缓存（`D:\unreal objects\VaultCache`），其中仅含奇幻/北欧/科幻主题内容包，与沙漠—高山越野竞速主题及自研程序化世界不匹配，故未引入；详见 `Docs/AssetPipeline.md` 第 6 节。
 - **致敬声明**：本作为非商业粉丝致敬作品（fan tribute），与《Fuel》(2006) 及其版权方 Codemasters 无任何关联；游戏标题、车辆名、地名、品牌均为原创；未使用原作的模型、贴图、音频、音乐、UI、商标或任何受版权保护的内容。
 - **磁盘约束**：所有游戏资源、缓存、临时文件均生成于 `D:\sgames\fuel-race\` 内，未向 C 盘下载或写入任何游戏资源。
