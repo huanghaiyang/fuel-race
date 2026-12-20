@@ -12,17 +12,23 @@ Run_FuelRace.bat            ← 推荐：自动把存档/日志重定向到 D �
 Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用户目录）
 ```
 
-- 打包产物位于 `Build\Windows\`（Windows Shipping，约 718 MB，IoStore + Pak；含车辆 HD 网格与 30 张 PBR 贴图）。
+- 打包产物位于 `Build\Windows\`（Windows Shipping，约 840 MB，IoStore + Pak；含车辆 HD 网格与 30 张 PBR 贴图、西奈 Poly Haven 资产、画质选项与手柄支持）。
 - 若从源码运行：先 `. D:\sgames\fuel-race\Tools\Env.ps1`，再 `& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -game -windowed -ResX=1920 -ResY=1080`。
 - 需要 Windows 10/11 x64、支持 DirectX 12 (SM6) 的显卡。首次启动会编译着色器，请耐心等待。
 
 ## 操作
 
-| 场景 | 按键 |
-| --- | --- |
-| 菜单 | `W`/`S` 或 `↑`/`↓` 导航；`A`/`D` 或 `←`/`→` 调整（车库切换车辆与涂装）；`Enter` 确认；`Esc` 返回 |
-| 驾驶（比赛 / 自由骑） | `W`/`↑` 油门；`S`/`↓` 刹车/倒车；`A`/`D` 或 `←`/`→` 转向；`Space` 手刹漂移；`Shift` 氮气；`C` 切换镜头；`R` 复位到赛道/扶正；`Esc` 暂停 / 返回主菜单 |
-| 自由骑专属 | `V` 切换天气（Clear → Sandstorm → Thunder → Blizzard） |
+键鼠与 Xbox 手柄（XInput）随时可混用，HUD 底部按键提示会随「当前在动的设备」自动在键位键帽与手柄字形之间切换。
+
+| 场景 | 键盘 | Xbox 手柄 |
+| --- | --- | --- |
+| 菜单 | `W`/`S` 或 `↑`/`↓` 导航；`A`/`D` 或 `←`/`→` 调整（车库切换车辆与涂装）；`Enter` 确认；`Esc` 返回 | D-Pad 或左摇杆导航/调整（带按住连发）；`A` 确认；`B` 返回；`Start` 在暂停页/暂停打开的选项页为继续/返回 |
+| 驾驶（比赛 / 自由骑） | `W`/`↑` 油门；`S`/`↓` 刹车/倒车；`A`/`D` 或 `←`/`→` 转向；`Space` 手刹漂移；`Shift` 氮气；`C` 切换镜头；`R` 复位到赛道/扶正；`Esc` 暂停 / 返回主菜单 | `RT` 油门；`LT` 刹车/倒车；左摇杆 `LS` 转向；`A` 手刹漂移；`X` 或 `RB` 氮气；`Y` 或 `LB` 切换镜头；`B` 复位；`Start` 暂停 / 返回主菜单 |
+| 自由骑专属 | `V` 切换天气（Clear → Sandstorm → Thunder → Blizzard） | `VIEW`（Back）或 `RB` 切换天气 |
+| 画质 | `F2` 快速循环画质预设 LOW→MEDIUM→HIGH→ULTRA（即时生效并保存） | 主菜单 `OPTIONS // GRAPHICS & DISPLAY` 或暂停菜单 `GRAPHICS & DISPLAY` |
+
+- 手柄震动：随车速的路感低频震动、氮气高频震动、离地/落地撞击/过检查点的脉冲震动。
+- 画质设置（OPTIONS 页，改动即时生效并写入存档）：画质预设（LOW / MEDIUM / HIGH / ULTRA / CUSTOM）、分辨率缩放 50–100%、阴影档位、视距档位、特效档位、后处理档位、动态模糊开关、渲染分辨率（1280×720 … 3840×2160）、显示模式（全屏独占 / 无边框桌面 / 窗口）、垂直同步、帧率上限（30/60/120/144/240/不限）；右侧实时遥测面板显示 FPS、帧时间、实时输出分辨率、渲染特性开关与 8 个引擎 cvar 读数。
 
 ## 游戏内容
 
@@ -35,13 +41,13 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | AI 对手 | 每场 3 名 AI 车手（K. VOLKOV / S. ROURKE / M. ADEYEMI），技能与车辆各不相同，Pure-Pursuit 循迹 + 弯道降速 + 氮气策略 |
 | 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换。**车辆为高精度模型 + PBR 贴图集**：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；每车 4096² BaseColor 涂装图集（4 套）+ 2048² Normal/ORM/Emissive 图集，车轮 1024² BaseColor/Normal/ORM 图集；车名、号码、赞助标、轮胎侧壁字等全部文字/徽标均为贴图绘制，**不做文字几何** |
 | 自由探索 + 12 个燃料缓存 | FREE RIDE 模式全图自由行驶，12 个发光燃料缓存收集点（每个 +250 信用点，粒子+音效+横幅提示，集齐 12 个触发全图完成提示），小地图实时标注未收集缓存 |
-| 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装自动保存（`Saved/SaveGames/FuelProfile`） |
-| 界面 | 全自绘 Canvas 矢量风格 HUD：标题、车库、赛事选择（含路线图）、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气）、倒计时与 GO!、检查点横幅、暂停菜单、结算面板（用时/奖牌/名次/遥测/奖金） |
+| 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装、画质与显示设置自动保存（`Saved/SaveGames/FuelProfile`） |
+| 界面 | 全自绘 Canvas 矢量风格 HUD：标题（5 项：EVENTS / FREE RIDE / GARAGE / OPTIONS / QUIT）、车库、赛事选择（含路线图）、**选项页 OPTIONS // GRAPHICS & DISPLAY（12 行画质/显示设置 + 实时渲染遥测面板）**、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气/随设备切换的按键提示）、倒计时与 GO!、检查点横幅、暂停菜单（4 项，可直达选项）、结算面板（用时/奖牌/名次/遥测/奖金） |
 | 音频 | 引擎/风噪/氮气 3 条循环 + 雷声、检查点、完赛、4 个 UI 音效（全部程序化合成） |
 
 ## 截图
 
-`Screenshots/` 目录（均为 1920×1080，自动试玩实拍）：
+`Screenshots/` 目录（除 `UI/` 为 2560×1440 桌面分辨率实拍、其中 UI06 为切到窗口后的 1920×1080 之外，其余均为 1920×1080 自动试玩实拍）：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -55,7 +61,10 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | `FreeRide/Auto_Free_{Clear,Sandstorm,Thunder,Blizzard}.png` | 自由骑 4 种天气 |
 | `Event2_StormChase/Auto_Race_01..04.png` | STORM CHASE（雷暴 2 圈赛） |
 | `Event3_Whiteout/Auto_Race_01..04.png` | WHITEOUT（暴雪赛，含 CHECKPOINT 横幅） |
+| `UI/UI01_Root_Keyboard.png` … `UI/UI11_Race_GamepadHud.png` | **画质设置 + 虚拟 XInput 手柄巡演**（`-AutoMode=ui`，2560×1440，UI06 为切到窗口 1920×1080 后的实拍）：UI01 标题键盘图例 / UI02 手柄导航后图例切换 / UI03 HIGH 预设 / UI04 LOW 预设 / UI05 ULTRA 预设 / UI06 WINDOWED 1920×1080 / UI07 手柄 RT+LS 驾驶自由骑 / UI08 Start 返回标题 / UI09 暂停菜单（手柄图例）/ UI10 暂停中打开选项 / UI11 比赛 HUD 手柄提示 |
+| `Photo/SS01_Start.png` … `Photo/SS10_FinishLine.png` | 本轮回归的西奈定点 12 张（`-AutoMode=photo`，ULTRA 预设，1920×1080） |
 | `Packaged/` | 打包版 Shipping 可执行文件的冒烟测试截图（自由骑四天气 + 主流程 01–07） |
+| `PackagedUI/` | 打包版 Shipping 的 `-AutoMode=ui` 冒烟截图（画质选项 + 虚拟手柄巡演 11 张） |
 
 ## 从源码构建
 
@@ -80,22 +89,23 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 ## 自动试玩 / QA 参数
 
 ```
-FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录]
+FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录]
 ```
 
 - 默认（无 `-AutoMode`）：标题(2.8 s 截图) → 车库 → 赛事页 → 进入 Event 01 SINAI RALLY RAID 自动驾驶 → 定时抓拍 → 到达 `-AutoRaceTime` 或完赛时进入结算并截图 → 退出。
 - `-AutoMode=race`：跳过菜单直接开始 `-AutoEvent` 指定赛事，抓拍 `Auto_Race_01..04`，完赛时抓拍 `Auto_Race_Result`。
 - `-AutoMode=free`：直接进入自由骑，顺序拍 4 种天气 `Auto_Free_Clear/Sandstorm/Thunder/Blizzard`。
 - `-AutoMode=sinai`：西奈 10 赛段自动驾驶整程巡游：起点发车格截 `SS01_Start`，之后每通过一道赛段门 1.5 s 后截 `SS02_Stage` … `SS10_Stage`，完赛截 `SS10_Finish_Result`（`-AutoRaceTime` 默认 430 s 兜底超时）。
-- `-AutoMode=photo`：西奈定点美术馆巡拍：沿路线停靠 12 个机位（使用路线采样器精确落在路面上，HUD 赛段标签同步），依次输出 `SS01_Start` … `SS10_FinishLine`。
-- 自动试玩使用独立存档槽 `FuelProfile_Auto`，不会污染玩家存档。
+- `-AutoMode=photo`：西奈定点美术馆巡拍：沿路线停靠 12 个机位（使用路线采样器精确落在路面上，HUD 赛段标签同步），以 ULTRA 预设输出 `SS01_Start` … `SS10_FinishLine`（1920×1080）。
+- `-AutoMode=ui`：**画质选项 + 虚拟 XInput 手柄 QA 巡演**（约 43 s 游戏内时间线、11 张截图 `UI01…UI11`）：键盘打开标题 → 注入 `FFuelPadRaw` 让标题图例切到手柄 → 进 OPTIONS 依次切 LOW / ULTRA / 90% 缩放 / 2560×1440 → 切 WINDOWED 1920×1080 → 切回 BORDERLESS → 返回标题进 FREE RIDE 用 RT+LS+X+A 驾驶 → Start 回标题 → 进 SINAI RALLY RAID → Start 暂停 → 打开选项 → 返回暂停 → Start 恢复比赛；每步截图并写 `[FuelRace] Graphics applied / Active input device / Screenshot requested` 日志。该模式会真正应用窗口/分辨率切换（默认存档槽 `FuelProfile_Auto`）。
+- 自动试玩使用独立存档槽 `FuelProfile_Auto`，不会污染玩家存档；非 `ui` 的自动试玩固定在 HIGH 预设（`photo` 为 ULTRA）并按命令行分辨率运行，保证截图确定性。
 
 ## 目录结构
 
 ```
 Run_FuelRace.bat           一键启动打包版（存档/日志留在 D 盘）
 FuelRace.uproject          工程文件（模块 FuelRace，依赖 ProceduralMeshComponent）
-Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / SaveGame
+Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / Graphics / Gamepad / SaveGame
 Config/                    DefaultEngine.ini（默认地图、GameMode、渲染设置）、DefaultGame.ini（项目信息、打包与 Cook 设置）
 ArtSource/Blender/         Blender 程序化建模脚本（fr_lib / build_vehicles / vehicle_textures / render_vehicle_previews / build_world / gen_textures / gen_sinai_textures / build_sinai / gen_audio）+ .blend 源文件
 ArtSource/Renders/         Blender Cycles 预览图（19 张，含 6 张西奈道具预览 Preview_Sinai_*.png 与 13 张车辆/世界预览）
@@ -120,10 +130,11 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 ## 已知限制
 
 - 菜单与比赛没有背景音乐（仅有音效与引擎/风噪/氮气循环声）。
-- 仅支持键鼠操作，无手柄映射/键位自定义。
+- 无键位自定义（重映射）界面：键盘与 Xbox 手柄映射固定（见「操作」）。
+- 手柄震动与模拟量输入仅用虚拟 XInput 手柄（经与实体手柄相同的 `FFuelPadRaw → ProcessRaw → SetPadInput / 菜单分派 / 震动` 路径）在自动化环境中验证；本机环境没有实体 Xbox 手柄可做物理验证。
 - 单人游戏；AI 对手不会残影回放，个人最佳以计时数字记录。
-- 画面无光线追踪硬件加速以外的画质选项菜单（使用项目默认 DX12 SM6 渲染设置）。
-- 西奈赛道全部美术为程序化原创（Blender 建模 + numpy/PIL 贴图）：Fab 商城/本机 VaultCache 中没有与「西奈沙漠点对点拉力」匹配的免费素材（只有奇幻/北欧/科幻包），因此未使用商城模型。地形、碎石、车辙、龟裂泥床、盐壳、看台人群、龙门横幅与所有文字均为贴图/顶点色，不做文字几何。
+- 画质选项不包含硬件光线追踪（仍为 Lumen 软件光追 + DX12 SM6 渲染），其余画质/显示项均可调（见「操作」）。
+- 西奈赛道全部美术为程序化原创（Blender 建模 + numpy/PIL 贴图）：Fab 商城/本机 VaultCache 中没有与「西奈沙漠点对点拉力」匹配的免费素材（只有奇幻/北欧/科幻包），因此未使用商城模型。地形、碎石、车辙、龟裂泥床、盐壳、看台人群、龙门横幅与所有文字均为贴图/顶点色，不做文字几何；后续已另行引入 Poly Haven CC0 贴图与扫描模型（见 `Docs/AssetPipeline.md`）。
 - 西奈 SS7 山脊高度定为 62 m（多次实测折中）：更高（104/122 m）时地形本身无障碍，但演示用自动驾驶（非 AI 车手）在坡中会因动力/重心后移而降速到 0 并触发自动复位；62 m 时整程仅在该段触发 2 次复位，5:38 完赛（金牌）。
 - 西奈低角度暖阳（GOLDEN HOUR）下 SS6 盐湖白色盐壳在实拍中略偏暖橙，属光照色彩，非贴图错误。
 - 自动驾驶整程测试（`-AutoMode=sinai`）保留每 2 s 一条 `[FuelRace] sinai diag` 诊断日志（仅该测试模式输出）。

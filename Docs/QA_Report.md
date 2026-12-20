@@ -1,6 +1,6 @@
 # FUEL: AFTERBURN — 测试与验证报告
 
-测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
+测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修；Poly Haven 资产；画质设置 + Xbox 手柄支持） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
 
 ## 1. 构建验证
 
@@ -15,6 +15,8 @@
 | Cook 内容（西奈版） | `Packages Cooked: 690, Packages Skipped by Platform: 7, Total Packages: 697`，Cook by the book 67.97 s，**0 error / 0 warning** | 通过 |
 | **Shipping 终版重打（移除西奈低模岩石/灌木散布后，13:16–13:18）** | 同上命令，日志 `.tmp\package.log`（覆盖） | **BUILD SUCCESSFUL**（BuildCookRun time: 138.78 s；Cook by the book 23.44 s —— 着色器已缓存） |
 | 打包产物（终版） | `Build\Windows\` | `FuelRace.exe`（13:18:04）+ `FuelRace-Windows.ucas` 250.4 MB + `global.ucas`，合计 745.3 MB；`Packages Cooked: 690 / 697`，0 error / 0 warning |
+| **Shipping 打包（画质设置 + 手柄支持版，16:38–16:40，见 2.8）** | 同上命令，日志 `.tmp\package.log` | **BUILD SUCCESSFUL**（BuildCookRun time 115.45 s；`Packages Cooked: 729, Total: 736`，0 error / 0 warning） |
+| 打包产物（画质 + 手柄版） | `Build\Windows\` | `FuelRace.exe`（16:39:30）+ `FuelRace-Win64-Shipping.exe`（187.1 MB）+ `FuelRace-Windows.ucas`（361.0 MB，较上版 +110.6 MB，含本轮代码/配置与完整重 Cook）+ `global.ucas` 3.86 MB，合计 839.5 MB |
 
 ## 2. 自动试玩（`-AutoDemo`）实测记录
 
@@ -104,6 +106,41 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 | Shipping 打包 `BuildCookRun` | `BUILD SUCCESSFUL`（201 s，`Build\Windows` 约 839 MB，含 Poly Haven 贴图/模型） |
 | 打包版冒烟 `-AutoMode=photo`（1920×1080） | exit 0（56 s）；`Screenshots\Packaged\SS01_Start…SS10_FinishLine` 12 张 15:47:19–15:47:44 全部刷新，SS03 峡谷扫描岩壁与编辑器一致 |
 | 代码清理 | 全部临时调试日志/`FR_SKIP` 开关已移除；`FuelWorld.cpp` 编译 EXIT=0 |
+
+### 2.8 画质调整 + 手柄完全支持（2026-12-20 16:00–16:50）
+
+**实现摘要**
+
+| 模块 | 内容 |
+| --- | --- |
+| `FuelGraphics.h/.cpp`（新） | 命名空间 `FFuelGraphics`：12 行选项 `RowPreset / RowResolutionScale / RowShadows / RowViewDistance / RowEffects / RowPostProcess / RowMotionBlur / RowResolution / RowWindowMode / RowVSync / RowFrameRateLimit / RowReset`；`ResetDefaults`（HIGH、原生无边框、100% 缩放、VSync 开）/ `EnsureValid`（钳制 + `GraphicsVersion<1` 旧存档自动升级并回写）/ `Apply(S, bApplyDisplay)` / `CyclePreset` / `AdjustRow` / `Row*` 文案 + `PresetName / PresetDesc / QualityName / OnOffName / WindowModeName / FrameLimitName / ResolutionName / ResolutionScaleName`。`Apply` 真实调用 `UGameUserSettings`：`SetViewDistanceQuality / SetShadowQuality / SetGlobalIlluminationQuality / SetReflectionQuality / SetAntiAliasingQuality / SetTextureQuality / SetVisualEffectQuality / SetPostProcessingQuality / SetFoliageQuality / SetShadingQuality / SetLandscapeQuality / SetResolutionScaleValueEx / SetVSyncEnabled / SetFrameRateLimit → ApplyNonResolutionSettings()`，`r.MotionBlurQuality` cvar（`ECVF_SetByGameSetting`，开 3 / 关 0），`bApplyDisplay` 时 `SetScreenResolution + SetFullscreenMode + ApplyResolutionSettings(false)`。预设 0–3 = LOW/MEDIUM/HIGH/ULTRA，单独改 4 个档位行自动回算为 4 = CUSTOM（其余组沿用 `BaseQuality`）。分辨率 1280×720 / 1600×900 / 1920×1080 / 2560×1440 / 3440×1440 / 3840×2160；窗口模式 FULLSCREEN / BORDERLESS（默认）/ WINDOWED；帧率上限 30/60/120/144/240/0（不限）。 |
+| `FuelSaveGame.h` | 新增 13 个 UPROPERTY：`QualityPreset, BaseQuality, ShadowQuality, ViewDistanceQuality, EffectsQuality, PostProcessQuality, ResolutionScale, MotionBlur, ResolutionIndex, WindowMode, VSync, FrameRateLimit, GraphicsVersion`。 |
+| `FuelGamepad.h/.cpp`（新） | 运行时 `GetDllHandle` 依次加载 `xinput1_4.dll → xinput1_3.dll → xinput9_1_0.dll`，取 `XInputGetState / XInputSetState`（不链接导入库）。`FFuelPadRaw` → `FFuelGamepad::ProcessRaw` → `FFuelPadFrame`：摇杆死区 0.16（转向轴 0.14 + pow 1.35 曲线），扳机死区 40 映射 0–1，D-Pad / 左摇杆（阈值 0.55）带按住连发（首 0.36 s，之后 0.10 s），`A` 漂移、`X`/`RB` 氮气；`SetRumble(Low, High) / StopRumble`；`SetVirtual(true)` 供 QA 注入。 |
+| `FuelVehicle.h/.cpp` | 新增 `SetPadInput(PadThrottle, PadBrake, PadSteer, bPadHandbrake, bPadBoost)`；`ReadPlayerInput` 合并：`Throttle = max(键, RT)`、`Brake = max(键, LT)`、`Steer = |PadSteer|>0.001 ? PadSteer : 键盘转向`、手刹 = Space ∨ A、氮气 = Shift ∨ X/RB。 |
+| `FuelGameMode.h/.cpp` | `EFuelPage` 新增 `Options`；标题菜单 5 项（0 EVENTS、1 FREE RIDE、2 GARAGE、3 OPTIONS // GRAPHICS & DISPLAY、4 QUIT）；暂停菜单 4 项（0 RESUME、1 RESTART、2 GRAPHICS & DISPLAY、3 ABANDON）；`OpenOptions / ApplyGraphicsFromOptions / CycleQualityPreset`；存档载入后：交互游戏与 `ui` 巡演 `EnsureValid + Apply(Save, !bAutoDemo || AutoMode==5)`，其余自动试玩 `ResetDefaults + Apply(Save,false)`（`photo` 再 `CyclePreset(+1)` 到 ULTRA）；`BeginPlay` 解析 `-AutoMode=ui → AutoMode 5`；新增 `BuildAutoUiPad(T)` 虚拟手柄时间线（0 s 起：D-Pad 导航到 OPTIONS → A 进入 → 切 LOW → 切 ULTRA → 缩放 90%→100% → 分辨率 2560×1440→1920×1080 → 显示模式 WINDOWED→BORDERLESS → B 返回 → FREE RIDE 中 RT+LS 驾驶 + X 氮气 + A 手刹 + Y 镜头 + Start 回菜单 → EVENTS 进入 SINAI RALLY RAID → Start 暂停 → GRAPHICS & DISPLAY → B 回暂停 → Start 恢复比赛），截图时刻表 `UI01…UI11`，约 42.6 s 退出。 |
+| `FuelPlayerController.h/.cpp` | 成员 `FFuelGamepad Pad`、`bUsingGamepad`、`SmoothedFPS/SmoothedFrameMs`、震动账本；`PlayerTick`：每帧 `Poll/ProcessRaw`（`AutoMode==5` 注入 `AutoPadRaw`），键盘键按下 → 切 KEYBOARD，`bDirtyThisFrame` → 切 GAMEPAD（`Active input device -> …` 日志）；菜单/暂停/结果/选项页合并 D-Pad/左摇杆导航、A 确认、B 返回、Start（暂停页/暂停来源的选项页 = 返回）；驾驶页 `SetPadInput(...)`，Start 暂停、Y/LB 切镜头、B 复位、自由骑 Back/RB 切天气；`UpdatePadFeedback(Dt)` 把路感/氮气/离地/撞击/过点震动经 `Pad.SetRumble` 输出；`F2` 循环预设；新增 `DrawOptions`（12 行设置 + 右列 LIVE RENDER TELEMETRY：预设、FPS / 帧时间 / 输出分辨率、8 项渲染特性、8 个 cvar 读数 `r.ScreenPercentage / r.ShadowQuality / r.MotionBlurQuality / r.VSync / r.ViewDistanceScale / t.MaxFPS / r.Shadow.Virtual.MaxPhysicalPages / r.Lumen.DiffuseIndirect.Allow`、AUTO-SAVED）；各页 legend 与提示按 `bUsingGamepad` 在键帽 / Xbox 字形间切换，标题 `BUILD 1.1`。 |
+
+**实测记录**
+
+| 测试 | 结果 |
+| --- | --- |
+| 编辑器编译 `FuelRaceEditor Win64 Development` | `EXIT=0`（每轮改动后均重编通过；中间曾修复 `C4458`：`DrawMinimap` 局部 `Pad` 遮蔽成员，改名 `Inset`） |
+| `-AutoDemo -AutoMode=ui -windowed -ResX=1920 -ResY=1080`（编辑器 `-game`，最终代码，**119 s** 自行退出，exit 0；此前同代码仅差一处 HUD 文案的一轮 162 s） | `AutoDemo finished, exiting. shots=11`；`Screenshots\UI\UI01…UI11` 全部生成（桌面 2560×1440，UI06 为切到窗口后的 1920×1080 实拍）。日志：`Graphics applied: preset=HIGH … displayApplied=1`（启动）→ MEDIUM → LOW → MEDIUM → HIGH → ULTRA → ULTRA scale=90% → ULTRA scale=100% → ULTRA `res=1920x1080 displayApplied=1` → ULTRA `fullscreenmode=2 res=1920x1080 displayApplied=1`（WINDOWED）→ ULTRA `fullscreenmode=1 res=1920x1080 displayApplied=1`（BORDERLESS）；`Active input device -> GAMEPAD (XINPUT)`；`Free ride started`；`Event 0 (SINAI RALLY RAID) starting: laps=1 weather=GOLDEN HOUR`；截图日志 `UI09 (flow=3 page=3 t=1.80)` 暂停、`UI10 (flow=3 page=5 t=1.80)` 暂停中选项、`UI11 (flow=2 page=1 t=3.09)` 恢复比赛。 |
+| UI 截图目检（11 张转 1600 px JPG 逐张目检） | UI01 标题 5 项 + 键盘图例；UI02 手柄一按 legend 切 `[D-PAD] NAVIGATE [A] CONFIRM [B] BACK` 且选中 OPTIONS；UI03 HIGH 预设（标题与品牌行不重叠；25 FPS / 39.4 ms / 2560×1440，`r.ShadowQuality=5`、`MaxPhysicalPages=2048`、`Lumen.DiffuseIndirect.Allow=1`）；UI04 LOW（58 FPS，Lumen GI/反射 OFF，`r.ShadowQuality=0`、ViewDistanceScale 0.4、MaxPhysicalPages 512，背景明显变平更暗）；UI05 ULTRA（17 FPS / 60.4 ms，EPIC、MaxPhysicalPages 4096）；UI06 WINDOWED 1920×1080（右下显示 `1920 x 1080`，图实际 1920×1080）；UI07 自由骑虚拟手柄 RT+LS 开到 44 km/h，底部手柄提示 + 天气 chip `VIEW / RB CYCLE WEATHER`；UI08 Start 回标题选中 FREE RIDE 且保持手柄图例；UI09 暂停菜单 4 项 + `[D-PAD] NAVIGATE [A] CONFIRM [START] RESUME`；UI10 暂停中打开选项（ULTRA，暗底 0.90，标题清晰）；UI11 比赛 HUD 底部手柄提示 `RT THROTTLE · LT BRAKE · LS STEER · A DRIFT · X NITRO · Y CAMERA · B RECOVER · START PAUSE`。 |
+| `-AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080`（回归，204 s，exit 0） | 日志 `Graphics applied: preset=ULTRA … displayApplied=0`；`Screenshots\Photo\SS01_Start…SS10_FinishLine` 12 张全部刷新（1920×1080），拼图目检与上一轮 Poly Haven 版画面一致（峡谷扫描岩壁、盐湖、迷宫、城市终点均正常）。 |
+| Shipping 打包 `BuildCookRun`（最终代码，16:38–16:40） | **BUILD SUCCESSFUL**（BuildCookRun time 115.45 s，日志 `.tmp\package.log`）；`Packages Cooked: 729, Packages Incrementally Skipped: 0, Packages Skipped by Platform: 7, Total Packages: 736`，Cook **0 error / 0 warning**；`Build\Windows\FuelRace.exe`（16:39:30，174,080 B）+ `FuelRace-Win64-Shipping.exe`（187,098,624 B）+ `FuelRace-Windows.ucas`（361,029,520 B）+ `global.ucas`，`Build\Windows` 合计 839.5 MB |
+| 打包版 Shipping 冒烟 `-AutoMode=ui`（`Build\Windows\FuelRace.exe -AutoDemo -AutoMode=ui -AutoShotDir=…\Screenshots\PackagedUI -UserDir=…\Saved\PackagedUser -windowed -ResX=1920 -ResY=1080`） | exit 0，**80 s**；`Screenshots\PackagedUI\UI01…UI11` 11 张全部生成，尺寸 UI06 = 1920×1080、其余 2560×1440（证明 Shipping 下窗口模式/分辨率切换生效）；抽检 UI02（标题手柄图例 + 选中 OPTIONS + ACTIVE INPUT XINPUT GAMEPAD）、UI05（ULTRA 25 FPS / 39.8 ms / 2560×1440）、UI07（RT+LS 47 km/h，`VIEW / RB CYCLE WEATHER`）、UI11（比赛 HUD 手柄提示）均与编辑器版一致；编辑器与打包的 OPTIONS 页眉裁剪对比逐像素同布局 |
+| 打包版 Shipping 冒烟 `-AutoMode=photo`（同前参数，`-AutoShotDir=…\Screenshots\Packaged`） | exit 0，**53 s**；`SS01_Start…SS10_FinishLine` 12 张 1920×1080 于 16:42:26–16:42:51 全部刷新，拼图目检与编辑器 `Screenshots\Photo` 一致 |
+
+**本轮发现并修复的问题**
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 自由骑手柄天气提示写的是 `VIEW / LB`，但 `LB` 实际绑定的是切镜头（`F.bY \|\| F.bLB`），切天气是 `VIEW / RB`（`F.bBack \|\| F.bRB`） | HUD 文案笔误 | `FuelPlayerController.cpp` DrawFreeRideHud 改为 `VIEW / RB  CYCLE WEATHER`，重编后重跑 `-AutoMode=ui`，UI07 目检文案正确 |
+| 标题页 OPTIONS 大标题与左上品牌行重叠（首轮 `-AutoMode=ui` 目检发现） | 标题 y=126 落在品牌行区域 | 标题 y 98 / 副标题 178 / 面板 `LY=216, LH=708` / 行距 57，UI03 目检通过 |
+| 暂停中打开选项页时底层比赛 HUD（P4/4、计时）透出、与 OPTIONS 标题抢眼（二轮目检） | 暗底 0.82 偏透 | 暗底提高到 0.90，UI10 目检标题区干净 |
+| `C4458`：`DrawMinimap` 局部变量 `Pad` 遮蔽 `AFuelPlayerController::Pad` 成员导致编译失败 | 命名冲突 | 局部变量改名 `Inset`，编译 EXIT=0 |
+| UI 巡演在 ULTRA + 2560×1440 下帧率低（15–21 FPS），截图间偶有约 20 s 卡顿（帧 318→337） | 属硬件性能（RTX 3060 Laptop 在 1440p ULTRA + TSR 200% 历史），非逻辑卡死；最终轮缓存变热后全程 119 s 结束 | 不需修复；ULTRA 仅作可选档，默认 HIGH，LOW 档实测 58 FPS |
 
 ## 3.1.1 已知观感短板（未在本轮处理）
 - SS7 爬坡段在行驶镜头中，路面色带（顶点色绘制）边缘在 4.44 m 地形网格上呈锯齿状，且路面带与地形互相切割；photo 定点镜头不明显。
@@ -196,11 +233,16 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - [x] 西奈 10 赛段定点实拍 12 张 1920×1080（`-AutoMode=photo`），每张 HUD 赛段号与画面一致，车停在路面上。
 - [x] 西奈美术：4 km×4 km 高精度地形（顶点色分区 + 砂砾法线 + 4 种叠加层）、10 套赛段路面贴图 + 法线、红海海面与海岸线、16 个 Blender 道具（龙门 / 终点门 / 看台 / 水马 / 旗杆 / 导向杆 / 路灯 / 帐篷 / 轮胎堆 / 棕榈 / 清真寺 / 4 建筑 / 告示牌）；横幅/牌面/观众/旗帜/车辙/龟裂均为贴图，文字零几何。
 - [x] 西奈打包版 Shipping 冒烟（见 2.6）。
+- [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 12 行设置页；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限逐项可调，改动即时生效（`Graphics applied` 日志 + 遥测 cvar 读数 + 实际窗口尺寸变化三重佐证）并写入存档（`FuelProfile_Auto` 存档含 13 个画质字段，旧存档 `GraphicsVersion<1` 自动升级）；`F2` 可全局循环预设（见 2.8）。
+- [x] **手柄完全支持**：Xbox 手柄（XInput 动态加载）驾驶 RT 油门 / LT 刹车 / LS 转向 / A 手刹漂移 / X·RB 氮气 / Y·LB 切镜头 / B 复位 / VIEW·RB 切天气 / Start 暂停与返回；菜单 D-Pad 与左摇杆导航（带连发）/ A 确认 / B 返回 / Start 暂停页返回；HUD 图例与提示随当前设备在键帽与 Xbox 字形间切换（UI01→UI02、UI07、UI09–UI11）；震动反馈代码路径（路感/氮气/离地/撞击/过点）经 `FFuelGamepad::SetRumble` 输出（见 2.8）。
+- [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` 11 张截图（`Screenshots/UI/UI01…UI11`）全流程走通（见 2.8）。
 
 ## 5. 已知限制
 
 - 无音乐（仅音效与引擎/风噪/氮气循环）。
-- 仅键鼠输入；无手柄映射与键位自定义界面。
+- 无键位自定义（重映射）界面：键盘与 Xbox 手柄映射固定（见 `Docs/Design.md` 第 10 节）。
+- 手柄震动与模拟量输入仅用虚拟 XInput 手柄（经与实体手柄完全相同的 `FFuelPadRaw → ProcessRaw → SetPadInput / 菜单分派 / 震动` 路径）验证；本机环境没有实体 Xbox 手柄，硬件层面的震动马达与真实 XInput 设备接入未做物理验证。
+- 画质选项不含硬件光线追踪（仍为 Lumen 软件光追 + DX12 SM6）；在 RTX 3060 Laptop + 2560×1440 下 ULTRA 约 15–21 FPS、HIGH 约 25 FPS、LOW 约 58 FPS。
 - AI 不会在玩家完赛后继续被观战记录（结算面板按玩家完赛瞬间状态显示 `ON TRACK`）。
 - 单机单人；无在线排行榜。
 - 自由骑无检查点计时，仅缓存收集与探索。

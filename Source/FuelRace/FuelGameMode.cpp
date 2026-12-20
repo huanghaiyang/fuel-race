@@ -3,6 +3,7 @@
 #include "FuelVehicle.h"
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
+#include "FuelGraphics.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Kismet/GameplayStatics.h"
@@ -55,6 +56,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("free")) AutoMode = 2;
 		else if (ModeStr == TEXT("sinai")) AutoMode = 3;
 		else if (ModeStr == TEXT("photo")) AutoMode = 4;
+		else if (ModeStr == TEXT("ui")) AutoMode = 5;
 		else AutoMode = 0;
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
@@ -85,6 +87,23 @@ void AFuelGameMode::BeginPlay()
 	Save->SelectedVehicle = FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1);
 	GarageVehicle = Save->SelectedVehicle;
 	GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
+
+	// Graphics / display profile. Captures always run on a fixed preset at the command-line resolution
+	// so screenshots stay deterministic: the Sinai photo tour (AutoMode 4) renders on ULTRA for the hero
+	// shots, every other automated capture runs on HIGH. The interactive game restores the player's saved setup.
+	if (bAutoDemo && AutoMode != 5)
+	{
+		FFuelGraphics::ResetDefaults(Save);
+		if (AutoMode == 4) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA
+		FFuelGraphics::Apply(Save, false);
+	}
+	else
+	{
+		const bool bUpgraded = FFuelGraphics::EnsureValid(Save);
+		FFuelGraphics::Apply(Save, !bAutoDemo || AutoMode == 5);
+		if (bUpgraded) SaveProfile();
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics profile loaded (upgraded=%d preset=%s)"), bUpgraded ? 1 : 0, *FFuelGraphics::PresetName(Save->QualityPreset));
+	}
 
 	// Build the open world
 	FActorSpawnParameters Sp;
@@ -280,7 +299,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	{
 		if (DY != 0)
 		{
-			RootIndex = (RootIndex + DY + 4) % 4;
+			RootIndex = (RootIndex + DY + 5) % 5;
 			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		}
 		if (bConfirm)
@@ -304,6 +323,10 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 				GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
 				if (World) World->ShowRoute(-1);
 				ConfigureShowroom(true);
+			}
+			else if (RootIndex == 3)
+			{
+				OpenOptions(false);
 			}
 			else
 			{
@@ -369,7 +392,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	{
 		if (DY != 0)
 		{
-			PauseIndex = (PauseIndex + DY + 3) % 3;
+			PauseIndex = (PauseIndex + DY + 4) % 4;
 			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		}
 		if (bConfirm)
@@ -383,6 +406,10 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			{
 				StartEvent(SelectedEvent);
 			}
+			else if (PauseIndex == 2)
+			{
+				OpenOptions(true);
+			}
 			else
 			{
 				RootIndex = 0;
@@ -392,6 +419,73 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		else if (bBack)
 		{
 			TogglePause();
+		}
+		break;
+	}
+	case EFuelPage::Options:
+	{
+		const int32 Rows = FFuelGraphics::RowCount;
+		if (DY != 0)
+		{
+			OptionsIndex = (OptionsIndex + DY + Rows) % Rows;
+			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
+		}
+		bool bChanged = false;
+		bool bDisplayRow = false;
+		if (DX != 0)
+		{
+			if (FFuelGraphics::AdjustRow(Save, OptionsIndex, DX))
+			{
+				bChanged = true;
+				bDisplayRow = (OptionsIndex == FFuelGraphics::RowResolution || OptionsIndex == FFuelGraphics::RowWindowMode);
+				PlayUISound(TEXT("SFX_UIMove"), 0.6f);
+			}
+			else
+			{
+				PlayUISound(TEXT("SFX_UIMove"), 0.42f);
+			}
+		}
+		if (bConfirm && FFuelGraphics::RowConfirmable(OptionsIndex))
+		{
+			if (OptionsIndex == FFuelGraphics::RowReset)
+			{
+				FFuelGraphics::ResetDefaults(Save);
+				bChanged = true;
+				bDisplayRow = true;
+				PlayUISound(TEXT("SFX_UIConfirm"), 0.75f);
+			}
+			else if (OptionsIndex == FFuelGraphics::RowPreset)
+			{
+				FFuelGraphics::CyclePreset(Save, 1);
+				bChanged = true;
+				PlayUISound(TEXT("SFX_UIConfirm"), 0.65f);
+			}
+			else if (FFuelGraphics::RowConfirmToggles(OptionsIndex))
+			{
+				FFuelGraphics::AdjustRow(Save, OptionsIndex, 1);
+				bChanged = true;
+				PlayUISound(TEXT("SFX_UIConfirm"), 0.65f);
+			}
+		}
+		if (bChanged)
+		{
+			ApplyGraphicsFromOptions(bDisplayRow);
+			SaveProfile();
+		}
+		if (bBack)
+		{
+			SaveProfile();
+			PlayUISound(TEXT("SFX_UIBack"), 0.6f);
+			if (bOptionsFromPause)
+			{
+				Page = EFuelPage::Pause;
+				PauseIndex = 2;
+			}
+			else
+			{
+				Page = EFuelPage::Root;
+				RootIndex = 3;
+			}
 		}
 		break;
 	}
@@ -577,6 +671,35 @@ void AFuelGameMode::CycleFreeRideWeather()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride weather -> %s"), *FFuelText::WeatherName(W[Next]));
 }
 
+void AFuelGameMode::OpenOptions(bool bFromPause)
+{
+	bOptionsFromPause = bFromPause;
+	Page = EFuelPage::Options;
+	OptionsIndex = 0;
+	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
+}
+
+void AFuelGameMode::ApplyGraphicsFromOptions(bool bDisplayRow)
+{
+	if (!Save) return;
+	// Resolution / window-mode / reset rows may resize the window; capture tours keep their command-line size.
+	const bool bDisplay = bDisplayRow && (!bAutoDemo || AutoMode == 5);
+	FFuelGraphics::Apply(Save, bDisplay);
+	ShowBanner(FString::Printf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.5f, FLinearColor(0.22f, 0.86f, 1.f));
+}
+
+void AFuelGameMode::CycleQualityPreset(int32 Dir)
+{
+	if (!Save) return;
+	FFuelGraphics::CyclePreset(Save, Dir);
+	FFuelGraphics::Apply(Save, false);
+	SaveProfile();
+	ShowBanner(FString::Printf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
+	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Quality preset cycled -> %s (shadow=%d view=%d fx=%d post=%d scale=%d%% mb=%d)"),
+		*FFuelGraphics::PresetName(Save->QualityPreset), Save->ShadowQuality, Save->ViewDistanceQuality, Save->EffectsQuality, Save->PostProcessQuality, Save->ResolutionScale, Save->MotionBlur);
+}
+
 void AFuelGameMode::TogglePause()
 {
 	if (Flow == EFuelFlow::Racing)
@@ -668,7 +791,8 @@ FString AFuelGameMode::GetRootLabel(int32 Index) const
 	case 0: return TEXT("EVENTS  //  CAREER");
 	case 1: return TEXT("FREE RIDE  //  OPEN WORLD");
 	case 2: return TEXT("GARAGE  //  VEHICLES & PAINT");
-	case 3: return TEXT("QUIT TO DESKTOP");
+	case 3: return TEXT("OPTIONS  //  GRAPHICS & DISPLAY");
+	case 4: return TEXT("QUIT TO DESKTOP");
 	default: return TEXT("");
 	}
 }
@@ -679,7 +803,8 @@ FString AFuelGameMode::GetPauseLabel(int32 Index) const
 	{
 	case 0: return TEXT("RESUME EVENT");
 	case 1: return TEXT("RESTART EVENT");
-	case 2: return TEXT("ABANDON TO EVENTS");
+	case 2: return TEXT("GRAPHICS & DISPLAY");
+	case 3: return TEXT("ABANDON TO EVENTS");
 	default: return TEXT("");
 	}
 }
@@ -969,8 +1094,139 @@ void AFuelGameMode::ExitAutoDemo()
 	FPlatformMisc::RequestExit(false);
 }
 
+namespace
+{
+	struct FAutoPadPress { float T0; float Dur; uint32 Bits; };
+	struct FAutoPadHold { float T0; float T1; int16 LX; int16 LY; uint8 LT; uint8 RT; };
+
+	// Scripted virtual XInput pad for `-AutoDemo -AutoMode=ui`: navigates the whole options flow with the
+	// gamepad, changes quality presets / resolution / window mode, then starts Free Ride and drives with
+	// the right trigger + left stick. Everything goes through the real FFuelGamepad edge detection.
+	FFuelPadRaw BuildAutoUiPad(float T)
+	{
+		static const FAutoPadPress Presses[] =
+		{
+			// Root: walk down to OPTIONS (index 3)
+			{ 1.95f, 0.12f, 0x0002u }, { 2.40f, 0.12f, 0x0002u }, { 2.85f, 0.12f, 0x0002u },
+			// A: open options
+			{ 4.00f, 0.12f, 0x1000u },
+			// PRESET HIGH -> MEDIUM -> LOW
+			{ 5.60f, 0.12f, 0x0004u }, { 6.00f, 0.12f, 0x0004u },
+			// LOW -> MEDIUM -> HIGH -> ULTRA
+			{ 7.80f, 0.12f, 0x0008u }, { 8.20f, 0.12f, 0x0008u }, { 8.60f, 0.12f, 0x0008u },
+			// Row 1 RESOLUTION SCALE: 100 -> 90 -> 100
+			{ 10.30f, 0.12f, 0x0002u }, { 10.70f, 0.12f, 0x0004u }, { 11.05f, 0.12f, 0x0008u },
+			// Down to row 7 RENDER RESOLUTION
+			{ 11.40f, 0.12f, 0x0002u }, { 11.75f, 0.12f, 0x0002u }, { 12.10f, 0.12f, 0x0002u }, { 12.45f, 0.12f, 0x0002u }, { 12.80f, 0.12f, 0x0002u }, { 13.15f, 0.12f, 0x0002u },
+			// Resolution 2560x1440 -> 1920x1080
+			{ 13.55f, 0.12f, 0x0004u },
+			// Down to row 8 DISPLAY MODE: BORDERLESS -> WINDOWED
+			{ 14.05f, 0.12f, 0x0002u }, { 14.45f, 0.12f, 0x0008u },
+			// ... -> BORDERLESS
+			{ 16.20f, 0.12f, 0x0004u },
+			// B: back to root
+			{ 17.20f, 0.12f, 0x2000u },
+			// Up to FREE RIDE (index 1)
+			{ 17.80f, 0.12f, 0x0001u }, { 18.15f, 0.12f, 0x0001u },
+			// A: start free ride
+			{ 19.30f, 0.12f, 0x1000u },
+			// Drive: X nitro, A handbrake, Y camera, START pause/menu
+			{ 21.20f, 0.70f, 0x4000u },
+			{ 23.20f, 0.35f, 0x1000u },
+			{ 24.80f, 0.12f, 0x8000u },
+			{ 25.40f, 0.12f, 0x0010u },
+			// Back at root (FREE RIDE selected): up to EVENTS, open, start Sinai Event 0
+			{ 27.30f, 0.12f, 0x0001u },
+			{ 27.75f, 0.12f, 0x1000u },
+			{ 28.90f, 0.12f, 0x1000u },
+			// START pauses the race; D-pad down to GRAPHICS & DISPLAY; A opens options over the paused race
+			{ 34.60f, 0.12f, 0x0010u },
+			{ 36.60f, 0.12f, 0x0002u },
+			{ 37.05f, 0.12f, 0x0002u },
+			{ 37.60f, 0.12f, 0x1000u },
+			{ 39.40f, 0.12f, 0x2000u },
+			// START resumes the race
+			{ 40.30f, 0.12f, 0x0010u },
+		};
+		static const FAutoPadHold Holds[] =
+		{
+			{ 20.00f, 24.40f, 0, 0, 0, 255 },
+			{ 21.00f, 21.60f, 14000, 0, 0, 255 },
+			{ 22.40f, 22.90f, -9000, 0, 0, 255 },
+			{ 23.00f, 23.50f, 6000, 0, 0, 255 },
+		};
+		FFuelPadRaw R;
+		R.bConnected = true;
+		for (const FAutoPadPress& P : Presses)
+		{
+			if (T >= P.T0 && T < P.T0 + P.Dur) R.Buttons |= P.Bits;
+		}
+		for (const FAutoPadHold& H : Holds)
+		{
+			if (T >= H.T0 && T < H.T1)
+			{
+				R.ThumbLX = H.LX;
+				R.ThumbLY = H.LY;
+				R.LeftTrigger = FMath::Max(R.LeftTrigger, H.LT);
+				R.RightTrigger = FMath::Max(R.RightTrigger, H.RT);
+			}
+		}
+		return R;
+	}
+}
+
 void AFuelGameMode::TickAutoDemo(float Dt)
 {
+	// UI + gamepad tour: options page driven by a synthetic XInput pad, then a gamepad-driven Free Ride.
+	if (AutoMode == 5)
+	{
+		if (AutoStage == 0)
+		{
+			AutoStage = 1;
+			AutoStageTime = 0.f;
+			AutoShotIdx = 0;
+			FFuelGraphics::ResetDefaults(Save);
+			FFuelGraphics::Apply(Save, true);
+			SaveProfile();
+			Page = EFuelPage::Root;
+			RootIndex = 0;
+			Flow = EFuelFlow::Menu;
+			ConfigureShowroom(false);
+			bAutoPadActive = true;
+			AutoPadRaw = FFuelPadRaw();
+			return;
+		}
+		AutoStageTime += Dt;
+		bAutoPadActive = true;
+		AutoPadRaw = BuildAutoUiPad(AutoStageTime);
+		struct FUiShot { float T; const TCHAR* Name; };
+		static const FUiShot Shots[] =
+		{
+			{ 1.70f, TEXT("UI01_Root_Keyboard") },
+			{ 3.60f, TEXT("UI02_Root_Gamepad") },
+			{ 5.20f, TEXT("UI03_Options_High") },
+			{ 7.40f, TEXT("UI04_Options_Low") },
+			{ 9.90f, TEXT("UI05_Options_Ultra") },
+			{ 15.80f, TEXT("UI06_Options_Windowed") },
+			{ 23.60f, TEXT("UI07_FreeRide_GamepadDrive") },
+			{ 26.30f, TEXT("UI08_Root_AfterGamepad") },
+			{ 35.90f, TEXT("UI09_Pause_Gamepad") },
+			{ 38.90f, TEXT("UI10_Options_FromPause") },
+			{ 41.60f, TEXT("UI11_Race_GamepadHud") },
+		};
+		const int32 ShotCount = UE_ARRAY_COUNT(Shots);
+		if (AutoShotIdx < ShotCount && AutoStageTime >= Shots[AutoShotIdx].T)
+		{
+			TakeShot(Shots[AutoShotIdx].Name);
+			AutoShotIdx++;
+		}
+		if (AutoStageTime > 42.6f)
+		{
+			ExitAutoDemo();
+		}
+		return;
+	}
+
 	// Direct race capture mode: skip menus, start the chosen event with autopilot.
 	if (AutoMode == 1)
 	{

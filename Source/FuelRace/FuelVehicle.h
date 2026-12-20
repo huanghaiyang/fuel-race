@@ -33,6 +33,8 @@ public:
 	void SetFrozen(bool bInFrozen);
 	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
 	void CycleCamera();
+	/** Analog gamepad channels pushed by the player controller every frame (merged with keyboard in ReadPlayerInput). */
+	void SetPadInput(float InPadThrottle, float InPadBrake, float InPadSteer, bool bInPadHandbrake, bool bInPadBoost);
 	void ResetVehicleState();
 	void SetTargetControl(int32 InControlIdx);
 	void OnBoostPickup(float Amount);
@@ -141,6 +143,12 @@ private:
 	float InSteer = 0.f;
 	bool bInHandbrake = false;
 	bool bInBoost = false;
+	// Gamepad channels (set by AFuelPlayerController)
+	float PadThrottle = 0.f;
+	float PadBrake = 0.f;
+	float PadSteer = 0.f;
+	bool bPadHandbrake = false;
+	bool bPadBoost = false;
 
 	// Rigid-body state (metres / seconds / radians)
 	FVector PosM = FVector::ZeroVector;

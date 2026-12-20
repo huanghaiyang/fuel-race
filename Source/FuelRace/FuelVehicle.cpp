@@ -532,6 +532,15 @@ FVector AFuelVehicle::GetWheelWorldLocation(int32 Index) const
 	return PosM * 100.f;
 }
 
+void AFuelVehicle::SetPadInput(float InPadThrottle, float InPadBrake, float InPadSteer, bool bInPadHandbrake, bool bInPadBoost)
+{
+	PadThrottle = FMath::Clamp(InPadThrottle, 0.f, 1.f);
+	PadBrake = FMath::Clamp(InPadBrake, 0.f, 1.f);
+	PadSteer = FMath::Clamp(InPadSteer, -1.f, 1.f);
+	bPadHandbrake = bInPadHandbrake;
+	bPadBoost = bInPadBoost;
+}
+
 void AFuelVehicle::ReadPlayerInput(float Dt)
 {
 	APlayerController* PC = Cast<APlayerController>(GetController());
@@ -542,11 +551,15 @@ void AFuelVehicle::ReadPlayerInput(float Dt)
 		return;
 	}
 	auto Down = [PC](const FKey& Key) { return PC->IsInputKeyDown(Key); };
-	InThrottle = (Down(EKeys::W) || Down(EKeys::Up)) ? 1.f : 0.f;
-	InBrake = (Down(EKeys::S) || Down(EKeys::Down)) ? 1.f : 0.f;
-	InSteer = ((Down(EKeys::D) || Down(EKeys::Right)) ? 1.f : 0.f) - ((Down(EKeys::A) || Down(EKeys::Left)) ? 1.f : 0.f);
-	bInHandbrake = Down(EKeys::SpaceBar);
-	bInBoost = Down(EKeys::LeftShift) || Down(EKeys::RightShift);
+	const float KeyThrottle = (Down(EKeys::W) || Down(EKeys::Up)) ? 1.f : 0.f;
+	const float KeyBrake = (Down(EKeys::S) || Down(EKeys::Down)) ? 1.f : 0.f;
+	const float KeySteer = ((Down(EKeys::D) || Down(EKeys::Right)) ? 1.f : 0.f) - ((Down(EKeys::A) || Down(EKeys::Left)) ? 1.f : 0.f);
+	// Keyboard is digital, the pad is analog: take whichever source is asking for more.
+	InThrottle = FMath::Clamp(FMath::Max(KeyThrottle, PadThrottle), 0.f, 1.f);
+	InBrake = FMath::Clamp(FMath::Max(KeyBrake, PadBrake), 0.f, 1.f);
+	InSteer = FMath::Abs(PadSteer) > 0.001f ? PadSteer : KeySteer;
+	bInHandbrake = Down(EKeys::SpaceBar) || bPadHandbrake;
+	bInBoost = Down(EKeys::LeftShift) || Down(EKeys::RightShift) || bPadBoost;
 }
 
 void AFuelVehicle::UpdateAIInput(float Dt)

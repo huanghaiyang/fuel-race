@@ -125,18 +125,22 @@
 ## 7. 存档（`UFuelSaveGame`）
 
 - 槽名：`FuelProfile`（正常游戏）/ `FuelProfile_Auto`（自动试玩隔离）；保存于 `Saved/SaveGames/`。
-- 字段：信用点、奖牌数组（3 场）、最佳时间数组（3 场）、已收集缓存位掩码、当前车辆、当前涂装。
-- 触发保存：完赛结算、收集缓存、车库确认（Enter）、退出自由骑。
+- 字段：信用点、奖牌数组（3 场）、最佳时间数组（3 场）、已收集缓存位掩码、当前车辆、当前涂装；**画质与显示（13 个 UPROPERTY）**：`QualityPreset`（0 LOW / 1 MEDIUM / 2 HIGH / 3 ULTRA / 4 CUSTOM）、`BaseQuality`（光照/反射/抗锯齿/贴图/植被/着色/地形的公共档）、`ShadowQuality`、`ViewDistanceQuality`、`EffectsQuality`、`PostProcessQuality`、`ResolutionScale`（50–100%）、`MotionBlur`、`ResolutionIndex`、`WindowMode`（0 全屏独占 / 1 无边框桌面 / 2 窗口）、`VSync`、`FrameRateLimit`、`GraphicsVersion`（旧存档 <1 自动升级为 HIGH 默认并回写）。
+- 触发保存：完赛结算、收集缓存、车库确认（Enter）、退出自由骑、**画质选项任一行改动（即时保存与生效）**。
 
 ## 8. 界面（HUD）
 
 全部使用 `AFuelHUD::DrawHUD → AFuelPlayerController::DrawFuelHUD` 的自绘 Canvas 矢量风格 UI（`FFuelHudPainter`：Tile / Line / Disc / Ring / Panel / Text / GradHorizontal / GradVertical），1920×1080 设计分辨率等比缩放，支持中文回退字体。
 
-- **标题**：FUEL / AFTERBURN 标识、副标题、4 项主菜单（EVENTS // CAREER、FREE RIDE // OPEN WORLD、GARAGE // VEHICLES & PAINT、QUIT TO DESKTOP）+ 选中项说明、信用点/奖牌、按键提示。
+- **标题**：FUEL / AFTERBURN 标识、副标题、5 项主菜单（EVENTS // CAREER、FREE RIDE // OPEN WORLD、GARAGE // VEHICLES & PAINT、OPTIONS // GRAPHICS & DISPLAY、QUIT TO DESKTOP）+ 选中项说明、信用点/奖牌、按键提示。
 - **车库**：3 张车辆卡片（名称、定位、简介、已得奖牌）、涂装选择（4 色板）、右侧车辆性能面板（引擎/氮气/极速/抓地/操控 条形图）、实时旋转展车。
 - **赛事选择**：左侧 3 张赛事卡片（副标题、圈数/距离、金标、最佳成绩），右侧详情面板（描述、距离、圈数、金标、奖金、个人最佳、奖牌）与 SVG 风格路线图（标号检查点 + START / FINISH）、选中路线在 3D 世界中高亮显示。
-- **比赛 HUD**：名次 Pn/4、LAP n/N、LAP TIME、总计时、BEST / GOLD 目标、CHECKPOINT n/N、DRIFTING / BOOST / WRONG WAY / AIRBORNE 状态标签、天气与抓地、小地图（含检查点与玩家朝向）、圆形速度表（0–240，指针 + 氮气环 + 路面名 + 氮气 %）、倒计时大字、GO! 与检查点横幅、底部按键提示。
-- **暂停**：RESUME / RESTART / QUIT TO EVENTS 菜单。
+- **比赛 HUD**：名次 Pn/4、LAP n/N、LAP TIME、总计时、BEST / GOLD 目标、CHECKPOINT n/N、DRIFTING / BOOST / WRONG WAY / AIRBORNE 状态标签、天气与抓地、小地图（含检查点与玩家朝向）、圆形速度表（0–240，指针 + 氮气环 + 路面名 + 氮气 %）、倒计时大字、GO! 与检查点横幅、底部按键提示（随当前输入设备切换键帽 / Xbox 字形）。
+- **暂停**：RESUME EVENT / RESTART EVENT / GRAPHICS & DISPLAY / ABANDON TO EVENTS 菜单；可从暂停直接打开选项页（带暗底），返回后回到暂停。
+- **选项（OPTIONS // GRAPHICS & DISPLAY，`FFuelGraphics`）**：左列 12 行设置（01 QUALITY PRESET、02 RESOLUTION SCALE、03 SHADOWS、04 VIEW DISTANCE、05 EFFECTS、06 POST PROCESSING、07 MOTION BLUR、08 RENDER RESOLUTION、09 DISPLAY MODE、10 VERTICAL SYNC、11 FRAME RATE LIMIT、12 RESET TO DEFAULTS），每行带说明、< 值 > 与档位/进度条；右列「LIVE RENDER TELEMETRY」实时面板（预设名与描述、FPS / 帧时间 / 实时输出分辨率、8 项渲染特性开关与档位、8 个引擎 cvar 读数 `r.ScreenPercentage` / `r.ShadowQuality` / `r.MotionBlurQuality` / `r.VSync` / `r.ViewDistanceScale` / `t.MaxFPS` / `r.Shadow.Virtual.MaxPhysicalPages` / `r.Lumen.DiffuseIndirect.Allow`、AUTO-SAVED 标记）。预设 LOW/MEDIUM/HIGH/ULTRA 一键改全部档位；单独改 03–06 任一行自动回算为 CUSTOM。任何改动即时调用 `UGameUserSettings`（`ApplyNonResolutionSettings` / `ApplyResolutionSettings`）与 `r.MotionBlurQuality` cvar 生效并写入存档。
+  - 分辨率缩放步进 50/60/70/80/90/100%（`r.ScreenPercentage`）；阴影/视距/特效/后处理档位 LOW…EPIC；动态模糊开关；分辨率 1280×720 / 1600×900 / 1920×1080 / 2560×1440 / 3440×1440 / 3840×2160；显示模式 FULLSCREEN EXCLUSIVE / BORDERLESS / WINDOWED；垂直同步开关；帧率上限 30/60/120/144/240/UNLIMITED。
+  - 游戏内任意界面按 `F2` 可快速循环画质预设（LOW→MEDIUM→HIGH→ULTRA）并即时保存。
+- **输入设备自适应**：HUD 底部图例（`DrawLegend`）与各处按键提示按 `bUsingGamepad` 在键盘键帽（`W/S`、`ENTER`、`ESC`、`SPACE` 等）与 Xbox 手柄字形（`D-PAD`、`A`、`B`、`RT`、`LS`、`X` 等）之间即时切换；右下角 ACTIVE INPUT 指示同样随设备变化。
 - **结算**：EVENT COMPLETE 面板（大号用时、奖牌横幅、名次、金银铜标准、4 车最终排名表、奖金与余额、RUN TELEMETRY 遥测面板、PROFILE SAVED 提示）。
 
 ## 9. 音频
@@ -147,11 +151,19 @@
 
 ## 10. 输入
 
-| 场景 | 按键 |
-| --- | --- |
-| 菜单通用 | W/S 或 ↑/↓ 导航，A/D 或 ←/→ 调整（车库切换车辆/涂装），Enter 确认，Esc 返回 |
-| 比赛 | W/↑ 油门，S/↓ 刹车/倒车，A/D 或 ←/→ 转向，Space 手刹漂移，Shift 氮气，C 切换镜头，R 复位到赛道，Esc 暂停 |
-| 自由骑 | 同比赛驾驶键；V 切换天气；C 切镜头；R 复位；Esc 返回主菜单 |
+键鼠与 Xbox 手柄（XInput）可随时混用：`AFuelPlayerController` 每帧轮询键鼠并读取 `FFuelGamepad` 的当帧快照，哪个设备在动就把 `bUsingGamepad` 切到哪个（日志 `Active input device -> KEYBOARD / GAMEPAD (XINPUT)`），界面图例与提示随之切换。
+
+| 场景 | 键盘 | Xbox 手柄 |
+| --- | --- | --- |
+| 菜单通用 | `W`/`S` 或 `↑`/`↓` 导航，`A`/`D` 或 `←`/`→` 调整（车库切换车辆/涂装），`Enter` 确认，`Esc` 返回 | D-Pad 或左摇杆导航/调整（按住连发：首 0.36 s，之后每 0.10 s 一格），`A` 确认，`B` 返回，`Start` 在暂停页（或从暂停进入的选项页）等同于返回/继续 |
+| 比赛 / 自由骑驾驶 | `W`/`↑` 油门，`S`/`↓` 刹车/倒车，`A`/`D` 或 `←`/`→` 转向，`Space` 手刹漂移，`Shift` 氮气，`C` 切换镜头，`R` 复位，`Esc` 暂停（自由骑为返回主菜单） | `RT` 油门（0–1 模拟量），`LT` 刹车/倒车（0–1），`LS` 转向（左摇杆 X 轴，0.14 死区 + 1.35 幂曲线），`A` 手刹漂移，`X` 或 `RB` 氮气，`Y` 或 `LB` 切换镜头，`B` 复位到赛道，`Start` 暂停/返回主菜单 |
+| 自由骑天气 | `V` 切换天气 | `VIEW`（Back）或 `RB` 切换天气 |
+| 全局 | `F2` 快速循环画质预设 LOW→MEDIUM→HIGH→ULTRA | 无（在 OPTIONS 页调整） |
+
+- **XInput 层（`FuelGamepad.h/.cpp`）**：不链接导入库，运行时 `GetDllHandle` 依次尝试 `xinput1_4.dll → xinput1_3.dll → xinput9_1_0.dll` 取 `XInputGetState / XInputSetState`；`FFuelPadRaw`（原始按钮/扳机/摇杆）→ `FFuelGamepad::ProcessRaw` 归一化为 `FFuelPadFrame`（`bA/bB/bX/bY/bLB/bRB/bStart/bBack/bLS/bRS`、`bNavUp/Down/Left/Right`、`Steer/Throttle/Brake`、`bDriftHeld/bBoostHeld`、`RightX/Y`）。扳机死区 40（原始 0–255 映射到 0–1）；摇杆死区 0.14（左摇杆导航阈值 0.55）。
+- **驾驶输入合并（`AFuelVehicle::SetPadInput` + `ReadPlayerInput`）**：`Throttle = max(键盘, RT)`、`Brake = max(键盘, LT)`、`Steer = |PadSteer|>0.001 ? PadSteer : 键盘转向`、手刹/氮气为键盘与手柄的或；自动驾驶（`-AutoDemo` 整程）仍走 `UpdateAIInput`，不受手柄影响。
+- **震动反馈（`UpdatePadFeedback` → `FFuelGamepad::SetRumble`）**：随车速的路感低频震动 + 氮气高频震动持续混音，离地/落地撞击/过检查点叠加脉冲并按指数衰减；菜单、暂停与倒计时阶段 `StopRumble`。
+- **虚拟手柄（QA）**：`FFuelGamepad::SetVirtual(true)` 时忽略真实 `XInputGetState`，由 `AFuelGameMode::AutoPadRaw` 按时间线注入原始 `FFuelPadRaw`，`-AutoDemo -AutoMode=ui` 全程只走虚拟手柄并经过与真实手柄完全相同的 `ProcessRaw → SetPadInput / 菜单分派 / 震动` 路径。
 
 ## 11. 代码结构（`Source/FuelRace/`，纯 C++，无蓝图）
 
@@ -159,7 +171,9 @@
 | --- | --- |
 | `FuelTypes.h/.cpp` | 常量、枚举、车辆/赛事定义（`FFuelVehicles`、`FFuelEvents`）、地形高度场与法线（`FFuelTerrain`）、赛道样条采样（`FFuelTracks`）、文字/名称映射 |
 | `FuelWorld.h/.cpp` | `AFuelWorld`：地形网格与顶点色、赛道 ribbon、灯光/大气/雾/后处理、41 个地标道具、缓存、Instanced 散布、天气系统、粒子（沙尘/雨/雪/尾焰/烟尘）、检查点标记与光柱、闪电 |
-| `FuelVehicle.h/.cpp` | `AFuelVehicle`：车辆物理、外观涂装、轮胎/悬挂视觉、摄像机、音频、氮气火焰、AI/自动驾驶输入、复位 |
-| `FuelGameMode.h/.cpp` | `AFuelGameMode`：状态机（Menu/Countdown/Racing/Paused/Results/FreeRide）、赛事流程、检查点/名次、结算、存档、UI 音效、`-AutoDemo` 自动巡演 |
-| `FuelPlayerController.h/.cpp` | `AFuelPlayerController` 输入处理 + `AFuelHUD` + `FFuelHudPainter` 全部界面绘制 |
-| `FuelSaveGame.h/.cpp` | 存档对象 |
+| `FuelVehicle.h/.cpp` | `AFuelVehicle`：车辆物理、外观涂装、轮胎/悬挂视觉、摄像机、音频、氮气火焰、AI/自动驾驶输入、油门/刹车/转向/手刹/氮气输入合并（`SetPadInput`）、复位 |
+| `FuelGameMode.h/.cpp` | `AFuelGameMode`：状态机（Menu/Countdown/Racing/Paused/Results/FreeRide）、赛事流程、检查点/名次、结算、存档、UI 音效、画质设置应用与 `CycleQualityPreset`、`-AutoDemo` 自动巡演（含 `ui` 虚拟手柄巡演） |
+| `FuelPlayerController.h/.cpp` | `AFuelPlayerController` 键鼠 + 手柄输入分派、设备切换、震动反馈 + `AFuelHUD` + `FFuelHudPainter` 全部界面绘制（含 OPTIONS 页） |
+| `FuelGraphics.h/.cpp` | 画质/显示选项：`ResetDefaults / EnsureValid / Apply / CyclePreset / AdjustRow / Row*`（行文案与读数）、预设/档位/分辨率名称表 |
+| `FuelGamepad.h/.cpp` | XInput 动态加载与轮询、`FFuelPadRaw → FFuelPadFrame` 映射（死区、幂曲线、连发）、震动输出、虚拟手柄注入开关 |
+| `FuelSaveGame.h/.cpp` | 存档对象（含画质/显示字段与 `GraphicsVersion`） |

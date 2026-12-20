@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "FuelTypes.h"
+#include "FuelGamepad.h"
 #include "FuelGameMode.generated.h"
 
 class AFuelVehicle;
@@ -17,7 +18,8 @@ enum class EFuelPage : uint8
 	Events,
 	Garage,
 	Pause,
-	Results
+	Results,
+	Options
 };
 
 UCLASS()
@@ -40,6 +42,9 @@ public:
 	int32 GarageColor = 0;
 	int32 PauseIndex = 0;
 	int32 SelectedEvent = 0;
+	// Options page (graphics & display)
+	int32 OptionsIndex = 0;
+	bool bOptionsFromPause = false;
 
 	// Race timing
 	float CountdownTime = 0.f;
@@ -85,6 +90,8 @@ public:
 	void TogglePause();
 	void ResetPlayerToTrack();
 	void CycleFreeRideWeather();
+	/** Cycle the graphics preset at any time (F2 hotkey) and persist it. */
+	void CycleQualityPreset(int32 Dir);
 	void SaveProfile();
 	void ShowBanner(const FString& Title, const FString& Sub, float Duration, FLinearColor Color);
 
@@ -120,9 +127,14 @@ public:
 	FString AutoPendingShotName;
 	float AutoStartDelay = 0.f;
 	float AutoDiagTimer = 0.f;
+	// AutoMode 5 (UI + gamepad tour): synthetic pad state fed to the controller each frame
+	bool bAutoPadActive = false;
+	FFuelPadRaw AutoPadRaw;
 
 private:
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);
+	void OpenOptions(bool bFromPause);
+	void ApplyGraphicsFromOptions(bool bDisplayRow);
 	void SpawnAIVehicles();
 	void ConfigureShowroom(bool bGarageOrbit);
 	void UpdateRace(float Dt);

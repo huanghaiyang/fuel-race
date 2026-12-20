@@ -3,6 +3,8 @@
 #include "FuelWorld.h"
 #include "FuelVehicle.h"
 #include "FuelSaveGame.h"
+#include "FuelGraphics.h"
+#include "HAL/IConsoleManager.h"
 #include "Engine/Canvas.h"
 #include "Engine/World.h"
 #include "CanvasItem.h"
@@ -227,6 +229,19 @@ static float KeyCap(const FFuelHudPainter& P, float x, float y, const FString& L
 	return x + W + 7.f;
 }
 
+// Bottom-of-screen control legend. Caps are keycaps for keyboard/mouse or Xbox glyph labels (A / B / RT / LS ...).
+void AFuelPlayerController::DrawLegend(const FFuelHudPainter& P, float X, float Y, const TArray<FLegendEntry>& Items, bool bLastPrimary) const
+{
+	float CX = X;
+	for (int32 i = 0; i < Items.Num(); ++i)
+	{
+		CX = KeyCap(P, CX, Y, Items[i].Cap);
+		const FLinearColor Col = (bLastPrimary && i == Items.Num() - 1) ? HC::Paper : HC::Dim;
+		P.Text(Items[i].Label, CX + 4.f, Y + 7.f, 13.f, Col, 6);
+		CX += P.TextW(Items[i].Label, 13, 6) + 28.f;
+	}
+}
+
 static void DrawBrand(const FFuelHudPainter& P)
 {
 	P.Tile(94.f, 52.f, 4.f, 30.f, HC::Orange);
@@ -373,46 +388,185 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 	UWorld* W = GetWorld();
 	AFuelGameMode* GM = W ? W->GetAuthGameMode<AFuelGameMode>() : nullptr;
-	if (!GM || GM->bAutoDemo) return;
+	if (!GM) return;
 
+	const float Dt = FMath::Clamp(DeltaTime, 0.0005f, 0.1f);
+	SmoothedFrameMs = FMath::Lerp(SmoothedFrameMs, Dt * 1000.f, 0.07f);
+	SmoothedFPS = 1000.f / FMath::Max(0.01f, SmoothedFrameMs);
+
+	// ----- XInput gamepad poll (synthetic pad while the -AutoMode=ui QA tour runs) -----
+	if (GM->bAutoDemo)
+	{
+		if (GM->AutoMode == 5 && GM->bAutoPadActive)
+		{
+			Pad.SetVirtual(true);
+			Pad.ProcessRaw(GM->AutoPadRaw, Dt);
+		}
+		else
+		{
+			if (Pad.IsVirtual()) Pad.SetVirtual(false);
+			Pad.Poll(Dt);
+			return;
+		}
+	}
+	else
+	{
+		Pad.Poll(Dt);
+	}
+	const FFuelPadFrame& F = Pad.Get();
+
+	// ----- Keyboard edges (classic controls) -----
 	int32 DX = 0, DY = 0;
-	if (WasInputKeyJustPressed(EKeys::W) || WasInputKeyJustPressed(EKeys::Up)) DY -= 1;
-	if (WasInputKeyJustPressed(EKeys::S) || WasInputKeyJustPressed(EKeys::Down)) DY += 1;
-	if (WasInputKeyJustPressed(EKeys::A) || WasInputKeyJustPressed(EKeys::Left)) DX -= 1;
-	if (WasInputKeyJustPressed(EKeys::D) || WasInputKeyJustPressed(EKeys::Right)) DX += 1;
-	const bool bConfirm = WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar);
-	const bool bBack = WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace);
+	const bool bKbW = WasInputKeyJustPressed(EKeys::W) || WasInputKeyJustPressed(EKeys::Up);
+	const bool bKbS = WasInputKeyJustPressed(EKeys::S) || WasInputKeyJustPressed(EKeys::Down);
+	const bool bKbA = WasInputKeyJustPressed(EKeys::A) || WasInputKeyJustPressed(EKeys::Left);
+	const bool bKbD = WasInputKeyJustPressed(EKeys::D) || WasInputKeyJustPressed(EKeys::Right);
+	if (bKbW) DY -= 1;
+	if (bKbS) DY += 1;
+	if (bKbA) DX -= 1;
+	if (bKbD) DX += 1;
+	const bool bKbConfirm = WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar);
+	const bool bKbBack = WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace);
 
+	// ----- Active device detection (drives the HUD button prompts) -----
+	static const FKey TrackedKeys[] = {
+		EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right,
+		EKeys::Enter, EKeys::SpaceBar, EKeys::Escape, EKeys::BackSpace, EKeys::LeftShift, EKeys::RightShift,
+		EKeys::P, EKeys::C, EKeys::R, EKeys::V, EKeys::F2
+	};
+	bool bKeyDown = false;
+	for (const FKey& K : TrackedKeys)
+	{
+		if (IsInputKeyDown(K)) { bKeyDown = true; break; }
+	}
+	if (bKeyDown && bUsingGamepad)
+	{
+		bUsingGamepad = false;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Active input device -> KEYBOARD"));
+	}
+	if (F.bDirtyThisFrame && !bUsingGamepad)
+	{
+		bUsingGamepad = true;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Active input device -> GAMEPAD (XINPUT)"));
+	}
+
+	// F2 cycles the quality preset from anywhere (also works mid-race; a banner confirms the level).
+	if (WasInputKeyJustPressed(EKeys::F2)) GM->CycleQualityPreset(1);
+
+	// ----- Menu / pause / results: keyboard + gamepad feed the same MenuInput -----
 	if (GM->Flow == EFuelFlow::Menu || GM->Flow == EFuelFlow::Paused || GM->Flow == EFuelFlow::Results)
 	{
+		if (F.bNavUp) DY -= 1;
+		if (F.bNavDown) DY += 1;
+		if (F.bNavLeft) DX -= 1;
+		if (F.bNavRight) DX += 1;
+		bool bConfirm = bKbConfirm || F.bA;
+		bool bBack = bKbBack || F.bB;
+		if (F.bStart)
+		{
+			if (GM->Page == EFuelPage::Pause || (GM->Page == EFuelPage::Options && GM->bOptionsFromPause)) bBack = true;
+			else bConfirm = true;
+		}
+		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+		Pad.StopRumble();
+		RumbleLow = RumbleHigh = RumbleImpulseLow = RumbleImpulseHigh = 0.f;
 		if (DX != 0 || DY != 0 || bConfirm || bBack) GM->MenuInput(DX, DY, bConfirm, bBack);
 		return;
 	}
+
+	// ----- Driving: push analog channels to the vehicle, then dispatch action buttons -----
+	if (GM->Player)
+	{
+		const bool bDriveCtx = (GM->Flow == EFuelFlow::Racing || GM->Flow == EFuelFlow::FreeRide || GM->Flow == EFuelFlow::Countdown);
+		if (bDriveCtx) GM->Player->SetPadInput(F.Throttle, F.Brake, F.Steer, F.bDriftHeld, F.bBoostHeld);
+		else GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+	}
+
 	if (GM->Flow == EFuelFlow::Racing)
 	{
-		if (WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::P))
+		if (WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::P) || F.bStart)
 		{
 			GM->TogglePause();
+			UpdatePadFeedback(Dt);
 			return;
 		}
-		if (WasInputKeyJustPressed(EKeys::C) && GM->Player) GM->Player->CycleCamera();
-		if (WasInputKeyJustPressed(EKeys::R)) GM->ResetPlayerToTrack();
+		if ((WasInputKeyJustPressed(EKeys::C) || F.bY || F.bLB) && GM->Player) GM->Player->CycleCamera();
+		if (WasInputKeyJustPressed(EKeys::R) || F.bB) GM->ResetPlayerToTrack();
 	}
 	else if (GM->Flow == EFuelFlow::FreeRide)
 	{
-		if (WasInputKeyJustPressed(EKeys::Escape))
+		if (WasInputKeyJustPressed(EKeys::Escape) || F.bStart)
 		{
 			GM->ReturnToMenu(EFuelPage::Root);
+			UpdatePadFeedback(Dt);
 			return;
 		}
-		if (WasInputKeyJustPressed(EKeys::C) && GM->Player) GM->Player->CycleCamera();
-		if (WasInputKeyJustPressed(EKeys::R)) GM->ResetPlayerToTrack();
-		if (WasInputKeyJustPressed(EKeys::V)) GM->CycleFreeRideWeather();
+		if ((WasInputKeyJustPressed(EKeys::C) || F.bY || F.bLB) && GM->Player) GM->Player->CycleCamera();
+		if (WasInputKeyJustPressed(EKeys::R) || F.bB) GM->ResetPlayerToTrack();
+		if (WasInputKeyJustPressed(EKeys::V) || F.bBack || F.bRB) GM->CycleFreeRideWeather();
 	}
 	else if (GM->Flow == EFuelFlow::Countdown)
 	{
-		if (WasInputKeyJustPressed(EKeys::C) && GM->Player) GM->Player->CycleCamera();
+		if ((WasInputKeyJustPressed(EKeys::C) || F.bY || F.bLB) && GM->Player) GM->Player->CycleCamera();
 	}
+
+	UpdatePadFeedback(Dt);
+}
+
+void AFuelPlayerController::UpdatePadFeedback(float Dt)
+{
+	UWorld* W = GetWorld();
+	AFuelGameMode* GM = W ? W->GetAuthGameMode<AFuelGameMode>() : nullptr;
+	AFuelVehicle* Pl = GM ? GM->Player : nullptr;
+	const bool bDriving = Pl && (GM->Flow == EFuelFlow::Racing || GM->Flow == EFuelFlow::FreeRide);
+
+	float TargetLow = 0.f, TargetHigh = 0.f;
+	if (bDriving)
+	{
+		const float Spd = FMath::Clamp(FMath::Abs(Pl->GetForwardSpeed()) / 45.f, 0.f, 1.f);
+		// Surface vibration: light on hard-pack, heavy when off the racing line or sliding.
+		TargetLow = 0.08f + 0.20f * Spd * Spd;
+		if (!Pl->bOnTrack) TargetLow = FMath::Max(TargetLow, 0.16f + 0.42f * Spd);
+		if (Pl->SlipAmount > 0.35f) TargetLow = FMath::Max(TargetLow, 0.24f + 0.26f * FMath::Min(1.f, Pl->SlipAmount));
+		// Nitro buzz on the high-frequency motor, faint rumble at speed otherwise.
+		TargetHigh = Pl->IsBoostingNow() ? 0.58f : 0.07f * Spd;
+
+		// Landing thump
+		if (PrevAirTime > 0.22f && Pl->AirTime < 0.02f)
+		{
+			RumbleImpulseLow = FMath::Max(RumbleImpulseLow, FMath::Clamp(PrevAirTime / 1.1f, 0.35f, 1.f));
+		}
+		// Impact: a hard hit scrubs forward speed within a single frame
+		const float CurFwd = Pl->GetForwardSpeed();
+		const float Drop = PrevFwdSpeed - CurFwd;
+		if (Drop > 4.5f)
+		{
+			RumbleImpulseLow = FMath::Max(RumbleImpulseLow, FMath::Clamp(Drop / 13.f, 0.25f, 1.f));
+		}
+		// Checkpoint confirmation
+		if (Pl->CheckpointFlash > LastCheckpointFlash + 0.2f)
+		{
+			RumbleImpulseHigh = FMath::Max(RumbleImpulseHigh, 0.68f);
+		}
+		PrevAirTime = Pl->AirTime;
+		PrevFwdSpeed = CurFwd;
+		LastCheckpointFlash = Pl->CheckpointFlash;
+	}
+	else
+	{
+		PrevAirTime = 0.f;
+		PrevFwdSpeed = 0.f;
+		LastCheckpointFlash = 0.f;
+	}
+
+	RumbleImpulseLow = FMath::Max(0.f, RumbleImpulseLow - Dt * 3.4f);
+	RumbleImpulseHigh = FMath::Max(0.f, RumbleImpulseHigh - Dt * 3.8f);
+	const float L = FMath::Clamp(FMath::Max(TargetLow, RumbleImpulseLow), 0.f, 1.f);
+	const float H = FMath::Clamp(FMath::Max(TargetHigh, RumbleImpulseHigh), 0.f, 1.f);
+	const float A = FMath::Clamp(Dt * 14.f, 0.f, 1.f);
+	RumbleLow = FMath::Lerp(RumbleLow, L, A);
+	RumbleHigh = FMath::Lerp(RumbleHigh, H, A);
+	Pad.SetRumble(RumbleLow, RumbleHigh);
 }
 
 void AFuelHUD::DrawHUD()
@@ -435,6 +589,7 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		DrawMenuBackdrop(P, GM);
 		if (GM->Page == EFuelPage::Events) DrawEvents(P, GM);
 		else if (GM->Page == EFuelPage::Garage) DrawGarage(P, GM);
+		else if (GM->Page == EFuelPage::Options) DrawOptions(P, GM);
 		else DrawRoot(P, GM);
 		break;
 	case EFuelFlow::Countdown:
@@ -447,7 +602,8 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		break;
 	case EFuelFlow::Paused:
 		DrawRaceHud(P, GM);
-		DrawPause(P, GM);
+		if (GM->Page == EFuelPage::Options) DrawOptions(P, GM);
+		else DrawPause(P, GM);
 		break;
 	case EFuelFlow::Results:
 		DrawResults(P, GM);
@@ -474,6 +630,13 @@ void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* 
 		P.GradHorizontal(0.f, 0.f, 900.f, P.DH, WithA(HC::Ink, 0.62f), true, 24);
 		P.GradVertical(0.f, P.DH - 120.f, P.DW, 120.f, HC::Ink, 0.0f, 0.6f, 8);
 	}
+	else if (Pg == EFuelPage::Options)
+	{
+		// Options from the title: keep the live showroom visible around the panels as a quality preview.
+		P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.50f));
+		P.GradVertical(0.f, 0.f, P.DW, 170.f, HC::Ink, 0.68f, 0.0f, 10);
+		P.GradVertical(0.f, P.DH - 150.f, P.DW, 150.f, HC::Ink, 0.0f, 0.70f, 10);
+	}
 	else
 	{
 		// Garage: keep the live 3D showcase clear in the centre
@@ -496,47 +659,47 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE"), X + 8.f, 510.f, 24.f, HC::Paper, 0, 0, 2.f, 0.65f);
 	P.Text(TEXT("原创致敬版  ·  开放地形  ·  极端天气  ·  AI 对手  ·  车辆涂装"), X + 9.f, 548.f, 20.f, HC::Dim, 9, 0, 1.5f);
 
-	static const TCHAR* Descs[4] =
+	static const TCHAR* Descs[5] =
 	{
 		TEXT("3 LANDMARK EVENTS  //  CANYON RUSH, STORM CHASE, WHITEOUT"),
 		TEXT("2.6 KM OPEN WORLD  //  12 HIDDEN FUEL CACHES  //  4 WEATHER STATES"),
 		TEXT("3 OFF-ROAD MACHINES  //  12 LIVERIES  //  LIVE SHOWROOM PREVIEW"),
+		TEXT("QUALITY PRESETS  //  RESOLUTION & DISPLAY  //  MOTION BLUR  //  FPS CAP"),
 		TEXT("EXIT TO DESKTOP")
 	};
 
-	const float StartY = 648.f;
-	const float RowH = 66.f;
-	for (int32 i = 0; i < 4; ++i)
+	const float StartY = 628.f;
+	const float RowH = 64.f;
+	for (int32 i = 0; i < 5; ++i)
 	{
 		const float Y = StartY + i * RowH;
 		const bool bSel = (GM->RootIndex == i);
 		if (bSel)
 		{
-			P.Tile(X - 18.f, Y - 10.f, 640.f, 58.f, WithA(HC::Paper, 0.085f));
-			P.Tile(X - 18.f, Y - 10.f, 5.f, 58.f, HC::Orange);
+			P.Tile(X - 18.f, Y - 10.f, 640.f, 56.f, WithA(HC::Paper, 0.085f));
+			P.Tile(X - 18.f, Y - 10.f, 5.f, 56.f, HC::Orange);
 		}
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 4.f, Y + 6.f, 20.f, bSel ? HC::Orange : HC::Faint, 6);
-		P.Text(GM->GetRootLabel(i), X + 56.f, Y - (bSel ? 3.f : 0.f), bSel ? 27.f : 29.f, bSel ? HC::Paper : HC::Dim, bSel ? 3 : 2, 0, 2.f, 0.6f);
+		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 4.f, Y + 5.f, 20.f, bSel ? HC::Orange : HC::Faint, 6);
+		P.Text(GM->GetRootLabel(i), X + 56.f, Y - (bSel ? 3.f : 0.f), bSel ? 26.f : 27.f, bSel ? HC::Paper : HC::Dim, bSel ? 3 : 2, 0, 2.f, 0.6f);
 		if (bSel)
 		{
-			P.Tile(X + 618.f, Y - 10.f, 4.f, 58.f, HC::Orange);
-			P.Text(Descs[i], X + 58.f, Y + 31.f, 14.f, WithA(HC::Paper, 0.82f), 0, 0, 1.2f, 0.55f);
+			P.Tile(X + 618.f, Y - 10.f, 4.f, 56.f, HC::Orange);
+			P.Text(Descs[i], X + 58.f, Y + 29.f, 13.f, WithA(HC::Paper, 0.82f), 0, 0, 1.2f, 0.55f);
 		}
 	}
 
-	// Bottom control legend
-	float CX = 108.f;
+	// Bottom control legend (switches between keyboard keycaps and Xbox glyphs with the active device)
 	const float CY = 1012.f;
-	CX = KeyCap(P, CX, CY, TEXT("W")); CX = KeyCap(P, CX, CY, TEXT("S"));
-	P.Text(TEXT("NAVIGATE"), CX + 4.f, CY + 7.f, 13.f, HC::Dim, 6); CX += 92.f;
-	CX = KeyCap(P, CX, CY, TEXT("A")); CX = KeyCap(P, CX, CY, TEXT("D"));
-	P.Text(TEXT("ADJUST"), CX + 4.f, CY + 7.f, 13.f, HC::Dim, 6); CX += 76.f;
-	CX = KeyCap(P, CX, CY, TEXT("ENTER"));
-	P.Text(TEXT("CONFIRM"), CX + 4.f, CY + 7.f, 13.f, HC::Dim, 6); CX += 82.f;
-	CX = KeyCap(P, CX, CY, TEXT("ESC"));
-	P.Text(TEXT("BACK"), CX + 4.f, CY + 7.f, 13.f, HC::Dim, 6);
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, 108.f, CY, { { TEXT("D-PAD"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("CONFIRM") }, { TEXT("B"), TEXT("BACK") } });
+	}
+	else
+	{
+		DrawLegend(P, 108.f, CY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("ADJUST") }, { TEXT("D"), TEXT("ADJUST") }, { TEXT("ENTER"), TEXT("CONFIRM") }, { TEXT("ESC"), TEXT("BACK") } });
+	}
 
-	P.Text(TEXT("PRIME RIDGE  //  BUILD 1.0  //  ORIGINAL FAN TRIBUTE"), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.42f), 6, 2);
+	P.Text(TEXT("PRIME RIDGE  //  BUILD 1.1  //  ORIGINAL FAN TRIBUTE"), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.42f), 6, 2);
 }
 
 void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -642,11 +805,14 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	// Prompt bar
 	const float PY = DY + DH - 68.f;
 	P.Line(DX + 1.f, PY - 10.f, DX + DW - 1.f, PY - 10.f, WithA(HC::Paper, 0.12f), 1.2f);
-	float CX = LX;
-	CX = KeyCap(P, CX, PY + 8.f, TEXT("ENTER"));
-	P.Text(TEXT("START EVENT"), CX + 4.f, PY + 15.f, 14.f, HC::Paper, 6); CX += 128.f;
-	CX = KeyCap(P, CX, PY + 8.f, TEXT("ESC"));
-	P.Text(TEXT("BACK"), CX + 4.f, PY + 15.f, 14.f, HC::Dim, 6);
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, LX, PY + 8.f, { { TEXT("D-PAD"), TEXT("SELECT EVENT") }, { TEXT("A"), TEXT("START EVENT") }, { TEXT("B"), TEXT("BACK") } }, true);
+	}
+	else
+	{
+		DrawLegend(P, LX, PY + 8.f, { { TEXT("W"), TEXT("SELECT EVENT") }, { TEXT("S"), TEXT("SELECT EVENT") }, { TEXT("ENTER"), TEXT("START EVENT") }, { TEXT("ESC"), TEXT("BACK") } });
+	}
 	P.Text(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT"), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
 }
 
@@ -656,7 +822,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawProfile(P, GM);
 
 	P.Text(TEXT("GARAGE"), 92.f, 96.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE"), 96.f, 176.f, 18.f, HC::Dim, 0);
+	P.Text(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE"), 96.f, 176.f, 18.f, HC::Dim, 0);
 
 	const int32 VC = FFuelVehicles::Count();
 	const float CX = 76.f, CY = 232.f, CW = 540.f, CH = 152.f, Gap = 14.f;
@@ -726,14 +892,188 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// Bottom prompt
 	const float BY = P.DH - 66.f;
-	float KX = 96.f;
-	KX = KeyCap(P, KX, BY, TEXT("W")); KX = KeyCap(P, KX, BY, TEXT("S"));
-	P.Text(TEXT("VEHICLE"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6); KX += 88.f;
-	KX = KeyCap(P, KX, BY, TEXT("A")); KX = KeyCap(P, KX, BY, TEXT("D"));
-	P.Text(TEXT("PAINT"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6); KX += 76.f;
-	KX = KeyCap(P, KX, BY, TEXT("ENTER"));
-	P.Text(TEXT("SAVE & BACK"), KX + 4.f, BY + 7.f, 13.f, HC::Paper, 6);
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, 96.f, BY, { { TEXT("D-PAD"), TEXT("VEHICLE / PAINT") }, { TEXT("A"), TEXT("SAVE & BACK") }, { TEXT("B"), TEXT("SAVE & BACK") } }, true);
+	}
+	else
+	{
+		DrawLegend(P, 96.f, BY, { { TEXT("W"), TEXT("VEHICLE") }, { TEXT("S"), TEXT("VEHICLE") }, { TEXT("A"), TEXT("PAINT") }, { TEXT("D"), TEXT("PAINT") }, { TEXT("ENTER"), TEXT("SAVE & BACK") } }, true);
+	}
 	P.Text(TEXT("LIVE SHOWROOM  //  ROTATING PREVIEW"), P.DW - 96.f, BY + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
+}
+
+void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
+{
+	if (!GM || !GM->Save) return;
+	UFuelSaveGame* S = GM->Save;
+
+	// Full-screen dim when opened from the pause menu (from the title the showroom stays visible behind).
+	if (GM->Flow == EFuelFlow::Paused)
+	{
+		P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.90f));
+	}
+	DrawBrand(P);
+	DrawProfile(P, GM);
+
+	P.Text(TEXT("OPTIONS"), 92.f, 98.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(TEXT("GRAPHICS & DISPLAY  //  EVERY CHANGE APPLIES TO THE LIVE RENDERER INSTANTLY AND SAVES TO YOUR PROFILE"), 96.f, 178.f, 17.f, HC::Dim, 0);
+
+	auto PresetColor = [](int32 P) -> FLinearColor
+	{
+		switch (P)
+		{
+		case 0: return HC::Dim;
+		case 1: return HC::Cyan;
+		case 2: return HC::Green;
+		case 3: return HC::Gold;
+		default: return HC::Orange;
+		}
+	};
+	const int32 Preset = FMath::Clamp(S->QualityPreset, 0, 4);
+	const FLinearColor Accent = PresetColor(Preset);
+	const int32 Base = (Preset <= 3) ? Preset : FMath::Clamp(S->BaseQuality, 0, 3);
+
+	// ------------------------------------------------ Left: settings list ------------------------------------------------
+	const float LX = 72.f, LY = 216.f, LW = 964.f, LH = 708.f;
+	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
+	P.Tile(LX, LY, 6.f, LH, Accent);
+
+	const int32 Rows = FFuelGraphics::RowCount;
+	for (int32 i = 0; i < Rows; ++i)
+	{
+		const float Top = LY + 10.f + i * 57.f;
+		const bool bSel = (GM->OptionsIndex == i);
+		const bool bReset = (i == FFuelGraphics::RowReset);
+		const FLinearColor RowAccent = bReset ? HC::Gold : Accent;
+		if (bSel)
+		{
+			P.Tile(LX + 8.f, Top, LW - 16.f, 51.f, WithA(HC::Paper, 0.085f));
+			P.Tile(LX + 8.f, Top, 5.f, 51.f, RowAccent);
+		}
+		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 19.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
+		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 4.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
+		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 28.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
+
+		// meter
+		const float Meter = FFuelGraphics::RowMeter(S, i);
+		if (Meter >= 0.f)
+		{
+			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 45.f;
+			P.Tile(MX0, MY, MW, 3.f, WithA(HC::Paper, 0.10f));
+			P.Tile(MX0, MY, MW * FMath::Clamp(Meter, 0.f, 1.f), 3.f, WithA(RowAccent, bSel ? 0.95f : 0.55f));
+		}
+
+		// value + arrows
+		const FString Val = FFuelGraphics::RowValue(S, i);
+		const float ValuePx = 21.f;
+		const float VW = P.TextW(Val, ValuePx, 4);
+		const float RB = LX + LW - 46.f;
+		const FLinearColor ValCol = bReset ? HC::Gold : (bSel ? RowAccent : WithA(HC::Paper, 0.84f));
+		P.Text(Val, RB, Top + 10.f, ValuePx, ValCol, 4, 2);
+		if (bSel && !bReset)
+		{
+			const float ArrowY = Top + 10.f;
+			P.Text(TEXT("<"), RB - VW - 34.f, ArrowY, 22.f, HC::Orange, 3, 1);
+			P.Text(TEXT(">"), RB + 6.f, ArrowY, 22.f, HC::Orange, 3, 0);
+		}
+		else if (bSel && bReset)
+		{
+			P.Text(TEXT(">>"), RB + 14.f, Top + 13.f, 20.f, HC::Gold, 3, 0);
+		}
+	}
+
+	// ------------------------------------------------ Right: live renderer telemetry ------------------------------------------------
+	const float RX = 1060.f, RY = 216.f, RW = 788.f, RH = 708.f;
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
+	P.Tile(RX, RY, RW, 4.f, Accent);
+	P.Text(TEXT("LIVE RENDER TELEMETRY"), RX + 30.f, RY + 22.f, 13.f, HC::Dim, 6);
+	P.Text(TEXT("AUTO-SAVED  //  PROFILE"), RX + RW - 30.f, RY + 22.f, 12.f, HC::Faint, 6, 2);
+
+	P.Text(FFuelGraphics::PresetName(Preset), RX + 26.f, RY + 44.f, 66.f, HC::Paper, 4, 0, 3.f, 0.55f);
+	P.Text(FFuelGraphics::PresetDesc(Preset), RX + 32.f, RY + 126.f, 13.5f, Accent, 2);
+	P.Line(RX + 30.f, RY + 158.f, RX + RW - 30.f, RY + 158.f, WithA(HC::Paper, 0.12f), 1.2f);
+
+	// Live stats
+	const int32 OutW = FMath::RoundToInt(P.DW * P.S);
+	const int32 OutH = FMath::RoundToInt(P.DH * P.S);
+	struct FStat { const TCHAR* Label; FString Value; FLinearColor Col; };
+	const FStat Stats[3] =
+	{
+		{ TEXT("FRAME RATE"), FString::Printf(TEXT("%d FPS"), FMath::RoundToInt(SmoothedFPS)), HC::Paper },
+		{ TEXT("FRAME TIME"), FString::Printf(TEXT("%.1f MS"), SmoothedFrameMs), HC::Paper },
+		{ TEXT("OUTPUT"), FString::Printf(TEXT("%d x %d"), OutW, OutH), Accent }
+	};
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const float SX = RX + 32.f + i * 248.f;
+		P.Text(Stats[i].Label, SX, RY + 176.f, 12.f, HC::Dim, 6);
+		P.Text(Stats[i].Value, SX - 2.f, RY + 194.f, 34.f, Stats[i].Col, 4);
+	}
+	P.Line(RX + 30.f, RY + 262.f, RX + RW - 30.f, RY + 262.f, WithA(HC::Paper, 0.12f), 1.2f);
+
+	// Active render features
+	P.Text(TEXT("ACTIVE RENDER FEATURES"), RX + 30.f, RY + 276.f, 12.f, HC::Dim, 6);
+	static const TCHAR* VDScale[4] = { TEXT("0.4x"), TEXT("0.6x"), TEXT("0.8x"), TEXT("1.0x") };
+	struct FFeat { const TCHAR* Name; FString Value; bool bOn; };
+	const FFeat Feats[8] =
+	{
+		{ TEXT("LUMEN GLOBAL ILLUMINATION"), Base >= 1 ? FString(TEXT("ON")) : FString(TEXT("OFF")), Base >= 1 },
+		{ TEXT("LUMEN REFLECTIONS"), Base >= 1 ? FString(TEXT("ON")) : FString(TEXT("OFF")), Base >= 1 },
+		{ TEXT("VIRTUAL SHADOW MAPS"), FFuelGraphics::QualityName(S->ShadowQuality), S->ShadowQuality >= 1 },
+		{ TEXT("TSR UPSCALING"), FString::Printf(TEXT("%d%% SCREEN"), S->ResolutionScale), true },
+		{ TEXT("VIEW DISTANCE SCALE"), FFuelGraphics::QualityName(S->ViewDistanceQuality) + TEXT("  ") + VDScale[FMath::Clamp(S->ViewDistanceQuality, 0, 3)], true },
+		{ TEXT("POST PROCESSING"), FFuelGraphics::QualityName(S->PostProcessQuality), true },
+		{ TEXT("VISUAL EFFECTS"), FFuelGraphics::QualityName(S->EffectsQuality), true },
+		{ TEXT("MOTION BLUR"), FFuelGraphics::OnOffName(S->MotionBlur), S->MotionBlur != 0 }
+	};
+	for (int32 i = 0; i < 8; ++i)
+	{
+		const float ColX = RX + 32.f + (i % 2) * 372.f;
+		const float RowY = RY + 304.f + (i / 2) * 44.f;
+		const FLinearColor DotCol = Feats[i].bOn ? HC::Green : WithA(HC::Paper, 0.22f);
+		P.Disc(ColX + 6.f, RowY + 10.f, 5.f, DotCol);
+		if (Feats[i].bOn) P.Ring(ColX + 6.f, RowY + 10.f, 8.5f, WithA(DotCol, 0.45f), 1.3f, 18);
+		P.Text(Feats[i].Name, ColX + 22.f, RowY + 2.f, 13.f, WithA(HC::Paper, 0.72f), 6);
+		P.Text(Feats[i].Value, ColX + 352.f, RowY, 16.f, Feats[i].bOn ? HC::Paper : HC::Faint, 3, 2);
+		P.Tile(ColX, RowY + 30.f, 352.f, 1.f, WithA(HC::Paper, 0.08f));
+	}
+	P.Line(RX + 30.f, RY + 490.f, RX + RW - 30.f, RY + 490.f, WithA(HC::Paper, 0.12f), 1.2f);
+
+	// Live console variables straight from the engine (proves the values are really in effect)
+	P.Text(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES"), RX + 30.f, RY + 504.f, 12.f, HC::Dim, 6);
+	auto CVarVal = [](const TCHAR* Name) -> FString
+	{
+		if (const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) return V->GetString();
+		return FString(TEXT("-"));
+	};
+	const TCHAR* CVarNames[8] = {
+		TEXT("r.ScreenPercentage"), TEXT("r.ShadowQuality"),
+		TEXT("r.MotionBlurQuality"), TEXT("r.VSync"),
+		TEXT("r.ViewDistanceScale"), TEXT("t.MaxFPS"),
+		TEXT("r.Shadow.Virtual.MaxPhysicalPages"), TEXT("r.Lumen.DiffuseIndirect.Allow")
+	};
+	for (int32 i = 0; i < 8; ++i)
+	{
+		const float ColX = RX + 32.f + (i % 2) * 372.f;
+		const float RowY = RY + 532.f + (i / 2) * 30.f;
+		P.Text(CVarNames[i], ColX, RowY, 12.5f, HC::Faint, 6);
+		P.Text(CVarVal(CVarNames[i]), ColX + 352.f, RowY - 1.f, 14.f, HC::Cyan, 6, 2);
+	}
+	P.Text(TEXT("F2 QUICK-CYCLES THE QUALITY PRESET FROM ANY SCREEN  //  ESC / B RETURNS"), RX + 32.f, RY + RH - 38.f, 12.f, HC::Faint, 6);
+
+	// ------------------------------------------------ Legend ------------------------------------------------
+	const float CY = 1012.f;
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, 92.f, CY, { { TEXT("D-PAD U/D"), TEXT("NAVIGATE") }, { TEXT("D-PAD L/R"), TEXT("ADJUST") }, { TEXT("A"), TEXT("TOGGLE / RESET") }, { TEXT("B"), TEXT("SAVE & BACK") } });
+	}
+	else
+	{
+		DrawLegend(P, 92.f, CY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("ADJUST") }, { TEXT("D"), TEXT("ADJUST") }, { TEXT("ENTER"), TEXT("TOGGLE / RESET") }, { TEXT("ESC"), TEXT("SAVE & BACK") } });
+	}
+	P.Disc(P.DW - 96.f - P.TextW(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE"), 13.f, 6) - 14.f, CY + 13.f, 5.f, bUsingGamepad ? HC::Green : HC::Cyan);
+	P.Text(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE"), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.65f), 6, 2);
 }
 
 void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float Size, bool bFreeRide)
@@ -741,8 +1081,8 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	AFuelVehicle* Pl = GM->Player;
 	if (!Pl || !GM->World) return;
 	P.Panel(X, Y, Size, Size, WithA(HC::Ink, 0.76f), WithA(HC::Paper, 0.20f), 1.5f);
-	const float Pad = 18.f;
-	const float MX = X + Pad, MY = Y + Pad, MW = Size - Pad * 2.f, MH = Size - Pad * 2.f;
+	const float Inset = 18.f;
+	const float MX = X + Inset, MY = Y + Inset, MW = Size - Inset * 2.f, MH = Size - Inset * 2.f;
 	const FTrackData& Tk = FFuelTracks::Get(GM->SelectedEvent);
 	float MinX = 1e9f, MaxX = -1e9f, MinY = 1e9f, MaxY = -1e9f;
 	for (int32 i = 0; i < Tk.Samples.Num(); i += 3)
@@ -1025,8 +1365,15 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	// Right-bottom speedometer
 	DrawSpeedo(P, GM);
 
-	// Bottom hints
-	P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  R RECOVER  ·  ESC PAUSE"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	// Bottom hints (prompt set follows the active device: keyboard keycaps or Xbox glyphs)
+	if (bUsingGamepad)
+	{
+		P.Text(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  B RECOVER  ·  START PAUSE"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	}
+	else
+	{
+		P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  R RECOVER  ·  ESC PAUSE"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	}
 
 	// Air time
 	if (Pl->AirTime > 0.28f && GM->Flow == EFuelFlow::Racing)
@@ -1044,7 +1391,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Blink = 0.55f + 0.45f * FMath::Abs(FMath::Sin((float)FPlatformTime::Seconds() * 8.f));
 		P.Panel(P.DW * 0.5f - 300.f, 250.f, 600.f, 124.f, WithA(HC::Ink, 0.78f), WithA(HC::Red, 0.85f * Blink), 2.f, 6.f, WithA(HC::Red, Blink));
 		P.Text(TEXT("WRONG WAY"), P.DW * 0.5f, 266.f, 62.f, WithA(HC::Red, 0.75f + 0.25f * Blink), 4, 1);
-		P.Text(TEXT("TURN AROUND  //  PRESS R TO RECOVER"), P.DW * 0.5f, 338.f, 17.f, HC::Paper, 6, 1);
+		P.Text(bUsingGamepad ? TEXT("TURN AROUND  //  PRESS B TO RECOVER") : TEXT("TURN AROUND  //  PRESS R TO RECOVER"), P.DW * 0.5f, 338.f, 17.f, HC::Paper, 6, 1);
 	}
 }
 
@@ -1081,12 +1428,19 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 		P.Text(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE"), CX + 20.f, CY + 80.f, 15.f, HC::Green, 6);
 	}
 
-	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent, TEXT("V  CYCLE WEATHER"));
+	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent, bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER"));
 
 	DrawMinimap(P, GM, 48.f, P.DH - 320.f, 272.f, true);
 	DrawSpeedo(P, GM);
 
-	P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  V WEATHER  ·  R RECOVER  ·  ESC MENU"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	if (bUsingGamepad)
+	{
+		P.Text(TEXT("RT THROTTLE  ·  LT BRAKE  ·  LS STEER  ·  A DRIFT  ·  X NITRO  ·  Y CAMERA  ·  VIEW WEATHER  ·  B RECOVER  ·  START MENU"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	}
+	else
+	{
+		P.Text(TEXT("W/S THROTTLE  ·  A/D STEER  ·  SPACE DRIFT  ·  SHIFT NITRO  ·  C CAMERA  ·  V WEATHER  ·  R RECOVER  ·  ESC MENU"), P.DW * 0.5f, P.DH - 34.f, 13.f, WithA(HC::Paper, 0.60f), 6, 1, 1.f, 0.5f);
+	}
 
 	if (Pl->AirTime > 0.28f)
 	{
@@ -1098,37 +1452,38 @@ void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.68f));
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
-	const float W = 680.f, H = 620.f;
+	const float W = 680.f, H = 640.f;
 	const float X = P.DW * 0.5f - W * 0.5f;
 	const float Y = P.DH * 0.5f - H * 0.5f;
 	P.Panel(X, Y, W, H, WithA(HC::Ink, 0.92f), WithA(HC::Paper, 0.2f), 1.6f, 0.f);
 	P.Tile(X, Y, W, 4.f, Def.Accent);
-	P.Text(TEXT("PAUSED"), P.DW * 0.5f, Y + 36.f, 76.f, HC::Paper, 4, 1);
-	P.Text(FString::Printf(TEXT("%s  //  %s  //  STAGE %d / %d"), *Def.Name, *Def.WeatherName, FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), P.DW * 0.5f, Y + 134.f, 18.f, Def.Accent, 2, 1);
-	P.Text(FString::Printf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 166.f, 14.f, HC::Dim, 6, 1);
-	P.Line(X + 70.f, Y + 206.f, X + W - 70.f, Y + 206.f, WithA(HC::Paper, 0.14f), 1.2f);
+	P.Text(TEXT("PAUSED"), P.DW * 0.5f, Y + 30.f, 76.f, HC::Paper, 4, 1);
+	P.Text(FString::Printf(TEXT("%s  //  %s  //  STAGE %d / %d"), *Def.Name, *Def.WeatherName, FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), P.DW * 0.5f, Y + 128.f, 18.f, Def.Accent, 2, 1);
+	P.Text(FString::Printf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 160.f, 14.f, HC::Dim, 6, 1);
+	P.Line(X + 70.f, Y + 200.f, X + W - 70.f, Y + 200.f, WithA(HC::Paper, 0.14f), 1.2f);
 
-	for (int32 i = 0; i < 3; ++i)
+	for (int32 i = 0; i < 4; ++i)
 	{
-		const float RY = Y + 248.f + i * 74.f;
+		const float RY = Y + 228.f + i * 68.f;
 		const bool bSel = (GM->PauseIndex == i);
 		if (bSel)
 		{
-			P.Tile(X + 64.f, RY - 8.f, W - 128.f, 58.f, WithA(HC::Paper, 0.085f));
-			P.Tile(X + 64.f, RY - 8.f, 5.f, 58.f, Def.Accent);
+			P.Tile(X + 64.f, RY - 8.f, W - 128.f, 56.f, WithA(HC::Paper, 0.085f));
+			P.Tile(X + 64.f, RY - 8.f, 5.f, 56.f, Def.Accent);
 		}
 		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 92.f, RY + 8.f, 16.f, bSel ? Def.Accent : HC::Faint, 6);
 		P.Text(GM->GetPauseLabel(i), X + 136.f, RY, 30.f, bSel ? HC::Paper : HC::Dim, bSel ? 3 : 2);
 		if (bSel) P.Text(TEXT(">>"), X + W - 92.f, RY + 4.f, 24.f, Def.Accent, 3, 2);
 	}
-	float KX = X + 110.f;
 	const float BY = Y + H - 76.f;
-	KX = KeyCap(P, KX, BY, TEXT("W")); KX = KeyCap(P, KX, BY, TEXT("S"));
-	P.Text(TEXT("NAVIGATE"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6); KX += 90.f;
-	KX = KeyCap(P, KX, BY, TEXT("ENTER"));
-	P.Text(TEXT("CONFIRM"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6); KX += 82.f;
-	KX = KeyCap(P, KX, BY, TEXT("ESC"));
-	P.Text(TEXT("RESUME"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6);
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, X + 96.f, BY, { { TEXT("D-PAD"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("CONFIRM") }, { TEXT("START"), TEXT("RESUME") } });
+	}
+	else
+	{
+		DrawLegend(P, X + 96.f, BY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("ENTER"), TEXT("CONFIRM") }, { TEXT("ESC"), TEXT("RESUME") } });
+	}
 }
 
 void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -1259,14 +1614,13 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// Footer prompt
 	const float BY = PY + PH - 66.f;
-	const float MidX = P.DW * 0.5f;
-	const float EnterW = 62.f + P.TextW(TEXT("ENTER"), 13.f, 6) + 18.f;
-	const float EscW = 40.f + P.TextW(TEXT("ESC"), 13.f, 6) + 18.f;
-	const float TotalW = EnterW + 8.f + P.TextW(TEXT("BACK TO EVENTS"), 13.f, 6) + 34.f + EscW + 8.f + P.TextW(TEXT("MAIN MENU"), 13.f, 6);
-	float KX = MidX - TotalW * 0.5f;
-	KX = KeyCap(P, KX, BY, TEXT("ENTER"));
-	P.Text(TEXT("BACK TO EVENTS"), KX + 4.f, BY + 7.f, 13.f, HC::Paper, 6); KX += P.TextW(TEXT("BACK TO EVENTS"), 13.f, 6) + 42.f;
-	KX = KeyCap(P, KX, BY, TEXT("ESC"));
-	P.Text(TEXT("MAIN MENU"), KX + 4.f, BY + 7.f, 13.f, HC::Dim, 6);
+	if (bUsingGamepad)
+	{
+		DrawLegend(P, PX + 56.f, BY, { { TEXT("A"), TEXT("BACK TO EVENTS") }, { TEXT("B"), TEXT("MAIN MENU") } }, true);
+	}
+	else
+	{
+		DrawLegend(P, PX + 56.f, BY, { { TEXT("ENTER"), TEXT("BACK TO EVENTS") }, { TEXT("ESC"), TEXT("MAIN MENU") } }, true);
+	}
 	P.Text(TEXT("PROFILE SAVED"), PX + PW - 56.f, BY + 7.f, 12.f, HC::Green, 6, 2);
 }
