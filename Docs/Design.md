@@ -15,7 +15,7 @@
 | 自由探索 + 燃料缓存 | FREE RIDE 模式，全图 12 个 FUEL CACHE 收集点（+250 信用点/个），小地图实时标注 |
 | 完整菜单流 | 标题 → 车库 → 赛事选择 → 倒计时 → 比赛 → 结算 → 返回；支持暂停、复位、切换镜头 |
 
-## 2. 世界：Prime Ridge
+## 2. 世界：Prime Ridge（Event 02 / 03 与自由骑）
 
 - **地形**：`FFuelTerrain::RawHeightCm` 以 FBM / Ridged 噪声叠加 5 个地貌区：
   - 南部沙丘海（波浪起伏的沙丘）；
@@ -24,10 +24,38 @@
   - 北部高山山系（阿尔卑斯段）；
   - 四周环形山墙 + 软边界（越界时回弹）。
 - **网格**：300 个地形网格单元（2×2 m 精度近景 + 远景区块），顶点色按区域（沙/红岩/火山灰/雪线）混合。
-- **赛道**：3 条闭合 Catmull-Rom 样条路线（由控制点表生成），在地形上铺设 `M_Track` 双车辙带状网格，并带抬升防止 Z-fighting；赛事时只显示当前路线。
+- **赛道**：Catmull-Rom 样条路线（由控制点表生成），在地形上铺设双车辙带状网格，并带抬升防止 Z-fighting；赛事时只显示当前路线。
 - **地标与道具（41 个实例）**：Start Gate（发光门架）、Arch Rocks（拱门岩）、Refuel Station、Observatory（天文台）、Radio Tower、Wind Turbine、Fuel Cache、Flare Pylon、Billboard ×3、Container、Cactus / Pine / DeadTree / Scrub、Rock ×5 等。部分为碰撞体，部分仅装饰。
 - **植被/碎石散布**：25 个 InstancedStaticMesh 散布层（仙人掌、松树、灌木、碎石），按区域密度分布。
 - **边界**：以山体环墙 + 逻辑硬边界（`FuelConst::PlayHalfCm`）封闭。
+
+## 2A. 世界：西奈沙漠拉力竞速赛（Event 01，第一赛道）
+
+按「西奈沙漠拉力竞速赛 10 赛段效果图」复刻的点对点拉力赛道，位于 Prime Ridge 东侧独立世界（世界坐标原点偏移 `SinaiOriginXCm = 380000`，本地范围 ±2000 m）：
+
+- **地形（v4 高精度）**：`FFuelTerrain::SinaiHeightCm / SinaiMeshHeightCm`：基础 FBM/Ridged 沙漠 + 34 m 波长风成沙纹（±0.34 m）+ 海岸剖面（海岸线 `lx+ly=0`，西南侧红海，海床 −7.5 m，陆地台地 +4 m 起）+ 四周 1800–2000 m 环形山体边界（92–146 m）。`SinaiTerrainCells = 900`（≈4.44 m 网格）ProceduralMesh **901² 顶点 / 1.62 M 三角形**；分段地貌：SS2 沙丘场（`+2.6 + 15.5·Ridged^1.45` 双频沙脊）、SS3 红岩峡谷槽（平坦碎石槽底铺到 24 m，24–62 m 过渡抬升到 12–19 m 台缘 + 侵蚀阶地 + 碎石扶壁，外缘 95–150 m 渐隐；槽底立 Poly Haven 扫描岩壁）、SS7 山体（62 m 沿路线脊线 + 24 m 肩部 + 27 m 崖脊 + 岩层台阶）、SS8 迷宫沙丘（`+1.6 + 6.4·Ridged^1.08`）、**远离所有路线 ≥95 m 的内部红砂岩山块**（`26 + 46·Ridged^1.3 + 24·MT` 至 ~96 m，避开盐湖/城市/海滩/海岸，±1650–1900 m 处渐隐）。**顶点色分区着色**（`SinaiColorM` v4 整体提亮约 +0.11 R：暖金沙底、浅滩、亮金 SS2 沙丘、红砂岩层状峡谷壁 `0.60/0.235/0.10`、珊瑚砾海岸、龟裂泥床、近白盐滩（0.87/0.89/0.90）、条带山岩、金色迷宫沙丘、灰碎石台地、城市铺装基面、内部山块层状红岩 `0.50/0.31/0.20`），材质 `M_SinaiTerrain`（VertexColor × T_Sinai_Grain 砂砾颗粒/风纹 × 低频 macro 变化 + Grain_N 法线，Rough 0.92，TwoSided）。
+- **红海**：`SinaiSeaMesh` + `M_Sea`（z=0 海平面，半透明深青蓝水面 + 法线波纹）。
+- **道路带**：`BuildSinaiRoad` 沿 16 步 Catmull-Rom 实曲线采样铺设（路宽取各段半宽 4.2–8.5 m），Z 贴合 `SinaiMeshHeightCm + 4 cm`（中间 +3 cm 路拱）防穿插；按赛段切换 10 套路材质 MID（`M_SinaiRoad`：Tex+NormalTex，公路沥青/沙地车辙/峡谷碎石/海岸砾石/泥床/盐壳/山路/沙丘/碎石/城市沥青）。
+- **地面叠加层**：`BuildSinaiOverlays` 以左右两条 3 列带（内列压路缘外 25 cm、外列探出 55 cm，按网格高度贴地并对路面高程钳制 δZ ∈ [−10 m, +16 m]、半宽上限 74 m，防止急弯处横向偏移爬上地图边缘山墙拉出“巨幕”）铺 Poly Haven 实拍纹理 `T_PH_DuneSand / T_PH_CoastSand / T_PH_CanyonFloor / T_Sinai_WadiMud / T_Sinai_SaltPan / T_Sinai_GravelField / T_Sinai_CityPaving`，带 `_N` 法线浮雕；起点为沥青发车垫。
+- **高精度砂岩崖体模块（Blender 高度场网格，box 投影 UV → `M_SinaiGround` + `T_Sinai_Cliff / T_Sinai_Cliff_N` 平铺 PBR）**：`SM_Sinai_Cliff_A`（58×24×36 m，21.4k 顶点 / 42.2k 三角形，6 层地层台阶）、`SM_Sinai_Cliff_B`（48×20×29 m，35.2k tri）、`SM_Sinai_Mesa`（54×42×27 m 平顶桌山，28.8k tri）、`SM_Sinai_Spire`（15×13×30 m 风蚀蘑菇石柱，18.4k tri）、`SM_Sinai_Boulder_A/B`（圆顶层状砂岩巨石，各 8.2k tri）。`SpawnSinaiTexturedISM` 批量实例化：SS3 峡谷两侧沿槽缘每 21 m 一块（外倾 ±33 m，每 4 块一块 mesa 外移 ±46 m，嵌入地形 40% 高度）形成 42–56 m 高连续层状崖壁；SS7 山坡 12 石柱 + 5 崖块 + 4 桌山；SS5/SS9/SS2 远景 9+10+4 桌山与石柱；全部旧 `SM_Rock_01..05` 平滑巨石停止散布（散射巨石改用 `SM_Sinai_Boulder_A/B`）。
+- **Poly Haven CC0 实拍资产（v5，替代自绘/自建岩体与地面贴图）**：`Tools/fetch_polyhaven.py` 从 polyhaven.com API 下载 13 套 2K 贴图 + 7 个扫描模型（namaqualand_cliff_01/02、namaqualand_boulder_02..06）；`Tools/build_ph_textures.py` 用 PIL 调色/合成 → `RawAssets/Textures/Sinai/T_PH_*`（2K diff+normal）与覆盖 `T_Sinai_*` 平铺图 + 10 套道路条带；`Tools/import_assets.py` 导入（`M_SinaiGround` 新增 `UVScale` 参数；SM_PH_* 勾选 Nanite）→ `SM_PH_Cliff01(8.3×4.4×5.0 m) / Cliff02(20.2×6.6×7.2 m，长轴=本地 X) / Boulder1..5`。`BuildSinaiProps` 的 `PHCliff/PHBoulders` 布置：SS3 槽底两侧 `Lat≈±22 m`、`Sc 2.6–3.2`、步距 46 m 错位立 20 块 Cliff02（18–23 m 高 × 52–65 m 长）+ 台缘 34–46 m 一排 14 块 Cliff02 + 10 块 Cliff01，SS5/SS4/SS2/SS9 各 4–8 块扫描崖作远景；8 个赛段共 82 块扫描巨石（Boulder1..5 = 18/18/14/11/18 实例）。
+- **22 个 Blender 高精度道具（`SM_Sinai_*`，见 AssetPipeline）**：Gantry（钢桁架龙门，横幅挂在桁架**前脸**不遮字）、FinishGate（18 m 大跨终点门 + 双 4.4 m 方格旗 + 灯条）、Grandstand（观众斜板 + RED SEA OIL 挡板）、Barrier（红白水马）、FlagPole（拉力旗）、DuneMarker（橙色导向杆）、LampPost（LED 路灯）、Tent（帐篷）、TireStack（轮胎堆）、Palm（棕榈）、Building_A–D（沙姆城市建筑群）、Mosque（清真寺圆顶 + 宣礼塔）、RoadBoard（路侧告示/赞助牌）、Cliff_A/B、Mesa、Spire、Boulder_A/B。所有横幅 / 路牌 / 看台人群 / 方格旗图案均为贴图（`M_Sign`），文字非几何。
+- **氛围**：Clear（晴空：太阳 7.6 / 暖白 `(1,0.92,0.82)` / 仰角 33°；`SkyAtmosphere` 的 Mie/Rayleigh 缩放改为以地球默认值 0.003996 / 0.0331 为底再乘天气系数 — 修复此前把系数直接当作绝对散射强度导致 40–125 倍过厚大气、整屏橙雾的问题；体积雾密度 0.0024、雾色 `(0.66,0.73,0.84)`），HUD 显示 `STAGE n / 10` 与赛段名（`SS1 · GULF OF SUEZ START` … `SS10 · SHARM EL-SHEIKH FINISH`），检查点计数与进度。
+
+### 10 赛段规划（控制点 0–65，门控点 `{4,12,19,31,38,42,50,56,61,65}`，实曲线长）
+
+| 赛段 | 名称 | 控制点 | 实长 m | 地貌与看点 |
+| --- | --- | --- | --- | --- |
+| SS1 | GULF OF SUEZ START | 0–3 | 704 | 公路式沥青大道高速起跑：龙门、双侧看台人群、红白水马、路灯、棕榈、帐篷、4 车发车格 |
+| SS2 | HIGH-SPEED DUNES | 4–11 | 1364 | 深橙连绵沙丘 + 飞坡，沙地车辙路、橙色导向杆 |
+| SS3 | ROCK CANYON | 12–18 | 1012 | 红砂岩槽谷：24 m 平坦碎石槽底（Poly Haven cracked_red_ground 贴图）+ 贴路侧 22 m 起的 Poly Haven 扫描岩壁（Cliff02 19 块，18–23 m 高）+ 台缘 12–19 m 层状砂岩台阶，碎石路、轮胎堆 |
+| SS4 | RED SEA COAST | 19–30 | 1615 | 贴海岸线砂石弯道，红白水马、岩块，远景红海海面与沙姆天际线 |
+| SS5 | DRY RIVERBED | 31–37 | 821 | 干涸宽河床：Poly Haven mud_cracked 龟裂泥床 + 法线浮雕，两侧土堤，14 块 PH 扫描巨石 + 4 块 PH 崖 |
+| SS6 | SALT FLAT | 38–41 | 521 | 近白盐壳盐滩 + 龟裂盐板，笔直车辙路、告示牌阵列 |
+| SS7 | MOUNTAIN CLIMB | 42–49 | 963 | 104 m 山脊（sin^1.5 拱形 + Shoulder 24 m + Crags 18 m），连续陡坡，8 块山地告示牌，俯瞰红海 |
+| SS8 | DUNE MAZE | 50–55 | 664 | 密集小沙丘波浪 + S 形急弯，路线选择 |
+| SS9 | GRAVEL ATTACK | 56–60 | 645 | 灰碎石台地 + Poly Haven rocks_ground/rubble 叠加层 + 14 块 PH 扫描巨石 + 赞助商告示牌阵 + 远景城市天际线 |
+| SS10 | SHARM EL-SHEIKH FINISH | 61–65 | 441 | 城市大道：铺装路面、双侧看台、路灯、棕榈、NITRO COLA / GRIP TYRES 塔牌、18 m 方格旗终点龙门 |
 
 ## 3. 车辆与驾驶物理
 
@@ -58,12 +86,13 @@
 
 | # | 赛事 | 副标题 / 地貌 | 天气 | 圈数 | 检查点 | 距离 | 金 / 银 / 铜 | 奖金（金） |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | CANYON RUSH | SOUTHERN DUNES // RED MESA | GOLDEN HOUR (Clear) | 1 | 10 | 2.54 km | 01:44 / 02:00 / 02:20 | 3,000 |
+| 1 | **SINAI RALLY RAID** | GULF OF SUEZ // SHARM EL-SHEIKH // 10 STAGES（西奈 10 赛段点对点拉力） | GOLDEN HOUR (Clear) | 1（开放路线） | 10 段（门控点 4/12/19/31/38/42/50/56/61/65，门半径 36 m） | ≈8.75 km | 06:25 / 07:05 / 08:00 | 5,200 |
 | 2 | STORM CHASE | BLACK BASIN // 2 LAP CIRCUIT | SUPERCELL (Thunder) | 2 | 9 | 2.03 km | 02:08 / 02:28 / 02:54 | 4,200 |
 | 3 | WHITEOUT | ALPINE PASS // BLIZZARD | WHITEOUT (Blizzard) | 1 | 12 | 2.98 km | 02:32 / 02:56 / 03:25 | 5,600 |
 
+- 开放路线（`bOpen = true`）：`FFuelTracks` 以 `Total = (N-1)×16+1` 采样 Catmull-Rom 实曲线，Z 经 3 轮 11-tap 滑动平均；不闭环，进度按「已通过的门序号 `RaceSeq` + 分段距离」推进；通过每道门 = 完成一个赛段（`STAGE n/10` 横幅 + 计时分段）。
 - 发车：4 车 2×2 发车格（AI1 / AI2 / PLAYER / AI3），3-2-1-GO 倒计时（3.9 s），GO 时解锁油门并播放横幅与音效。
-- 检查点：按序通过控制点，HUD 显示 `CHECKPOINT n / N` 推进、屏幕横幅（+BOOST 回充）、场景内加油门架/信号灯/火焰标记下一个检查点；逆行提示 WRONG WAY。
+- 检查点：按序通过控制点，HUD 显示 `CHECKPOINT n / N` 推进、屏幕横幅（+BOOST 回充）、场景内门架/信号灯/火焰标记下一个检查点；逆行提示 WRONG WAY。
 - 进度/名次：`RaceProgress = RaceLap × N + RaceSeq + 距离系数`，实时排出 P1–P4。
 - 结算：用时、奖牌（金/银/铜）、名次、各车手名次表、奖金与信用点余额、检查点通过数、复位次数、天气、路面、是否新纪录；保存个人最佳成绩与奖牌。
 - AI：3 名车手 `K. VOLKOV`（技能 0.915，DUNE REAPER）、`M. ADEYEMI`（1.025，SAND VIPER）、`S. ROURKE`（0.975，RIDGE BREAKER）；由 `UpdateAIInput` 纯追踪（Pure Pursuit）前视点 + 弯道降速 + 氮气相位逻辑驾驶。

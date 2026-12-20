@@ -98,23 +98,59 @@ namespace
 	{
 		TArray<FFuelEventDef> E;
 
-		FFuelEventDef Canyon;
-		Canyon.Name = TEXT("CANYON RUSH");
-		Canyon.Subtitle = TEXT("SOUTHERN DUNES  //  RED MESA");
-		Canyon.Description = TEXT("A high-speed blast through sun-baked dunes and terraced sandstone. Keep your momentum through the canyon switchbacks.");
-		Canyon.Weather = EFuelWeather::Clear;
-		Canyon.WeatherName = TEXT("GOLDEN HOUR");
-		Canyon.Laps = 1;
-		Canyon.ParGold = 104.f;
-		Canyon.ParSilver = 120.f;
-		Canyon.ParBronze = 140.f;
-		Canyon.RewardGold = 3000.f;
-		Canyon.Accent = FLinearColor(1.f, 0.32f, 0.04f);
-		Canyon.ControlMeters = {
-			{0, -20}, {140, -130}, {350, -250}, {330, -470}, {110, -560},
-			{-170, -510}, {-430, -330}, {-560, -90}, {-440, 130}, {-180, 120}, {-60, 30}
+		// Event 0: Sinai desert rally raid, 10 point-to-point stages from the Gulf of Suez to Sharm El-Sheikh.
+		// Local layout metres (HALF=2000 around the origin) are offset onto the world X axis by 3800 m.
+		FFuelEventDef Sinai;
+		Sinai.Name = TEXT("SINAI RALLY RAID");
+		Sinai.Subtitle = TEXT("GULF OF SUEZ  //  SHARM EL-SHEIKH  //  10 STAGES");
+		Sinai.Description = TEXT("Point-to-point desert raid across the Sinai: Gulf of Suez highway start, high dunes, red rock canyon, Red Sea coast, dry riverbed, salt flats, mountain climb, dune maze, gravel attack and the Sharm El-Sheikh finish.");
+		Sinai.Weather = EFuelWeather::Clear;
+		Sinai.WeatherName = TEXT("GOLDEN HOUR");
+		Sinai.Laps = 1;
+		Sinai.bOpen = true;
+		Sinai.GateRadiusCm = 3600.f;
+		Sinai.ParGold = 385.f;
+		Sinai.ParSilver = 425.f;
+		Sinai.ParBronze = 480.f;
+		Sinai.RewardGold = 5200.f;
+		Sinai.Accent = FLinearColor(1.f, 0.42f, 0.07f);
+		const float OX = FuelConst::SinaiOriginXCm * 0.01f; // 3800 m
+		Sinai.ControlMeters = {
+			// SS1  Gulf of Suez desert highway start (0-3)
+			{OX - 1220, 1320}, {OX - 1092, 1192}, {OX - 964, 1064}, {OX - 836, 936},
+			// SS2  High-speed dunes (4-11)
+			{OX - 700, 1010}, {OX - 540, 1080}, {OX - 380, 1000}, {OX - 230, 1090}, {OX - 60, 1070}, {OX + 90, 1150}, {OX + 250, 1090}, {OX + 400, 1080},
+			// SS3  Rock canyon (12-18)
+			{OX + 520, 980}, {OX + 480, 840}, {OX + 600, 760}, {OX + 740, 800}, {OX + 800, 660}, {OX + 930, 620}, {OX + 1040, 560},
+			// SS4  Red Sea coastal gravel (19-30)
+			{OX + 1060, 420}, {OX + 1000, 280}, {OX + 900, 180}, {OX + 780, 120}, {OX + 650, 90}, {OX + 520, 40}, {OX + 440, -40}, {OX + 390, -130}, {OX + 330, -220}, {OX + 450, -330}, {OX + 560, -420}, {OX + 680, -510},
+			// SS5  Dry riverbed crossing (31-37)
+			{OX + 760, -420}, {OX + 860, -350}, {OX + 880, -230}, {OX + 990, -190}, {OX + 1030, -90}, {OX + 1080, 10}, {OX + 1170, 80},
+			// SS6  Salt flat (38-41)
+			{OX + 1235, 180}, {OX + 1295, 300}, {OX + 1350, 420}, {OX + 1400, 540},
+			// SS7  Mountain climb (42-49)
+			{OX + 1500, 610}, {OX + 1620, 570}, {OX + 1700, 660}, {OX + 1780, 560}, {OX + 1750, 430}, {OX + 1640, 390}, {OX + 1580, 280}, {OX + 1520, 320},
+			// SS8  Maze dunes (50-55)
+			{OX + 1430, 250}, {OX + 1510, 170}, {OX + 1430, 100}, {OX + 1530, 30}, {OX + 1460, -50}, {OX + 1390, -70},
+			// SS9  Gravel attack (56-60)
+			{OX + 1350, -190}, {OX + 1280, -290}, {OX + 1330, -410}, {OX + 1400, -530}, {OX + 1440, -650},
+			// SS10 Sharm El-Sheikh finish sprint (61-65)
+			{OX + 1470, -770}, {OX + 1450, -890}, {OX + 1410, -1000}, {OX + 1360, -1090}, {OX + 1320, -1180}
 		};
-		E.Add(Canyon);
+		Sinai.GateControls = { 4, 12, 19, 31, 38, 42, 50, 56, 61, 65 };
+		Sinai.StageNames = {
+			TEXT("SS1 · GULF OF SUEZ START"),
+			TEXT("SS2 · HIGH-SPEED DUNES"),
+			TEXT("SS3 · ROCK CANYON"),
+			TEXT("SS4 · RED SEA COAST"),
+			TEXT("SS5 · DRY RIVERBED"),
+			TEXT("SS6 · SALT FLAT"),
+			TEXT("SS7 · MOUNTAIN CLIMB"),
+			TEXT("SS8 · DUNE MAZE"),
+			TEXT("SS9 · GRAVEL ATTACK"),
+			TEXT("SS10 · SHARM EL-SHEIKH FINISH")
+		};
+		E.Add(Sinai);
 
 		FFuelEventDef Storm;
 		Storm.Name = TEXT("STORM CHASE");
@@ -207,10 +243,433 @@ namespace
 
 		return V;
 	}
+
+	// ============================================================================================
+	// Sinai desert rally geometry helpers. Everything is expressed in local metres (lx, ly) where
+	// world cm = (SinaiOriginXCm + lx*100, ly*100). The coastline is the line lx + ly = 0 with the
+	// Red Sea to the south-west and land to the north-east.
+	// ============================================================================================
+
+	struct FSinaiStageGeom
+	{
+		int32 FirstSeg = 0;
+		int32 EndSeg = 0;       // exclusive, indexes into the route segments
+		float HalfWidthCm = 500.f;
+	};
+
+	struct FSinaiGeom
+	{
+		bool bReady = false;
+		TArray<FVector2D> Ctrl;   // local metres
+		TArray<int32> Gates;      // control indices of the gates (last = finish)
+		int32 NumSeg = 0;
+		TArray<int32> SegStage;   // stage index (0..9) per segment
+		FSinaiStageGeom Stages[FuelConst::SinaiStageCount];
+	};
+
+	FSinaiGeom& SinaiGeom()
+	{
+		static FSinaiGeom G;
+		if (!G.bReady)
+		{
+			const FFuelEventDef& D = FFuelEvents::Get(0);
+			const int32 N = D.ControlMeters.Num();
+			const float OX = FuelConst::SinaiOriginXCm * 0.01f;
+			G.Ctrl.Reset();
+			G.Ctrl.Reserve(N);
+			for (int32 I = 0; I < N; ++I) G.Ctrl.Add(FVector2D(D.ControlMeters[I].X - OX, D.ControlMeters[I].Y));
+			G.Gates = D.GateControls;
+			G.NumSeg = FMath::Max(0, N - 1);
+			G.SegStage.SetNumZeroed(G.NumSeg);
+			int32 Prev = 0;
+			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+			{
+				const int32 End = G.Gates.IsValidIndex(K) ? FMath::Min(G.Gates[K], G.NumSeg) : G.NumSeg;
+				G.Stages[K].FirstSeg = Prev;
+				G.Stages[K].EndSeg = FMath::Max(Prev, End);
+				for (int32 S = Prev; S < End; ++S) G.SegStage[S] = K;
+				Prev = G.Stages[K].EndSeg;
+			}
+			static const float HalfW[FuelConst::SinaiStageCount] = { 600.f, 500.f, 420.f, 450.f, 550.f, 500.f, 450.f, 500.f, 550.f, 850.f };
+			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) G.Stages[K].HalfWidthCm = HalfW[K];
+			G.bReady = true;
+		}
+		return G;
+	}
+
+	// Closest point on the control polyline of stage K. Returns the distance in metres; OutT is the
+	// normalised position along that stage (0 = stage start, 1 = stage end).
+	float DistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY, float* OutT = nullptr)
+	{
+		const FSinaiStageGeom& St = G.Stages[K];
+		if (St.EndSeg <= St.FirstSeg) { if (OutT) *OutT = 0.f; return 1e6f; }
+		float BestD2 = TNumericLimits<float>::Max();
+		float BestT = 0.f;
+		const float Total = static_cast<float>(St.EndSeg - St.FirstSeg);
+		for (int32 S = St.FirstSeg; S < St.EndSeg; ++S)
+		{
+			const FVector2D& A = G.Ctrl[S];
+			const FVector2D& B = G.Ctrl[S + 1];
+			const float ABX = B.X - A.X, ABY = B.Y - A.Y;
+			const float L2 = ABX * ABX + ABY * ABY;
+			float T = L2 > 1e-6f ? ((LX - A.X) * ABX + (LY - A.Y) * ABY) / L2 : 0.f;
+			T = FMath::Clamp(T, 0.f, 1.f);
+			const float DX = LX - (A.X + ABX * T), DY = LY - (A.Y + ABY * T);
+			const float D2 = DX * DX + DY * DY;
+			if (D2 < BestD2) { BestD2 = D2; BestT = (static_cast<float>(S - St.FirstSeg) + T) / Total; }
+		}
+		if (OutT) *OutT = BestT;
+		return FMath::Sqrt(BestD2);
+	}
+
+	// Closest stage to a local point; returns the centreline distance in metres.
+	float SinaiNearestStageM(const FSinaiGeom& G, float LX, float LY, int32& OutStage, const float* Dists, float* OutT = nullptr)
+	{
+		float Best = 1e9f;
+		int32 BestK = 0;
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+		{
+			if (Dists[K] < Best) { Best = Dists[K]; BestK = K; }
+		}
+		OutStage = BestK;
+		if (OutT) *OutT = DistToStageM(G, BestK, LX, LY, OutT);
+		return Best;
+	}
+
+	// Distance (m) to the actual Catmull-Rom racing curve of a stage (defined below; used by the SS3 canyon masks).
+	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY);
+
+	float SinaiHeightM(float LX, float LY)
+	{
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		float T7 = 0.f;
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY, K == 6 ? &T7 : nullptr);
+
+		const float CoastD = (LX + LY) * 0.70710678f;
+
+		const float Base = 4.0f + 2.4f * Fbm(LX * 0.0020f + 3.1f, LY * 0.0020f - 1.7f, 4, 111)
+			+ 3.2f * (0.5f + 0.5f * Fbm(LX * 0.0036f + 9.2f, LY * 0.0036f + 2.4f, 3, 123))
+			+ 2.4f * Ridged(LX * 0.0075f + 1.3f, LY * 0.0075f + 5.1f, 3, 131);
+		float H = Base;
+		// Wind corrugation (lambda ~ 34 m) gives the open desert readable sand-wave silhouettes at 4.4 m mesh spacing.
+		H += 0.34f * FMath::Sin((LX * 0.86f + LY * 0.38f) * 0.185f + 2.6f * Fbm(LX * 0.004f + 2.f, LY * 0.004f + 6.f, 2, 141));
+
+		// Coast profile: sea floor south-west of the shoreline, beach berm, desert shelf inland.
+		if (CoastD < 230.f)
+		{
+			const float Coast = SS(-140.f, 230.f, CoastD);
+			H = FMath::Lerp(-7.5f, Base, Coast);
+			H += 1.5f * SS(0.f, 110.f, CoastD) * (1.f - SS(110.f, 420.f, CoastD)) * (0.7f + 0.3f * Fbm(LX * 0.02f, LY * 0.02f, 2, 137));
+		}
+
+		// SS2 — high dune field: long ridged crests that launch the cars off flights.
+		{
+			const float W = 1.f - SS(170.f, 420.f, D[1]);
+			if (W > 0.f)
+			{
+				const float R = Ridged(LX * 0.0098f + 4.2f, LY * 0.0098f + 1.9f, 3, 211);
+				const float Crest = Ridged(LX * 0.026f + 1.1f, LY * 0.026f + 7.3f, 2, 213);
+				H += W * (2.6f + 15.5f * FMath::Pow(R, 1.45f) + 2.4f * FMath::Pow(Crest, 1.2f));
+			}
+		}
+		// SS3 — red rock canyon slot: a wide flat gravel bed (out to ~24 m) then a breach rising to a 12-19 m rim; the
+// Poly Haven scanned Cliff02 walls (lat ~22 and ~40) and the procedural sandstone modules are seated on this bed/rim.
+		{
+			const float DC = CurveDistToStageM(G, 2, LX, LY);
+			const float W = 1.f - SS(95.f, 150.f, DC);
+			if (W > 0.f)
+			{
+				const float Plateau = Base + 12.f + 4.f * (0.5f + 0.5f * Fbm(LX * 0.004f + 7.7f, LY * 0.004f + 3.3f, 3, 223)) + 3.f * Ridged(LX * 0.009f + 2.f, LY * 0.009f + 6.f, 2, 227);
+				const float Floor = Base * 0.5f + 1.6f;
+				const float EdgeWiggle = DC + 2.5f * Fbm(LX * 0.03f + 1.f, LY * 0.03f + 4.f, 2, 229);
+				const float Cyn = SS(24.f, 62.f, EdgeWiggle);
+				float HR = FMath::Lerp(Floor, Plateau, Cyn);
+				HR += 1.6f * FMath::Sin(HR * 0.55f + 1.f) * Cyn;                 // eroded strata shelves on the talus
+				HR += 2.4f * Ridged(LX * 0.022f + 5.f, LY * 0.022f + 2.f, 2, 231) * Cyn; // broken rubble buttresses
+				H = FMath::Lerp(H, HR, W);
+			}
+		}
+		// SS4 — rolling coastal gravel shelf between the canyon mouth and the Red Sea.
+		{
+			const float W = 1.f - SS(70.f, 230.f, D[3]);
+			if (W > 0.f) H += W * (1.4f + 3.0f * (0.5f + 0.5f * Fbm(LX * 0.0075f + 3.f, LY * 0.0075f + 8.f, 3, 233)));
+		}
+		// SS5 — dry braided wadi: sandy banks, bed incised below the flood plain.
+		{
+			const float W = 1.f - SS(45.f, 120.f, D[4]);
+			if (W > 0.f)
+			{
+				const float Bed = Base * 0.45f - 0.8f;
+				const float Bank = Base + 2.6f;
+				const float T = SS(13.f, 38.f, D[4] + 4.f * Fbm(LX * 0.025f + 2.f, LY * 0.025f + 7.f, 2, 237));
+				H = FMath::Lerp(H, FMath::Lerp(Bed, Bank, T), W);
+			}
+		}
+		// SS6 — sabkha salt pan: dead-flat pale salt just above sea level.
+		{
+			const float W = 1.f - SS(125.f, 195.f, D[5]);
+			if (W > 0.f) H = FMath::Lerp(H, 2.0f + 0.35f * Fbm(LX * 0.01f + 5.f, LY * 0.01f + 1.f, 2, 239), W);
+		}
+		// SS7 — mountain massif: a ridge climbing along the stage and peaking mid-route. All radial falloffs use the
+		// distance to the actual racing curve (not the control polyline) so the road itself sits on a smooth 18–25%
+		// grade; the ridged crags only rough up the flanks beyond 18 m from the road.
+		{
+			const float W = 1.f - SS(130.f, 380.f, D[6]);
+			if (W > 0.f)
+			{
+				const float DC7 = CurveDistToStageM(G, 6, LX, LY);
+				const float Ridge = 62.f * FMath::Pow(FMath::Max(0.f, FMath::Sin(PI * FMath::Clamp(T7, 0.f, 1.f))), 1.35f);
+				const float Main = Ridge * FMath::Exp(-FMath::Pow(DC7 / 175.f, 1.7f));
+				const float Shoulder = 24.f * FMath::Exp(-FMath::Square(DC7 / 300.f)) * (0.68f + 0.32f * Fbm(LX * 0.006f + 2.2f, LY * 0.006f + 7.1f, 3, 241));
+				const float Crags = 27.f * Ridged(LX * 0.016f + 8.f, LY * 0.016f + 1.f, 3, 243) * FMath::Exp(-FMath::Square(DC7 / 250.f)) * SS(18.f, 88.f, DC7);
+				float HM = Base + 5.f + Main + Shoulder + Crags;
+				HM += 2.8f * FMath::Sin(HM * 0.46f + 1.3f) * SS(22.f, 60.f, DC7); // rock shelf ledges on the flanks
+				H = FMath::Lerp(H, FMath::Max(H, HM), FMath::Max(W, 1.f - SS(130.f, 300.f, DC7)));
+			}
+		}
+		// SS8 — maze of tight small dunes.
+		{
+			const float W = 1.f - SS(70.f, 190.f, D[7]);
+			if (W > 0.f)
+			{
+				const float R = Ridged(LX * 0.0185f + 6.1f, LY * 0.0185f + 2.7f, 3, 251);
+				H += W * (1.6f + 6.4f * FMath::Pow(R, 1.08f));
+			}
+		}
+		// SS9 — rough crushed-gravel shelf.
+		{
+			const float W = 1.f - SS(70.f, 180.f, D[8]);
+			if (W > 0.f) H += W * (1.2f + 1.8f * Fbm(LX * 0.016f + 3.3f, LY * 0.016f + 9.1f, 3, 261) + 1.3f * FMath::Abs(Fbm(LX * 0.045f + 1.f, LY * 0.045f + 6.f, 2, 263)));
+		}
+		// SS10 — Sharm El-Sheikh coastal shelf: flat city grade above the sea.
+		{
+			const float W = 1.f - SS(100.f, 215.f, D[9]);
+			if (W > 0.f) H = FMath::Lerp(H, 4.0f + 0.5f * Fbm(LX * 0.012f + 4.f, LY * 0.012f + 2.f, 2, 267), W);
+		}
+		// Interior sandstone massifs: craggy ridged mountain blocks standing clear of every stage (>= 95 m from any
+		// centreline, never on the salt pan / city shelf / beach), giving the horizon real layered relief.
+		{
+			float DRoute = D[0];
+			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
+			const float Gate = SS(95.f, 520.f, DRoute) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9]))
+				* SS(-40.f, 200.f, CoastD) * (1.f - SS(1650.f, 1900.f, FMath::Max(FMath::Abs(LX), FMath::Abs(LY))));
+			if (Gate > 0.f)
+			{
+				const float MR = Ridged(LX * 0.0030f + 12.f, LY * 0.0030f + 5.f, 3, 281);
+				const float MT = 0.5f + 0.5f * Fbm(LX * 0.0021f + 8.f, LY * 0.0021f + 1.f, 3, 283);
+				H += Gate * (26.f + 46.f * FMath::Pow(MR, 1.3f) + 24.f * MT + 5.f * Fbm(LX * 0.02f + 2.f, LY * 0.02f + 3.f, 3, 287));
+			}
+		}
+		// Surrounding Sinai massif rim (kept out of the sea).
+		{
+			const float Edge = FMath::Max(FMath::Abs(LX), FMath::Abs(LY));
+			const float BW = SS(1760.f, 1990.f, Edge) * SS(-280.f, 140.f, CoastD);
+			if (BW > 0.f)
+			{
+				H += BW * (92.f + 54.f * (0.5f + 0.5f * Fbm(LX * 0.0025f + 10.f, LY * 0.0025f + 3.f, 3, 271)) + 26.f * Ridged(LX * 0.0035f + 4.f, LY * 0.0035f + 2.f, 3, 277));
+			}
+		}
+		return H;
+	}
+
+	FLinearColor SinaiColorM(float LX, float LY, float H)
+	{
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		const float CoastD = (LX + LY) * 0.70710678f;
+		const float N1 = 0.5f + 0.5f * Fbm(LX * 0.006f + 1.3f, LY * 0.006f + 4.7f, 3, 301);
+		const float N2 = 0.5f + 0.5f * Fbm(LX * 0.017f + 6.1f, LY * 0.017f + 2.9f, 2, 307);
+		const float N3 = 0.5f + 0.5f * Fbm(LX * 0.045f + 3.7f, LY * 0.045f + 8.3f, 2, 311);
+
+		// Warm Sinai desert sand base.
+		FLinearColor Col(0.69f + 0.11f * N1, 0.46f + 0.08f * N1 + 0.015f * N3, 0.235f + 0.035f * N2, 1.f);
+		// Underwater sea floor.
+		Col = FMath::Lerp(Col, FLinearColor(0.03f + 0.02f * N1, 0.10f + 0.03f * N1, 0.11f + 0.03f * N2, 1.f), SS(10.f, -110.f, CoastD));
+		// Pale beach sand strip.
+		Col = FMath::Lerp(Col, FLinearColor(0.82f + 0.06f * N2, 0.70f + 0.05f * N2, 0.50f + 0.04f * N1, 1.f), SS(-70.f, 15.f, CoastD) * (1.f - SS(20.f, 95.f, CoastD)) * 0.9f);
+		// SS2 dunes: deep orange.
+		{
+			const float W = 1.f - SS(170.f, 420.f, D[1]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.80f + 0.10f * N1, 0.52f + 0.07f * N1, 0.215f + 0.03f * N2, 1.f), W * 0.85f);
+		}
+		// SS3 canyon: red sandstone walls with strata bands, pale red gravel floor.
+		{
+			const float DC = CurveDistToStageM(G, 2, LX, LY);
+			const float W = 1.f - SS(95.f, 150.f, DC);
+			if (W > 0.f)
+			{
+				const float Band = 0.78f + 0.22f * FMath::Sin(H * 0.40f + N1 * 4.f);
+				const FLinearColor Wall((0.60f + 0.09f * N1) * Band, (0.235f + 0.05f * N2) * Band, (0.10f + 0.02f * N1) * Band, 1.f);
+				const FLinearColor FloorCol(0.62f + 0.07f * N2, 0.35f + 0.05f * N2, 0.21f + 0.04f * N1, 1.f);
+				Col = FMath::Lerp(Col, FMath::Lerp(Wall, FloorCol, 1.f - SS(24.f, 52.f, DC)), W);
+			}
+		}
+		// SS4 coastal shelf: pale coral gravel.
+		{
+			const float W = 1.f - SS(70.f, 230.f, D[3]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.74f + 0.07f * N1, 0.63f + 0.06f * N1, 0.46f + 0.04f * N2, 1.f), W * 0.8f);
+		}
+		// SS5 wadi: cracked mud bed inside sandy banks.
+		{
+			const float W = 1.f - SS(45.f, 120.f, D[4]);
+			if (W > 0.f)
+			{
+				const FLinearColor Bed(0.62f + 0.06f * N3, 0.50f + 0.05f * N3, 0.36f + 0.04f * N2, 1.f);
+				const FLinearColor Bank(0.75f + 0.06f * N1, 0.62f + 0.05f * N1, 0.44f + 0.04f * N2, 1.f);
+				Col = FMath::Lerp(Col, FMath::Lerp(Bank, Bed, 1.f - SS(15.f, 40.f, D[4])), W);
+			}
+		}
+		// SS6 salt pan: near-white crust.
+		{
+			const float W = 1.f - SS(125.f, 195.f, D[5]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.87f + 0.07f * N1, 0.89f + 0.06f * N1, 0.90f + 0.05f * N2, 1.f), W);
+		}
+		// SS7 mountain: banded grey-brown rock above the sand apron.
+		{
+			const float W = (1.f - SS(130.f, 380.f, D[6])) * SS(12.f, 55.f, H);
+			if (W > 0.f)
+			{
+				const float Band = 0.84f + 0.16f * FMath::Sin(H * 0.30f + N1 * 5.f);
+				const FLinearColor Rock((0.44f + 0.09f * N1) * Band, (0.33f + 0.07f * N1) * Band, (0.24f + 0.05f * N2) * Band, 1.f);
+				Col = FMath::Lerp(Col, Rock, W * 0.95f);
+			}
+		}
+		// SS8 maze dunes: golden.
+		{
+			const float W = 1.f - SS(70.f, 190.f, D[7]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.82f + 0.08f * N1, 0.60f + 0.06f * N1, 0.28f + 0.03f * N2, 1.f), W * 0.85f);
+		}
+		// SS9 gravel shelf: grey crushed stone.
+		{
+			const float W = 1.f - SS(70.f, 180.f, D[8]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.42f + 0.08f * N3, 0.395f + 0.07f * N3, 0.36f + 0.06f * N3, 1.f), W * 0.9f);
+		}
+		// SS10 city shelf: packed pale paving base.
+		{
+			const float W = 1.f - SS(100.f, 215.f, D[9]);
+			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.66f + 0.05f * N2, 0.56f + 0.04f * N2, 0.42f + 0.03f * N1, 1.f), W * 0.85f);
+		}
+		// Rim mountains: dark rock.
+		{
+			const float Edge = FMath::Max(FMath::Abs(LX), FMath::Abs(LY));
+			const float BW = SS(1760.f, 1990.f, Edge) * SS(-280.f, 140.f, CoastD);
+			if (BW > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.31f + 0.07f * N1, 0.24f + 0.05f * N1, 0.185f + 0.04f * N2, 1.f), BW * 0.9f);
+		}
+		// Interior sandstone massifs & high crags anywhere (>= 80 m off every route, excluding salt pan / city):
+		// layered ochre-red rock above ~24 m elevation.
+		{
+			float DRoute = D[0];
+			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
+			const float RW = SS(16.f, 40.f, H) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9])) * SS(75.f, 170.f, DRoute);
+			if (RW > 0.f)
+			{
+				const float Band = 0.80f + 0.20f * FMath::Sin(H * 0.34f + N1 * 5.f);
+				const FLinearColor Rock((0.50f + 0.10f * N1) * Band, (0.31f + 0.06f * N1) * Band, (0.20f + 0.05f * N2) * Band, 1.f);
+				Col = FMath::Lerp(Col, Rock, RW * 0.93f);
+			}
+		}
+		// Dusty shoulder hugging the route.
+		{
+			float DAll = D[0];
+			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DAll = FMath::Min(DAll, D[K]);
+			const float TM = 1.f - SS(9.f, 30.f, DAll);
+			Col = FMath::Lerp(Col, FLinearColor(0.68f + 0.06f * N2, 0.53f + 0.05f * N2, 0.35f + 0.04f * N1, 1.f), TM * 0.55f);
+		}
+		return FLinearColor(FMath::Clamp(Col.R, 0.f, 1.f), FMath::Clamp(Col.G, 0.f, 1.f), FMath::Clamp(Col.B, 0.f, 1.f), 1.f);
+	}
+
+	float SinaiGripM(float LX, float LY)
+	{
+		const FSinaiGeom& G = SinaiGeom();
+		static const float StageGrip[FuelConst::SinaiStageCount] = { 1.08f, 0.90f, 0.95f, 0.96f, 0.92f, 1.03f, 0.94f, 0.91f, 0.94f, 1.08f };
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		int32 BestK = 0;
+		const float Best = SinaiNearestStageM(G, LX, LY, BestK, D);
+		const float HW = G.Stages[BestK].HalfWidthCm * 0.01f;
+		float Grip = FMath::Lerp(StageGrip[BestK], 0.87f, SS(HW * 0.85f, HW + 5.f, Best));
+		const float CoastD = (LX + LY) * 0.70710678f;
+		if (CoastD < 5.f) Grip = FMath::Lerp(Grip, 0.80f, SS(5.f, -25.f, CoastD));
+		return Grip;
+	}
+
+	float SinaiMaskM(float LX, float LY)
+	{
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		int32 BestK = 0;
+		const float Best = SinaiNearestStageM(G, LX, LY, BestK, D);
+		const float HW = G.Stages[BestK].HalfWidthCm * 0.01f;
+		return 1.f - SS(HW, HW + 6.f, Best);
+	}
+
+	// Distance (m) to the actual Catmull-Rom racing curve of stage K (16 sub-steps per control span, exactly the
+	// samples FFuelTracks drives on). Used where a terrain feature must hug the racing line precisely (SS3 canyon).
+	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY)
+	{
+		const FSinaiStageGeom& St = G.Stages[K];
+		float BestD2 = 1e12f;
+		for (int32 S = St.FirstSeg; S < St.EndSeg; ++S)
+		{
+			const FVector2D P0 = G.Ctrl[FMath::Max(S - 1, 0)];
+			const FVector2D P1 = G.Ctrl[S];
+			const FVector2D P2 = G.Ctrl[S + 1];
+			const FVector2D P3 = G.Ctrl[FMath::Min(S + 2, G.Ctrl.Num() - 1)];
+			FVector2D Prev = P1;
+			for (int32 J = 1; J <= 16; ++J)
+			{
+				const FVector2D Cur = CatmullRom(P0, P1, P2, P3, static_cast<float>(J) / 16.f);
+				const float ABX = Cur.X - Prev.X, ABY = Cur.Y - Prev.Y;
+				const float L2 = ABX * ABX + ABY * ABY;
+				float T = L2 > 1e-6f ? ((LX - Prev.X) * ABX + (LY - Prev.Y) * ABY) / L2 : 0.f;
+				T = FMath::Clamp(T, 0.f, 1.f);
+				const float DX = LX - (Prev.X + ABX * T), DY = LY - (Prev.Y + ABY * T);
+				BestD2 = FMath::Min(BestD2, DX * DX + DY * DY);
+				Prev = Cur;
+			}
+		}
+		return FMath::Sqrt(BestD2);
+	}
+
+	// Exact height of the Sinai terrain mesh at world cm (X, Y): the 451x451 grid is triangulated with the
+	// diagonal running from (IX+1, IY) to (IX, IY+1), so this piecewise-linear lookup reproduces the rendered
+	// surface down to the centimetre. Used to keep road ribbons / overlays / props glued to the visible mesh.
+	float SinaiMeshHeightCmImpl(float X, float Y)
+	{
+		const int32 Cells = FuelConst::SinaiTerrainCells;
+		const float Half = FuelConst::SinaiHalfCm;
+		const float OX = FuelConst::SinaiOriginXCm;
+		const float Step = (Half * 2.f) / static_cast<float>(Cells);
+		float FX = (X - (OX - Half)) / Step;
+		float FY = (Y + Half) / Step;
+		FX = FMath::Clamp(FX, 0.f, static_cast<float>(Cells) - 1e-3f);
+		FY = FMath::Clamp(FY, 0.f, static_cast<float>(Cells) - 1e-3f);
+		const int32 IX = FMath::FloorToInt(FX);
+		const int32 IY = FMath::FloorToInt(FY);
+		const float U = FX - IX;
+		const float V = FY - IY;
+		const float X0 = OX - Half + IX * Step;
+		const float Y0 = -Half + IY * Step;
+		const float ZA = FFuelTerrain::HeightCm(X0, Y0);
+		const float ZB = FFuelTerrain::HeightCm(X0 + Step, Y0);
+		const float ZC = FFuelTerrain::HeightCm(X0, Y0 + Step);
+		const float ZD = FFuelTerrain::HeightCm(X0 + Step, Y0 + Step);
+		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
+		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+	}
+}
+
+float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
+{
+	return SinaiMeshHeightCmImpl(X, Y);
 }
 
 float FFuelTerrain::RawHeightCm(float X, float Y)
 {
+	if (IsSinaiX(X)) return SinaiRawHeightCm(X, Y);
 	const float U = X * 0.01f;
 	const float V = Y * 0.01f;
 
@@ -253,14 +712,41 @@ float FFuelTerrain::RawHeightCm(float X, float Y)
 float FFuelTerrain::HeightCm(float X, float Y)
 {
 	FFuelTracks::EnsureInit();
-	float H = RawHeightCm(X, Y);
 	FTrackStore& S = Store();
+	// The Sinai rally map lives far east of Prime Ridge; it only cares about Event 0's route.
+	if (IsSinaiX(X))
+	{
+		float H = SinaiRawHeightCm(X, Y);
+		const FTrackData& T = S.Tracks[0];
+		float BestD2 = TrackShoulder * TrackShoulder;
+		float BestZ = H;
+		bool bFound = false;
+		for (const FVector& P : T.Samples)
+		{
+			const float DX = P.X - X;
+			const float DY = P.Y - Y;
+			const float D2 = DX * DX + DY * DY;
+			if (D2 < BestD2)
+			{
+				BestD2 = D2;
+				BestZ = P.Z;
+				bFound = true;
+			}
+		}
+		if (bFound)
+		{
+			const float W = 1.f - SS(TrackHalfWidth, TrackShoulder, FMath::Sqrt(BestD2));
+			H = FMath::Lerp(H, BestZ, W * 0.95f);
+		}
+		return H;
+	}
+	float H = RawHeightCm(X, Y);
 	float BestD2 = TrackShoulder * TrackShoulder;
 	float BestZ = H;
 	bool bFound = false;
-	for (const FTrackData& T : S.Tracks)
+	for (int32 TI = 1; TI < S.Tracks.Num(); ++TI)
 	{
-		for (const FVector& P : T.Samples)
+		for (const FVector& P : S.Tracks[TI].Samples)
 		{
 			const float DX = P.X - X;
 			const float DY = P.Y - Y;
@@ -295,10 +781,21 @@ float FFuelTerrain::TrackMaskAt(float X, float Y)
 {
 	FFuelTracks::EnsureInit();
 	FTrackStore& S = Store();
-	float BestD2 = TrackShoulder * TrackShoulder;
-	for (const FTrackData& T : S.Tracks)
+	if (IsSinaiX(X))
 	{
-		for (const FVector& P : T.Samples)
+		float BestD2 = TrackShoulder * TrackShoulder;
+		for (const FVector& P : S.Tracks[0].Samples)
+		{
+			const float DX = P.X - X;
+			const float DY = P.Y - Y;
+			BestD2 = FMath::Min(BestD2, DX * DX + DY * DY);
+		}
+		return 1.f - SS(TrackHalfWidth, TrackShoulder, FMath::Sqrt(BestD2));
+	}
+	float BestD2 = TrackShoulder * TrackShoulder;
+	for (int32 TI = 1; TI < S.Tracks.Num(); ++TI)
+	{
+		for (const FVector& P : S.Tracks[TI].Samples)
 		{
 			const float DX = P.X - X;
 			const float DY = P.Y - Y;
@@ -310,6 +807,7 @@ float FFuelTerrain::TrackMaskAt(float X, float Y)
 
 float FFuelTerrain::SnowAmountAt(float X, float Y)
 {
+	if (IsSinaiX(X)) return 0.f;
 	FFuelTracks::EnsureInit();
 	const float U = X * 0.01f;
 	const float V = Y * 0.01f;
@@ -324,6 +822,17 @@ float FFuelTerrain::SnowAmountAt(float X, float Y)
 
 EFuelBiome FFuelTerrain::BiomeAt(float X, float Y)
 {
+	if (IsSinaiX(X))
+	{
+		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+		const float LY = Y * 0.01f;
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		int32 BestK = 0;
+		SinaiNearestStageM(G, LX, LY, BestK, D);
+		return static_cast<EFuelBiome>(static_cast<uint8>(EFuelBiome::SinaiStart) + FMath::Clamp(BestK, 0, FuelConst::SinaiStageCount - 1));
+	}
 	const float U = X * 0.01f;
 	const float V = Y * 0.01f;
 	const float HubD = FVector2D(U, V + 20.f).Size();
@@ -345,12 +854,28 @@ FString FFuelTerrain::BiomeName(EFuelBiome Biome)
 	case EFuelBiome::Canyon: return TEXT("RED MESA");
 	case EFuelBiome::Basalt: return TEXT("BLACK BASIN");
 	case EFuelBiome::Alpine: return TEXT("CROWN RANGE");
+	case EFuelBiome::SinaiStart: return TEXT("GULF OF SUEZ HIGHWAY");
+	case EFuelBiome::SinaiDunes: return TEXT("HIGH DUNES");
+	case EFuelBiome::SinaiCanyon: return TEXT("ROCK CANYON");
+	case EFuelBiome::SinaiCoast: return TEXT("RED SEA COAST");
+	case EFuelBiome::SinaiWadi: return TEXT("DRY RIVERBED");
+	case EFuelBiome::SinaiSalt: return TEXT("SALT FLAT");
+	case EFuelBiome::SinaiMountain: return TEXT("MOUNTAIN CLIMB");
+	case EFuelBiome::SinaiMaze: return TEXT("DUNE MAZE");
+	case EFuelBiome::SinaiGravel: return TEXT("GRAVEL ATTACK");
+	case EFuelBiome::SinaiCity: return TEXT("SHARM EL-SHEIKH");
 	default: return TEXT("WASTELAND");
 	}
 }
 
 FLinearColor FFuelTerrain::ColorAt(float X, float Y)
 {
+	if (IsSinaiX(X))
+	{
+		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+		const float LY = Y * 0.01f;
+		return SinaiColorM(LX, LY, HeightCm(X, Y) * 0.01f);
+	}
 	const float U = X * 0.01f;
 	const float V = Y * 0.01f;
 	const float H = HeightCm(X, Y) * 0.01f;
@@ -403,6 +928,7 @@ FLinearColor FFuelTerrain::ColorAt(float X, float Y)
 
 float FFuelTerrain::GripAt(float X, float Y)
 {
+	if (IsSinaiX(X)) return SinaiGripM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
 	const float U = X * 0.01f;
 	const float V = Y * 0.01f;
 	float G = 1.0f;
@@ -425,6 +951,77 @@ float FFuelTerrain::WaterLevelCm()
 	return -2000.f;
 }
 
+bool FFuelTerrain::IsSinaiX(float X) { return X > FuelConst::SinaiThresholdXCm; }
+
+FVector FFuelTerrain::SinaiLocalToWorldCm(float LX, float LY, float ZCm)
+{
+	return FVector(FuelConst::SinaiOriginXCm + LX * 100.f, LY * 100.f, ZCm);
+}
+
+FVector2D FFuelTerrain::SinaiWorldToLocalM(const FVector& WorldCm)
+{
+	return FVector2D((WorldCm.X - FuelConst::SinaiOriginXCm) * 0.01f, WorldCm.Y * 0.01f);
+}
+
+float FFuelTerrain::SinaiRawHeightCm(float X, float Y)
+{
+	return SinaiHeightM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f) * 100.f;
+}
+
+FLinearColor FFuelTerrain::SinaiColorAt(float X, float Y)
+{
+	return SinaiColorM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f, HeightCm(X, Y) * 0.01f);
+}
+
+float FFuelTerrain::SinaiGripAt(float X, float Y)
+{
+	return SinaiGripM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
+}
+
+float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
+{
+	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
+}
+
+float FFuelTerrain::SinaiRoadHalfWidthCm(int32 StageIdx)
+{
+	const FSinaiGeom& G = SinaiGeom();
+	return G.Stages[FMath::Clamp(StageIdx, 0, FuelConst::SinaiStageCount - 1)].HalfWidthCm;
+}
+
+void FFuelTerrain::SinaiNearest(float X, float Y, int32& OutStage, float& OutDistCm)
+{
+	const FSinaiGeom& G = SinaiGeom();
+	const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f, LY = Y * 0.01f;
+	float D[FuelConst::SinaiStageCount];
+	for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+	int32 BestK = 0;
+	const float BestM = SinaiNearestStageM(G, LX, LY, BestK, D);
+	OutStage = BestK;
+	OutDistCm = BestM * 100.f;
+}
+
+FString FFuelTerrain::SinaiSurfaceName(float X, float Y)
+{
+	int32 K = 0;
+	float Dist = 0.f;
+	SinaiNearest(X, Y, K, Dist);
+	const bool bOn = Dist < SinaiRoadHalfWidthCm(K);
+	switch (K)
+	{
+	case 0: return bOn ? TEXT("ASPHALT HIGHWAY") : TEXT("COASTAL SAND");
+	case 1: return bOn ? TEXT("DUNE SAND TRACK") : TEXT("LOOSE DUNE SAND");
+	case 2: return bOn ? TEXT("CANYON GRAVEL") : TEXT("RED SANDSTONE");
+	case 3: return bOn ? TEXT("COASTAL GRAVEL") : TEXT("CORAL GRAVEL");
+	case 4: return bOn ? TEXT("CRACKED MUD") : TEXT("WADI SILT");
+	case 5: return bOn ? TEXT("SALT PAN") : TEXT("SABKHA CRUST");
+	case 6: return bOn ? TEXT("MOUNTAIN GRAVEL") : TEXT("ROCKY SLOPE");
+	case 7: return bOn ? TEXT("MAZE SAND TRACK") : TEXT("DUNE SAND");
+	case 8: return bOn ? TEXT("CRUSHED GRAVEL") : TEXT("GRAVEL FIELD");
+	default: return bOn ? TEXT("CITY ASPHALT") : TEXT("PAVED PLAZA");
+	}
+}
+
 namespace FFuelTracks
 {
 	void EnsureInit()
@@ -437,30 +1034,58 @@ namespace FFuelTracks
 
 		for (int32 EIdx = 0; EIdx < Events.Num(); ++EIdx)
 		{
-			const TArray<FVector2D>& C = Events[EIdx].ControlMeters;
+			const FFuelEventDef& Def = Events[EIdx];
+			const TArray<FVector2D>& C = Def.ControlMeters;
 			const int32 N = C.Num();
 			const int32 Steps = 16;
+			const bool bOpen = Def.bOpen && N >= 2;
 			FTrackData& T = S.Tracks[EIdx];
 			T.ControlToSample.SetNum(N);
-			const int32 Total = N * Steps;
+			const int32 Total = bOpen ? ((N - 1) * Steps + 1) : (N * Steps);
 			TArray<FVector2D> Pts;
 			Pts.Reserve(Total);
 			TArray<float> RawZ;
 			RawZ.Reserve(Total);
 
-			for (int32 I = 0; I < N; ++I)
+			if (bOpen)
 			{
-				T.ControlToSample[I] = I * Steps;
-				const FVector2D& P0 = C[(I - 1 + N) % N];
-				const FVector2D& P1 = C[I];
-				const FVector2D& P2 = C[(I + 1) % N];
-				const FVector2D& P3 = C[(I + 2) % N];
-				for (int32 K = 0; K < Steps; ++K)
+				// Point-to-point route: plain Catmull-Rom chain from the start grid (control 0) to the finish line (last control).
+				for (int32 I = 0; I < N - 1; ++I)
 				{
-					const float Tt = static_cast<float>(K) / static_cast<float>(Steps);
-					const FVector2D P = CatmullRom(P0, P1, P2, P3, Tt) * 100.f;
-					Pts.Add(P);
-					RawZ.Add(FFuelTerrain::RawHeightCm(P.X, P.Y));
+					T.ControlToSample[I] = I * Steps;
+					const FVector2D P0 = C[FMath::Max(I - 1, 0)];
+					const FVector2D P1 = C[I];
+					const FVector2D P2 = C[I + 1];
+					const FVector2D P3 = C[FMath::Min(I + 2, N - 1)];
+					for (int32 K = 0; K < Steps; ++K)
+					{
+						const float Tt = static_cast<float>(K) / static_cast<float>(Steps);
+						const FVector2D P = CatmullRom(P0, P1, P2, P3, Tt) * 100.f;
+						Pts.Add(P);
+						RawZ.Add(FFuelTerrain::RawHeightCm(P.X, P.Y));
+					}
+				}
+				T.ControlToSample[N - 1] = Total - 1;
+				const FVector2D PE = C[N - 1] * 100.f;
+				Pts.Add(PE);
+				RawZ.Add(FFuelTerrain::RawHeightCm(PE.X, PE.Y));
+			}
+			else
+			{
+				for (int32 I = 0; I < N; ++I)
+				{
+					T.ControlToSample[I] = I * Steps;
+					const FVector2D& P0 = C[(I - 1 + N) % N];
+					const FVector2D& P1 = C[I];
+					const FVector2D& P2 = C[(I + 1) % N];
+					const FVector2D& P3 = C[(I + 2) % N];
+					for (int32 K = 0; K < Steps; ++K)
+					{
+						const float Tt = static_cast<float>(K) / static_cast<float>(Steps);
+						const FVector2D P = CatmullRom(P0, P1, P2, P3, Tt) * 100.f;
+						Pts.Add(P);
+						RawZ.Add(FFuelTerrain::RawHeightCm(P.X, P.Y));
+					}
 				}
 			}
 
@@ -475,7 +1100,8 @@ namespace FFuelTracks
 					float Sum = 0.f;
 					for (int32 J = -Win; J <= Win; ++J)
 					{
-						Sum += Z[(I + J + Total) % Total];
+						const int32 JI = bOpen ? FMath::Clamp(I + J, 0, Total - 1) : (I + J + Total) % Total;
+						Sum += Z[JI];
 					}
 					Next[I] = Sum / static_cast<float>(Win * 2 + 1);
 				}
@@ -489,15 +1115,15 @@ namespace FFuelTracks
 			{
 				T.Samples.Add(FVector(Pts[I].X, Pts[I].Y, Z[I]));
 				T.SampleDistances.Add(DistM);
-				const int32 Next = (I + 1) % Total;
+				const int32 Next = bOpen ? FMath::Min(I + 1, Total - 1) : (I + 1) % Total;
 				DistM += FVector2D::Distance(Pts[I], Pts[Next]) * 0.01f;
 			}
 			T.LengthMeters = DistM;
 			T.SampleDirs.Reserve(Total);
 			for (int32 I = 0; I < Total; ++I)
 			{
-				const FVector& A = T.Samples[(I - 1 + Total) % Total];
-				const FVector& B = T.Samples[(I + 1) % Total];
+				const FVector& A = T.Samples[bOpen ? FMath::Max(I - 1, 0) : (I - 1 + Total) % Total];
+				const FVector& B = T.Samples[bOpen ? FMath::Min(I + 1, Total - 1) : (I + 1) % Total];
 				T.SampleDirs.Add(FVector(B.X - A.X, B.Y - A.Y, 0.f).GetSafeNormal());
 			}
 		}
@@ -534,9 +1160,10 @@ namespace FFuelTracks
 	FVector ControlPosCm(int32 EventIdx, int32 ControlIdx)
 	{
 		EnsureInit();
-		const TArray<FVector2D>& C = FFuelEvents::Get(EventIdx).ControlMeters;
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		const TArray<FVector2D>& C = Def.ControlMeters;
 		const int32 N = C.Num();
-		const int32 I = ((ControlIdx % N) + N) % N;
+		const int32 I = Def.bOpen ? FMath::Clamp(ControlIdx, 0, N - 1) : ((ControlIdx % N) + N) % N;
 		const FVector2D P = C[I] * 100.f;
 		return FVector(P.X, P.Y, FFuelTerrain::HeightCm(P.X, P.Y));
 	}
@@ -552,15 +1179,50 @@ namespace FFuelTracks
 
 	FVector RoutePointCm(int32 EventIdx, int32 ControlIdx, float Fraction)
 	{
-		const TArray<FVector2D>& C = FFuelEvents::Get(EventIdx).ControlMeters;
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		const TArray<FVector2D>& C = Def.ControlMeters;
 		const int32 N = C.Num();
-		const int32 I = ((ControlIdx % N) + N) % N;
-		const FVector2D P0 = C[(I - 1 + N) % N];
-		const FVector2D P1 = C[I];
-		const FVector2D P2 = C[(I + 1) % N];
-		const FVector2D P3 = C[(I + 2) % N];
+		FVector2D P0, P1, P2, P3;
+		if (Def.bOpen)
+		{
+			const int32 I = FMath::Clamp(ControlIdx, 0, N - 1);
+			P0 = C[FMath::Max(I - 1, 0)];
+			P1 = C[I];
+			P2 = C[FMath::Min(I + 1, N - 1)];
+			P3 = C[FMath::Min(I + 2, N - 1)];
+		}
+		else
+		{
+			const int32 I = ((ControlIdx % N) + N) % N;
+			P0 = C[(I - 1 + N) % N];
+			P1 = C[I];
+			P2 = C[(I + 1) % N];
+			P3 = C[(I + 2) % N];
+		}
 		const FVector2D P = CatmullRom(P0, P1, P2, P3, FMath::Clamp(Fraction, 0.f, 1.f)) * 100.f;
 		return FVector(P.X, P.Y, FFuelTerrain::HeightCm(P.X, P.Y));
+	}
+
+	bool IsOpen(int32 EventIdx)
+	{
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		return Def.bOpen && Def.GateControls.Num() > 0;
+	}
+
+	int32 GateCount(int32 EventIdx)
+	{
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		if (Def.bOpen) return Def.GateControls.Num();
+		return FMath::Max(0, Def.ControlMeters.Num() - 1);
+	}
+
+	// Control index that ends the segment with the given 0-based gate ordinal (last = finish line).
+	int32 GateControl(int32 EventIdx, int32 GateIdx)
+	{
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		if (Def.bOpen) return Def.GateControls[FMath::Clamp(GateIdx, 0, Def.GateControls.Num() - 1)];
+		const int32 N = FMath::Max(1, Def.ControlMeters.Num());
+		return (GateIdx + 1) % N;
 	}
 }
 
@@ -624,5 +1286,13 @@ namespace FFuelText
 		const int32 Secs = FMath::FloorToInt(Rem);
 		const int32 Millis = FMath::FloorToInt((Rem - Secs) * 1000.f);
 		return FString::Printf(TEXT("%02d:%02d.%03d"), Mins, Secs, Millis);
+	}
+
+	FString StageName(int32 StageIdx)
+	{
+		const FFuelEventDef& Def = FFuelEvents::Get(0);
+		const int32 K = FMath::Clamp(StageIdx, 0, Def.StageNames.Num() - 1);
+		if (Def.StageNames.IsValidIndex(K)) return Def.StageNames[K];
+		return FString::Printf(TEXT("SS%d"), K + 1);
 	}
 }

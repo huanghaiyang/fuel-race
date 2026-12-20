@@ -53,6 +53,8 @@ void AFuelGameMode::BeginPlay()
 		ModeStr = ModeStr.ToLower();
 		if (ModeStr == TEXT("race")) AutoMode = 1;
 		else if (ModeStr == TEXT("free")) AutoMode = 2;
+		else if (ModeStr == TEXT("sinai")) AutoMode = 3;
+		else if (ModeStr == TEXT("photo")) AutoMode = 4;
 		else AutoMode = 0;
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
@@ -67,6 +69,8 @@ void AFuelGameMode::BeginPlay()
 		AutoShotDir = FPaths::ConvertRelativePathToFull(AutoShotDir);
 		IFileManager::Get().MakeDirectory(*AutoShotDir, true);
 		SaveSlotName = TEXT("FuelProfile_Auto");
+		// Keep engine notices ("Preparing shaders…") out of the automatic capture frames.
+		if (APlayerController* AutoPC = GetWorld()->GetFirstPlayerController()) AutoPC->ConsoleCommand(TEXT("DisableAllScreenMessages"), false);
 	}
 
 	// Load or create profile
@@ -207,13 +211,20 @@ void AFuelGameMode::SaveProfile()
 
 int32 AFuelGameMode::GetNextControlForSeq(int32 Seq) const
 {
-	const int32 N = FMath::Max(1, FFuelEvents::Get(SelectedEvent).ControlMeters.Num());
+	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
+	if (Def.bOpen && Def.GateControls.Num() > 0)
+	{
+		return Def.GateControls[FMath::Clamp(Seq, 0, Def.GateControls.Num() - 1)];
+	}
+	const int32 N = FMath::Max(1, Def.ControlMeters.Num());
 	return (Seq + 1) % N;
 }
 
 int32 AFuelGameMode::GetCheckpointTotal() const
 {
-	return FMath::Max(1, FFuelEvents::Get(SelectedEvent).ControlMeters.Num() - 1);
+	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
+	if (Def.bOpen && Def.GateControls.Num() > 0) return Def.GateControls.Num();
+	return FMath::Max(1, Def.ControlMeters.Num() - 1);
 }
 
 void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
@@ -482,9 +493,10 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		AI->SetControlsEnabled(false);
 	}
 
-	// First checkpoint marker + flare
-	World->SetCheckpointMarker(SelectedEvent, 1, true);
-	World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, 1) });
+	// First gate marker + flare
+	const int32 FirstTarget = GetNextControlForSeq(0);
+	World->SetCheckpointMarker(SelectedEvent, FirstTarget, true);
+	World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, FirstTarget) });
 
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
@@ -535,9 +547,10 @@ void AFuelGameMode::StartFreeRide()
 	Player->bWrongWay = false; Player->WrongWayTimer = 0.f; Player->StuckTimer = 0.f; Player->FlipTimer = 0.f;
 	Player->SetTargetControl(0);
 
-	const FVector H0 = FFuelTracks::ControlPosCm(0, 0);
-	const FVector D0 = FFuelTracks::ControlDir(0, 0);
-	Player->PlaceOnGround(H0.X - D0.X * 200.f, H0.Y - D0.Y * 200.f, D0, true);
+	// Prime Ridge hub anchor (Event 0 is the Sinai rally map, far east of the Ridge).
+	const FVector H0(0.f, -2600.f, 0.f);
+	const FVector D0 = FVector(140.f, -110.f, 0.f).GetSafeNormal();
+	Player->PlaceOnGround(H0.X, H0.Y, D0, true);
 	Player->SetControlsEnabled(true);
 
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
@@ -682,13 +695,42 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	const FVector PP = V->GetActorLocation();
 	const float DX = CP.X - PP.X;
 	const float DY = CP.Y - PP.Y;
-	const float Radius = (Target == 0) ? 3300.f : 3600.f;
+	const bool bOpen = Def.bOpen && Def.GateControls.Num() > 0;
+	const float Radius = bOpen ? FMath::Max(Def.GateRadiusCm, 3400.f) : ((Target == 0) ? 3300.f : 3600.f);
 	if (DX * DX + DY * DY > Radius * Radius) return;
 
 	V->OnBoostPickup(18.f);
 	V->CheckpointCount++;
 	V->CheckpointFlash = 1.f;
 	const bool bIsPlayer = (V == Player);
+
+	// Open point-to-point rally: every gate advances one stage, the final gate is the finish line.
+	if (bOpen)
+	{
+		V->RaceSeq++;
+		const int32 GateN = Def.GateControls.Num();
+		if (V->RaceSeq >= GateN)
+		{
+			V->RaceSeq = GateN;
+			if (bIsPlayer) FinishRaceForPlayer();
+			else FinishRacer(V);
+			return;
+		}
+		if (bIsPlayer)
+		{
+			ShowBanner(FString::Printf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN), FFuelText::StageName(V->RaceSeq), 1.5f, Def.Accent);
+			PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
+			World->SpawnBurst(CP, 16, 1.15f);
+		}
+		const int32 NextCtrl = GetNextControlForSeq(V->RaceSeq);
+		V->SetTargetControl(NextCtrl);
+		if (bIsPlayer)
+		{
+			World->SetCheckpointMarker(SelectedEvent, NextCtrl, true);
+			World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, NextCtrl) });
+		}
+		return;
+	}
 
 	if (Target == 0)
 	{
@@ -824,7 +866,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 		const FVector PP = V->GetActorLocation();
 		const float Dist = FVector2D::Distance(FVector2D(PP.X, PP.Y), FVector2D(CP.X, CP.Y));
 		const float Frac = FMath::Clamp(1.f - Dist / 32000.f, 0.f, 0.96f);
-		V->RaceProgress = (float)V->RaceLap * N + (float)V->RaceSeq + Frac;
+		V->RaceProgress = Def.bOpen ? ((float)V->RaceSeq + Frac) : ((float)V->RaceLap * N + (float)V->RaceSeq + Frac);
 		CheckRacerCheckpoint(V);
 		if (Flow != EFuelFlow::Racing) return; // player just finished
 	}
@@ -960,6 +1002,151 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			TakeShot(TEXT("Auto_Race_Result"));
 			AutoShotIdx++;
 			AutoStage = 9;
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.2f) ExitAutoDemo();
+		}
+		return;
+	}
+
+	// Sinai 10-stage autopilot tour: drive Event 0 end to end, one shot at the start grid and one whenever a gate is cleared.
+	if (AutoMode == 3)
+	{
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player) Player->SetAutoPilot(true);
+			if (AutoRaceCaptureTime < 120.f) AutoRaceCaptureTime = 430.f;
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0; AutoLastSeq = 0; AutoStartDelay = 4.2f;
+			return;
+		}
+		if (Flow == EFuelFlow::Racing && Player)
+		{
+			AutoStageTime += Dt;
+			// The QA driver behaves like a player pressing R: if it flips or stalls on a steep climb it is put
+			// back on the racing line a couple of samples ahead so the tour always completes.
+			if (Player->FlipTimer > 1.2f || Player->StuckTimer > 2.6f)
+			{
+				Player->RecoverToTrack(true);
+				Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+				++Player->Resets;
+			}
+			AutoDiagTimer -= Dt;
+			if (AutoDiagTimer <= 0.f)
+			{
+				AutoDiagTimer = 2.f;
+				const FVector PM = Player->GetChassisWorldPosM();
+				const int32 NS = FFuelTracks::NearestSampleIndex(0, FVector(PM.X * 100.f, PM.Y * 100.f, 0.f));
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] sinai diag seq=%d sample=%d/%d pos=(%.0f,%.0f,%.0f) spd=%.1f flip=%.1f stuck=%.1f resets=%d"),
+					Player->RaceSeq, NS, FFuelTracks::Get(0).Samples.Num(), PM.X, PM.Y, PM.Z,
+					Player->GetForwardSpeed(), Player->FlipTimer, Player->StuckTimer, Player->Resets);
+			}
+			if (AutoShotIdx == 0 && AutoStageTime >= AutoStartDelay)
+			{
+				TakeShot(TEXT("SS01_Start"));
+				AutoShotIdx = 1;
+			}
+			if (Player->RaceSeq > AutoLastSeq)
+			{
+				AutoLastSeq = Player->RaceSeq;
+				if (AutoLastSeq < FuelConst::SinaiStageCount)
+				{
+					AutoPendingShotName = FString::Printf(TEXT("SS%02d_Stage"), AutoLastSeq + 1);
+					AutoPendingShotTimer = 1.5f;
+				}
+			}
+			if (AutoPendingShotTimer > 0.f)
+			{
+				AutoPendingShotTimer -= Dt;
+				if (AutoPendingShotTimer <= 0.f && !AutoPendingShotName.IsEmpty())
+				{
+					TakeShot(AutoPendingShotName);
+					AutoPendingShotName.Empty();
+					AutoShotIdx++;
+				}
+			}
+			if (AutoStageTime > AutoRaceCaptureTime)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] Sinai tour timeout at seq=%d stageTime=%.1f"), Player->RaceSeq, AutoStageTime);
+				ExitAutoDemo();
+			}
+		}
+		else if (Flow == EFuelFlow::Results && AutoStage != 9)
+		{
+			AutoStage = 9;
+			AutoStageTime = 0.f;
+			TakeShot(TEXT("SS10_Finish_Result"));
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.5f) ExitAutoDemo();
+		}
+		return;
+	}
+
+	// Sinai deterministic photo tour: park the player at each stage's signature point and capture it.
+	if (AutoMode == 4)
+	{
+		static const int32 ShotCtrl[12] = { 0, 5, 13, 30, 32, 39, 46, 51, 57, 62, 64, 64 };
+		static const int32 ShotStage[12] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9 };
+		static const TCHAR* ShotName[12] = {
+			TEXT("SS01_Start"), TEXT("SS02_Dunes"), TEXT("SS03_Canyon"), TEXT("SS04_Coast"),
+			TEXT("SS05_Wadi"), TEXT("SS06_SaltFlat"), TEXT("SS07_Mountain"), TEXT("SS08_Maze"),
+			TEXT("SS09_Gravel"), TEXT("SS10_City"), TEXT("SS10_Finish"), TEXT("SS10_FinishLine")
+		};
+		const int32 ShotCount = 12;
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player)
+			{
+				Player->SetAutoPilot(false);
+				Player->SetControlsEnabled(false);
+				Player->SetFrozen(true);
+			}
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		if (AutoStage == 1)
+		{
+			if (Flow == EFuelFlow::Racing && Player)
+			{
+				if (AutoShotIdx < ShotCount)
+				{
+					if (AutoStageTime <= 0.f)
+					{
+						const int32 Ctrl = ShotCtrl[AutoShotIdx];
+						// Shots that must sit exactly on the carved road ribbon use the world's route sampler; the rest
+						// park on a control point. SS4 faces diagonally across the coast, the finish shot rolls through the arch.
+						FVector P, D;
+						if (World && AutoShotIdx == 11) { P = World->SinaiStagePointCm(9, 0.86f, &D); }
+						else if (World && AutoShotIdx == 3) { P = World->SinaiStagePointCm(3, 0.92f, &D); D = FRotator(0.f, -46.f, 0.f).RotateVector(D); }
+						else if (World && AutoShotIdx == 6) { P = World->SinaiStagePointCm(6, 0.52f, &D); }
+						else { P = FFuelTracks::ControlPosCm(0, Ctrl); D = FFuelTracks::ControlDir(0, Ctrl); }
+
+						Player->PlaceOnGround(P.X, P.Y, D, true);
+						// Keep the HUD stage strip in sync with the stage the shot belongs to.
+						Player->RaceSeq = ShotStage[AutoShotIdx];
+						AutoStageTime = 1.6f;
+					}
+					AutoStageTime -= Dt;
+					if (AutoStageTime <= 0.f)
+					{
+						TakeShot(ShotName[AutoShotIdx]);
+						AutoShotIdx++;
+						AutoStageTime = 0.f;
+					}
+				}
+				else
+				{
+					AutoStage = 9; AutoStageTime = 0.f;
+				}
+			}
 		}
 		else if (AutoStage == 9)
 		{

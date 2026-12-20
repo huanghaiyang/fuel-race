@@ -30,7 +30,18 @@ enum class EFuelBiome : uint8
 	Dunes,
 	Canyon,
 	Basalt,
-	Alpine
+	Alpine,
+	// Sinai desert rally raid zones (SS1 .. SS10)
+	SinaiStart,
+	SinaiDunes,
+	SinaiCanyon,
+	SinaiCoast,
+	SinaiWadi,
+	SinaiSalt,
+	SinaiMountain,
+	SinaiMaze,
+	SinaiGravel,
+	SinaiCity
 };
 
 USTRUCT(BlueprintType)
@@ -85,7 +96,15 @@ struct FFuelEventDef
 	UPROPERTY() FLinearColor Accent = FLinearColor(1.f, 0.35f, 0.05f);
 	UPROPERTY() FString WeatherName;
 	// Closed Catmull-Rom control loop in metres (X east, Y north).
+	// Open events (bOpen) use a plain Catmull-Rom chain: control 0 is the start, the last control is the finish.
 	TArray<FVector2D> ControlMeters;
+	// Open point-to-point rally event: no lap wrap, progress runs from the start grid to the finish line.
+	bool bOpen = false;
+	float GateRadiusCm = 3600.f;
+	// Control indices carrying a gate, in driving order. The final entry is the finish line.
+	TArray<int32> GateControls;
+	// Stage display names ("SS1 · ...") for open events.
+	TArray<FString> StageNames;
 };
 
 struct FTrackData
@@ -104,6 +123,14 @@ namespace FuelConst
 	constexpr int32 TerrainCells = 300;
 	constexpr int32 VistaCount = 12;
 	constexpr float HubGroundOffsetCm = 860.f;
+
+	// Sinai desert rally map (Event 0). Local metres (lx, ly) -> world cm (SinaiOriginXCm + lx*100, ly*100).
+	constexpr float SinaiOriginXCm = 380000.f;
+	constexpr float SinaiHalfCm = 200000.f;      // terrain half extent around the origin
+	constexpr float SinaiPlayHalfCm = 197000.f;  // drivable half extent
+	constexpr int32 SinaiTerrainCells = 900;      // 901^2 verts (811k), 4.44 m cells: high-precision canyon walls / dune crests / crags
+	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
+	constexpr int32 SinaiStageCount = 10;
 }
 
 namespace FFuelTerrain
@@ -118,6 +145,21 @@ namespace FFuelTerrain
 	EFuelBiome BiomeAt(float X, float Y);
 	FString BiomeName(EFuelBiome Biome);
 	float WaterLevelCm();
+
+	// ---- Sinai rally map helpers (all coordinates are world cm unless prefixed Local, which use local metres) ----
+	bool IsSinaiX(float X);
+	float SinaiRawHeightCm(float X, float Y);
+	// Height of the rendered Sinai terrain mesh (piecewise-linear 451x451 grid) at world cm (X, Y). Ribbons,
+	// ground overlays and props use this so they sit flush on the visible triangles instead of the analytic surface.
+	float SinaiMeshHeightCm(float X, float Y);
+	FLinearColor SinaiColorAt(float X, float Y);
+	float SinaiGripAt(float X, float Y);
+	float SinaiTrackMaskAt(float X, float Y);
+	FString SinaiSurfaceName(float X, float Y);
+	float SinaiRoadHalfWidthCm(int32 StageIdx);
+	void SinaiNearest(float X, float Y, int32& OutStage, float& OutDistCm);
+	FVector SinaiLocalToWorldCm(float LX, float LY, float ZCm = 0.f);
+	FVector2D SinaiWorldToLocalM(const FVector& WorldCm);
 }
 
 namespace FFuelTracks
@@ -128,6 +170,9 @@ namespace FFuelTracks
 	FVector ControlPosCm(int32 EventIdx, int32 ControlIdx);
 	FVector ControlDir(int32 EventIdx, int32 ControlIdx);
 	FVector RoutePointCm(int32 EventIdx, int32 ControlIdx, float Fraction);
+	bool IsOpen(int32 EventIdx);
+	int32 GateCount(int32 EventIdx);
+	int32 GateControl(int32 EventIdx, int32 GateIdx);
 }
 
 namespace FFuelEvents
@@ -148,4 +193,6 @@ namespace FFuelText
 {
 	FString WeatherName(EFuelWeather Weather);
 	FString FormatTime(float Seconds);
+	// "SS3 · ROCK CANYON" style stage label for the Sinai event (clamped 0..9).
+	FString StageName(int32 StageIdx);
 }

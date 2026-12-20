@@ -1,6 +1,6 @@
 # FUEL: AFTERBURN — 测试与验证报告
 
-测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
+测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
 
 ## 1. 构建验证
 
@@ -10,6 +10,11 @@
 | Shipping 打包（Build + Cook + Stage + Pak + Archive；HD 车辆 + PBR 版重打） | `RUNUAT BuildCookRun -project=...\FuelRace.uproject -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -archive -archivedirectory=...\Build -unattended -nop4 -utf8output` | **BUILD SUCCESSFUL**（BuildCookRun time: 149.40 s：Build 64.07 s / Cook 67.00 s / Stage 14.65 s / Archive 0.60 s；日志 `.tmp\uat_stdout.log`）。初版同命令 431.21 s |
 | 打包产物 | `D:\sgames\fuel-race\Build\Windows\` | `FuelRace.exe`（2026-12-20 10:04）+ `FuelRace\Binaries\Win64\FuelRace-Win64-Shipping.exe`（187 MB）+ `FuelRace-Windows.pak/ucas/utoc`（ucas 223.1 MB）+ `global.pak/ucas/utoc`，合计 717.7 MB（初版 682.5 MB） |
 | Cook 内容 | `Packages Cooked: 612, Skipped by Platform: 7, Total: 619`，0 error / 0 warning；IoStore 输出 5812 name map entries / 577 package entries，Success | 通过 |
+| **Shipping 打包（西奈 10 赛段世界 + 美术返修版重打，13:00–13:03）** | 同上命令，日志 `.tmp\package.log` | **BUILD SUCCESSFUL**（BuildCookRun time: 239.04 s：UBA 构建 105.17 s / Cook 67.97 s / Stage + Archive 余量） |
+| 打包产物（西奈版） | `Build\Windows\` | `FuelRace.exe`（13:03:22）+ `FuelRace-Win64-Shipping.exe`（178.4 MB）+ `FuelRace-Windows.ucas` 262.57 MB（较上版 +39.4 MB：新增西奈地形/海面/叠加层网格与 57 张贴图）+ `global.ucas` 3.86 MB，合计 745.3 MB |
+| Cook 内容（西奈版） | `Packages Cooked: 690, Packages Skipped by Platform: 7, Total Packages: 697`，Cook by the book 67.97 s，**0 error / 0 warning** | 通过 |
+| **Shipping 终版重打（移除西奈低模岩石/灌木散布后，13:16–13:18）** | 同上命令，日志 `.tmp\package.log`（覆盖） | **BUILD SUCCESSFUL**（BuildCookRun time: 138.78 s；Cook by the book 23.44 s —— 着色器已缓存） |
+| 打包产物（终版） | `Build\Windows\` | `FuelRace.exe`（13:18:04）+ `FuelRace-Windows.ucas` 250.4 MB + `global.ucas`，合计 745.3 MB；`Packages Cooked: 690 / 697`，0 error / 0 warning |
 
 ## 2. 自动试玩（`-AutoDemo`）实测记录
 
@@ -44,6 +49,65 @@
 | 主流程（标题→车库→赛事→比赛） | `FuelRace.exe -AutoDemo -AutoRaceTime=30 -AutoShotDir=...\Screenshots\Packaged -UserDir=...\Saved\PackagedUser -windowed -ResX=1920 -ResY=1080` | exit 0；刷新 `Screenshots/Packaged/01_Title.png` … `07_Race_Action.png`（10:07:56–10:08:38）；`02_Garage.png` 为 COBALT STRIKE 蓝色 RIDGE BREAKER 的 HD 外观（24 号圆牌、AFTERBURN 标识、胎侧白字均为贴图），与编辑器 `-game` 画面一致 |
 
 > 说明：Shipping 构建不写 `.log` 文件（无日志），以退出码 0 + 截图产物核验；打包版 `FuelRace.exe` 体积 174,080 B，打包时间戳 2026-12-20 10:04，`FuelRace-Windows.ucas` 223.13 MB。初版（低模）打包版同参数冒烟亦通过（2026-12-19 23:26–23:29，旧图已全部替换）。
+
+### 2.5 西奈沙漠拉力竞速赛（Event 0 改造，10 赛段点对点）实测
+
+**世界与资产（`FuelWorld.cpp` / `FuelTypes.cpp` / `build_sinai.py` / `gen_sinai_textures.py`）**
+
+- 地形：专属 4 km × 4 km（网格 640×640 格，`SinaiMeshHeightCm` 双线性插值与物理/高度函数共用同一取高点），顶点色分区（沙丘 / 红砂岩峡谷 / 干河床 / 盐碱滩 / 山地 / 碎石带 / 城市铺装），材质 `M_SinaiTerrain`（细节砂砾法线 + 宏观噪声），叠加层网格 `M_SinaiGround`（龟裂泥床 / 盐壳盐板 / 碎石场 / 城市铺装）；红海海面 `M_Sea` + 海岸线。
+- 路线：66 个控制点 Catmull-Rom 采样，1041 个样本（总长约 8.75 km），10 个赛段门（控制点 4/12/19/31/38/42/50/56/61/65），每段路面半宽 4.2–8.5 m；路面 ribbon `M_SinaiRoad` 10 张赛段专属路面贴图（沥青 / 沙地车辙 / 峡谷碎石 / 海岸砾石 / 泥床 / 盐壳 / 山路 / 迷宫沙地 / 碎石攻击 / 城市沥青）+ 法线。
+- 道具 16 个 FBX（`SM_Sinai_*`，全部 Blender 5.2.2 建模）：Gantry（桁架龙门，9 个赛段门各一 + 起点）、FinishGate（终点大龙门，双 4.4×3.1 m 方格旗）、Grandstand（看台 + 观众贴图）、Barrier（红白水马）、FlagPole / DuneMarker、LampPost / Tent / TireStack、Palm、Mosque、Building_A..D、RoadBoard；横幅、告示牌、赞助牌、观众、旗帜全部贴图（文字零几何）。
+- 调试期修复的取景/呈现问题见 3.2。
+
+**定点实拍（`-AutoMode=photo`，1920×1080，12:57:41–12:58:06 生成）**
+
+| 文件 | 赛段 | 画面要点 |
+| --- | --- | --- |
+| `SS01_Start.png` | SS1 起点·苏伊士湾沙漠大道 | 4 车发车格、两侧看台（观众贴图）、棕榈、路灯、水马、红白路缘 |
+| `SS02_Dunes.png` | SS2 沙丘高速段 | 连绵沙丘 + 深车辙路面 + 导向杆 + 前车 |
+| `SS03_Canyon.png` | SS3 岩石峡谷段 | 红色砂岩槽谷窄道 + 岩壁 |
+| `SS04_Coast.png` | SS4 红海海岸砂石段 | 左侧红海与海岸线、远处城市天际线、右侧水马 |
+| `SS05_Wadi.png` | SS5 干河床穿越段 | 龟裂泥床叠加层 + 峡谷丘陵 |
+| `SS06_SaltFlat.png` | SS6 盐湖盐碱地段 | 浅白盐壳盐板叠加层 + 笔直车辙路 + RED SEA OIL 牌 + 前车 |
+| `SS07_Mountain.png` | SS7 山地攀爬段 | 山路爬坡、扬尘、远处红海方向天际线 |
+| `SS08_Maze.png` | SS8 迷宫式沙丘段 | 密集沙丘 S 弯 + 橙白导向杆 + 远景城市 |
+| `SS09_Gravel.png` | SS9 终段碎石攻击段 | 碎石路面 + 路侧告示牌 + 城市天际线 |
+| `SS10_City.png` | SS10 城市冲刺段 | 城市大道（中央虚实线）、棕榈、水马、两侧建筑 |
+| `SS10_Finish.png` | SS10 终点直道 | 两侧看台 + 棕榈 + 远处终点龙门与方格旗 |
+| `SS10_FinishLine.png` | SS10 冲线 | 终点大龙门横幅（SS10 FINAL SHARM EL-SHEIKH / CITY FINISH，无遮挡可读）+ 看台 |
+
+**自动驾驶整程（`-game -AutoDemo -AutoMode=sinai -AutoRaceTime=430`，1600×900，12:48:37 启动）**
+
+- 结果：`RESULT event=0 time=338.03 place=2 medal=3 reward=5200 newBest=0`（5:38.032，金牌，P2/4，+5,200 信用点）。
+- 结算面板：`EVENT COMPLETE · SINAI RALLY RAID // GOLDEN HOUR // 10 STAGES`；P1 M. ADEYEMI 05:29.227，P2 YOU (DUNE REAPER) 05:38.032；`CHECKPOINTS PASSED 10`、`RESETS USED 2`（均在 SS7 发卡爬坡，自动复位）、`PROFILE SAVED`。
+- 阶段截图（1600×900）：`SS01_Start.png`（发车格）、`SS02_Stage.png` ~ `SS10_Stage.png`（过门后 1.5 s，t=21.4 / 62.2 / 95 / 145 / 173.3 / 191.3 / 275.0 / 310.9 / 329.5 s 请求）、`SS10_Finish_Result.png`。
+- AI 三车在独立测试中均可跑完全程（351.51 / 362.13 / 362.16 s），本次 P1 ADEYEMI 跑出 05:29.227。
+- 说明：该模式每 2 s 输出一条 `[FuelRace] sinai diag seq= sample= pos= spd= flip= stuck= resets=` 诊断日志；SS7 爬坡段由 122 → 104 → 82 → 62 m 逐级实测，62 m 为自动驾驶可整程通过的折中高度（见 3.2）。
+
+### 2.6 西奈打包版（Shipping）冒烟测试（2026-12-20 13:05–13:30）
+
+Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。启动方式：`Build\Windows\FuelRace.exe -AutoDemo -AutoMode=... -AutoShotDir=...\Screenshots\Packaged -UserDir=...\Saved\PackagedUser -windowed -ResX=1920 -ResY=1080`。
+
+| 测试 | 构建 | 结果 |
+| --- | --- | --- |
+| `-AutoMode=photo` 定点 12 张 | 终版（13:18:04） | exit 0；`Screenshots/Packaged/SS01_Start.png` … `SS10_FinishLine.png` 全部刷新（13:19:28–13:19:53，1920×1080），画面与编辑器版一致 |
+| `-AutoMode=sinai` 整程自动驾驶（1600×900，`-AutoRaceTime=400`） | 西奈版（13:03:22，去掉黑色岩柱/灌木之前） | 退出码 0；`SS01_Start`、`SS02_Stage`…`SS10_Stage`（13:07:02–13:13:22）、`SS10_Finish_Result.png`（13:13:31）齐全；结算：`FINISH 06:28.308 · SILVER MEDAL · P4/4 · +3,380 CREDITS · NEW PERSONAL BEST`、`CHECKPOINTS PASSED 10`、`RESETS USED 8`；AI 三车全部完赛（ADEYEMI 05:30.830 / ROURKE 05:40.614 / VOLKOV 05:45.048） |
+| `-AutoMode=sinai` 整程自动驾驶（1600×900，`-AutoRaceTime=540`） | 终版（13:18:04） | 见下方补记（13:20:46 启动） |
+
+### 2.7 Poly Haven 实拍资产接入 + 峡谷/迷宫返修（2026-12-20 15:00–15:50）
+
+| 项目 | 结果 |
+| --- | --- |
+| Poly Haven 下载 | 13/13 贴图 + 7/7 模型成功（`RawAssets/PolyHaven/manifest.json`）；全量导入 `OK import_meshes/import_textures/build_materials`；7 个 SM_PH 资产 Nanite 标记已写入 |
+| 编辑器 photo 12 张（1920×1080） | 15:22 一轮：SS3 峡谷成为真实岩壁槽谷（扫描 Cliff02 立于路侧 22 m + 台阶化砂岩台缘）；**SS8 迷宫右上角“巨岩”定位为 SS8 地面叠加层（HalfWidth 150 m）在急弯处横向偏移爬上地图边缘山墙被拉成穹顶幕布** → `AddStrips` 半宽上限 74 m + 顶点 Z 钳制 `[P.Z−10 m, P.Z+16 m]` 后彻底消失 |
+| 西奈整程回归 `-AutoMode=sinai`（1600×900，AutoRaceTime=430） | **通过**：`RESULT event=0 time=354.18 place=3 medal=3 reward=5200`；AI 完赛 339.66 s / 351.03 s（第 3 名 AI 完赛前截断）；`resets=3`（全部发生在 SS7 爬坡段，自动复位后通过，SS7 地形本轮未改动）；阶段截图 `SS02_Stage…SS10_Stage + SS10_Finish_Result` 齐全 |
+| Shipping 打包 `BuildCookRun` | `BUILD SUCCESSFUL`（201 s，`Build\Windows` 约 839 MB，含 Poly Haven 贴图/模型） |
+| 打包版冒烟 `-AutoMode=photo`（1920×1080） | exit 0（56 s）；`Screenshots\Packaged\SS01_Start…SS10_FinishLine` 12 张 15:47:19–15:47:44 全部刷新，SS03 峡谷扫描岩壁与编辑器一致 |
+| 代码清理 | 全部临时调试日志/`FR_SKIP` 开关已移除；`FuelWorld.cpp` 编译 EXIT=0 |
+
+## 3.1.1 已知观感短板（未在本轮处理）
+- SS7 爬坡段在行驶镜头中，路面色带（顶点色绘制）边缘在 4.44 m 地形网格上呈锯齿状，且路面带与地形互相切割；photo 定点镜头不明显。
+- 远景程序化 `SM_Sinai_Spire` 仍为条纹明显的手工石柱外形，建议后续用 Poly Haven 更多扫描岩体替换。
 
 ## 3. 本轮修复的问题（均有回归验证）
 
@@ -102,6 +166,22 @@
 | Shipping 打包首跑失败 `Unable to build while Live Coding is active` | 系统中有一个闲置的 UE 5.9 编辑器（项目浏览器）持有 Live Coding 会话 | 关闭该编辑器后重跑，构建成功 |
 | Cycles 预览偏淡 | AgX + 强补光 | `render_vehicle_previews.py` 正交装轮 + 套 PBR 预览材质 + `studio_render(exposure=-0.45)` 重出 4 张车辆预览 |
 
+### 3.2 西奈沙漠拉力（第一赛道）返修记录
+
+用户返修意见：① 车辆面数过低/无 PBR/文字做了几何（已在 3.1 解决）；② 「地面，包括碎石、山体、贴图、道路、痕迹、地标、旗帜、看台等建模不合格」。② 的定位与处理如下（全部有实拍回归）。
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 地面/道路像一张平色平板，无碎石/车辙/裂纹 | 初版西奈地形只有顶点色 + 单一砂粒贴图，无分区叠加层；路面只有基色无贴图细节 | `gen_sinai_textures.py` 新增 8 张叠加层（龟裂泥床 / 盐壳盐板 / 碎石场 / 城市铺装 + `_N`）与 10 张赛段路面 + 法线；`M_SinaiTerrain` 接入砂砾法线与宏观噪声；`M_SinaiRoad` 每段独立贴图；`SinaiGround` 叠加层网格贴合路线。重建后实拍 SS05 龟裂泥床、SS06 盐板、SS09 碎石、SS10 城市铺装均可见 |
+| 山体/岩壁过软、SS3 峡谷不在路线旁 | 峡谷按控制点折线距离判定，路线实际是 Catmull-Rom 曲线，弯道处偏离折线十余米 | 新增 `CurveDistToStageM` 按实曲线采样定距：SS3 红砂岩槽谷岩壁、SS7 山脊/山肩/碎岩均以实曲线距离衰减；SS7 山脊由折线遮罩改为曲线距离后再做高度分解 |
+| 终点横幅「像镜像」+ 被压字 | 放大核对贴图方向正常；是龙门桁架前弦与斜撑横在横幅面板前面 | `build_sinai.py::build_gantry` 把横幅组件（面板/框轨/灯条/侧框/夹具/吊索/计时灯）整体前移到桁架前脸 `bx = -(truss_d*0.5+0.12)`，重跑 Blender → 重导 → 实拍 `SS10_FinishLine` 横幅完整可读 |
+| SS4 / SS7 / SS10 定点机位把车停在路外或只见沙地 | `RoutePointCm`（Catmull-Rom 参数化）与真实路面 ribbon 有偏差 | `FuelWorld::SinaiStagePointCm(Stage, Fraction, &Dir)` 用 `FSinaiRouteSampler` 精确取路面中心；`FuelGameMode.cpp` 的 photo 分支新增 `ShotStage[12]`，SS4 用 0.92 处左转 46° 看海、SS7 用 0.52、SS10 冲线用 0.86；同时把当前赛段号同步到 HUD |
+| HUD 长标签（SS10 · SHARM EL-SHEIKH FINISH）压住 ELAPSED | 计时列 X 只按旧标签宽度估算 | `FuelPlayerController.cpp` `ClockX = max(330, 实测标签宽+34, 字数×13.8+34)` |
+| 玩家自动驾驶在 SS7 反复停死（AI 三车能完赛） | 全速爬坡时车身重心后移、前轮失地，自动驾驶（非 AI 车手）无起步惯量，坡中降到 0；不是碰撞体或坡度问题（实测该处沿路坡度约 15–19%） | ① SS7 山脊按实曲线距离重建（主脊 + 山肩 + 碎岩）；② 山脊高度 122 → 104 → 82 → 62 m（`sin^1.35`），SS6 入口不再被抬到 25 m；③ 自动驾驶低速时油门下限 0.95、翻车/卡死 1.2 s/2.6 s 自动复位到路上。实测整程 5:38.032 完赛（复位 2 次） |
+| SS6 盐湖在实拍里偏橙红 | 盐床顶点色偏暖 + 低角度暖阳 | 盐湖顶点色改冷白 `(0.87+0.07N, 0.89+0.06N, 0.90+0.05N)`，实拍呈浅灰白盐板 |
+| 检查点烟柱与爆点粒子是一串大黄色圆盘 | 粒子球体过大、橙色不透明度过高，贴近镜头时被近裁面切成大圆片 | 粒子改为沙色 `(0.78, 0.60, 0.42)`、透明度 0.30，尺寸 26→88 cm（烟柱）/ 16→46 cm（爆点），实拍为小团扬尘 |
+| SS7 路旁出现「黑色冷杉」与低模灌木（实拍放大确认） | 西奈岩石散布随机选了 PR 时代的 `SM_Rock_03`（深灰层状尖岩，逆光轮廓极像冷杉）；灌木散布用的是 PR 低模 `SM_Scrub` | 西奈岩石散布只取 `SM_Rock_01/02`（圆润砂岩）+ 巨型 `SM_Rock_04/05`，移除 `SM_Rock_03` 与 `SM_Scrub` 的西奈实例；重拍 `SS07_Mountain` 等确认已消失 |
+
 ## 4. 功能自检清单
 
 - [x] 标题 → 赛事 → 倒计时 → 比赛 → 结算 → 返回 全流程可走通并自动完赛（HD 重测：106.74 s，银牌，P3/4；初版 96.40 s 金牌）。
@@ -112,6 +192,10 @@
 - [x] 存档可写入/读取（`FuelProfile` / `FuelProfile_Auto`，结算后提示 PROFILE SAVED 且信用点、奖牌累计）。
 - [x] 打包 Shipping 版可独立启动并完成自动巡演（不依赖编辑器）。
 - [x] 所有临时文件、缓存、资源均在 D 盘 `D:\sgames\fuel-race\` 内生成（`Tools\Env.ps1`；`Run_FuelRace.bat` 附带 `-UserDir`）。
+- [x] 西奈 10 赛段点对点拉力（Event 0）全流程：起点发车 → 10 道赛段门 → 终点冲线 → 结算（`-AutoMode=sinai` 玩家自动驾驶 05:38.032 完赛、金牌、P2/4、+5,200 信用点、检查点 10/10）。
+- [x] 西奈 10 赛段定点实拍 12 张 1920×1080（`-AutoMode=photo`），每张 HUD 赛段号与画面一致，车停在路面上。
+- [x] 西奈美术：4 km×4 km 高精度地形（顶点色分区 + 砂砾法线 + 4 种叠加层）、10 套赛段路面贴图 + 法线、红海海面与海岸线、16 个 Blender 道具（龙门 / 终点门 / 看台 / 水马 / 旗杆 / 导向杆 / 路灯 / 帐篷 / 轮胎堆 / 棕榈 / 清真寺 / 4 建筑 / 告示牌）；横幅/牌面/观众/旗帜/车辙/龟裂均为贴图，文字零几何。
+- [x] 西奈打包版 Shipping 冒烟（见 2.6）。
 
 ## 5. 已知限制
 

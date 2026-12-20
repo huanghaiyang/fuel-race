@@ -435,7 +435,8 @@ void AFuelVehicle::RecoverToTrack(bool bBehind)
 	const int32 N = T.Samples.Num();
 	if (N == 0) return;
 	int32 Idx = FFuelTracks::NearestSampleIndex(Evt, FVector(PosM.X * 100.f, PosM.Y * 100.f, 0.f));
-	Idx = (Idx + (bBehind ? -3 : 2) + N) % N;
+	// Open rally routes are a chain, not a loop: clamp instead of wrapping back to the start grid.
+	Idx = FFuelTracks::IsOpen(Evt) ? FMath::Clamp(Idx + (bBehind ? -3 : 2), 0, N - 1) : (Idx + (bBehind ? -3 : 2) + N) % N;
 	const FVector& P = T.Samples[Idx];
 	const FVector& Dir = T.SampleDirs[Idx];
 	PlaceOnGround(P.X, P.Y, Dir, true);
@@ -561,7 +562,7 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	const int32 Idx = FFuelTracks::NearestSampleIndex(EventIdx, FVector(PosM.X * 100.f, PosM.Y * 100.f, 0.f));
 	const float Speed = VelM.Size();
 	const int32 Look = 4 + FMath::Clamp(FMath::FloorToInt(Speed / 16.f), 0, 4);
-	const FVector& Aim = T.Samples[(Idx + Look) % N];
+	const FVector& Aim = FFuelTracks::IsOpen(EventIdx) ? T.Samples[FMath::Clamp(Idx + Look, 0, N - 1)] : T.Samples[(Idx + Look) % N];
 	const FVector To(Aim.X * 0.01f - PosM.X, Aim.Y * 0.01f - PosM.Y, 0.f);
 	const float Dist = To.Size();
 	const FVector ToN = Dist > 0.01f ? To / Dist : GetForward2D();
@@ -575,7 +576,9 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	{
 		// Demo / QA driver: ease off earlier when entering fast corners so the capture car stays planted.
 		const float CornerEase = FMath::Clamp((AbsA - 0.16f) / 0.40f, 0.f, 1.f);
-		Th *= FMath::Lerp(1.f, 0.55f, CornerEase);
+		Th *= FMath::Lerp(1.f, 0.62f, CornerEase);
+		// ...but never lift so far that the car stalls on the steep mountain switchbacks (SS7).
+		if (Speed < 11.f) Th = FMath::Max(Th, 0.95f);
 	}
 	Th *= FMath::Lerp(0.90f, 1.0f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f));
 	InThrottle = FMath::Clamp(Th, 0.f, 1.f);
@@ -795,12 +798,24 @@ void AFuelVehicle::SimulateStep(float Dt)
 		OmegaW *= 0.94f;
 	}
 
-	// Hard play-area boundary (inside the enclosing mountain wall).
-	const float LimM = FuelConst::PlayHalfCm * 0.01f;
-	if (PosM.X > LimM) { PosM.X = LimM; VelM.X = -FMath::Abs(VelM.X) * 0.25f; }
-	if (PosM.X < -LimM) { PosM.X = -LimM; VelM.X = FMath::Abs(VelM.X) * 0.25f; }
-	if (PosM.Y > LimM) { PosM.Y = LimM; VelM.Y = -FMath::Abs(VelM.Y) * 0.25f; }
-	if (PosM.Y < -LimM) { PosM.Y = -LimM; VelM.Y = FMath::Abs(VelM.Y) * 0.25f; }
+	// Hard play-area boundary (inside the enclosing mountain wall / Sinai massif rim).
+	if (PosM.X > FuelConst::SinaiThresholdXCm * 0.01f)
+	{
+		const float OX = FuelConst::SinaiOriginXCm * 0.01f;
+		const float SL = FuelConst::SinaiPlayHalfCm * 0.01f;
+		if (PosM.X > OX + SL) { PosM.X = OX + SL; VelM.X = -FMath::Abs(VelM.X) * 0.25f; }
+		if (PosM.X < OX - SL) { PosM.X = OX - SL; VelM.X = FMath::Abs(VelM.X) * 0.25f; }
+		if (PosM.Y > SL) { PosM.Y = SL; VelM.Y = -FMath::Abs(VelM.Y) * 0.25f; }
+		if (PosM.Y < -SL) { PosM.Y = -SL; VelM.Y = FMath::Abs(VelM.Y) * 0.25f; }
+	}
+	else
+	{
+		const float LimM = FuelConst::PlayHalfCm * 0.01f;
+		if (PosM.X > LimM) { PosM.X = LimM; VelM.X = -FMath::Abs(VelM.X) * 0.25f; }
+		if (PosM.X < -LimM) { PosM.X = -LimM; VelM.X = FMath::Abs(VelM.X) * 0.25f; }
+		if (PosM.Y > LimM) { PosM.Y = LimM; VelM.Y = -FMath::Abs(VelM.Y) * 0.25f; }
+		if (PosM.Y < -LimM) { PosM.Y = -LimM; VelM.Y = FMath::Abs(VelM.Y) * 0.25f; }
+	}
 }
 
 void AFuelVehicle::Tick(float DeltaSeconds)
@@ -875,6 +890,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const float Snow = FFuelTerrain::SnowAmountAt(PX, PY);
 		SurfaceGrip = Spec.Grip * FFuelTerrain::GripAt(PX, PY);
 		if (Snow > 0.35f) SurfaceName = TEXT("SNOW & ICE");
+		else if (Biome >= EFuelBiome::SinaiStart) SurfaceName = FFuelTerrain::SinaiSurfaceName(PX, PY);
 		else if (TM > 0.55f) SurfaceName = TEXT("PACKED DIRT");
 		else if (Biome == EFuelBiome::Canyon) SurfaceName = TEXT("SANDSTONE");
 		else if (Biome == EFuelBiome::Basalt) SurfaceName = TEXT("WET BASALT");

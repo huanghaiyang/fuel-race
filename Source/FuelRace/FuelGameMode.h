@@ -114,6 +114,12 @@ public:
 	float AutoShotTimer = 0.f;
 	int32 AutoShotIdx = 0;
 	FString AutoShotDir;
+	// Sinai tour capture state (AutoMode 3 = autopilot drive, AutoMode 4 = teleport photo tour)
+	int32 AutoLastSeq = 0;
+	float AutoPendingShotTimer = 0.f;
+	FString AutoPendingShotName;
+	float AutoStartDelay = 0.f;
+	float AutoDiagTimer = 0.f;
 
 private:
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);

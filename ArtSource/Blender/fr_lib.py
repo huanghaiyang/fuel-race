@@ -12,6 +12,12 @@ import random
 from mathutils import Vector, Matrix, Euler, noise
 
 TAU = math.pi * 2.0
+UV_SIGN_PREFIX = ('signbanner', 'signboard', 'signsponsor', 'signcrowd', 'signcheck', 'signstripe', 'signflag')
+
+
+def is_uv_sign_name(n):
+    n = (n or '').lower()
+    return any(n.startswith(p) for p in UV_SIGN_PREFIX)
 
 # ----------------------------------------------------------------------------
 #  Preview material palette (matches UE palette keys so renders preview reality)
@@ -27,6 +33,9 @@ PREVIEW_COLORS = {
     'cable': (0.03, 0.03, 0.035), 'foliage': (0.04, 0.16, 0.05), 'pine': (0.04, 0.16, 0.05),
     'cactus': (0.075, 0.22, 0.065), 'scrub': (0.10, 0.19, 0.06), 'trunk': (0.115, 0.058, 0.025),
     'wood': (0.115, 0.058, 0.025),
+    # sinai props
+    'plaster': (0.78, 0.64, 0.44), 'terracotta': (0.56, 0.25, 0.12), 'palm': (0.12, 0.30, 0.09),
+    'awn': (0.82, 0.78, 0.68),
     # vehicles
     'paint': (1.0, 0.25, 0.02), 'secondary': (0.065, 0.07, 0.075), 'accent': (0.12, 0.125, 0.13),
     'decal': (0.86, 0.86, 0.82), 'trim': (0.022, 0.024, 0.027), 'plastic': (0.03, 0.032, 0.035),
@@ -458,6 +467,38 @@ class Builder:
         bm.to_mesh(mesh)
         bm.free()
         mesh.update()
+        # planar UVs for textured sign panels (slots named Sign*) so M_Sign samples read correctly in UE
+        slot_names = [m.name.lower() if m else '' for m in mesh.materials]
+        if any(is_uv_sign_name(n) for n in slot_names):
+            uvl = mesh.uv_layers.new(name='UVMap')
+            zaxis = Vector((0, 0, 1))
+            for p in mesh.polygons:
+                if not is_uv_sign_name(slot_names[p.material_index]):
+                    continue
+                n = p.normal
+                c = p.center
+                u = Vector((-n).cross(zaxis))
+                if u.length < 1e-4:
+                    u = Vector((1, 0, 0))
+                u.normalize()
+                # V axis is the steepest tangent of the face itself (equals world Z for vertical panels, but
+                # stays on the panel for slanted ones such as grandstand crowd slabs, so art is never sheared).
+                vax = n.cross(u)
+                if vax.length < 1e-4:
+                    vax = zaxis.copy()
+                vax.normalize()
+                if vax.z < 0.0:
+                    vax = -vax
+                us = []; vs = []
+                for li in p.loop_indices:
+                    co = mesh.vertices[mesh.loops[li].vertex_index].co
+                    us.append((co - c).dot(u)); vs.append((co - c).dot(vax))
+                umin, umax = min(us), max(us); vmin, vmax = min(vs), max(vs)
+                du = max(umax - umin, 1e-5); dv = max(vmax - vmin, 1e-5)
+                for k, li in enumerate(p.loop_indices):
+                    # V up (Blender / FBX convention); UE's FBX importer flips V so the image top lands on the panel top
+                    uvl.data[li].uv = ((us[k] - umin) / du, (vs[k] - vmin) / dv)
+            mesh.update()
         if weighted:
             try:
                 mod = obj.modifiers.new('WN', 'WEIGHTED_NORMAL')

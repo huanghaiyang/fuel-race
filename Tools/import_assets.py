@@ -60,6 +60,11 @@ def import_meshes():
             smd.convert_scene = True
         except Exception:
             pass
+        try:
+            # Poly Haven scanned meshes are 60k-200k tris: build them with Nanite so the instanced batches stay cheap.
+            smd.build_nanite = bool(name.startswith('SM_PH_'))
+        except Exception:
+            pass
         task.options = ui
         AT.import_asset_tasks([task])
     # report
@@ -316,6 +321,126 @@ def build_materials():
     try_recompile(m)
     EAL.save_loaded_asset(m)
 
+    # ---- M_SinaiRoad (per-stage Sinai ribbon: full texture parameter * Tint, UV tiled by the mesh, optional relief)
+    m = new_material('M_SinaiRoad')
+    rt = tex_param(m, 'Tex', EAL.load_asset(BASE + '/Textures/T_Sinai_RoadSS1'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -220)
+    rtint = vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -760, 40)
+    rmul = mul(m, rt, rtint, -420, -110)
+    MEL.connect_material_property(rmul, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    rn = tex_param(m, 'NormalTex', EAL.load_asset(BASE + '/Textures/T_Sinai_Flat_N'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 440)
+    MEL.connect_material_property(rn, 'RGB', unreal.MaterialProperty.MP_NORMAL)
+    rrg = scalar_param(m, 'Roughness', 0.86, -760, 220)
+    MEL.connect_material_property(rrg, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    rsp = const(m, 0.25, -420, 250)
+    MEL.connect_material_property(rsp, '', unreal.MaterialProperty.MP_SPECULAR)
+    m.set_editor_property('two_sided', True)
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
+    # ---- M_SinaiGround (tiling ground overlays: salt pan / wadi mud / gravel field / city paving, with relief)
+    m = new_material('M_SinaiGround')
+    guv = expr(m, unreal.MaterialExpressionTextureCoordinate, -1120, 150)
+    guvs = scalar_param(m, 'UVScale', 1.0, -1120, 280)
+    guvm = mul(m, guv, guvs, -930, 200)
+    gt = tex_param(m, 'Tex', EAL.load_asset(BASE + '/Textures/T_Sinai_SaltPan'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -220)
+    MEL.connect_material_expressions(guvm, '', gt, 'UVs')
+    gtint = vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -760, 40)
+    gmul = mul(m, gt, gtint, -420, -110)
+    MEL.connect_material_property(gmul, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    gn = tex_param(m, 'NormalTex', EAL.load_asset(BASE + '/Textures/T_Sinai_SaltPan_N'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 440)
+    MEL.connect_material_expressions(guvm, '', gn, 'UVs')
+    MEL.connect_material_property(gn, 'RGB', unreal.MaterialProperty.MP_NORMAL)
+    grg = scalar_param(m, 'Roughness', 0.90, -760, 220)
+    MEL.connect_material_property(grg, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    gsp = const(m, 0.2, -420, 250)
+    MEL.connect_material_property(gsp, '', unreal.MaterialProperty.MP_SPECULAR)
+    m.set_editor_property('two_sided', True)
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
+    # ---- M_SinaiTerrain (Sinai vertex-coloured terrain * neutral desert grain detail with relief + macro mottling)
+    m = new_material('M_SinaiTerrain')
+    tt = tex_param(m, 'Tex', EAL.load_asset(BASE + '/Textures/T_Sinai_Grain'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -220)
+    tboost = scalar_param(m, 'Boost', 1.25, -760, 20)
+    tg = mul(m, tt, tboost, -520, -130)
+    # second, much larger sampling of the same grain breaks the 24 m tile repetition
+    ttc = expr(m, unreal.MaterialExpressionTextureCoordinate, -1080, 120)
+    tuv2 = mul(m, ttc, const(m, 0.27, -1080, 240), -900, 150)
+    tt2 = tex_param(m, 'TexMacro', EAL.load_asset(BASE + '/Textures/T_Sinai_Grain'),
+                    unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, 330)
+    try:
+        MEL.connect_material_expressions(tuv2, '', tt2, 'UVs')
+    except Exception as ex:
+        log('M_SinaiTerrain macro UV hookup: %s' % str(ex)[:120])
+    # macro value around 0.93 (texture mean 0.8): 0.55 + 0.42 * macro
+    tmac0 = mul(m, tt2, const(m, 0.42, -520, 330), -520, 380)
+    tmac1 = add(m, tmac0, const(m, 0.55, -520, 470), -420, 420)
+    tsat = expr(m, unreal.MaterialExpressionSaturate, -340, 420)
+    MEL.connect_material_expressions(tmac1, '', tsat, '')
+    tgm = mul(m, tg, tsat, -260, -60)
+    tvc = expr(m, unreal.MaterialExpressionVertexColor, -760, -420)
+    tcm = mul(m, tvc, tgm, -140, -240)
+    MEL.connect_material_property(tcm, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    tn = tex_param(m, 'NormalTex', EAL.load_asset(BASE + '/Textures/T_Sinai_Grain_N'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -520, 600)
+    MEL.connect_material_property(tn, 'RGB', unreal.MaterialProperty.MP_NORMAL)
+    trg = scalar_param(m, 'Roughness', 0.92, -500, 60)
+    MEL.connect_material_property(trg, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    tsp = const(m, 0.22, -500, 140)
+    MEL.connect_material_property(tsp, '', unreal.MaterialProperty.MP_SPECULAR)
+    m.set_editor_property('two_sided', True)
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
+    # ---- M_Sign (banners / boards / sponsor panels / crowd / flags: emissive so they read at golden hour)
+    m = new_material('M_Sign')
+    st = tex_param(m, 'Tex', EAL.load_asset(BASE + '/Textures/T_Sinai_Banner_SS1'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -220)
+    sstr = scalar_param(m, 'EmissiveStrength', 0.35, -760, 120)
+    sem = mul(m, st, sstr, -420, 60)
+    MEL.connect_material_property(st, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(sem, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    srg = const(m, 0.60, -420, 260)
+    MEL.connect_material_property(srg, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    ssp = const(m, 0.3, -420, 330)
+    MEL.connect_material_property(ssp, '', unreal.MaterialProperty.MP_SPECULAR)
+    m.set_editor_property('two_sided', True)
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
+    # ---- M_Sea (Red Sea coastal water: vertex-colour gradient turquoise -> deep blue, translucent)
+    m = new_material('M_Sea')
+    svc = expr(m, unreal.MaterialExpressionVertexColor, -780, -200)
+    stint = vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -780, 20)
+    smul = mul(m, svc, stint, -440, -120)
+    MEL.connect_material_property(smul, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    sem2 = mul(m, svc, const(m, 0.10, -780, 160), -440, 60)
+    MEL.connect_material_property(sem2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    sop = scalar_param(m, 'Opacity', 0.88, -780, 260)
+    MEL.connect_material_property(sop, '', unreal.MaterialProperty.MP_OPACITY)
+    srg2 = scalar_param(m, 'Roughness', 0.06, -780, 360)
+    MEL.connect_material_property(srg2, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    ssp2 = const(m, 0.65, -440, 360)
+    MEL.connect_material_property(ssp2, '', unreal.MaterialProperty.MP_SPECULAR)
+    m.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property('two_sided', True)
+    try:
+        m.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    except Exception as ex:
+        log('M_Sea translucency mode: %s' % str(ex)[:100])
+    set_usage(m)
+    try_recompile(m)
+    EAL.save_loaded_asset(m)
+
 
 # ------------------------------------------------------------------ audio
 def import_audio():
@@ -384,9 +509,11 @@ def create_map():
 
 
 log('=== FUEL: AFTERBURN asset import start === project=' + ROOT)
-step('import_meshes', import_meshes)
-step('import_textures', import_textures)
-step('build_materials', build_materials)
-step('import_audio', import_audio)
-step('create_map', create_map)
+ONLY = os.environ.get('FR_IMPORT_ONLY', '').strip()
+if ONLY:
+    log('FR_IMPORT_ONLY=' + ONLY)
+for step_name, step_fn in [('import_meshes', import_meshes), ('import_textures', import_textures), ('build_materials', build_materials), ('import_audio', import_audio), ('create_map', create_map)]:
+    if ONLY and step_name not in ONLY.split(','):
+        continue
+    step(step_name, step_fn)
 log('=== asset import finished ===')

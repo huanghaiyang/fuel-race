@@ -50,11 +50,23 @@ public:
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
 	void SetFlarePositions(const TArray<FVector>& Positions);
 
+	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
+	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
+
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TerrainMesh;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> RouteMeshes;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> RouteMIDs;
+	// Sinai desert rally map (separate terrain, Red Sea surface, ground overlays, sign materials)
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiTerrainMesh;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiSeaMesh;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiOverlayMesh;
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> SinaiISMs;
+	UPROPERTY() TObjectPtr<UMaterialInterface> SignMaster;
+	UPROPERTY() TObjectPtr<UMaterialInterface> RoadMaster;
+	UPROPERTY() TObjectPtr<UMaterialInterface> GroundMaster;
+	UPROPERTY() TObjectPtr<UMaterialInterface> SeaMaster;
 	UPROPERTY() TObjectPtr<UDirectionalLightComponent> SunLight;
 	UPROPERTY() TObjectPtr<USkyLightComponent> SkyLight;
 	UPROPERTY() TObjectPtr<USkyAtmosphereComponent> SkyAtmosphere;
@@ -114,6 +126,11 @@ private:
 
 	void BuildTerrain();
 	void BuildRouteRibbon(int32 EventIdx);
+	void BuildSinaiTerrain();
+	void BuildSinaiSea();
+	void BuildSinaiRoad();
+	void BuildSinaiOverlays();
+	void BuildSinaiProps();
 	void BuildLighting();
 	void BuildProps();
 	void BuildScatter();
@@ -125,10 +142,14 @@ private:
 	void UpdateWeatherVisuals(float Dt);
 	FWeatherParams MakeWeatherParams(EFuelWeather W) const;
 
-	UStaticMeshComponent* SpawnProp(const FString& AssetPath, const FVector& PosCm, float YawDeg, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor = FLinearColor(1.f, 0.24f, 0.025f), bool bOnGround = true, float ExtraYaw = 0.f, bool bSnowCap = false);
-	UStaticMeshComponent* SpawnPropAt(const FString& AssetPath, const FVector& PosCm, const FRotator& Rot, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap = false);
-	void ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap);
+	UStaticMeshComponent* SpawnProp(const FString& AssetPath, const FVector& PosCm, float YawDeg, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor = FLinearColor(1.f, 0.24f, 0.025f), bool bOnGround = true, float ExtraYaw = 0.f, bool bSnowCap = false, int32 SignVariant = -1);
+	UStaticMeshComponent* SpawnPropAt(const FString& AssetPath, const FVector& PosCm, const FRotator& Rot, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap = false, int32 SignVariant = -1);
+	void ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant = -1);
 	UMaterialInstanceDynamic* GetPaletteMID(const FString& Key, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap);
+	UMaterialInstanceDynamic* GetSignMID(const FString& SlotKey, int32 Variant);
+	UInstancedStaticMeshComponent* SpawnSinaiISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
+	UInstancedStaticMeshComponent* SpawnSinaiTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
+	UMaterialInstanceDynamic* MakeSinaiSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f);
 	UInstancedStaticMeshComponent* MakeScatterISM(const FString& MeshPath, const FString& MatKey, const FLinearColor& RockColor, bool bSnowCap, const FLinearColor& FoliageColor = FLinearColor(0.05f, 0.14f, 0.035f));
 	void ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance = 3000.f);
 

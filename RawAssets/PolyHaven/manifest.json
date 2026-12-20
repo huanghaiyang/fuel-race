@@ -1,0 +1,27 @@
+{
+ "textures": {
+  "aerial_sand": 15.0,
+  "coast_sand_01": 15.0,
+  "cliff_side": 1.83,
+  "rock_face_03": 2.7,
+  "cracked_red_ground": 2.0,
+  "rocky_trail": 2.0,
+  "mud_cracked_dry_riverbed_002": 2.0,
+  "mud_cracked_dry_03": 1.5,
+  "rocks_ground_01": 2.0,
+  "rubble": 2.0,
+  "gravel_road": 2.0,
+  "concrete_pavers_02": 2.0,
+  "asphalt_04": 4.04
+ },
+ "models": [
+  "namaqualand_cliff_01",
+  "namaqualand_cliff_02",
+  "namaqualand_boulder_02",
+  "namaqualand_boulder_03",
+  "namaqualand_boulder_04",
+  "namaqualand_boulder_05",
+  "namaqualand_boulder_06"
+ ],
+ "license": "CC0 (polyhaven.com)"
+}

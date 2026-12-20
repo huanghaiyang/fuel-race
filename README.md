@@ -28,8 +28,9 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 
 | 模块 | 内容 |
 | --- | --- |
-| 开放世界 **Prime Ridge** | 2.6 km × 2.6 km 连续地形：南部沙丘海、西部红岩峡谷、东部火山盆地、北部高山雪线，四周环形山墙封闭；含 41 个地标/道具（起终点门架、拱门岩、加油维修站、天文台、信号塔、风力发电机、集装箱、广告牌、仙人掌/松树/枯树/灌木、岩石群）与 25 层实例化植被/碎石散布 |
-| 3 场赛事 | **CANYON RUSH**（2.54 km，1 圈，金色时刻，10 检查点，金标 01:44.000，奖金 3,000）<br>**STORM CHASE**（2.03 km，2 圈，雷暴，9 检查点，金标 02:08.000，奖金 4,200）<br>**WHITEOUT**（2.98 km，1 圈，暴雪，12 检查点，金标 02:32.000，奖金 5,600） |
+| **西奈沙漠拉力竞速赛（Event 01，第一赛道）** | **10 赛段点对点拉力**，约 8.75 km：SS1 起点·苏伊士湾沙漠大道（公路式高速发车、看台/龙门/棕榈）→ SS2 沙丘高速段（连绵沙丘 + 飞坡）→ SS3 岩石峡谷段（红色砂岩槽谷窄道）→ SS4 红海海岸砂石段（贴海岸线砂石弯，远景红海与沙姆天际线）→ SS5 干河床穿越段（龟裂泥床 + 碎石）→ SS6 盐湖盐碱地段（白色盐壳 + 笔直车辙路）→ SS7 山地攀爬段（62 m 山脊连续陡坡，俯瞰红海）→ SS8 迷宫式沙丘段（密集沙丘 S 弯）→ SS9 终段碎石攻击段（碎石 + 赞助商牌阵 + 城市天际线）→ SS10 终点·沙姆沙伊赫冲刺段（城市大道、看台、方格旗终点龙门）。专属 4 km×4 km 地形（900×900 网格 + 顶点色分区 + 细节法线 PBR 地面 + **Poly Haven CC0 实拍贴图/扫描岩体**：13 套 2K 贴图 + 7 个扫描模型（Cliff01/02、Boulder1–5，Nanite）共 82 块扫描巨石与 2 套峡谷扫描岩壁；叠加层：沙丘风纹沙 / 海岸砾沙 / 峡谷红砾 / 干河床龟裂泥 / 盐壳 / 碎石场 / 城市铺装）、红海海面与海岸线、57 张西奈贴图（含 14 张 `_N` 法线）、16 个 Blender 道具（桁架龙门 / 终点大龙门 / 看台 / 水马 / 旗杆 / 导向杆 / 路灯 / 帐篷 / 轮胎堆 / 棕榈 / 清真寺 / 4 款建筑 / 告示牌）；金/银/铜 06:25 / 07:05 / 08:00，奖金 5,200 |
+| 开放世界 **Prime Ridge** | 2.6 km × 2.6 km 连续地形：南部沙丘海、西部红岩峡谷、东部火山盆地、北部高山雪线，四周环形山墙封闭；含 41 个地标/道具（起终点门架、拱门岩、加油维修站、天文台、信号塔、风力发电机、集装箱、广告牌、仙人掌/松树/枯树/灌木、岩石群）与 25 层实例化植被/碎石散布，承载 Event 02 / 03 与自由骑 |
+| 3 场赛事 | **SINAI RALLY RAID**（10 赛段点对点，金标 06:25.000，奖金 5,200，GOLDEN HOUR）<br>**STORM CHASE**（2.03 km，2 圈，雷暴，9 检查点，金标 02:08.000，奖金 4,200）<br>**WHITEOUT**（2.98 km，1 圈，暴雪，12 检查点，金标 02:32.000，奖金 5,600） |
 | 极端天气 | CLEAR（金色时刻）/ SANDSTORM（沙尘暴，抓地 92%）/ THUNDERSTORM（雷雨 + 闪电 + 雨幕，抓地 82%）/ BLIZZARD（暴雪白雾 + 雪粒，抓地 72%）；天气实时插值，影响抓地、能见度、车灯、粒子与 HUD |
 | AI 对手 | 每场 3 名 AI 车手（K. VOLKOV / S. ROURKE / M. ADEYEMI），技能与车辆各不相同，Pure-Pursuit 循迹 + 弯道降速 + 氮气策略 |
 | 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换。**车辆为高精度模型 + PBR 贴图集**：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；每车 4096² BaseColor 涂装图集（4 套）+ 2048² Normal/ORM/Emissive 图集，车轮 1024² BaseColor/Normal/ORM 图集；车名、号码、赞助标、轮胎侧壁字等全部文字/徽标均为贴图绘制，**不做文字几何** |
@@ -44,6 +45,8 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 
 | 文件 | 内容 |
 | --- | --- |
+| `SS01_Start.png` ~ `SS10_FinishLine.png` | **西奈沙漠拉力 10 赛段定点实拍**（`-AutoMode=photo`）：SS01 起点大道 / SS02 沙丘高速 / SS03 红岩峡谷 / SS04 红海海岸 / SS05 干河床 / SS06 盐湖 / SS07 山地攀爬 / SS08 迷宫沙丘 / SS09 碎石攻击 / SS10 城市冲刺 / SS10 终点大道 / SS10 终点冲线 |
+| `SS02_Stage.png` ~ `SS10_Stage.png`、`SS10_Finish_Result.png` | **西奈拉力自动驾驶整程实拍**（`-AutoMode=sinai`）：过门后 1.5 s 抓拍各赛段实况与完赛结算 |
 | `01_Title.png` | 标题菜单（实时 3D 展车背景） |
 | `02_Garage.png` | 车库（车辆列表、涂装色板、性能面板、旋转展车） |
 | `03_Events.png` | 赛事选择（赛事卡片 + 路线图） |
@@ -77,12 +80,14 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 ## 自动试玩 / QA 参数
 
 ```
-FuelRace.exe -game -AutoDemo [-AutoMode=race|free] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录]
+FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录]
 ```
 
-- 默认（无 `-AutoMode`）：标题(2.8 s 截图) → 车库 → 赛事页 → 进入 CANYON RUSH 自动驾驶 → 3/9.5/17/25 s 抓拍 → 到达 `-AutoRaceTime`（默认约 34 s）或完赛时进入结算并截图 → 退出。
+- 默认（无 `-AutoMode`）：标题(2.8 s 截图) → 车库 → 赛事页 → 进入 Event 01 SINAI RALLY RAID 自动驾驶 → 定时抓拍 → 到达 `-AutoRaceTime` 或完赛时进入结算并截图 → 退出。
 - `-AutoMode=race`：跳过菜单直接开始 `-AutoEvent` 指定赛事，抓拍 `Auto_Race_01..04`，完赛时抓拍 `Auto_Race_Result`。
 - `-AutoMode=free`：直接进入自由骑，顺序拍 4 种天气 `Auto_Free_Clear/Sandstorm/Thunder/Blizzard`。
+- `-AutoMode=sinai`：西奈 10 赛段自动驾驶整程巡游：起点发车格截 `SS01_Start`，之后每通过一道赛段门 1.5 s 后截 `SS02_Stage` … `SS10_Stage`，完赛截 `SS10_Finish_Result`（`-AutoRaceTime` 默认 430 s 兜底超时）。
+- `-AutoMode=photo`：西奈定点美术馆巡拍：沿路线停靠 12 个机位（使用路线采样器精确落在路面上，HUD 赛段标签同步），依次输出 `SS01_Start` … `SS10_FinishLine`。
 - 自动试玩使用独立存档槽 `FuelProfile_Auto`，不会污染玩家存档。
 
 ## 目录结构
@@ -92,12 +97,13 @@ Run_FuelRace.bat           一键启动打包版（存档/日志留在 D 盘）
 FuelRace.uproject          工程文件（模块 FuelRace，依赖 ProceduralMeshComponent）
 Source/FuelRace/           纯 C++ 游戏代码（无蓝图）：Types / World / Vehicle / GameMode / PlayerController+HUD / SaveGame
 Config/                    DefaultEngine.ini（默认地图、GameMode、渲染设置）、DefaultGame.ini（项目信息、打包与 Cook 设置）
-ArtSource/Blender/         Blender 程序化建模脚本（fr_lib / build_vehicles / vehicle_textures / render_vehicle_previews / build_world / gen_textures / gen_audio）+ .blend 源文件
-ArtSource/Renders/         Blender Cycles 预览图（13 张，车辆 5 张为带 PBR 贴图的装轮美化图）
-RawAssets/                 导入前原始资产：Meshes(27 FBX) / Textures(33 PNG：世界 3 + 车辆 PBR 30) / Audio(10 WAV)
-Content/FuelRace/          UE 资产：Meshes / Textures / Materials / Audio / Maps/PrimeRidge
+ArtSource/Blender/         Blender 程序化建模脚本（fr_lib / build_vehicles / vehicle_textures / render_vehicle_previews / build_world / gen_textures / gen_sinai_textures / build_sinai / gen_audio）+ .blend 源文件
+ArtSource/Renders/         Blender Cycles 预览图（19 张，含 6 张西奈道具预览 Preview_Sinai_*.png 与 13 张车辆/世界预览）
+ArtSource/Refs/Sinai/      10 张西奈赛段效果参考图（复刻依据）
+RawAssets/                 导入前原始资产：Meshes(43 FBX：27 基础 + 16 西奈) / Textures(90 PNG：世界 3 + 车辆 30 + 西奈 57) / Audio(10 WAV)
+Content/FuelRace/          UE 资产：Meshes(43) / Textures(90) / Materials(10) / Audio(10) / Maps/PrimeRidge
 Tools/                     Env.ps1（环境脚本）、import_assets.py（导入/材质/地图）、verify_vehicle_assets.py（车辆资产校验）、ue_test.py
-Screenshots/               自动试玩截图
+Screenshots/               自动试玩截图（西奈定点 12 张 + 西奈整程阶段图 + PR 赛事/自由骑/打包版冒烟）
 Docs/                      Design.md（设计文档）、AssetPipeline.md（资产管线）、QA_Report.md（测试报告）
 Build/                     Windows Shipping 打包产物
 .tmp/                      构建与运行日志（临时文件）
@@ -106,7 +112,7 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 
 ## 素材来源与版权声明
 
-- **全部原创**：27 个 3D 模型由 `ArtSource/Blender/*.py` 在 Blender 5.2.2 中程序化建模并导出 FBX（车辆为高精度硬表面网格：车身 9.7–13.4 万面、车轮 2.1–2.4 万面）；33 张贴图（世界 3 张 + 车辆 PBR 贴图集 30 张）与 10 个音效由 numpy/PIL 程序化合成；所有材质在 UE 内由 `Tools/import_assets.py` 创建（含贴图驱动 PBR 主材质 `M_FuelVehiclePBR`）。车体全部文字与徽标（车名、号码、AFTERBURN、轮胎侧壁规格等）只存在于 BaseColor 贴图中，模型不含任何文字几何。
+- **全部原创**：43 个 3D 模型由 `ArtSource/Blender/*.py` 在 Blender 5.2.2 中程序化建模并导出 FBX（车辆为高精度硬表面网格：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；西奈 16 个道具为桁架龙门、看台、水马、路牌、路灯、棕榈、建筑等）；90 张贴图（世界 3 + 车辆 PBR 30 + 西奈 57，其中西奈贴图含 BaseColor 与 `_N` 法线 14 张）与 10 个音效由 numpy/PIL 程序化合成；所有材质在 UE 内由 `Tools/import_assets.py` 创建（含贴图驱动 PBR 主材质 `M_FuelVehiclePBR` 与西奈专用 `M_SinaiRoad / M_SinaiGround / M_SinaiTerrain / M_Sign / M_Sea`）。车体全部文字与徽标（车名、号码、AFTERBURN、轮胎侧壁规格等）只存在于 BaseColor 贴图中，模型不含任何文字几何；龙门横幅、路牌、看台人群、方格旗等文字与图案同样全部是贴图。
 - **Fab 免费素材**：已按要求优先评估本机 Fab 缓存（`D:\unreal objects\VaultCache`），其中仅含奇幻/北欧/科幻主题内容包，与沙漠—高山越野竞速主题及自研程序化世界不匹配，故未引入；详见 `Docs/AssetPipeline.md` 第 6 节。
 - **致敬声明**：本作为非商业粉丝致敬作品（fan tribute），与《Fuel》(2006) 及其版权方 Codemasters 无任何关联；游戏标题、车辆名、地名、品牌均为原创；未使用原作的模型、贴图、音频、音乐、UI、商标或任何受版权保护的内容。
 - **磁盘约束**：所有游戏资源、缓存、临时文件均生成于 `D:\sgames\fuel-race\` 内，未向 C 盘下载或写入任何游戏资源。
@@ -117,3 +123,7 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 仅支持键鼠操作，无手柄映射/键位自定义。
 - 单人游戏；AI 对手不会残影回放，个人最佳以计时数字记录。
 - 画面无光线追踪硬件加速以外的画质选项菜单（使用项目默认 DX12 SM6 渲染设置）。
+- 西奈赛道全部美术为程序化原创（Blender 建模 + numpy/PIL 贴图）：Fab 商城/本机 VaultCache 中没有与「西奈沙漠点对点拉力」匹配的免费素材（只有奇幻/北欧/科幻包），因此未使用商城模型。地形、碎石、车辙、龟裂泥床、盐壳、看台人群、龙门横幅与所有文字均为贴图/顶点色，不做文字几何。
+- 西奈 SS7 山脊高度定为 62 m（多次实测折中）：更高（104/122 m）时地形本身无障碍，但演示用自动驾驶（非 AI 车手）在坡中会因动力/重心后移而降速到 0 并触发自动复位；62 m 时整程仅在该段触发 2 次复位，5:38 完赛（金牌）。
+- 西奈低角度暖阳（GOLDEN HOUR）下 SS6 盐湖白色盐壳在实拍中略偏暖橙，属光照色彩，非贴图错误。
+- 自动驾驶整程测试（`-AutoMode=sinai`）保留每 2 s 一条 `[FuelRace] sinai diag` 诊断日志（仅该测试模式输出）。
