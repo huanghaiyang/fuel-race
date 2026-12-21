@@ -1,0 +1,159 @@
+{
+  "$id": "1",
+  "Assets": {
+    "$id": "2",
+    "$values": [
+      {
+        "$id": "3",
+        "Terrain": {
+          "$id": "4",
+          "Id": "1d211540-5df5-439a-98cb-c64303d5fac6",
+          "Nodes": {
+            "$id": "5",
+            "525": {
+              "$id": "6",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Seed": 30559,
+              "Id": 525,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "7",
+                "X": 26348.791,
+                "Y": 26139.625
+              },
+              "Ports": {
+                "$id": "8",
+                "$values": [
+                  {
+                    "$id": "9",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "6"
+                    }
+                  },
+                  {
+                    "$id": "10",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "6"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "11",
+                "$values": []
+              }
+            }
+          },
+          "Groups": {
+            "$id": "12"
+          },
+          "Notes": {
+            "$id": "13"
+          },
+          "GraphTabs": {
+            "$id": "14",
+            "$values": [
+              {
+                "$id": "15",
+                "Name": "Graph 1",
+                "Color": "Brass",
+                "ZoomFactor": 1.0,
+                "ViewportLocation": {
+                  "$id": "16",
+                  "X": 26000.0,
+                  "Y": 26000.0
+                }
+              }
+            ]
+          },
+          "Width": 5000.0,
+          "Height": 2500.0,
+          "Ratio": 0.5,
+          "Regions": {
+            "$id": "17",
+            "$values": []
+          }
+        },
+        "Automation": {
+          "$id": "18",
+          "Bindings": {
+            "$id": "19",
+            "$values": []
+          },
+          "Expressions": {
+            "$id": "20"
+          },
+          "Variables": {
+            "$id": "21"
+          }
+        },
+        "BuildDefinition": {
+          "$id": "22",
+          "Type": "Standard",
+          "Destination": "<Builds>\\[Filename]\\[+++]",
+          "Resolution": 1024,
+          "BakeResolution": 2048,
+          "TileResolution": 1024,
+          "BucketResolution": 2048,
+          "NumberOfTiles": 3,
+          "EdgeBlending": 0.25,
+          "TileZeroIndex": true,
+          "TilePattern": "_y%Y%_x%X%",
+          "OrganizeFiles": "NodeSubFolder",
+          "ColorSpace": "sRGB"
+        },
+        "State": {
+          "$id": "23",
+          "BakeResolution": 2048,
+          "PreviewResolution": 1024,
+          "HDResolution": 4096,
+          "SelectedNode": 525,
+          "NodeBookmarks": {
+            "$id": "24",
+            "$values": []
+          },
+          "Viewport": {
+            "$id": "25",
+            "CameraPosition": {
+              "$id": "26",
+              "$values": []
+            },
+            "Camera": {
+              "$id": "27"
+            },
+            "RenderMode": "Realistic",
+            "AmbientOcclusion": true,
+            "Shadows": true
+          }
+        },
+        "BuildProfiles": {
+          "$id": "28"
+        }
+      }
+    ]
+  },
+  "Id": "ef6b7510",
+  "Branch": 1,
+  "Macros": {
+    "$id": "29",
+    "$values": []
+  },
+  "Metadata": {
+    "$id": "30",
+    "Name": "",
+    "Description": "",
+    "Version": "2.3.1.0",
+    "Edition": "Community",
+    "Owner": "",
+    "DateCreated": "2026-12-21 12:13:10Z",
+    "DateLastBuilt": "2026-12-21 12:13:10Z",
+    "DateLastSaved": "2026-12-21 12:14:12Z",
+    "ModifiedVersion": "2.3.1.0"
+  }
+}

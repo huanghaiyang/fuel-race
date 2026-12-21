@@ -95,10 +95,15 @@ def build_tiles():
     lum = (a * np.array([0.299, 0.587, 0.114], np.float32)).sum(axis=2)
     v = 0.82 * lum / max(float(lum.mean()), 1e-3)
     v = np.clip(v, 0.0, 1.0)
+    # v7: make the sand grain periodic (wrap-blend) and re-derive the normal map from it, otherwise the
+    # non-tileable photo crop shows 16 m grid seams across the dunes (checkerboard artefact).
+    from fix_grain_seamless import make_seamless, normal_from_height
+    v = make_seamless(v.astype(np.float32))
     g = np.dstack([v, v, v])
     save('T_Sinai_Grain', g); stats('T_Sinai_Grain', g)
-    del a, lum, v, g
-    save_im('T_Sinai_Grain_N', fit(load_nor('aerial_sand')))
+    del a, lum, g
+    save_im('T_Sinai_Grain_N', Image.fromarray(normal_from_height(v, 1.8), 'RGB'))
+    del v
 
     # 2) Red sandstone cliff (layered orange rock) for cliff / mesa / spire / boulder modules
     a = arr(fit(load_diff('cliff_side')))

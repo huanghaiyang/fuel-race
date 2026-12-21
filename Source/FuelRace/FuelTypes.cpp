@@ -1,5 +1,7 @@
 #include "FuelTypes.h"
 #include "FuelLoc.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 namespace
 {
@@ -340,139 +342,8 @@ namespace
 	// Distance (m) to the actual Catmull-Rom racing curve of a stage (defined below; used by the SS3 canyon masks).
 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY);
 
-	float SinaiHeightM(float LX, float LY)
-	{
-		const FSinaiGeom& G = SinaiGeom();
-		float D[FuelConst::SinaiStageCount];
-		float T7 = 0.f;
-		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY, K == 6 ? &T7 : nullptr);
-
-		const float CoastD = (LX + LY) * 0.70710678f;
-
-		const float Base = 4.0f + 2.4f * Fbm(LX * 0.0020f + 3.1f, LY * 0.0020f - 1.7f, 4, 111)
-			+ 3.2f * (0.5f + 0.5f * Fbm(LX * 0.0036f + 9.2f, LY * 0.0036f + 2.4f, 3, 123))
-			+ 2.4f * Ridged(LX * 0.0075f + 1.3f, LY * 0.0075f + 5.1f, 3, 131);
-		float H = Base;
-		// Wind corrugation (lambda ~ 34 m) gives the open desert readable sand-wave silhouettes at 4.4 m mesh spacing.
-		H += 0.34f * FMath::Sin((LX * 0.86f + LY * 0.38f) * 0.185f + 2.6f * Fbm(LX * 0.004f + 2.f, LY * 0.004f + 6.f, 2, 141));
-
-		// Coast profile: sea floor south-west of the shoreline, beach berm, desert shelf inland.
-		if (CoastD < 230.f)
-		{
-			const float Coast = SS(-140.f, 230.f, CoastD);
-			H = FMath::Lerp(-7.5f, Base, Coast);
-			H += 1.5f * SS(0.f, 110.f, CoastD) * (1.f - SS(110.f, 420.f, CoastD)) * (0.7f + 0.3f * Fbm(LX * 0.02f, LY * 0.02f, 2, 137));
-		}
-
-		// SS2 — high dune field: long ridged crests that launch the cars off flights.
-		{
-			const float W = 1.f - SS(170.f, 420.f, D[1]);
-			if (W > 0.f)
-			{
-				const float R = Ridged(LX * 0.0098f + 4.2f, LY * 0.0098f + 1.9f, 3, 211);
-				const float Crest = Ridged(LX * 0.026f + 1.1f, LY * 0.026f + 7.3f, 2, 213);
-				H += W * (2.6f + 15.5f * FMath::Pow(R, 1.45f) + 2.4f * FMath::Pow(Crest, 1.2f));
-			}
-		}
-		// SS3 — red rock canyon slot: a wide flat gravel bed (out to ~24 m) then a breach rising to a 12-19 m rim; the
-// Poly Haven scanned Cliff02 walls (lat ~22 and ~40) and the procedural sandstone modules are seated on this bed/rim.
-		{
-			const float DC = CurveDistToStageM(G, 2, LX, LY);
-			const float W = 1.f - SS(95.f, 150.f, DC);
-			if (W > 0.f)
-			{
-				const float Plateau = Base + 12.f + 4.f * (0.5f + 0.5f * Fbm(LX * 0.004f + 7.7f, LY * 0.004f + 3.3f, 3, 223)) + 3.f * Ridged(LX * 0.009f + 2.f, LY * 0.009f + 6.f, 2, 227);
-				const float Floor = Base * 0.5f + 1.6f;
-				const float EdgeWiggle = DC + 2.5f * Fbm(LX * 0.03f + 1.f, LY * 0.03f + 4.f, 2, 229);
-				const float Cyn = SS(24.f, 62.f, EdgeWiggle);
-				float HR = FMath::Lerp(Floor, Plateau, Cyn);
-				HR += 1.6f * FMath::Sin(HR * 0.55f + 1.f) * Cyn;                 // eroded strata shelves on the talus
-				HR += 2.4f * Ridged(LX * 0.022f + 5.f, LY * 0.022f + 2.f, 2, 231) * Cyn; // broken rubble buttresses
-				H = FMath::Lerp(H, HR, W);
-			}
-		}
-		// SS4 — rolling coastal gravel shelf between the canyon mouth and the Red Sea.
-		{
-			const float W = 1.f - SS(70.f, 230.f, D[3]);
-			if (W > 0.f) H += W * (1.4f + 3.0f * (0.5f + 0.5f * Fbm(LX * 0.0075f + 3.f, LY * 0.0075f + 8.f, 3, 233)));
-		}
-		// SS5 — dry braided wadi: sandy banks, bed incised below the flood plain.
-		{
-			const float W = 1.f - SS(45.f, 120.f, D[4]);
-			if (W > 0.f)
-			{
-				const float Bed = Base * 0.45f - 0.8f;
-				const float Bank = Base + 2.6f;
-				const float T = SS(13.f, 38.f, D[4] + 4.f * Fbm(LX * 0.025f + 2.f, LY * 0.025f + 7.f, 2, 237));
-				H = FMath::Lerp(H, FMath::Lerp(Bed, Bank, T), W);
-			}
-		}
-		// SS6 — sabkha salt pan: dead-flat pale salt just above sea level.
-		{
-			const float W = 1.f - SS(125.f, 195.f, D[5]);
-			if (W > 0.f) H = FMath::Lerp(H, 2.0f + 0.35f * Fbm(LX * 0.01f + 5.f, LY * 0.01f + 1.f, 2, 239), W);
-		}
-		// SS7 — mountain massif: a ridge climbing along the stage and peaking mid-route. All radial falloffs use the
-		// distance to the actual racing curve (not the control polyline) so the road itself sits on a smooth 18–25%
-		// grade; the ridged crags only rough up the flanks beyond 18 m from the road.
-		{
-			const float W = 1.f - SS(130.f, 380.f, D[6]);
-			if (W > 0.f)
-			{
-				const float DC7 = CurveDistToStageM(G, 6, LX, LY);
-				const float Ridge = 62.f * FMath::Pow(FMath::Max(0.f, FMath::Sin(PI * FMath::Clamp(T7, 0.f, 1.f))), 1.35f);
-				const float Main = Ridge * FMath::Exp(-FMath::Pow(DC7 / 175.f, 1.7f));
-				const float Shoulder = 24.f * FMath::Exp(-FMath::Square(DC7 / 300.f)) * (0.68f + 0.32f * Fbm(LX * 0.006f + 2.2f, LY * 0.006f + 7.1f, 3, 241));
-				const float Crags = 27.f * Ridged(LX * 0.016f + 8.f, LY * 0.016f + 1.f, 3, 243) * FMath::Exp(-FMath::Square(DC7 / 250.f)) * SS(18.f, 88.f, DC7);
-				float HM = Base + 5.f + Main + Shoulder + Crags;
-				HM += 2.8f * FMath::Sin(HM * 0.46f + 1.3f) * SS(22.f, 60.f, DC7); // rock shelf ledges on the flanks
-				H = FMath::Lerp(H, FMath::Max(H, HM), FMath::Max(W, 1.f - SS(130.f, 300.f, DC7)));
-			}
-		}
-		// SS8 — maze of tight small dunes.
-		{
-			const float W = 1.f - SS(70.f, 190.f, D[7]);
-			if (W > 0.f)
-			{
-				const float R = Ridged(LX * 0.0185f + 6.1f, LY * 0.0185f + 2.7f, 3, 251);
-				H += W * (1.6f + 6.4f * FMath::Pow(R, 1.08f));
-			}
-		}
-		// SS9 — rough crushed-gravel shelf.
-		{
-			const float W = 1.f - SS(70.f, 180.f, D[8]);
-			if (W > 0.f) H += W * (1.2f + 1.8f * Fbm(LX * 0.016f + 3.3f, LY * 0.016f + 9.1f, 3, 261) + 1.3f * FMath::Abs(Fbm(LX * 0.045f + 1.f, LY * 0.045f + 6.f, 2, 263)));
-		}
-		// SS10 — Sharm El-Sheikh coastal shelf: flat city grade above the sea.
-		{
-			const float W = 1.f - SS(100.f, 215.f, D[9]);
-			if (W > 0.f) H = FMath::Lerp(H, 4.0f + 0.5f * Fbm(LX * 0.012f + 4.f, LY * 0.012f + 2.f, 2, 267), W);
-		}
-		// Interior sandstone massifs: craggy ridged mountain blocks standing clear of every stage (>= 95 m from any
-		// centreline, never on the salt pan / city shelf / beach), giving the horizon real layered relief.
-		{
-			float DRoute = D[0];
-			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
-			const float Gate = SS(95.f, 520.f, DRoute) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9]))
-				* SS(-40.f, 200.f, CoastD) * (1.f - SS(1650.f, 1900.f, FMath::Max(FMath::Abs(LX), FMath::Abs(LY))));
-			if (Gate > 0.f)
-			{
-				const float MR = Ridged(LX * 0.0030f + 12.f, LY * 0.0030f + 5.f, 3, 281);
-				const float MT = 0.5f + 0.5f * Fbm(LX * 0.0021f + 8.f, LY * 0.0021f + 1.f, 3, 283);
-				H += Gate * (26.f + 46.f * FMath::Pow(MR, 1.3f) + 24.f * MT + 5.f * Fbm(LX * 0.02f + 2.f, LY * 0.02f + 3.f, 3, 287));
-			}
-		}
-		// Surrounding Sinai massif rim (kept out of the sea).
-		{
-			const float Edge = FMath::Max(FMath::Abs(LX), FMath::Abs(LY));
-			const float BW = SS(1760.f, 1990.f, Edge) * SS(-280.f, 140.f, CoastD);
-			if (BW > 0.f)
-			{
-				H += BW * (92.f + 54.f * (0.5f + 0.5f * Fbm(LX * 0.0025f + 10.f, LY * 0.0025f + 3.f, 3, 271)) + 26.f * Ridged(LX * 0.0035f + 4.f, LY * 0.0035f + 2.f, 3, 277));
-			}
-		}
-		return H;
-	}
+	// (Legacy analytic Sinai relief removed: the desert now comes from the Gaea-eroded height field baked
+	// into Content/Data/SinaiHeight.bin and read through SinaiGridCmImpl below.)
 
 	FLinearColor SinaiColorM(float LX, float LY, float H)
 	{
@@ -635,16 +506,69 @@ namespace
 		return FMath::Sqrt(BestD2);
 	}
 
-	// Exact height of the Sinai terrain mesh at world cm (X, Y): the 451x451 grid is triangulated with the
-	// diagonal running from (IX+1, IY) to (IX, IY+1), so this piecewise-linear lookup reproduces the rendered
-	// surface down to the centimetre. Used to keep road ribbons / overlays / props glued to the visible mesh.
-	float SinaiMeshHeightCmImpl(float X, float Y)
+	// ------------------------------------------------------------------ baked Gaea height field (Content/Data/SinaiHeight.bin)
+	// Binary layout: char[4]="FSHR", int32 version=1, int32 N (1025), float stepCm (390.625), int16 heights[N*N] in cm.
+	// Row 0 = south (ly = -2000 m), column 0 = west (lx = -2000 m); node spacing == the rendered mesh cell size
+	// (FuelConst::SinaiTerrainCells = 1024 cells), and both use the same (A,C,B)/(B,C,D) triangle split, so the
+	// physics surface returned here is *exactly* the rendered terrain triangles (wheels / props / road ribbon agree).
+	struct FSinaiHeightField
 	{
-		const int32 Cells = FuelConst::SinaiTerrainCells;
+		bool bTried = false;
+		int32 Num = 0;
+		float StepCm = 0.f;
+		TArray<int16> H;
+
+		void Ensure()
+		{
+			if (bTried) return;
+			bTried = true;
+			TArray<uint8> Raw;
+			const FString Path = FPaths::ProjectContentDir() / TEXT("Data/SinaiHeight.bin");
+			if (!FFileHelper::LoadFileToArray(Raw, *Path))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[Fuel] SinaiHeight.bin missing: %s"), *Path);
+				return;
+			}
+			if (Raw.Num() < 16 || Raw[0] != 'F' || Raw[1] != 'S' || Raw[2] != 'H' || Raw[3] != 'R')
+			{
+				UE_LOG(LogTemp, Error, TEXT("[Fuel] SinaiHeight.bin bad header (%d bytes)"), Raw.Num());
+				return;
+			}
+			int32 Ver = 0;
+			int32 GridN = 0;
+			float InStep = 0.f;
+			FMemory::Memcpy(&Ver, &Raw[4], 4);
+			FMemory::Memcpy(&GridN, &Raw[8], 4);
+			FMemory::Memcpy(&InStep, &Raw[12], 4);
+			const int64 Need = 16 + static_cast<int64>(GridN) * GridN * 2;
+			if (Ver != 1 || GridN < 2 || static_cast<int64>(Raw.Num()) < Need)
+			{
+				UE_LOG(LogTemp, Error, TEXT("[Fuel] SinaiHeight.bin invalid payload (ver %d, N %d, %d bytes)"), Ver, GridN, Raw.Num());
+				return;
+			}
+			Num = GridN;
+			StepCm = InStep;
+			H.SetNumUninitialized(GridN * GridN);
+			FMemory::Memcpy(H.GetData(), &Raw[16], static_cast<SIZE_T>(GridN) * GridN * 2);
+			UE_LOG(LogTemp, Display, TEXT("[Fuel] Sinai height field loaded: %dx%d nodes, %.3f cm step, %d bytes"), Num, Num, StepCm, Raw.Num());
+		}
+	};
+
+	FSinaiHeightField& SinaiField()
+	{
+		static FSinaiHeightField F;
+		return F;
+	}
+
+	float SinaiGridCmImpl(float X, float Y)
+	{
+		FSinaiHeightField& F = SinaiField();
+		F.Ensure();
+		if (F.Num < 2) return 0.f;
+		const int32 Cells = F.Num - 1;
 		const float Half = FuelConst::SinaiHalfCm;
-		const float OX = FuelConst::SinaiOriginXCm;
 		const float Step = (Half * 2.f) / static_cast<float>(Cells);
-		float FX = (X - (OX - Half)) / Step;
+		float FX = (X - (FuelConst::SinaiOriginXCm - Half)) / Step;
 		float FY = (Y + Half) / Step;
 		FX = FMath::Clamp(FX, 0.f, static_cast<float>(Cells) - 1e-3f);
 		FY = FMath::Clamp(FY, 0.f, static_cast<float>(Cells) - 1e-3f);
@@ -652,12 +576,11 @@ namespace
 		const int32 IY = FMath::FloorToInt(FY);
 		const float U = FX - IX;
 		const float V = FY - IY;
-		const float X0 = OX - Half + IX * Step;
-		const float Y0 = -Half + IY * Step;
-		const float ZA = FFuelTerrain::HeightCm(X0, Y0);
-		const float ZB = FFuelTerrain::HeightCm(X0 + Step, Y0);
-		const float ZC = FFuelTerrain::HeightCm(X0, Y0 + Step);
-		const float ZD = FFuelTerrain::HeightCm(X0 + Step, Y0 + Step);
+		const int16* G = F.H.GetData();
+		const float ZA = static_cast<float>(G[IY * F.Num + IX]);
+		const float ZB = static_cast<float>(G[IY * F.Num + IX + 1]);
+		const float ZC = static_cast<float>(G[(IY + 1) * F.Num + IX]);
+		const float ZD = static_cast<float>(G[(IY + 1) * F.Num + IX + 1]);
 		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
 		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
 	}
@@ -665,7 +588,7 @@ namespace
 
 float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
 {
-	return SinaiMeshHeightCmImpl(X, Y);
+	return SinaiGridCmImpl(X, Y);
 }
 
 float FFuelTerrain::RawHeightCm(float X, float Y)
@@ -714,32 +637,12 @@ float FFuelTerrain::HeightCm(float X, float Y)
 {
 	FFuelTracks::EnsureInit();
 	FTrackStore& S = Store();
-	// The Sinai rally map lives far east of Prime Ridge; it only cares about Event 0's route.
+	// The Sinai rally map lives far east of Prime Ridge. Its drivable corridor is already graded into the
+	// baked Gaea height field (Tools/gaea/compose_sinai_height.py), so HeightCm == SinaiMeshHeightCm here:
+	// physics, road ribbon, props and the rendered terrain triangles all sample the same 1025-node grid.
 	if (IsSinaiX(X))
 	{
-		float H = SinaiRawHeightCm(X, Y);
-		const FTrackData& T = S.Tracks[0];
-		float BestD2 = TrackShoulder * TrackShoulder;
-		float BestZ = H;
-		bool bFound = false;
-		for (const FVector& P : T.Samples)
-		{
-			const float DX = P.X - X;
-			const float DY = P.Y - Y;
-			const float D2 = DX * DX + DY * DY;
-			if (D2 < BestD2)
-			{
-				BestD2 = D2;
-				BestZ = P.Z;
-				bFound = true;
-			}
-		}
-		if (bFound)
-		{
-			const float W = 1.f - SS(TrackHalfWidth, TrackShoulder, FMath::Sqrt(BestD2));
-			H = FMath::Lerp(H, BestZ, W * 0.95f);
-		}
-		return H;
+		return SinaiGridCmImpl(X, Y);
 	}
 	float H = RawHeightCm(X, Y);
 	float BestD2 = TrackShoulder * TrackShoulder;
@@ -967,7 +870,7 @@ FVector2D FFuelTerrain::SinaiWorldToLocalM(const FVector& WorldCm)
 
 float FFuelTerrain::SinaiRawHeightCm(float X, float Y)
 {
-	return SinaiHeightM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f) * 100.f;
+	return SinaiGridCmImpl(X, Y);
 }
 
 FLinearColor FFuelTerrain::SinaiColorAt(float X, float Y)

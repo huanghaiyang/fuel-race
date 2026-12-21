@@ -554,7 +554,7 @@ void AFuelWorld::BuildSinaiTerrain()
 			const float Z = FFuelTerrain::HeightCm(X, Y);
 			Zs[IY * V + IX] = Z;
 			Verts.Add(FVector(X, Y, Z));
-			UVs.Add(FVector2D(X / 1600.f, Y / 1600.f)); // world-planar 16 m grain tiles (4K T_Sinai_Grain -> 256 px/m)
+			UVs.Add(FVector2D(X / 2200.f, Y / 2200.f)); // world-planar 22 m seamless grain tiles (4K T_Sinai_Grain -> 186 px/m); larger tile + periodic texture hides repetition
 			Colors.Add(FFuelTerrain::ColorAt(X, Y));
 		}
 	}
@@ -695,7 +695,7 @@ void AFuelWorld::BuildSinaiRoad()
 				const FVector Q = P + R * Offs[J];
 				// Glue the ribbon to the *rendered* terrain triangles (not the analytic surface) and float it a few
 				// centimetres clear so the coarse 8.9 m terrain mesh can never poke through the road.
-				const float Z = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y) + 4.f + (J == 1 ? 3.f : 0.f); // slight crown in the middle
+				const float Z = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y) + 1.2f + (J == 1 ? 1.8f : 0.f); // slight crown in the middle
 				Verts.Add(FVector(Q.X, Q.Y, Z));
 				Normals.Add(J == 1 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
 				UVs.Add(FVector2D(U, J * 0.5f));
@@ -828,7 +828,7 @@ void AFuelWorld::BuildSinaiOverlays()
 	// gravelly beach, red canyon floor) tile in real-world metres (see Tools/build_ph_textures.py for the coverage).
 	// SS3 canyon floor, SS2 dune highway, SS4 shoreline, SS5 wadi mud, SS6 salt pan, SS8 maze dunes, SS9 gravel, SS10 paving.
 	// v6 (4K textures): every photo layer is 4096^2 now, so the tiling distances were pulled in to ~170-1100 px/m.
-	AddStrips(2, 46.f, 4.6f, TEXT("T_PH_CanyonFloor"));
+	AddStrips(2, 15.f, 4.6f, TEXT("T_PH_CanyonFloor"));
 	AddStrips(1, 74.f, 24.f, TEXT("T_PH_DuneSand"));
 	AddStrips(3, 70.f, 24.f, TEXT("T_PH_CoastSand"));
 	AddStrips(4, 36.f, 5.0f, TEXT("T_Sinai_WadiMud"));

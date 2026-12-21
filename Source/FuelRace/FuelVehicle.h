@@ -53,6 +53,7 @@ public:
 	int32 QaKnockHits = 0;
 	float QaMaxImpactMps = 0.f;
 	float QaTopSpeedMps = 0.f;
+	float QaMaxBodyPenCm = 0.f;      // deepest underbody (skid-plate) ground penetration seen during the run
 
 	FVector GetForward2D() const;
 	FVector GetRight2D() const;

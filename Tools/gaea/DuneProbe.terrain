@@ -1,0 +1,289 @@
+{
+  "$id": "1",
+  "Assets": {
+    "$id": "2",
+    "$values": [
+      {
+        "$id": "3",
+        "Terrain": {
+          "$id": "4",
+          "Id": "03c84918-f9d3-47b7-9ab4-1433ad15e794",
+          "Nodes": {
+            "$id": "5",
+            "201": {
+              "$id": "6",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Scale": 0.52,
+              "DuneType": "C",
+              "Direction": 38,
+              "Height": 0.8,
+              "Softness": 2,
+              "Sharpness": 0.85,
+              "Seed": 4701,
+              "Id": 201,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "7",
+                "X": 26000.0,
+                "Y": 26000.0
+              },
+              "SaveDefinition": {
+                "$id": "8",
+                "Node": 201,
+                "Filename": "dune2",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "9",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "10",
+                "$values": [
+                  {
+                    "$id": "11",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "6"
+                    }
+                  },
+                  {
+                    "$id": "12",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "6"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "13",
+                "$values": []
+              }
+            },
+            "202": {
+              "$id": "14",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Scale": 0.3,
+              "DuneType": "A",
+              "Chaos": "Medium",
+              "Direction": 52,
+              "Height": 0.7,
+              "Softness": 3,
+              "Sharpness": 0.8,
+              "Seed": 8802,
+              "Id": 202,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "15",
+                "X": 26000.0,
+                "Y": 26190.0
+              },
+              "SaveDefinition": {
+                "$id": "16",
+                "Node": 202,
+                "Filename": "duneA",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "17",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "18",
+                "$values": [
+                  {
+                    "$id": "19",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "14"
+                    }
+                  },
+                  {
+                    "$id": "20",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "14"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "21",
+                "$values": []
+              }
+            },
+            "203": {
+              "$id": "22",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Scale": 0.62,
+              "Undulation": "Medium",
+              "Direction": 25,
+              "Height": 0.85,
+              "Softness": 4,
+              "Sharpness": 0.9,
+              "Seed": 3307,
+              "Id": 203,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "23",
+                "X": 26000.0,
+                "Y": 26380.0
+              },
+              "SaveDefinition": {
+                "$id": "24",
+                "Node": 203,
+                "Filename": "duneD",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "25",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "26",
+                "$values": [
+                  {
+                    "$id": "27",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "22"
+                    }
+                  },
+                  {
+                    "$id": "28",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "22"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "29",
+                "$values": []
+              }
+            }
+          },
+          "Groups": {
+            "$id": "30"
+          },
+          "Notes": {
+            "$id": "31"
+          },
+          "GraphTabs": {
+            "$id": "32",
+            "$values": [
+              {
+                "$id": "33",
+                "Name": "Graph 1",
+                "Color": "Brass",
+                "ZoomFactor": 1.0,
+                "ViewportLocation": {
+                  "$id": "34",
+                  "X": 26000.0,
+                  "Y": 26000.0
+                }
+              }
+            ]
+          },
+          "Width": 5000.0,
+          "Height": 2500.0,
+          "Ratio": 0.5,
+          "Regions": {
+            "$id": "35",
+            "$values": []
+          }
+        },
+        "Automation": {
+          "$id": "36",
+          "Bindings": {
+            "$id": "37",
+            "$values": []
+          },
+          "Expressions": {
+            "$id": "38"
+          },
+          "Variables": {
+            "$id": "39"
+          }
+        },
+        "BuildDefinition": {
+          "$id": "40",
+          "Type": "Standard",
+          "Destination": "<Builds>\\[Filename]\\[+++]",
+          "Resolution": 1024,
+          "BakeResolution": 1024,
+          "TileResolution": 1024,
+          "BucketResolution": 2048,
+          "NumberOfTiles": 3,
+          "EdgeBlending": 0.25,
+          "TileZeroIndex": true,
+          "TilePattern": "_y%Y%_x%X%",
+          "OrganizeFiles": "NodeSubFolder",
+          "ColorSpace": "sRGB"
+        },
+        "State": {
+          "$id": "41",
+          "BakeResolution": 1024,
+          "PreviewResolution": 1024,
+          "HDResolution": 4096,
+          "SelectedNode": -1,
+          "NodeBookmarks": {
+            "$id": "42",
+            "$values": []
+          },
+          "Viewport": {
+            "$id": "43",
+            "CameraPosition": {
+              "$id": "44",
+              "$values": []
+            },
+            "Camera": {
+              "$id": "45"
+            },
+            "RenderMode": "Realistic",
+            "AmbientOcclusion": true,
+            "Shadows": true
+          }
+        },
+        "BuildProfiles": {
+          "$id": "46"
+        }
+      }
+    ]
+  },
+  "Id": "ef6b7510",
+  "Branch": 1,
+  "Macros": {
+    "$id": "47",
+    "$values": []
+  },
+  "Metadata": {
+    "$id": "48",
+    "Name": "",
+    "Description": "",
+    "Version": "2.3.1.0",
+    "Edition": "Community",
+    "Owner": "",
+    "DateCreated": "2026-12-21 04:53:51Z",
+    "DateLastBuilt": "2026-12-21 04:53:51Z",
+    "DateLastSaved": "2026-12-21 12:54:38Z",
+    "ModifiedVersion": "2.3.1.0"
+  }
+}

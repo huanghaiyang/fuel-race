@@ -40,6 +40,21 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
   - 世界：`& $env:BLENDER --background --python ArtSource\Blender\build_world.py`（约 142 s）；贴图/音频用 `& $env:BLENDER_PY ArtSource\Blender\gen_textures.py` / `gen_audio.py`。
   - 导入：`& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -run=pythonscript -script=D:\sgames\fuel-race\Tools\import_assets.py -unattended -nosplash -nopause -nosound -log`（约 3–4 min，幂等；**不要加 `-AllowCommandletRendering`**）。校验脚本：`Tools\verify_vehicle_assets.py`（打印 6 个车辆网格尺寸/槽位、9 张抽样贴图属性、M_FuelVehiclePBR 的 6 路引脚接线）。
 
+### 1.1 西奈地形高度场（Gaea 2.3 + Python 合成烘焙，v7 第四轮）
+
+西奈沙漠（Event 01）的地形不再是 C++ 程序噪声，而是离线烘焙的 1025×1025 高度场 `Content/Data/SinaiHeight.bin`：
+
+| 步骤 | 工具 / 命令 | 产物 |
+| --- | --- | --- |
+| 1. 生成 Gaea 工程 | `& $env:BLENDER_PY Tools\gaea\build_sinai_terrain.py`（写出 `Tools/gaea/SinaiDesert.terrain` 与路线遮罩 `RouteMask.png`） | Gaea 2.3 工程文件 |
+| 2. Gaea 2.3 Community 构建导出 | GUI 打开 `dbg1.terrain`（MountainRange → Erosion2，1024² PNG16，值域 3513–12391，工作目录 `D:\GaeaWork\`，不写 C 盘）Build & Export | `D:\GaeaWork\Builds\dbg1\001\dbg_ero_Out.png`（侵蚀山体高程） |
+| 3. 合成 + 走廊整形 + 烘焙 | `& $env:BLENDER_PY Tools\gaea\compose_sinai_height.py`（约 30 s，读 `Tools/gaea/sinai_route.py` 路线与 `dbg_ero_Out.png`） | `Content/Data/SinaiHeight.bin`（`FSHR` v1，2,101,266 B）+ 预览 `.tmp/gaea_test/final_hillshade.png` |
+| 4. 接入运行时 | 重新编译编辑器模块即可；打包需 `Config/DefaultGame.ini` 的 `+DirectoriesToAlwaysStageAsUFS=(Path="Data")` 把 `Content/Data` 作为 UFS 文件随包 | 运行时日志 `[Fuel] Sinai height field loaded: 1025x1025 nodes, 390.625 cm step, 2101266 bytes` |
+
+合成要点（`compose_sinai_height.py`）：Gaea 侵蚀山体乘以「沿路线各赛段清障走廊（`STAGE_CLEAR_M`，26–205 m）+ 230 m 渐起」遮罩并排除盐湖/城市/海岸，保证走廊外是真实侵蚀岩山；走廊内叠加 SS1–SS10 分段地貌（海岸剖面 −7.5 m 海床、SS3 峡谷槽底/台缘、SS5 旱河床、SS6 盐湖 2 m、SS7 山脊 46 m + 肩部 24 m + 崖脊 27 m、SS8 非对称 barchan 沙丘 11.5 m/92 m 波长、SS9 碎石台地、SS10 城市台地 4 m、边缘山墙 1700–1960 m）；最后用 `Wc = 1 − SS(hw+1.2, hw+24, dNear)` 把走廊内节点高度强制拉到沿线平滑高程 `Zroute`（沿路线采样后 3 遍 ±5 平滑），输出统计可复核：高度 −7.50…277.68 m、10 赛段纵坡最大 0.5%–26.8%、路线中心偏差 ≤0.10 m、走廊内节点误差 0.0000 m。二进制格式：`FSHR` + int32 ver=1 + int32 N=1025 + float stepCm=390.625 + int16[N·N] 厘米（行 0 = 南 `ly=−2000`，列 0 = 西 `lx=−2000`）。
+
+地形颗粒贴图无缝化（v7）：`Tools/fix_grain_seamless.py` 对 `RawAssets/Textures/Sinai/T_Sinai_Grain.png` 做半幅偏移 + 15% 边界余弦交叉混合，并从无缝亮度用 Sobel 重导 `T_Sinai_Grain_N.png`（DirectX 切线空间）；`Tools/build_ph_textures.py` 的 `build_tiles()` 已内置同一函数（重跑全量贴图不会回退成非周期旧版）；`Tools/reimport_grain.py`（`UnrealEditor-Cmd … -run=pythonscript -script=Tools/reimport_grain.py`）只重导这两张贴图（4096²、never_stream、4K 不封顶）。材质世界平铺改为 22 m（`FuelWorld.cpp`：`UV = X/2200, Y/2200`），叠加 0.27 倍低频采样消除重复感。
+
 ## 2. 3D 模型（56 个 FBX → `/Game/FuelRace/Meshes/`：27 基础 + 22 西奈 + 7 Poly Haven）
 
 ### 2.1 车辆（6 个，高精度硬表面 + 烘焙 PBR 贴图集）

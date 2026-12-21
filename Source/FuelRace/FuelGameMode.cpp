@@ -1386,6 +1386,9 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			AutoPhaseTime += Dt;
 			if (Player->FlipTimer > 1.2f || Player->StuckTimer > 2.6f)
 			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] PitchTest recover t=%.2f flip=%.2f stuck=%.2f spd=%.2f pos=(%.0f,%.0f,%.0f)"),
+					AutoPhaseTime, Player->FlipTimer, Player->StuckTimer, Player->GetVelocity().Size(),
+					Player->GetActorLocation().X, Player->GetActorLocation().Y, Player->GetActorLocation().Z);
 				Player->RecoverToTrack(true);
 				Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
 				++Player->Resets;
@@ -1403,9 +1406,9 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			if (AutoPhaseTime >= 16.0f)
 			{
 				const float Mean = Player->QaPitchTime > 0.05f ? Player->QaPitchSumDeg / Player->QaPitchTime : 0.f;
-				UE_LOG(LogTemp, Log, TEXT("[FuelRace] PitchTest stage=%d pitchFix=%d time=%.1f peakDeg=%.2f meanDeg=%.2f peakRate=%.2f airPeak=%.2f topMps=%.1f resets=%d"),
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] PitchTest stage=%d pitchFix=%d time=%.1f peakDeg=%.2f meanDeg=%.2f peakRate=%.2f airPeak=%.2f topMps=%.1f bodyPen=%.1f resets=%d"),
 					AutoPitchStage + 1, FParse::Param(FCommandLine::Get(), TEXT("NoPitchFix")) ? 0 : 1, AutoPhaseTime,
-					Player->QaPitchPeakDeg, Mean, Player->QaPitchRatePeak, Player->QaAirTimePeak, Player->QaTopSpeedMps, Player->Resets);
+					Player->QaPitchPeakDeg, Mean, Player->QaPitchRatePeak, Player->QaAirTimePeak, Player->QaTopSpeedMps, Player->QaMaxBodyPenCm, Player->Resets);
 				Player->ClearScriptedInput();
 				AutoPhase = 2; AutoPhaseTime = 0.f;
 			}
@@ -1484,8 +1487,8 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			if (AutoPhaseTime >= 2.8f)
 			{
 				const int32 KnockedNow = World->CountKnockedProps();
-				UE_LOG(LogTemp, Log, TEXT("[FuelRace] HitTest A done: knockHits=%d staticHits=%d maxImpact=%.2f topMps=%.1f knockedProps=%d (+%d)"),
-					Player->QaKnockHits, Player->QaStaticHits, Player->QaMaxImpactMps, AutoStatA, KnockedNow, KnockedNow - AutoBaseProps);
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] HitTest A done: knockHits=%d staticHits=%d maxImpact=%.2f topMps=%.1f bodyPen=%.1f knockedProps=%d (+%d)"),
+					Player->QaKnockHits, Player->QaStaticHits, Player->QaMaxImpactMps, AutoStatA, Player->QaMaxBodyPenCm, KnockedNow, KnockedNow - AutoBaseProps);
 				Player->ClearScriptedInput();
 				AutoPhase = 2; AutoPhaseTime = 0.f;
 			}
@@ -1536,8 +1539,8 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			if (AutoPhaseTime >= 4.3f)
 			{
 				const int32 KnockedNow = World->CountKnockedProps();
-				UE_LOG(LogTemp, Log, TEXT("[FuelRace] HitTest B done: staticHits=%d knockHits=%d maxImpact=%.2f speedBefore=%.1f speedAfter=%.1f knockedProps=%d (+%d)"),
-					Player->QaStaticHits, Player->QaKnockHits, Player->QaMaxImpactMps, AutoStatA, AutoStatB, KnockedNow, KnockedNow - AutoBaseProps);
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] HitTest B done: staticHits=%d knockHits=%d maxImpact=%.2f speedBefore=%.1f speedAfter=%.1f bodyPen=%.1f knockedProps=%d (+%d)"),
+					Player->QaStaticHits, Player->QaKnockHits, Player->QaMaxImpactMps, AutoStatA, AutoStatB, Player->QaMaxBodyPenCm, KnockedNow, KnockedNow - AutoBaseProps);
 				Player->ClearScriptedInput();
 				AutoPhase = 4; AutoPhaseTime = 0.f;
 			}

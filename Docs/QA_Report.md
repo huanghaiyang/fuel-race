@@ -187,6 +187,13 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 | 默认巡演 `-AutoEvent=1 -Lang=zh -AutoRaceTime=220` 未跑完 STORM CHASE（298 s 退出，无 `08_Results`） | PR 环线赛事自动驾驶未在 220 s 内完赛，与本地化改动无关（本轮未改动物理与 AI） | 改用已验证能完赛的 `-AutoMode=sinai -Lang=zh` 整程来验证中文结算页 |
 | Shipping 包全新存档、不带 `-Lang` 首次启动进入英文（`.tmp\pkg_syslang\UI03` 目检 13 行英文） | Shipping 包未带 `-culture` 时 UE 默认 culture 恒为 `en`，`DetectSystemLanguage()` 仅看 `FInternationalization` 当前 culture 判不出中文 Windows | `FuelLoc.cpp` 的 `DetectSystemLanguage()` 在 Windows 上增加回退：`GetUserDefaultUILanguage()` 主语言为 `LANG_CHINESE` 即返回中文（`Windows/WindowsHWrapper.h`）；重编重打后编辑器删档（`upgraded=1`）与 Shipping 全新 `UserDir` 两条无 `-Lang` 用例均进入中文 |
 
+### 2.10 第四轮（v7，Gaea 地形）打包版验证（2026-12-21 14:00–14:15）
+
+- `BuildCookRun`（Shipping，Win64）：**EXIT=0**，BuildCookRun time 165.53 s，`BUILD SUCCESSFUL`；产物 `Build\Windows\FuelRace\Content\Paks\FuelRace-Windows.ucas` 862,881,728 B / `.pak` 12,398,000 B / `.utoc` 446,278 B（14:05–14:06）。
+- `Saved\StagedBuilds\Windows\Manifest_UFSFiles_Win64.txt` 含 `FuelRace/Content/Data/SinaiHeight.bin`（UFS 随包）；`DefaultGame.ini` 的 `+DirectoriesToAlwaysStageAsUFS=(Path="Data")` 生效。
+- 打包版 `-AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -UserDir=Saved\PackagedUser -AutoDiag=.tmp\diag_packaged_photo.txt`：**exit 0，12 张**（`Screenshots\PackagedPhoto\`），diag `colliders=3115 knockables=724 rockMeshes=6 rockInstances=227 rockVerts=92137 rockNoCpuData=0 rockCircles=1264`（与编辑器完全一致）；缩略图目检 `SS07_Mountain`：石柱/桌山/沙丘/山脊路与编辑器版一致（打包版同样从 UFS 读取 `SinaiHeight.bin` 渲染 Gaea 地形，非回退平地）。
+- 打包版中文 UI/手柄冒烟 `-AutoDemo -AutoMode=ui -Lang=zh`（`Screenshots\PackagedUI_zh`）：**188 s，exit 0，13 张**，diag 同上。
+
 ## 3. 本轮修复的问题（均有回归验证）
 
 | 问题 | 根因 | 修复 |
@@ -399,7 +406,25 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
   - 打包版英文冒烟 `-Lang=en`（`Screenshots\PackagedUI`）：**198 s，exit 0，13 张**，0 崩溃，diag 同上。修复前同一用例 3/3 次 exit 3。
   - 本机打包版输出分辨率为 3840×2160（原生 4K；`-windowed -ResX=2560 -ResY=1440` 在 Shipping 下按桌面分辨率渲染，UI03 zh 显示 输出分辨率 3840 x 2160）。目检打包版英文 UI12（第 6–17 项 / 共 18 项、ULTRA、右侧 `r.Lumen.DiffuseIndirect.Allow 1 / r.Shadow.Virtual.Enable 1 / r.TSR.History.ScreenPercentage 200`）与中文 UI03（高预设、第 07 行贴图清晰度 `< 1K >` 高亮、`r.TSR.History.ScreenPercentage 150 / r.MipMapLODBias 2`）、UI04/UI13（LOW 时 `r.Lumen.DiffuseIndirect.Allow 0 / r.Shadow.Virtual.Enable 0 / r.AntiAliasingMethod 0`；自定义关 VSM `0`）——18 行选项与高级渲染开关在 Shipping 下同样生效。
 
-## 4. 功能自检清单
+### 3.5 第四轮返修（v7，2026-12-21）：Gaea 地形重建 / 赛道走廊整形 / 无缝颗粒贴图 / 地形防穿透
+
+**需求**：① 用 Houdini 或 Gaea 重新实现沙漠地形；② 在新地形上重排赛道与装饰物，且赛道上禁止出现山体等大型障碍；③ 按需从开源站点下载贴图；④ 修复赛车地形穿透问题（附参考 `UE 5.9 大型沙漠地形实现方案.md`）。
+
+- **Gaea 2.3 Community 离线地形**：`Tools/gaea/build_sinai_terrain.py` 写出 `SinaiDesert.terrain` / `envelope.terrain` 等；在 Gaea 2.3 GUI 中构建 `dbg1.terrain`（MountainRange → Erosion2）并 Build & Export，得到 `D:\GaeaWork\Builds\dbg1\001\dbg_ero_Out.png`（1024² PNG16，值域 3513–12391）。另试 `DuneSea` 3 组参数（`DuneProbe`）判定其输出为枕状团块而非风成沙脊，未采用；Gaea 内 Combine（Multiply/Add）因 2.3 版无 Mask/Input3 端口输出全 0，故改为 **Gaea 生成侵蚀山体 + Python 合成**。全部工作目录与输出均在 D 盘（未向 C 盘下载/写入游戏资源）。
+- **高度场合成与烘焙**（`Tools/gaea/compose_sinai_height.py`，约 30 s）：以 `sinai_route.py` 的 16 步 Catmull-Rom 路线与赛段划分输入，合成：
+  - 海岸剖面（海床 −7.5 m → 沙滩 → 陆地）、SS3 峡谷槽底/台缘/崖壁侵蚀、SS4 砾石台地、SS5 旱河床（河床 + 河堤）、SS6 盐湖（2 m 基准 + 细起伏）、SS7 山脊（沿路线 46 m·sin^1.35 主脊 + 24 m 肩部 + 27 m 崖脊 + 地层台阶）、SS8 迷宫沙丘（自造非对称 barchan：迎风 0.74 缓坡 + 26% 滑落面，92 m 波长/11.5 m 振幅 + 330 m 大脊）、SS9 碎石台地、SS10 城市台地（4 m）、地图边缘山墙；
+  - Gaea 侵蚀山体层：`Hm = mtnMask·(10 + 222·gm^1.25)·(1 + 0.55·rim) + 4.5·ridged`，其中 `mtnMask` 为「沿路线清障走廊（`STAGE_CLEAR_M`：SS1 150 / SS2 175 / SS3 34 / SS4 130 / SS5 72 / SS6 205 / SS7 26 / SS8 110 / SS9 95 / SS10 170 m）+ 230 m 渐起」的 smoothstep，并乘 `(1−saltW)(1−cityW)·seaLand` 避开盐湖/城市/海面 —— 山体只出现在赛道走廊之外，成为远景侵蚀岩山；
+  - **走廊整形**：`Wc = 1 − SS(hw+1.2, hw+24, dNear)`，走廊内目标高度按沿线最近段内插 `Zroute`（沿路线采样 raw 高度后 3 遍 ±5 平滑），把节点高度拉向 `Zroute`，使道路走廊顺滑连续；
+  - 输出 `Content/Data/SinaiHeight.bin`（魔数 `FSHR`、ver=1、N=1025、stepCm=390.625、int16 厘米，2,101,266 字节）。统计：高度 −7.50…277.68 m（均值 33.89 m）；沿线中心 |烘焙−Zroute| 最大 0.0958 m；走廊内 5250 个节点 |H−Ztarget| = 0.0000 m。
+- **10 赛段沿线实测数据**（新高度场）：SS1 693.4 m / 纵坡 max 3.2% / 清障 150 m；SS2 1356.0 / 9.9% / 175 m；SS3 1002.7 / 9.4% / 34 m；SS4 1607.5 / 8.0% / 130 m；SS5 812.9 / 15.9% / 72 m；SS6 514.5 / 11.7% / 205 m；SS7 958.4 / **26.8%**（z 27.9→73.4 m，爬升 45.5 m，均值 10.2%）/ 26 m；SS8 655.9 / 21.4% / 110 m；SS9 637.6 / 3.6% / 95 m；SS10 440.8 / 0.5% / 170 m。SS7 山脊先由 62 m 降到 46 m（62 m 时首次全程回归在 SS7 入口 AI 车以低速爬陡坡触发 1 次自动复位，`time=305.93 resets=1`），46 m 后全程 0 复位。
+- **UE 接入**：`SinaiTerrainCells` 900→1024；`FuelTypes.cpp` 新增 `FSinaiHeightField`（`FFileHelper::LoadFileToArray(ProjectContentDir/Data/SinaiHeight.bin)`，校验魔数/版本/大小，日志 `[Fuel] Sinai height field loaded: 1025x1025 nodes, 390.625 cm step, 2101266 bytes`）与 `SinaiGridCmImpl`（与渲染网格同对角线的三角插值）；`SinaiMeshHeightCm / RawHeightCm / SinaiRawHeightCm / HeightCm` 的 Sinai 分支统一走该网格，删除旧 C++ 合成公式。`BuildSinaiTerrain` 生成 1025² 顶点（1024×1024 cells ≈ 2.10 M 三角形）ProceduralMesh；`Config/DefaultGame.ini` 打包节新增 `+DirectoriesToAlwaysStageAsUFS=(Path="Data")`，Shipping 包经 UFS 读取该文件。
+- **沙丘棋盘格贴图伪影修复（新地形实拍发现）**：首轮实拍（`Screenshots\GaeaQA\`）发现远处山坡/近处沙面出现 16 m 周期方格。根因：`M_SinaiTerrain` 主颗粒贴图 `T_Sinai_Grain(_N)` 取自非周期航拍沙面照片，世界 UV 16 m 平铺时接缝按网格重复形成棋盘。修复：新增 `Tools/fix_grain_seamless.py`（半幅 roll + 15% 边界余弦交叉混合，边缘相邻列差 0.0203 与内部相邻列差 0.0172 同量级；由无缝亮度 Sobel 重导 DirectX 法线），`build_ph_textures.py` 的 `build_tiles()` 已内置该逻辑；`Tools/reimport_grain.py` 仅重导 `T_Sinai_Grain(_N)`（4096²、never_stream、4K 不封顶）；`FuelWorld.cpp` 地形 UV 由 `X/1600` 改为 `X/2200`（22 m 平铺）。同时 SS3 峡谷 `T_PH_CanyonFloor` 叠加带半宽 46 m→15 m，避免实拍中浅色硬边补丁。重拍 12 张确认棋盘格消失、SS03 路面两侧过渡自然。
+- **赛车地形穿透修复（8 探针底盘护板 + 步后位置钳制）**：`FuelVehicle.cpp` 在力阶段对 8 个车底探针（`BottomZ=−WheelRadius+0.06`，前/后轴外 0.62 m、前/后轴外 0.30 m×侧缘、车身中部×侧缘）施加刚度 `Mass·5200`、阻尼 `Mass·150`、上限 10 g 的弹簧阻尼 + 切向刮擦摩擦，并记录 `QaMaxBodyPenCm`；因高速俯冲落地时弹簧阻尼仍可让车体单步沉入 >30 cm，又在积分后新增**位置钳制**：以最终位姿重算 8 探针，只要探针低于地形就把车身整体上抬、清除向下速度并衰减角速度（最多 2 轮，仍受中心离地 0.34 m 约束），`QaMaxBodyPenCm` 记录钳制后的残余穿透并输出到 `pitch/hit` 日志 `bodyPen=`。
+  - 实测（`-AutoMode=pitch`，每段 16 s）：SS8 沙丘高速段 `bodyPen 40.4 cm → 0.4 cm`、`peakDeg 38.14° / airPeak 1.76 s`（腾空飞坡）、`resets=0`；SS2 3.01° / 0.0 cm；SS3 3.98° / 0.0 cm；SS7 6.81° / 0.0 cm（PitchTest 在 SS7 有 1 次 `RecoverStuck`：诊断日志 `PitchTest recover t=12.79 stuck=2.62 spd=0.00 pos=(547544,58331,4910)`，换算局部坐标 (1675.4,583.3) 位于路线内侧约 92 m 的 49% 山脊侧坡上——是 QA 直切目标门开进山侧，非赛道问题；全程赛事 0 复位）；SS9 2.62° / 0.0 cm。SS10 为终点直道，PitchTest 进入终点流程不会输出 PitchTest 行（既有行为），未纳入。
+  - `-AutoMode=hit`：`HitTest A done: knockHits=5 staticHits=0 maxImpact=13.68 topMps=24.6 bodyPen=0.0 knockedProps=5 (+5)`；`HitTest B done: staticHits=2 knockHits=0 maxImpact=11.50 speedBefore=12.3 speedAfter=7.7 bodyPen=0.0 knockedProps=5 (+0)`。
+- **碰撞净空与可撞飞物回归**：`-AutoMode=col`（含 `-AutoDiag`）：`colliders=3115 knockables=724 rockMeshes=6 rockInstances=227 rockVerts=92137 rockNoCpuData=0 rockCircles=1264`；`RouteClear summary: checked=3113 blocked=133 edge=241 road=600cm lane=715cm`——全部 133 个 BLOCK 均为可撞飞路缘水马/旗杆等（`knock>0`），**静态阻挡 BLOCK = 0**（上一轮仅剩的 SS9 路肩巨石被新布置移出路面）。`RockNudge`：`Cliff_A moved=5/48 maxPush=16.1m`、`Cliff_B moved=2/29 maxPush=2.2m`、`Mesa 0/35`、`Spire 1/25 maxPush=0.6m`、`PH_Cliff01 0/29`、`PH_Cliff02 moved=7/61 maxPush=9.9m`（`laneClear=880cm`）。
+- **整程回归（最终二进制，`-AutoDemo -AutoMode=sinai`，单实例）**：`RESULT event=0 time=292.92 place=2 medal=3 reward=5200 newBest=0` —— **04:52.92 完赛、金牌、P2/4、0 次复位**（`sinai diag` 全程 `resets=0 stuck=0 flip=0`，`Sinai height field loaded: 1025x1025`、`World built: 300 terrain cells, 120 props, 25 scatter comps, 12 caches, 3115 colliders (724 knockable props)`，`shots=10`）；日志另见 5 条 AI 对手 `RecoverStuck`（玩家 0 次）。`-AutoMode=photo` 12 张全部落盘（`Screenshots\GaeaQA\`，并同步覆盖根目录 `Screenshots\SS01_Start.png … SS10_FinishLine.png`）；逐张目检 SS01（起点高速/看台/棕榈/旗/沙丘背景）、SS02（连绵沙丘 + 远山剪影 + 车辙）、SS03（红岩峡谷岩壁 + 红砂路）、SS04（海岸巨丘 + 红海）、SS07（山脊路 + 桌山/石柱群）、SS10（城市冲刺/终点门）均正常，棋盘格与灰色补丁已消除。
+- **打包与冒烟**：见 2.10（`BuildCookRun` EXIT=0 / 165.53 s；UFS 随包含 `Content/Data/SinaiHeight.bin`；打包版 `photo` 12 张 exit 0、diag 与编辑器一致；`ui -Lang=zh` 188 s exit 0、13 张）。
 
 - [x] 标题 → 赛事 → 倒计时 → 比赛 → 结算 → 返回 全流程可走通并自动完赛（HD 重测：106.74 s，银牌，P3/4；初版 96.40 s 金牌）。
 - [x] 车辆为高精度网格 + PBR 贴图（车身 9.7–13.4 万面 / 车轮 2.1–2.4 万面；30 张车辆贴图经 `M_FuelVehiclePBR` 生效；车体文字/徽标全部为贴图，无 `decal` 槽、无文字几何）。
@@ -422,6 +447,7 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` **13 张**截图（`Screenshots/UI/UI01…UI13`、`UI_zh/UI01…UI13`）全流程走通（见 2.8、3.4；UI12/UI13 为高级渲染行与逐项关闭）。
 - [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 18 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
 - [x] **贴图 4K 升级 + 贴图清晰度 1K/2K/4K**：118 张世界/车辆/西奈贴图升级至 4K 规格（旧 1K/2K 贴图保留归档于 `RawAssets/LegacyTextures_1K2K/`）；选项第 07 行「贴图清晰度」默认 4K，可切 1K/2K/4K 并即时生效、写入存档；4K vs 旧图 Laplacian 锐度提升 1.16×–1.73×，编辑器与 Shipping 打包版三档对比单调（见 3.3）。
+- [x] **第四轮（v7）Gaea 地形重建 + 赛道走廊整形 + 地形防穿透**：`Content/Data/SinaiHeight.bin`（1025² int16，Gaea 侵蚀山体 + 10 赛段地貌 + 风成沙丘 + 走廊整形，高度 −7.50…277.68 m，走廊内误差 0.0000 m）；ProceduralMesh 1025² 顶点；`M_SinaiTerrain` 无缝 `T_Sinai_Grain(_N)` 22 m 平铺修复棋盘格；8 探针底盘护板 + 步后位置钳制（SS8 `bodyPen 40.4→0.4 cm`）；`RouteClear blocked=133` 全为可撞飞件、静态阻挡 0；`sinai` 整程 04:52.92 金牌 P2/4 **0 复位**；`hit` A/B `bodyPen=0.0`；Shipping 打包（含 UFS `Data`）与冒烟见 3.5 / 2.10。
 
 ## 5. 已知限制
 

@@ -1,0 +1,576 @@
+{
+  "$id": "1",
+  "Assets": {
+    "$id": "2",
+    "$values": [
+      {
+        "$id": "3",
+        "Terrain": {
+          "$id": "4",
+          "Id": "c971c50e-93c1-454f-bbe0-f3128ad7d3cc",
+          "Nodes": {
+            "$id": "5001",
+            "101": {
+              "$id": "5005",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Scale": 0.36,
+              "DuneType": "B",
+              "Chaos": "Medium",
+              "Undulation": "Medium",
+              "Direction": 38,
+              "Height": 0.58,
+              "Softness": 11,
+              "Sharpness": 0.62,
+              "Seed": 4701,
+              "Id": 101,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "5007",
+                "X": 26000.0,
+                "Y": 26000.0
+              },
+              "Ports": {
+                "$id": "5009",
+                "$values": [
+                  {
+                    "$id": "5006",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5005"
+                    }
+                  },
+                  {
+                    "$id": "5008",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5005"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5010",
+                "$values": []
+              }
+            },
+            "102": {
+              "$id": "5011",
+              "$type": "QuadSpinner.Gaea.Nodes.MountainRange, Gaea.Nodes",
+              "Scale": 0.42,
+              "Height": 0.95,
+              "Style": "Alpine",
+              "Bulk": "High",
+              "Seed": 9301,
+              "Id": 102,
+              "Name": "MountainRange",
+              "Position": {
+                "$id": "5013",
+                "X": 26000.0,
+                "Y": 26190.0
+              },
+              "Ports": {
+                "$id": "5015",
+                "$values": [
+                  {
+                    "$id": "5012",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5011"
+                    }
+                  },
+                  {
+                    "$id": "5014",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5011"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5016",
+                "$values": []
+              }
+            },
+            "103": {
+              "$id": "5017",
+              "$type": "QuadSpinner.Gaea.Nodes.Erosion2, Gaea.Nodes",
+              "Duration": 0.42,
+              "Downcutting": 0.55,
+              "ErosionScale": 130.0,
+              "Seed": 5510,
+              "Shape": 0.65,
+              "ShapeSharpness": 0.55,
+              "ShapeDetailScale": 0.5,
+              "SuspendedLoadDischargeAmount": 0.25,
+              "CoarseSedimentsDischargeAmount": 0.35,
+              "BedLoadDischargeAmount": 0.2,
+              "DepositionBoost": 0.1,
+              "Version": 2,
+              "Id": 103,
+              "Name": "Erosion2",
+              "Position": {
+                "$id": "5020",
+                "X": 26260.0,
+                "Y": 26190.0
+              },
+              "Ports": {
+                "$id": "5026",
+                "$values": [
+                  {
+                    "$id": "5018",
+                    "Name": "In",
+                    "Type": "PrimaryIn, Required",
+                    "Record": {
+                      "$id": "5019",
+                      "From": 102,
+                      "To": 103,
+                      "FromPort": "Out",
+                      "ToPort": "In",
+                      "IsValid": true
+                    },
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  },
+                  {
+                    "$id": "5021",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  },
+                  {
+                    "$id": "5022",
+                    "Name": "Precipitation",
+                    "Type": "In",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  },
+                  {
+                    "$id": "5023",
+                    "Name": "Flow",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  },
+                  {
+                    "$id": "5024",
+                    "Name": "Wear",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  },
+                  {
+                    "$id": "5025",
+                    "Name": "Deposits",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5017"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5027",
+                "$values": []
+              }
+            },
+            "104": {
+              "$id": "5028",
+              "$type": "QuadSpinner.Gaea.Nodes.File, Gaea.Nodes",
+              "FileName": "RouteMask.png",
+              "RelativePath": true,
+              "IsRGB": false,
+              "Id": 104,
+              "Name": "File",
+              "Position": {
+                "$id": "5030",
+                "X": 26000.0,
+                "Y": 26380.0
+              },
+              "Ports": {
+                "$id": "5032",
+                "$values": [
+                  {
+                    "$id": "5029",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5028"
+                    }
+                  },
+                  {
+                    "$id": "5031",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5028"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5033",
+                "$values": []
+              }
+            },
+            "105": {
+              "$id": "5034",
+              "$type": "QuadSpinner.Gaea.Nodes.Combine, Gaea.Nodes",
+              "PortCount": 2,
+              "Mode": "Multiply",
+              "Ratio": 1.0,
+              "Output": "None",
+              "Enhance": "None",
+              "Id": 105,
+              "Name": "Combine",
+              "Position": {
+                "$id": "5037",
+                "X": 26520.0,
+                "Y": 26190.0
+              },
+              "Ports": {
+                "$id": "5041",
+                "$values": [
+                  {
+                    "$id": "5035",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "Record": {
+                      "$id": "5036",
+                      "From": 103,
+                      "To": 105,
+                      "FromPort": "Out",
+                      "ToPort": "In",
+                      "IsValid": true
+                    },
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5034"
+                    }
+                  },
+                  {
+                    "$id": "5038",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5034"
+                    }
+                  },
+                  {
+                    "$id": "5039",
+                    "Name": "Input2",
+                    "Type": "In",
+                    "Record": {
+                      "$id": "5040",
+                      "From": 104,
+                      "To": 105,
+                      "FromPort": "Out",
+                      "ToPort": "Input2",
+                      "IsValid": true
+                    },
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5034"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5042",
+                "$values": []
+              }
+            },
+            "106": {
+              "$id": "5043",
+              "$type": "QuadSpinner.Gaea.Nodes.Combine, Gaea.Nodes",
+              "PortCount": 2,
+              "Mode": "Add",
+              "Ratio": 1.0,
+              "Output": "None",
+              "Enhance": "None",
+              "Id": 106,
+              "Name": "Combine",
+              "Position": {
+                "$id": "5046",
+                "X": 26780.0,
+                "Y": 26190.0
+              },
+              "Ports": {
+                "$id": "5050",
+                "$values": [
+                  {
+                    "$id": "5044",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "Record": {
+                      "$id": "5045",
+                      "From": 101,
+                      "To": 106,
+                      "FromPort": "Out",
+                      "ToPort": "In",
+                      "IsValid": true
+                    },
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5043"
+                    }
+                  },
+                  {
+                    "$id": "5047",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5043"
+                    }
+                  },
+                  {
+                    "$id": "5048",
+                    "Name": "Input2",
+                    "Type": "In",
+                    "Record": {
+                      "$id": "5049",
+                      "From": 105,
+                      "To": 106,
+                      "FromPort": "Out",
+                      "ToPort": "Input2",
+                      "IsValid": true
+                    },
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5043"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5051",
+                "$values": []
+              }
+            },
+            "107": {
+              "$id": "5052",
+              "$type": "QuadSpinner.Gaea.Nodes.Thermal2, Gaea.Nodes",
+              "Duration": 0.22,
+              "Strength": 1.0,
+              "Id": 107,
+              "Name": "Thermal2",
+              "Position": {
+                "$id": "5055",
+                "X": 27040.0,
+                "Y": 26190.0
+              },
+              "SaveDefinition": {
+                "$id": "5056",
+                "Node": 107,
+                "Filename": "SinaiHeight",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "5057",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "5063",
+                "$values": [
+                  {
+                    "$id": "5053",
+                    "Name": "In",
+                    "Type": "PrimaryIn, Required",
+                    "Record": {
+                      "$id": "5054",
+                      "From": 106,
+                      "To": 107,
+                      "FromPort": "Out",
+                      "ToPort": "In",
+                      "IsValid": true
+                    },
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  },
+                  {
+                    "$id": "5058",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  },
+                  {
+                    "$id": "5059",
+                    "Name": "AreaMask",
+                    "Type": "In",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  },
+                  {
+                    "$id": "5060",
+                    "Name": "SedimentRemoval",
+                    "Type": "In",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  },
+                  {
+                    "$id": "5061",
+                    "Name": "Wear",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  },
+                  {
+                    "$id": "5062",
+                    "Name": "Deposits",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5052"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5064",
+                "$values": []
+              }
+            }
+          },
+          "Groups": {
+            "$id": "5002"
+          },
+          "Notes": {
+            "$id": "5003"
+          },
+          "GraphTabs": {
+            "$id": "14",
+            "$values": [
+              {
+                "$id": "15",
+                "Name": "Graph 1",
+                "Color": "Brass",
+                "ZoomFactor": 1.0,
+                "ViewportLocation": {
+                  "$id": "16",
+                  "X": 26000.0,
+                  "Y": 26000.0
+                }
+              }
+            ]
+          },
+          "Width": 5000.0,
+          "Height": 2500.0,
+          "Ratio": 0.5,
+          "Regions": {
+            "$id": "5004",
+            "$values": []
+          }
+        },
+        "Automation": {
+          "$id": "18",
+          "Bindings": {
+            "$id": "19",
+            "$values": []
+          },
+          "Expressions": {
+            "$id": "20"
+          },
+          "Variables": {
+            "$id": "21"
+          }
+        },
+        "BuildDefinition": {
+          "$id": "22",
+          "Type": "Standard",
+          "Destination": "<Builds>\\[Filename]\\[+++]",
+          "Resolution": 1024,
+          "BakeResolution": 1024,
+          "TileResolution": 1024,
+          "BucketResolution": 2048,
+          "NumberOfTiles": 3,
+          "EdgeBlending": 0.25,
+          "TileZeroIndex": true,
+          "TilePattern": "_y%Y%_x%X%",
+          "OrganizeFiles": "NodeSubFolder",
+          "ColorSpace": "sRGB"
+        },
+        "State": {
+          "$id": "23",
+          "BakeResolution": 1024,
+          "PreviewResolution": 1024,
+          "HDResolution": 4096,
+          "SelectedNode": 525,
+          "NodeBookmarks": {
+            "$id": "24",
+            "$values": []
+          },
+          "Viewport": {
+            "$id": "25",
+            "CameraPosition": {
+              "$id": "26",
+              "$values": []
+            },
+            "Camera": {
+              "$id": "27"
+            },
+            "RenderMode": "Realistic",
+            "AmbientOcclusion": true,
+            "Shadows": true
+          }
+        },
+        "BuildProfiles": {
+          "$id": "28"
+        }
+      }
+    ]
+  },
+  "Id": "ef6b7510",
+  "Branch": 1,
+  "Macros": {
+    "$id": "29",
+    "$values": []
+  },
+  "Metadata": {
+    "$id": "30",
+    "Name": "",
+    "Description": "",
+    "Version": "2.3.1.0",
+    "Edition": "Community",
+    "Owner": "",
+    "DateCreated": "2026-12-21 04:52:09Z",
+    "DateLastBuilt": "2026-12-21 04:52:09Z",
+    "DateLastSaved": "2026-12-21 04:52:09Z",
+    "ModifiedVersion": "2.3.1.0"
+  }
+}

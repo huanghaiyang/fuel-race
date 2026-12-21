@@ -10,6 +10,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/StaticMesh.h"
+#include "Logging/LogMacros.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -577,6 +578,7 @@ void AFuelVehicle::ResetQaStats()
 	QaKnockHits = 0;
 	QaMaxImpactMps = 0.f;
 	QaTopSpeedMps = 0.f;
+	QaMaxBodyPenCm = 0.f;
 }
 
 FVector AFuelVehicle::GetForward2D() const
@@ -921,6 +923,52 @@ void AFuelVehicle::SimulateStep(float Dt)
 		ForceSum -= VelM * (Speed3D * DragCoeff * 0.82f);
 	}
 
+	// Underbody ground guards ("skid plates"): 8 probes on the chassis underside act as very stiff, well-damped
+	// bump stops so the body can never sink through the terrain when creasing a sharp dune crest (break-over),
+	// landing nose-first after a jump, or sliding sideways into a bank. They sit just above the wheel-bottom plane
+	// (local Z = -WheelRadius + 6 cm), so normal suspension travel is untouched and they only engage when the
+	// skid plates really reach the surface.
+	{
+		const float BottomZ = -Spec.WheelRadius + 0.06f;
+		const float SideHalf = Spec.TrackHalf + 0.03f;
+		const float Fx = Spec.FrontAxle + 0.62f;
+		const float Rx = Spec.RearAxle - 0.62f;
+		const float Fx2 = Spec.FrontAxle + 0.30f;
+		const float Rx2 = Spec.RearAxle - 0.30f;
+		const FVector LocalProbes[8] = {
+			FVector(Fx, 0.f, BottomZ), FVector(Rx, 0.f, BottomZ),
+			FVector(Fx2, -SideHalf, BottomZ), FVector(Fx2, SideHalf, BottomZ),
+			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
+			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
+		const float ProbeK = Spec.Mass * 5200.f;
+		const float ProbeC = Spec.Mass * 150.f;
+		const float MaxProbeForce = Spec.Mass * 9.81f * 10.f;
+		float WorstPen = 0.f;
+		for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx)
+		{
+			const FVector OffW = RotQ.RotateVector(LocalProbes[ProbeIdx]);
+			const FVector WPos = PosM + OffW;
+			const float GZ = FFuelTerrain::HeightCm(WPos.X * 100.f, WPos.Y * 100.f) * 0.01f;
+			const float Pen = GZ - WPos.Z;
+			WorstPen = FMath::Max(WorstPen, Pen);
+			if (Pen <= 0.f) continue;
+			const FVector GN = FFuelTerrain::NormalAt(WPos.X * 100.f, WPos.Y * 100.f);
+			const FVector PV = VelM + FVector::CrossProduct(OmegaW, OffW);
+			const float VN = FVector::DotProduct(PV, GN);
+			const float F = FMath::Clamp(ProbeK * Pen - ProbeC * VN, 0.f, MaxProbeForce);
+			if (F <= 0.f) continue;
+			const FVector PF = GN * F;
+			ForceSum += PF;
+			TorqueSum += FVector::CrossProduct(OffW, PF);
+			// Scrape friction: a grounded belly drags, keeping the car planted instead of skating over ledges.
+			const FVector VT = FVector::VectorPlaneProject(PV, GN);
+			const FVector FF = VT * (Spec.Mass * 7.f);
+			ForceSum -= FF;
+			TorqueSum -= FVector::CrossProduct(OffW, FF);
+		}
+		(void)WorstPen; // force stage; the durable "no sink" metric is recorded by the post-step clamp below
+	}
+
 	// Integrate linear motion
 	const FVector Accel = ForceSum / Spec.Mass;
 	VelM += Accel * Dt;
@@ -963,6 +1011,47 @@ void AFuelVehicle::SimulateStep(float Dt)
 		VelM.X *= 0.985f;
 		VelM.Y *= 0.985f;
 		OmegaW *= 0.94f;
+	}
+
+	// Post-integration underbody safety clamp: the spring/damper probes above only limit landing velocity, so a
+	// fast nose-first landing on a dune slip face can still carry the chassis >30 cm into the sand within one
+	// step. Re-evaluate the same 8 skid-plate probes with the final pose and lift the body out of the terrain
+	// (killing downward speed and bleeding spin) until every probe sits on or above the surface. The residual
+	// after this clamp is what QaMaxBodyPenCm records, i.e. the worst penetration that can ever be rendered.
+	{
+		const float BottomZ = -Spec.WheelRadius + 0.06f;
+		const float SideHalf = Spec.TrackHalf + 0.03f;
+		const float Fx = Spec.FrontAxle + 0.62f;
+		const float Rx = Spec.RearAxle - 0.62f;
+		const float Fx2 = Spec.FrontAxle + 0.30f;
+		const float Rx2 = Spec.RearAxle - 0.30f;
+		const FVector LocalProbes[8] = {
+			FVector(Fx, 0.f, BottomZ), FVector(Rx, 0.f, BottomZ),
+			FVector(Fx2, -SideHalf, BottomZ), FVector(Fx2, SideHalf, BottomZ),
+			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
+			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
+		float ResidualPen = 0.f;
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			float WorstPen = 0.f;
+			for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx)
+			{
+				const FVector WPos = PosM + RotQ.RotateVector(LocalProbes[ProbeIdx]);
+				const float GZ = FFuelTerrain::HeightCm(WPos.X * 100.f, WPos.Y * 100.f) * 0.01f;
+				WorstPen = FMath::Max(WorstPen, GZ - WPos.Z);
+			}
+			if (WorstPen <= 0.004f)
+			{
+				ResidualPen = FMath::Max(0.f, WorstPen);
+				break;
+			}
+			PosM.Z += WorstPen;
+			if (VelM.Z < 0.f) VelM.Z = 0.f;
+			OmegaW *= 0.88f;
+			ResidualPen = 0.f;
+		}
+		QaMaxBodyPenCm = FMath::Max(QaMaxBodyPenCm, ResidualPen * 100.f);
+		PosM.Z = FMath::Max(PosM.Z, MinCenter);
 	}
 
 	// Hard play-area boundary (inside the enclosing mountain wall / Sinai massif rim).
@@ -1118,6 +1207,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const float FlipThreshold = bAIControlled ? 1.15f : 2.1f;
 		if (FlipTimer > FlipThreshold)
 		{
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] RecoverFlip ai=%d pos=(%.0f,%.0f,%.0f) spd=%.1f"), bAIControlled ? 1 : 0, PosM.X * 100.f, PosM.Y * 100.f, PosM.Z * 100.f, VelM.Size());
 			RecoverToTrack(bAIControlled);
 			++Resets;
 		}
@@ -1127,6 +1217,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		else StuckTimer = 0.f;
 		if (bAIControlled && StuckTimer > 3.2f)
 		{
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] RecoverStuck ai=%d pos=(%.0f,%.0f,%.0f) spd=%.2f"), 1, PosM.X * 100.f, PosM.Y * 100.f, PosM.Z * 100.f, VelM.Size());
 			RecoverToTrack(false);
 			++Resets;
 		}

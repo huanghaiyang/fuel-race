@@ -128,7 +128,7 @@ namespace FuelConst
 	constexpr float SinaiOriginXCm = 380000.f;
 	constexpr float SinaiHalfCm = 200000.f;      // terrain half extent around the origin
 	constexpr float SinaiPlayHalfCm = 197000.f;  // drivable half extent
-	constexpr int32 SinaiTerrainCells = 900;      // 901^2 verts (811k), 4.44 m cells: high-precision canyon walls / dune crests / crags
+	constexpr int32 SinaiTerrainCells = 1024;     // 1025^2 verts (1.05M), 3.906 m cells == Content/Data/SinaiHeight.bin nodes
 	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
 	constexpr int32 SinaiStageCount = 10;
 }
