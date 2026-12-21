@@ -305,6 +305,100 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - **UI 巡演（14 行）**：编辑器 `-AutoMode=ui -Lang=zh|en` 与打包版 `PackagedUI_zh` / `PackagedUI` 各 11 张（打包版单实例 88 s，exit 0；2560×1440，UI06 为窗口 1920×1080）。目检中文 UI03：14 行完整，第 07 行「贴图清晰度 < 1K >」高亮，第 14 行「恢复默认」在面板内；UI06 显示「贴图清晰度 4K」；UI11 比赛 HUD 中文正常。英文 UI03/UI06 同布局。
 - **回归注意**：重导 118 张 4K 贴图后首次 `-game` 运行会触发纹理平台构建（`LogTexture: Building texture …`），新包首次启动会有一段加载；实拍/测试请勿同时运行多个游戏实例（多实例会互相抢占 GPU 导致 UI 巡演截图延迟或漏帧）。
 
+### 3.4 第三轮返修（2026-12-21）：高级渲染项独立开关 / 崎岖路面俯仰修复 / 全场景碰撞与可撞飞物
+
+用户需求：① 高级渲染项也要能单独调整甚至关闭；② 修复崎岖路面车辆翘头翘尾过重；③ 支持车辆碰撞，为场景中所有物体加入碰撞逻辑，个别小件可以撞飞。
+
+**（1）高级渲染项可单独调整 / 关闭（选项页 18 行，12 行滚动窗口）**
+
+| 模块 | 内容 |
+| --- | --- |
+| `FuelSaveGame.h` | 新增 `GIQuality`(0–3)、`ReflectionQuality`(0–3)、`VirtualShadows`(0/1)、`AntiAliasingQuality`(0–3) 四个字段，`GraphicsVersion = 4`；`GraphicsVersion < 4` 的旧档从 `BaseQuality` 继承四项并回写，`EnsureValid` 始终钳制范围。 |
+| `FuelGraphics.h/.cpp` | `ERow` 在语言行后插入 `RowGI(13)`、`RowReflections(14)`、`RowVirtualShadows(15)`、`RowAntiAliasing(16)`、`RowReset(17)`，`RowCount = 18`，`VisibleRows = 12`。`AdjustRow` 四行左右调档 / 开关并即时 `Apply` + 保存；改动 03–06 或 13–16 任一行都会把预设回算为 CUSTOM（`SyncPresetFromRows`）；`ResetDefaults` 恢复 HIGH + 全部高级项开；`RowLabel / RowHint / RowValue / RowMeter / RowCvar` 与 `FuelLoc.cpp` 中英文条目同步补齐（GI / REFLECTIONS / VIRTUAL SHADOW MAPS / ANTI-ALIASING (TSR)、`ROWS %02d-%02d OF %02d`、`SCROLL // MORE SETTINGS BELOW` 等）。 |
+| `FFuelGraphics::Apply` 实际 cvar | `r.Lumen.DiffuseIndirect.Allow`（GI>0 → 1，否则 0 = 关闭 Lumen 全局光照）、`r.Lumen.Reflections.Allow`（反射≥2 → 1）、`r.SSR.Quality`（反射 0→0 / 1→2 / ≥2→2 / ≥3→3）、`r.Shadow.Virtual.Enable`（0/1，关 = 回退级联阴影贴图）、`r.AntiAliasingMethod`（抗锯齿 0 → 0 关闭；1–3 → 4 即 TSR，档位由 `r.TSR.History.UpdateQuality` = 抗锯齿档、`r.TSR.RejectionAntiAliasingQuality` = 0/1/2 控制）、`r.TSR.History.ScreenPercentage`（100/150/200）、`r.MaxAnisotropy`（4/8/16）、`r.MipMapLODBias`、`r.Streaming.PoolSize`、`r.Streaming.MipBias=0`，全部 `ECVF_SetByGameSetting`。 |
+| `FuelPlayerController.cpp::DrawOptions` | 左列改为 12 行滚动窗口：`First = clamp(GM->OptionsScroll, 0, 18-12)`，标题行 `第 x–y 项 // 共 18 项`，上下箭头与滚动条；右列「当前渲染特性」10 项（Lumen 全局光照 / Lumen 反射 / 虚拟阴影贴图 / 抗锯齿 (TSR) / TSR 超分 / 视距缩放 / 后处理 / 视觉特效 / 动态模糊 / 贴图清晰度）+「引擎状态 // 实时控制台变量」8 个 cvar 实时读数。`AFuelGameMode::OptionsScroll` 由 W/S（手柄 D-Pad）驱动，`OpenOptions` 归零。 |
+| `FuelGameMode.cpp` | `-AutoMode=ui` 时间线延长至约 59.5 s：新增 `UI12_Options_Advanced`（滚到第 13–17 行，18 行列表）与 `UI13_Options_AdvancedOff`（把虚拟阴影贴图关掉、GI/反射/抗锯齿降档 → 预设变「自定义」）。 |
+
+**排障记录（重要）：cvar 优先级**
+
+- 首版巡演日志回读显示 LOW 下 `vsm=1`（期望 0）、`aam=4`（期望 0）、`ppaa=-1`。定位到两个原因：
+  1. `Config/DefaultEngine.ini` 把 `r.Shadow.Virtual.Enable=1`、`r.DefaultFeature.AntiAliasing=4`、`r.AntiAliasingMethod=4` 写在 `[/Script/Engine.RendererSettings]`，引擎按 `ECVF_SetByProjectSetting (0x04)` 应用；`r.MaxAnisotropy=16`、`r.Streaming.PoolSize=2500`、`r.Streaming.MipBias=0` 写在 `[SystemSettings]`，按 `ECVF_SetBySystemSettingsIni (0x05)` 应用。两者优先级都高于 `ECVF_SetByGameSetting (0x03)`，`Set()` 直接被拒。**修复**：从 ini 删除这 6 行（加注释说明缘由），全部交由 `FFuelGraphics::Apply()` 在运行时接管。
+  2. UE 5.9 已无 `r.PostProcessAAQuality` 这个 cvar（`FindConsoleVariable` 返回空 → 回读 -1）。**修复**：改用真实存在的 `r.TSR.History.UpdateQuality` 与 `r.TSR.RejectionAntiAliasingQuality`，日志回读字段 `ppaa` 改为 `tsrq`，并增加 `aniso` / `poolMB` 实时回读。
+- 修复后日志格式：`Graphics applied: … | live: ssgi=… sslr=… ssr=… vsm=… aam=… tsrq=… tsrpct=… aniso=… poolMB=… mb=…`。
+
+**实测记录（编辑器 `-game`，`-AutoDemo -AutoMode=ui -Lang=zh -windowed -ResX=1920 -ResY=1080`，单实例，2026-12-21，exit 0，`shots=13`）**
+
+| 档位 / 操作 | 日志（请求值） | `live:` 实时回读 |
+| --- | --- | --- |
+| 高 HIGH | gi=2 refl=2 vsm=1 aa=2 clarity=4K | ssgi=1 sslr=1 ssr=2 vsm=1 aam=4 tsrq=2 tsrpct=150 aniso=16 poolMB=3200 mb=3 |
+| 中 MEDIUM | gi=1 refl=1 vsm=1 aa=1 | ssgi=1 sslr=0 ssr=2 vsm=1 aam=4 tsrq=1 tsrpct=100 aniso=8 poolMB=1800 |
+| 低 LOW | gi=0 refl=0 vsm=0 aa=0 | **ssgi=0 sslr=0 ssr=0 vsm=0 aam=0 tsrq=0 tsrpct=100 aniso=4 poolMB=1800** |
+| 超高 ULTRA | gi=3 refl=3 vsm=1 aa=3 | ssgi=1 sslr=1 ssr=3 vsm=1 aam=4 tsrq=3 tsrpct=200 aniso=16 poolMB=3200 |
+| 自定义：VSM 关 → 反射降 → GI 降 → AA 降（UI13） | vsm=0 refl=2→1 gi=3→2→1 aa=2→1，预设=自定义 | vsm=0（关闭生效）、sslr 1→0、ssr 2、tsrpct 100、tsrq=1、aam=4 |
+
+- 截图 `Screenshots\UI_zh\UI01…UI13`（13 张）全部生成；目检 **UI03**（高：右列 10 项特性全开 + 引擎状态 ssgi=1 … tsrq=2 …）、**UI04**（低：「虚拟阴影贴图 关」「抗锯齿 (TSR) 关」，引擎状态 `r.Shadow.Virtual.Enable 0`、`r.AntiAliasingMethod 0`、`r.TSR.History.ScreenPercentage 100`）、**UI12**（滚到 06–17 行：13 Lumen 全局光照 极致 / 14 Lumen 反射 极致 / 15 虚拟阴影贴图 开 / 16 抗锯齿 (TSR) 极致，底部「第 6–17 项 // 共 18 项」）、**UI13**（17–18 项 + 恢复默认，预设「自定义 / 各项单独覆盖 // 每个渲染特性均可单独调节或关闭」：Lumen 全局光照 低、Lumen 反射 低、虚拟阴影贴图 关、抗锯齿 (TSR) 低，引擎状态 `r.Shadow.Virtual.Enable 0`、`r.AntiAliasingMethod 4`、`r.TSR.History.ScreenPercentage 100`）。
+
+**（2）崎岖路面车辆翘头 / 翘尾修复（`FuelVehicle.cpp`，`VehicleLocal::FPitchFixParams` + `PitchFix()`）**
+
+- 病根：4 轮独立悬挂 + 刚性俯仰惯量（`PitchInertia=3200`）在沙丘、干河床、山地、碎石段的高速起伏中，前/后轮载荷差会把俯仰角放大（SS7 山地峰值 44.97°、均值 11.74°），车头/车尾剧烈甩动。
+- 方案（默认参数全部可用命令行覆盖：`-NoPitchFix -PitchK= -PitchC= -PitchDead= -PitchAirK= -PitchAirC= -PitchLoadG= -PitchCap= -PitchFilter=1`）：
+  - **着地（Grounded≥2）**：纯俯仰阻尼力矩 `τ = RightAxis · (−PitchRate · GainC · I · (Grounded≥3 ? 1 : 0.5))`，默认 `GainC = 10`、刚度项 `GainK = 0`（第一版把 `−PitchExcess·K` 符号写反——UE 中绕 +Y(右) 轴正旋=低头，导致车头越推越高甚至竖立；修正后默认关闭刚度项，只保留阻尼）。同时把单轮最大载荷钳制在 `MaxLoadG = 3.2 g`（`-PitchLoadG`）。
+  - **空中（Grounded==0）**：朝预测落点的地面法线做自动调平 `τ = RightAxis · ((PitchExcess·AirK − PitchRate·AirC) · I)`，默认 `AirK = 16`、`AirC = 4`，飞坡落地更稳。
+  - 第一版引入的地面零相位预滤波与角速度限速（RateCap）代码保留，但默认停用（`bFilter=false`、`RateCap=0`）——预滤波会把沙丘谷底抬高最多 0.30 m 造成车轮悬空，实测导致 SS2/SS7 翻车（resets=3、峰值 88.87°/44.97°）。
+- **量化 A/B**（`-AutoDemo -AutoMode=pitch -PitchStage=N`，每段 16 s；日志 `PitchTest stage=.. pitchFix=.. peakDeg meanDeg peakRate airPeak topMps resets`；截图 `Screenshots\PitchQA\`，该目录已加入 `.gitignore`）：
+
+| 赛段 | 峰值俯仰° 基线 → 修复 | 均值° | 峰值角速度 rad/s | 腾空峰值 | 最高速 km/h | resets |
+| --- | --- | --- | --- | --- | --- | --- |
+| SS2 沙丘高速（Stage 1） | 14.78 → **12.56** | 3.14 → 2.69 | 1.71 → 1.22 | 0.73 → 0.54 | 33.3 → 35.5 | 0 → 0 |
+| SS5 干河床（Stage 4） | 8.08 → **7.42** | 1.33 → 1.29 | 0.68 → 0.48 | 0.04 → 0.04 | 37.7 → 37.8 | 0 → 0 |
+| SS7 山地攀爬（Stage 6） | 44.97 → **22.82** | 11.74 → 8.04 | 2.48 → 1.93 | 0.90 → 0.45 | 14.2 → 12.9 | 0 → 0 |
+| SS9 碎石攻击（Stage 8） | 6.61 → **6.04** | 1.80 → 1.77 | 0.59 → 0.47 | 0.07 → 0.08 | 42.6 → 42.9 | 0 → 0 |
+
+四个赛段全部改善（SS7 峰值俯仰几乎腰斩、SS2 略降且更快），无翻车、无复位。
+
+**（3）车辆碰撞 + 全场景碰撞体 + 可撞飞小件（`FuelWorld.h/.cpp`）**
+
+| 内容 | 实现 |
+| --- | --- |
+| 数据结构 | `FFuelCollider`（世界盒 / 圆柱：中心、半尺寸、朝向 yaw、半径、`bStatic`、`bKnockable`、`MassKg` 等）与 `FFuelKnockable`（位置/朝向/速度/角速度/半径/质量/原变换）；`FFuelVehicleHit { ImpactMps, bStaticHit, bPropKnocked }` 记录本帧撞击供车辆/音频/震动/UI 使用。 |
+| 静态碰撞体（阻挡） | 地形高度场（轮地接触）+ 全部山体 / 悬崖 / 岩石 / 巨石（圆柱 r 0.72–0.76 m，含扫描模型与散布实例 `RegisterISMColliders`）、建筑、看台、帐篷、清真寺、龙门与终点门塔腿（`RegisterGantryLegs`）、路灯（r 34 cm）、棕榈树干（r 52 cm）、告示牌支撑柱（`RegisterBillboardPosts`）、风力发电机（r 250 cm）、信号塔、PR 赛事龙门/拱门、树干等；峡谷/台地/尖峰等巨型岩板改用「地形裁剪顶点足迹」圆形碰撞体（见下文「全程回归」）—— 岩体重做前 **2078 个碰撞体**（`World built … 2078 colliders (724 knockable props)`），重做后 **3076 个**（`3076 colliders (724 knockable props)`，其中 6 种岩石 227 个实例共 1225 个圆形碰撞体）。 |
+| 可撞飞物（`RegisterISMKnockables` 等，共 **724 个**） | SS2 起点水马（`SM_Sinai_Barrier`，66×300×98 cm）、导向杆、旗杆、轮胎堆、告示牌（RoadBoard，85 kg）、小货箱（scale<0.5 的 `SM_Container`，85 kg）等轻质小件：被撞后按撞击速度获得线速度与翻滚角速度，逐帧积分重力/落地弹跳/地面摩擦（`UpdateKnockables` / `ApplyKnockableTransform`），`StartEvent` / `StartFreeRide` 时 `ResetKnockables()` 复位。 |
+| 车辆响应 | `ResolveVehicleCollisions` 每子步对车体包围体与所有碰撞体求交：静态物把车推出并削减速度（`FFuelVehicleHit.bStaticHit`），可撞飞物触发 `KnockProp` 并被车带飞（不减速或仅少量减速）；HUD/音频/震动按 `ImpactMps` 触发撞击反馈。 |
+| QA 调试 API | `SinaiStageLengthM(Stage)`（米，stage K = GateSample[K]→GateSample[K+1]）、`LogCollidersNear(FromCm, RadiusCm)`、`CountKnockedProps()`、`GetNearestKnockableInfo()`；新增 `-AutoMode=hit`（SS2 水马冲撞 + SS10 终点龙门塔腿撞击两个用例）与 `-AutoMode=pitch`（需求 2 的量化 A/B）。 |
+
+- **实测（`-AutoDemo -AutoMode=hit`，1920×1080，编辑器 `-game`，单实例，2026-12-21，截图 `Screenshots\HitQA\`，已 `.gitignore`）**：
+  - 用例 A（SS2 起点水马行，`At=2..164 m`，横向 `HW+1.05=7.05 m`）：`HitTest A start: colliders=2078 knockables=724 … len=704 HW=6.0`；`HitTest A done: knockHits=4 staticHits=0 maxImpact=13.83 topMps=22.7 knockedProps=4 (+4)` —— `Hit_A2_Knock.png` 可见水马被撞飞翻滚 + 尘烟。
+  - 用例 B（SS10 终点 `SM_Sinai_FinishGate` 塔腿，静态）：`HitTest B done: staticHits=3 knockHits=0 maxImpact=11.56 speedBefore=12.3 speedAfter=6.7 knockedProps=4 (+0)`（约 44 → 25 km/h 被塔腿挡下）；`Hit_B2_Impact.png` 可见车头顶在塔腿旁、尘烟、速度下降。
+  - 另：B 用例起点由 `World->SinaiStagePointCm(9, 1-42/Len9, &Dg)` 取真实终点直道切线（`FFuelTracks::ControlDir(0, ctrl)` 与路线切线在 SS10 终点偏差约 63°，不可用于摆放）。
+
+**全程回归发现并修复：岩体碰撞体挡路（2026-12-21）**
+
+- 碰撞系统接入后先跑 `-AutoMode=sinai` 全程：自动驾驶在 SS3 峡谷 sample≈242（atM≈462 m）反复卡死（`hold=0.2 stuck=0.9`、`resets` 持续递增，16 s 内 4 次复位仍过不去），无法完赛。
+- 新增 `-AutoMode=col`（`AFuelWorld::LogRouteClearance(6.0, 1.15)`）：沿 Event 0 竞赛线折线逐点（每段 4 细分）计算与每个启用碰撞体的 2D 间隙。`BLOCK` = 侵入路面（gap < 600 cm），`EDGE` = 路缘外但进入贴边车身触及范围（gap < 715 cm），逐条输出 `RouteClear: … col# idx c=(…) half=(…) yaw=… round=… knock=… sample=… stage=… atM=… gap=…cm` 与汇总 `RouteClear summary: checked= blocked= edge=`。
+- 首轮审计：`checked=2078 blocked=176 edge=268`。静态 BLOCK 绝大多数是 `SM_Sinai_Cliff_A/B`、`SM_Sinai_Mesa`、`SM_PH_Cliff01/02` 等 15–60 m 级岩板——它们原先按整块网格 AABB 注册成单个 OBB（如 30.8 × 72.8 m），在峡谷弯道处整个盒子把路面"罩住"（gap=0）。截屏 `Screenshots\CanyonQA\Pitch_S03_A.png / Pitch_S03_B.png`（新增 `-PitchAtM=<米>` 传送到 SS3 430 m 处拍摄）证实：SS3 462 m 弯心一块岩板底脚正横在行车线上，车顶着墙 0 km/h。
+- 修复第 1 步——`RegisterRockISM`（顶点足迹）：读取网格 LOD0 顶点，在 2D 网格（最长边 16 格）上占格 → 连通域 → 二分聚类成 ≤3–6 个圆形碰撞体，替代整块 OBB。结果静态 BLOCK 仍 176：因为峡谷岩板约 13 m 埋在地形里，顶点足迹把地下的下半部也算了进去。
+- 修复第 2 步——**地形裁剪**（`RockFootprintCircles`）：对每个网格单元中心采样 `FFuelTerrain::SinaiMeshHeightCm` 地形高度，只统计世界 Z 位于 `[地形 + 30 cm, 地形 + 420 cm]`（汽车高度带）内的顶点；完全埋入地下的实例不生成碰撞体。静态 BLOCK 降到 7（6 个仍在 SS3 236–293 采样点 + 1 个 SS9 路肩巨石 4 cm）。
+- 修复第 3 步——**岩体让道**（`NudgeRocksClearOfRoute`）：生成 ISM 之前，对每个岩板实例用同一「地形裁剪足迹」测与赛车线的最小净空，不足 880 cm（路半宽 600 + 2.8 m 余量）就沿「远离最近路线点」方向水平外推并复测（≤14 次迭代，单次 ≤7 m）。日志：`RockNudge SM_Sinai_Cliff_A: moved=7/48 maxPush=15.3m`、`SM_Sinai_Cliff_B: moved=2/29 maxPush=2.5m`、`SM_PH_Cliff02: moved=7/61 maxPush=10.4m`、`SM_Sinai_Mesa / Spire / SM_PH_Cliff01: moved=0`。共 16 块岩板外移，弯心内侧留出缓冲，岩壁其余部分不变（SS03 实拍仍为完整红色峡谷）。`RockISM` 6 行：Cliff_A 48 实例/348 圆（28,509 顶点）、Cliff_B 29/122（23,709）、Mesa 35/233（19,328）、Spire 25/86（12,934）、PH_Cliff01 29 实例 24 出土/171（3,085）、PH_Cliff02 61/265（4,572），合计 227 实例 92,137 顶点 1,225 圆。
+- 最终审计：`World built … 3076 colliders (724 knockable props)`；`RouteClear summary: checked=3074 blocked=133 edge=241`——**静态 BLOCK 仅剩 1 个**：`col#2282`（SS9 atM≈202.9 m 路肩的 `SM_PH_Boulder`，圆半径 2.04 m、距中线 5.96 m，仅 4 cm 搭到 6 m 路缘，属于正常路肩障碍）；其余 132 个 BLOCK 全为可撞飞小件（水马/导向杆/旗杆/轮胎堆/路牌/小货箱）；静态 EDGE 46 个（龙门/终点门塔腿 6.7–7.1 m、路灯 6.7–6.8 m 等立在路缘外侧）。（早期草稿记录的 3038 / `col#2244` / `checked=3036` 为岩石圆数上限调整前的一次中间测量，以本条最终值为准。）
+- **整程复测（`-AutoDemo -AutoMode=sinai`，单实例，2026-12-21）**：`RESULT event=0 time=344.24 place=2 medal=3 reward=5200 newBest=1` —— **05:44.24 完赛、金牌、P2/4、0 次复位**（全 1041 个采样点 `resets=0` 最大值 0），SS3 弯心处短暂减速到 ~3 m/s 后正常通过，全程带碰撞完成；截图 `Screenshots\SinaiQA\`（10 张；SS07 因连续两次截屏请求排队丢帧未落盘，属截图队列偶发，非玩法问题）。
+- 重跑 `-AutoMode=hit` 回归：`HitTest A done: knockHits=5 staticHits=0 maxImpact=13.60 topMps=22.6 knockedProps=5 (+5)`；`HitTest B done: staticHits=3 knockHits=0 maxImpact=11.58 speedBefore=12.4 speedAfter=6.8 knockedProps=5 (+0)`，碰撞判定不受岩体重做影响。
+
+**打包版冒烟发现并修复：Shipping 启动崩溃（岩石 CPU 顶点数据被剥离，2026-12-21 11:05–11:35）**
+
+- 现象：第三轮首次 Shipping 包（11:03 `EXIT=0`）的 `-AutoMode=ui -Lang=zh` 冒烟通过（13 张，exit 0）；紧接着的 `-AutoMode=ui -Lang=en` 连续 3 次在启动约 26–32 s 后以退出码 3 结束、0 张截图，`Saved\PackagedUser\Saved\Crashes\*\CrashContext.runtime-xml` 记录 `Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000017d6b2d0000` + `UEMinidump.dmp`。移走 `FuelProfile_Auto.sav` 后仍复现（排除存档/语言因素；zh 通过只是未定义行为的偶发）。
+- 定位：用 `dbghelp!SymFromAddrW` 对 `Build\Windows\FuelRace\Binaries\Win64\FuelRace-Win64-Shipping.pdb` 符号化 PCallStack（RVA 0x479559e 起）→ `FuelWorldLocal::RockFootprintCircles+0x51e [FuelWorld.cpp:152] ← AFuelWorld::RegisterRockISM+0x140 [FuelWorld.cpp:2588] ← AFuelWorld::BuildSinaiProps ← AFuelWorld::BuildWorld ← AActor::DispatchBeginPlay ← AFuelGameMode::BeginPlay`。
+- 根因：`FStaticMeshLODResources::SerializeBuffers`（引擎 `StaticMesh.cpp`）中 `bNeedsCPUAccess = !FPlatformProperties::RequiresCookedData() || OwnerStaticMesh->bAllowCPUAccess`，`FPositionVertexBuffer::Serialize` 只有在 `bNeedsCPUAccess` 为真时才把顶点数据留在 CPU（`Data` 指针有效）。6 个岩石网格资产 `SM_Sinai_Cliff_A/B`、`SM_Sinai_Mesa`、`SM_Sinai_Spire`、`SM_PH_Cliff01/02` 的 `allow_cpu_access` 均为 `False`（原 `Tools/import_assets.py` 未设置），Cooked 构建里 `GetNumVertices()` 仍返回顶点数但 `Data == nullptr`，`VertexPosition(V)` 解引用空指针。编辑器 `-game`（未 cook）始终正常，故此前所有编辑器回归均未暴露。
+- 修复（三处）：
+  1. `Tools/enable_rock_cpu_access.py`（编辑器命令行 `-run=pythonscript`）对上述 6 个资产设 `allow_cpu_access=True` 并保存（日志 `[FR-CPUACC] … allow_cpu_access False -> True save=True/True`）；`Tools/import_assets.py` 同步写入该属性，防止以后重导资产时丢失。
+  2. `RegisterRockISM` / `NudgeRocksClearOfRoute` / `RockFootprintCircles` 统一以 `PB && PB->GetVertexData()` 判定顶点数据可用；被剥离时输出 Warning 并跳过（不再崩溃）。
+  3. 新增 `-AutoDiag=<绝对路径>`：`AFuelWorld::BuildWorld` 结束时写一行文本 `colliders=… knockables=… rockMeshes=… rockInstances=… rockVerts=… rockNoCpuData=… rockCircles=…`。因 Shipping 无日志，用它直接核验打包版世界构建结果。
+- 验证：
+  - 编辑器 `-AutoMode=col`（含 `-AutoDiag`）：`colliders=3076 knockables=724 rockMeshes=6 rockInstances=227 rockVerts=92137 rockNoCpuData=0 rockCircles=1225`；6 行 `RockISM`（348/122/233/86/171/265 圆）与修复前逐项一致，`RouteClear summary: checked=3074 blocked=133 edge=241`（静态 BLOCK 仍仅 `col#2282` 路肩巨石 1 个）。
+  - 重打包：`BuildCookRun` **EXIT=0**（BuildCookRun time 141.46 s），`Build\Windows\FuelRace.exe` 11:28:19 / `FuelRace-Win64-Shipping.exe` 11:27:26。
+  - 打包版中文冒烟 `FuelRace.exe -AutoDemo -AutoMode=ui -Lang=zh -AutoShotDir=…\Screenshots\PackagedUI_zh -UserDir=…\Saved\PackagedUser -AutoDiag=…\diag_smoke_ui_zh.txt`：**177 s，exit 0，13 张**，0 崩溃目录，diag `colliders=3076 knockables=724 rockMeshes=6 rockInstances=227 rockVerts=92137 rockNoCpuData=0 rockCircles=1225`（与编辑器完全一致 → 打包版岩石足迹碰撞体确实生成）。
+  - 打包版英文冒烟 `-Lang=en`（`Screenshots\PackagedUI`）：**198 s，exit 0，13 张**，0 崩溃，diag 同上。修复前同一用例 3/3 次 exit 3。
+  - 本机打包版输出分辨率为 3840×2160（原生 4K；`-windowed -ResX=2560 -ResY=1440` 在 Shipping 下按桌面分辨率渲染，UI03 zh 显示 输出分辨率 3840 x 2160）。目检打包版英文 UI12（第 6–17 项 / 共 18 项、ULTRA、右侧 `r.Lumen.DiffuseIndirect.Allow 1 / r.Shadow.Virtual.Enable 1 / r.TSR.History.ScreenPercentage 200`）与中文 UI03（高预设、第 07 行贴图清晰度 `< 1K >` 高亮、`r.TSR.History.ScreenPercentage 150 / r.MipMapLODBias 2`）、UI04/UI13（LOW 时 `r.Lumen.DiffuseIndirect.Allow 0 / r.Shadow.Virtual.Enable 0 / r.AntiAliasingMethod 0`；自定义关 VSM `0`）——18 行选项与高级渲染开关在 Shipping 下同样生效。
+
 ## 4. 功能自检清单
 
 - [x] 标题 → 赛事 → 倒计时 → 比赛 → 结算 → 返回 全流程可走通并自动完赛（HD 重测：106.74 s，银牌，P3/4；初版 96.40 s 金牌）。
@@ -315,14 +409,18 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - [x] 存档可写入/读取（`FuelProfile` / `FuelProfile_Auto`，结算后提示 PROFILE SAVED 且信用点、奖牌累计）。
 - [x] 打包 Shipping 版可独立启动并完成自动巡演（不依赖编辑器）。
 - [x] 所有临时文件、缓存、资源均在 D 盘 `D:\sgames\fuel-race\` 内生成（`Tools\Env.ps1`；`Run_FuelRace.bat` 附带 `-UserDir`）。
-- [x] 西奈 10 赛段点对点拉力（Event 0）全流程：起点发车 → 10 道赛段门 → 终点冲线 → 结算（`-AutoMode=sinai` 玩家自动驾驶 05:38.032 完赛、金牌、P2/4、+5,200 信用点、检查点 10/10）。
+- [x] 西奈 10 赛段点对点拉力（Event 0）全流程：起点发车 → 10 道赛段门 → 终点冲线 → 结算（`-AutoMode=sinai` 玩家自动驾驶 05:38.032 完赛、金牌、P2/4、+5,200 信用点、检查点 10/10；**第三轮接入碰撞后复测 05:44.24 完赛、金牌、P2/4、0 复位**，见 3.4）。
+- [x] **高级渲染项可单独调整 / 关闭**（第三轮）：Lumen 全局光照、Lumen 反射、虚拟阴影贴图、抗锯齿 (TSR) 四行各自可调可关；`-AutoMode=ui` 巡演日志实时回读 LOW=`ssgi=0 sslr=0 ssr=0 vsm=0 aam=0 tsrq=0 tsrpct=100 aniso=4`、HIGH=`1/1/2/1/4/2/150/16`、ULTRA=`ssr=3 tsrq=3 tsrpct=200`、自定义关 VSM/降反射/降 GI/降 AA 全部生效（见 3.4）。
+- [x] **崎岖路面俯仰修复**（第三轮）：SS2/SS5/SS7/SS9 四段 A/B —— 峰值俯仰 14.78→12.56° / 8.08→7.42° / 44.97→22.82° / 6.61→6.04°，无复位（见 3.4）。
+- [x] **全场景碰撞 + 724 个可撞飞小件**（第三轮）：3076 个碰撞体；`-AutoMode=hit` 水马撞飞 5 个、SS10 龙门塔腿静态挡停（44→25 km/h）；`-AutoMode=col` 净空审计静态 BLOCK 仅剩 1 个路肩巨石；`-AutoMode=sinai` 全程带碰撞 0 复位完赛（见 3.4）。
+- [x] **打包版 Shipping 冒烟（第三轮最终包）**：`-AutoMode=ui -Lang=zh` 177 s / `-Lang=en` 198 s 均 exit 0、各 13 张（3840×2160）、0 崩溃；`-AutoDiag` 回读 `colliders=3076 knockables=724 rockMeshes=6 rockInstances=227 rockVerts=92137 rockNoCpuData=0 rockCircles=1225` 与编辑器一致（岩石足迹碰撞体在 Shipping 中生效）；截图抽检 18 行选项、LOW 关闭高级渲染、自定义关 VSM 均正确（见 3.4「打包版冒烟发现并修复」）。
 - [x] 西奈 10 赛段定点实拍 12 张 1920×1080（`-AutoMode=photo`），每张 HUD 赛段号与画面一致，车停在路面上。
 - [x] 西奈美术：4 km×4 km 高精度地形（顶点色分区 + 砂砾法线 + 4 种叠加层）、10 套赛段路面贴图 + 法线、红海海面与海岸线、16 个 Blender 道具（龙门 / 终点门 / 看台 / 水马 / 旗杆 / 导向杆 / 路灯 / 帐篷 / 轮胎堆 / 棕榈 / 清真寺 / 4 建筑 / 告示牌）；横幅/牌面/观众/旗帜/车辙/龟裂均为贴图，文字零几何。
 - [x] 西奈打包版 Shipping 冒烟（见 2.6）。
-- [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 14 行设置页；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、贴图清晰度（1K/2K/4K，见 3.3）、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限逐项可调，改动即时生效（`Graphics applied` 日志 + 遥测 cvar 读数 + 实际窗口尺寸变化三重佐证）并写入存档（`FuelProfile_Auto` 存档含 14 个画质字段，旧存档按 `GraphicsVersion<1/<2/<3` 自动升级）；`F2` 可全局循环预设（见 2.8）。
+- [x] **画质调整**：标题 `OPTIONS // GRAPHICS & DISPLAY` 与暂停 `GRAPHICS & DISPLAY` 可进 **18 行**设置页（12 行滚动窗口，标题行 `第 x–y 项 // 共 18 项`）；预设 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 与分辨率缩放、阴影、视距、特效、后处理、贴图清晰度（1K/2K/4K，见 3.3）、动态模糊、渲染分辨率、显示模式、垂直同步、帧率上限、语言、**14 Lumen 全局光照 / 15 Lumen 反射 / 16 虚拟阴影贴图 / 17 抗锯齿 (TSR)** 逐项可调（高级四项可单独关闭），改动即时生效（`Graphics applied` 日志含 `live:` cvar 实时回读 + 遥测面板读数 + 实际窗口尺寸变化三重佐证）并写入存档（`GraphicsVersion=4`，旧存档自动升级）；`F2` 可全局循环预设（见 2.8、3.4）。
 - [x] **手柄完全支持**：Xbox 手柄（XInput 动态加载）驾驶 RT 油门 / LT 刹车 / LS 转向 / A 手刹漂移 / X·RB 氮气 / Y·LB 切镜头 / B 复位 / VIEW·RB 切天气 / Start 暂停与返回；菜单 D-Pad 与左摇杆导航（带连发）/ A 确认 / B 返回 / Start 暂停页返回；HUD 图例与提示随当前设备在键帽与 Xbox 字形间切换（UI01→UI02、UI07、UI09–UI11）；震动反馈代码路径（路感/氮气/离地/撞击/过点）经 `FFuelGamepad::SetRumble` 输出（见 2.8）。
-- [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` 11 张截图（`Screenshots/UI/UI01…UI11`）全流程走通（见 2.8）。
-- [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 14 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
+- [x] 虚拟 XInput 手柄 QA 巡演 `-AutoMode=ui` **13 张**截图（`Screenshots/UI/UI01…UI13`、`UI_zh/UI01…UI13`）全流程走通（见 2.8、3.4；UI12/UI13 为高级渲染行与逐项关闭）。
+- [x] **简体中文支持**：全部界面（标题/车库/赛事/选项 18 行/暂停/结算/比赛 HUD/自由骑 HUD/横幅/按键图例/天气·赛段·路面·车辆·涂装名）English ⇄ 简体中文可切换，`-Lang=zh|en` 即时生效并写入存档 `Language`；无 `-Lang` 时按存档 → 系统语言（中文 Windows 自动中文）；编辑器 `-game` 与 Shipping 打包版均实拍验证中文可读、无溢出（`Screenshots/UI_zh`、`Demo_zh`、`Sinai_zh`、`PackagedUI_zh`，见 2.9）；英文回归 `Screenshots/UI`、`Photo`、`PackagedUI` 无变化。
 - [x] **贴图 4K 升级 + 贴图清晰度 1K/2K/4K**：118 张世界/车辆/西奈贴图升级至 4K 规格（旧 1K/2K 贴图保留归档于 `RawAssets/LegacyTextures_1K2K/`）；选项第 07 行「贴图清晰度」默认 4K，可切 1K/2K/4K 并即时生效、写入存档；4K vs 旧图 Laplacian 锐度提升 1.16×–1.73×，编辑器与 Shipping 打包版三档对比单调（见 3.3）。
 
 ## 5. 已知限制
@@ -337,3 +435,8 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 中文本地化为 `FuelLoc.cpp` 内置对照表（约 350 条），未接入 UE 的 `.po / FText` 管线（UI 全部为 Canvas 自绘）；仅 English 与简体中文两种语言；AI 车手姓名、按键名与引擎控制台变量名保留英文。
 - 系统语言自动检测：编辑器 `-game` 看 UE culture（`zh*`），Windows 上再回退到系统显示语言 `GetUserDefaultUILanguage()`；本机中文 Windows 下两条「无存档、无 `-Lang`」首次启动用例（编辑器 `upgraded=1`、Shipping 全新 `PackagedUser_SysLang`）均已实测进入中文；非中文 Windows 将回退英文（未在非中文系统上实测）。
 - 中文整程验证说明见 2.9 的 `Sinai_zh` 行；PR 环线赛事（STORM CHASE）自动驾驶未在 220 s 内完赛属既有行为，未在本轮处理。
+- 碰撞仅覆盖「车辆 ↔ 场景物体」（地形/山体/岩石/建筑/看台/龙门/灯杆等静态物 + 水马/导向杆/旗杆/轮胎堆/路牌/小货箱等可撞飞小件）；未做车与车之间的碰撞（AI 车与玩家车可互相穿过）。
+- Shipping 构建不写日志文件：打包版的世界构建/碰撞数据通过 `-AutoDiag=<绝对路径>` 输出的单行文本核验；打包版测试会使用独立存档槽 `FuelProfile_Auto`（`-UserDir` 指向 `Saved\PackagedUser`）。
+- 6 个用于运行时碰撞足迹计算的岩石网格（`SM_Sinai_Cliff_A/B`、`SM_Sinai_Mesa`、`SM_Sinai_Spire`、`SM_PH_Cliff01/02`）开启了 `AllowCPUAccess` 以便 Cooked 构建保留 CPU 顶点数据（约 +1.1 MB 顶点内存）；若以后重导这些网格，`Tools/import_assets.py` 会自动补上该属性。
+- 个别峡谷岩板在弯道处为让出 8.8 m 净空被自动外推（`NudgeRocksClearOfRoute`，最多 15.3 m，共 16 块），对应弯心岩壁比原布置略外扩。
+- `r.Nanite.ProjectEnabled=False`（项目未启用 Nanite），因此高级渲染项中没有 Nanite 开关。

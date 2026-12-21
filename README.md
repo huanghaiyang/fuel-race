@@ -30,7 +30,9 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | 贴图清晰度 | Options 第 07 行「贴图清晰度 / TEXTURE CLARITY」按 `A`/`D` 在 **1K ⇄ 2K ⇄ 4K** 间切换（即时生效并存档） | 同左，`D-PAD L/R` 切换 |
 
 - 手柄震动：随车速的路感低频震动、氮气高频震动、离地/落地撞击/过检查点的脉冲震动。
-- 画质设置（OPTIONS 页，14 行，改动即时生效并写入存档）：01 画质预设（LOW / MEDIUM / HIGH / ULTRA / CUSTOM）、02 分辨率缩放 50–100%、03 阴影档位、04 视距档位、05 特效档位、06 后处理档位、**07 贴图清晰度（1K / 2K / 4K）**、08 动态模糊开关、09 渲染分辨率（1280×720 … 3840×2160）、10 显示模式（全屏独占 / 无边框桌面 / 窗口）、11 垂直同步、12 帧率上限（30/60/120/144/240/不限）、13 语言（ENGLISH / 简体中文）、14 恢复默认；右侧实时遥测面板显示 FPS、帧时间、实时输出分辨率、渲染特性开关与 8 个引擎 cvar 读数。
+- 画质设置（OPTIONS 页，共 **18 行**，12 行滚动窗口，标题行显示 `第 x–y 项 // 共 18 项`，改动即时生效并写入存档）：01 画质预设（LOW / MEDIUM / HIGH / ULTRA / CUSTOM）、02 分辨率缩放 50–100%、03 阴影档位、04 视距档位、05 特效档位、06 后处理档位、**07 贴图清晰度（1K / 2K / 4K）**、08 动态模糊开关、09 渲染分辨率（1280×720 … 3840×2160）、10 显示模式（全屏独占 / 无边框桌面 / 窗口）、11 垂直同步、12 帧率上限（30/60/120/144/240/不限）、13 语言（ENGLISH / 简体中文）、**14 Lumen 全局光照（关 / 低 / 中 / 高 / 极致）**、**15 Lumen 反射（关 / 低 / 中 / 高 / 极致）**、**16 虚拟阴影贴图（关 / 开，关=回退级联阴影）**、**17 抗锯齿 TSR（关 / 低 / 中 / 高 / 极致，关=无抗锯齿）**、18 恢复默认；右侧实时遥测面板显示 FPS、帧时间、实时输出分辨率、10 项渲染特性开关与 8 个引擎 cvar 实时读数（`r.Lumen.DiffuseIndirect.Allow` / `r.Lumen.Reflections.Allow` / `r.SSR.Quality` / `r.Shadow.Virtual.Enable` / `r.AntiAliasingMethod` / `r.TSR.History.ScreenPercentage` / `r.TSR.History.UpdateQuality` / `r.MaxAnisotropy`）。
+- **高级渲染项可单独调节 / 关闭**：14–17 行四行高级渲染项任意一项改动都会把预设切到「自定义」（CUSTOM），可单独关闭 Lumen 全局光照、Lumen 反射、虚拟阴影贴图（回退 CSM）、抗锯齿（TSR 关闭，同时 TSR 历史屏幕百分比回到 100）；存档 `GraphicsVersion=4`，旧档按基础档位自动继承四项。
+- **车辆碰撞与可撞飞小件**：全场景 3038 个碰撞体 —— 山体、峡谷岩壁、巨石、建筑、看台、龙门/终点门塔腿、路灯、棕榈、风力发电机、信号塔等为静态阻挡（撞上会被挡住并减速）；水马、导向杆、旗杆、轮胎堆、告示牌、小货箱等 724 个轻质小件可被撞飞翻滚（`-AutoMode=hit` 验证：SS2 水马 4 个被撞飞、SS10 龙门塔腿把车从 44 km/h 挡到 25 km/h）。峡谷岩板采用「地形裁剪顶点足迹」圆形碰撞体，并在生成时自动外推让出 8.8 m 净空，弯心不再有隐形墙。
 - **贴图清晰度 1K / 2K / 4K（旧贴图未删除）**：世界、Poly Haven 实拍、车辆与车轮等贴图已全部升级到 4K（详见 `Docs/AssetPipeline.md`）；旧 1K/2K 贴图归档保留在 `RawAssets\LegacyTextures_1K2K\`（117 个文件，255 MB，不参与运行时加载）。游戏内第 07 行「贴图清晰度」默认 **4K**，可选 **1K / 2K / 4K**：通过引擎全局材质 mip 偏置 `r.MipMapLODBias`（0 / 1 / 2）与流送池上限（3200 / 2200 / 1200 MB）、各向异性（16 / 16 / 8）实时限制贴图最高采样分辨率，**不删除、不重导任何贴图资产**；也可用命令行 `-TextureClarity=1k|2k|4k` 强制档位。
 - **简体中文**：全部界面（标题、车库、赛事、选项、暂停、结算、比赛 HUD、自由骑 HUD、横幅、按键提示、天气/赛段/路面/车辆/涂装名称）均提供英文原文与简体中文两套文案，切换立即全界面生效并写入存档；未指定 `-Lang` 且存档无记录时跟随系统语言（中文 Windows 自动进入中文）。
 
@@ -43,10 +45,11 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | 3 场赛事 | **SINAI RALLY RAID**（10 赛段点对点，金标 06:25.000，奖金 5,200，GOLDEN HOUR）<br>**STORM CHASE**（2.03 km，2 圈，雷暴，9 检查点，金标 02:08.000，奖金 4,200）<br>**WHITEOUT**（2.98 km，1 圈，暴雪，12 检查点，金标 02:32.000，奖金 5,600） |
 | 极端天气 | CLEAR（金色时刻）/ SANDSTORM（沙尘暴，抓地 92%）/ THUNDERSTORM（雷雨 + 闪电 + 雨幕，抓地 82%）/ BLIZZARD（暴雪白雾 + 雪粒，抓地 72%）；天气实时插值，影响抓地、能见度、车灯、粒子与 HUD |
 | AI 对手 | 每场 3 名 AI 车手（K. VOLKOV / S. ROURKE / M. ADEYEMI），技能与车辆各不相同，Pure-Pursuit 循迹 + 弯道降速 + 氮气策略 |
+| 车辆物理与碰撞 | 4 轮独立悬挂 + 地形高度采样；沙丘/干河床/山地/碎石高速起伏时俯仰阻尼（默认 `GainC=10`、`MaxLoadG=3.2g`）+ 腾空自动调平（`AirK=16 / AirC=4`），SS7 山地峰值俯仰 44.97°→22.82°、四个崎岖赛段全部改善且 0 复位；全场景 **3038 个碰撞体**：山体/峡谷岩壁/巨石/建筑/看台/龙门塔腿/路灯/棕榈/风机等静态阻挡，水马/导向杆/旗杆/轮胎堆/路牌/小货箱等 **724 个可撞飞小件**（被撞后翻滚飞出，发车/自由骑自动复位） |
 | 3 辆车 × 4 涂装 = 12 套外观 | **DUNE REAPER**（Baja 奖杯卡车，205 km/h）、**RIDGE BREAKER**（拉力 4×4，214 km/h）、**SAND VIPER**（中置引擎沙地 Buggy，198 km/h）；每车 4 种涂装，可在 GARAGE 实时旋转预览并即时切换。**车辆为高精度模型 + PBR 贴图集**：车身 9.7–13.4 万面、车轮 2.1–2.4 万面；每车 4K BaseColor 涂装图集（4 套）+ 4K Normal/ORM/2048² Emissive 图集，车轮 2048² BaseColor/Normal/ORM 图集；车名、号码、赞助标、轮胎侧壁字等全部文字/徽标均为贴图绘制，**不做文字几何** |
 | 自由探索 + 12 个燃料缓存 | FREE RIDE 模式全图自由行驶，12 个发光燃料缓存收集点（每个 +250 信用点，粒子+音效+横幅提示，集齐 12 个触发全图完成提示），小地图实时标注未收集缓存 |
 | 存档 | 信用点、奖牌、个人最佳、已收集缓存、当前车辆与涂装、画质与显示设置、界面语言自动保存（`Saved/SaveGames/FuelProfile`） |
-| 界面 | 全自绘 Canvas 矢量风格 HUD：标题（5 项：EVENTS / FREE RIDE / GARAGE / OPTIONS / QUIT）、车库、赛事选择（含路线图）、**选项页 OPTIONS // GRAPHICS & DISPLAY（14 行画质/显示/贴图清晰度/语言设置 + 实时渲染遥测面板）**、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气/随设备切换的按键提示）、倒计时与 GO!、检查点横幅、暂停菜单（4 项，可直达选项）、结算面板（用时/奖牌/名次/遥测/奖金）；**全部界面支持 English ⇄ 简体中文即时切换**（中文字形经 Slate 默认字体 CJK 回退渲染，换行按中文逐字断行且标点不落行首） |
+| 界面 | 全自绘 Canvas 矢量风格 HUD：标题（5 项：EVENTS / FREE RIDE / GARAGE / OPTIONS / QUIT）、车库、赛事选择（含路线图）、**选项页 OPTIONS // GRAPHICS & DISPLAY（18 行，12 行滚动窗口：画质/显示/贴图清晰度/语言 + 高级渲染 Lumen 全局光照 / Lumen 反射 / 虚拟阴影贴图 / 抗锯齿 TSR + 恢复默认，附实时渲染遥测面板）**、比赛 HUD（名次/圈数/计时/检查点/小地图/速度表/氮气环/状态标签/天气/随设备切换的按键提示）、倒计时与 GO!、检查点横幅、暂停菜单（4 项，可直达选项）、结算面板（用时/奖牌/名次/遥测/奖金）；**全部界面支持 English ⇄ 简体中文即时切换**（中文字形经 Slate 默认字体 CJK 回退渲染，换行按中文逐字断行且标点不落行首） |
 | 音频 | 引擎/风噪/氮气 3 条循环 + 雷声、检查点、完赛、4 个 UI 音效（全部程序化合成） |
 
 ## 截图
@@ -65,14 +68,14 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 | `FreeRide/Auto_Free_{Clear,Sandstorm,Thunder,Blizzard}.png` | 自由骑 4 种天气 |
 | `Event2_StormChase/Auto_Race_01..04.png` | STORM CHASE（雷暴 2 圈赛） |
 | `Event3_Whiteout/Auto_Race_01..04.png` | WHITEOUT（暴雪赛，含 CHECKPOINT 横幅） |
-| `UI/UI01_Root_Keyboard.png` … `UI/UI11_Race_GamepadHud.png` | **画质设置 + 虚拟 XInput 手柄巡演（English）**（`-AutoMode=ui -Lang=en`）：UI01 标题键盘图例 / UI02 手柄导航后图例切换 / UI03 HIGH 预设 / UI04 LOW 预设 / UI05 ULTRA 预设 / UI06 WINDOWED 1920×1080 / UI07 手柄 RT+LS 驾驶自由骑 / UI08 Start 返回标题 / UI09 暂停菜单（手柄图例）/ UI10 暂停中打开选项 / UI11 比赛 HUD 手柄提示 |
-| `UI_zh/UI01_Root_Keyboard.png` … `UI_zh/UI11_Race_GamepadHud.png` | 同一巡演的中文版（`-AutoMode=ui -Lang=zh`）：标题/选项 14 行（含「07 贴图清晰度 1K/2K/4K」与「13 语言 简体中文」）/遥测/暂停/比赛 HUD/自由骑 HUD 全中文实拍 |
+| `UI/UI01_Root_Keyboard.png` … `UI/UI13_Options_AdvancedOff.png` | **画质设置 + 虚拟 XInput 手柄巡演（English）**（`-AutoMode=ui -Lang=en`）：UI01 标题键盘图例 / UI02 手柄导航后图例切换 / UI03 HIGH 预设 / UI04 LOW 预设（虚拟阴影+抗锯齿关） / UI05 ULTRA 预设 / UI06 WINDOWED 1920×1080 / UI12 高级渲染行（13–17） / UI13 高级渲染逐项关闭→CUSTOM / UI07 手柄 RT+LS 驾驶自由骑 / UI08 Start 返回标题 / UI09 暂停菜单（手柄图例）/ UI10 暂停中打开选项 / UI11 比赛 HUD 手柄提示 |
+| `UI_zh/UI01_Root_Keyboard.png` … `UI_zh/UI13_Options_AdvancedOff.png` | 同一巡演的中文版（`-AutoMode=ui -Lang=zh`，13 张）：标题/选项 18 行滚动窗口（含「07 贴图清晰度 1K/2K/4K」「13 语言 简体中文」「14 Lumen 全局光照 / 15 Lumen 反射 / 16 虚拟阴影贴图 / 17 抗锯齿 (TSR)」）/遥测/暂停/比赛 HUD/自由骑 HUD 全中文实拍；UI12/UI13 为高级渲染行滚到 06–17 行与逐项关闭（虚拟阴影 关 → 预设「自定义」） |
 | `Demo_zh/01_Title.png` … `Demo_zh/07_Race_Action.png` | 中文全流程巡演（`-AutoDemo -Lang=zh`）：中文标题 → 车库 → 赛事 → 比赛实况 |
 | `Sinai_zh/SS01_Start.png` … `Sinai_zh/SS10_Finish_Result.png` | 中文整程实拍（`-AutoMode=sinai -Lang=zh`，1600×900，05:38.765 金牌 P2/4）：10 赛段比赛 HUD、检查点横幅、全中文结算页 |
-| `Photo/SS01_Start.png` … `Photo/SS10_FinishLine.png` | 本轮回归的西奈定点 12 张（`-AutoMode=photo`，ULTRA 预设，4K 贴图清晰度，1920×1080） |
+| `Photo/SS01_Start.png` … `Photo/SS10_FinishLine.png` | 第三轮返修后回归的西奈定点 12 张（`-AutoMode=photo`，ULTRA 预设，4K 贴图清晰度，2560×1440；含岩体让道 + 新碰撞体 + 俯仰修复） |
 | `Packaged/` | 打包版 Shipping 可执行文件的冒烟测试截图（自由骑四天气 + 主流程 01–07） |
-| `PackagedUI/` | 打包版 Shipping 的 `-AutoMode=ui` 冒烟截图（画质选项 14 行含 07 贴图清晰度 + 虚拟手柄巡演 11 张，English，2560×1440） |
-| `PackagedUI_zh/` | 打包版 Shipping 的中文冒烟截图（`-AutoMode=ui -Lang=zh`，14 行选项，11 张，2560×1440） |
+| `PackagedUI/` | 打包版 Shipping（第三轮最终包）的 `-AutoMode=ui -Lang=en` 冒烟截图（**13 张** UI01…UI13：18 行滚动选项 + 高级渲染行 + 虚拟手柄巡演，3840×2160 原生 4K；退出码 0） |
+| `PackagedUI_zh/` | 打包版 Shipping（第三轮最终包）的中文冒烟截图（`-AutoMode=ui -Lang=zh`，**13 张** UI01…UI13，3840×2160；退出码 0） |
 
 ## 从源码构建
 
@@ -97,8 +100,10 @@ Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用
 ## 自动试玩 / QA 参数
 
 ```
-FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-AutoShotDir=截图目录] [-Lang=en|zh] [-TextureClarity=1k|2k|4k]
+FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui|pitch|hit|col] [-AutoEvent=0|1|2] [-AutoRaceTime=秒] [-PitchStage=0..9] [-PitchAtM=米] [-AutoShotDir=截图目录] [-Lang=en|zh] [-TextureClarity=1k|2k|4k] [-AutoDiag=诊断文本路径]
 ```
+
+- `-AutoDiag=<绝对路径>`：`BuildWorld` 结束时把世界构建诊断写成一行文本 `colliders=… knockables=… rockMeshes=… rockInstances=… rockVerts=… rockNoCpuData=… rockCircles=…`（Shipping 构建不写日志，打包版冒烟用它与编辑器结果对照，确认碰撞体与岩石足迹碰撞体均已生成）。
 
 - `-Lang=en|zh`：强制界面语言（也接受 `en-US / english / zh-CN / zh-Hans / chinese / cn`）；不带该参数时：`-AutoMode=race|free|sinai|photo` 固定英文以保证回归截图可比，默认巡演与 `ui` 巡演跟随存档 `Language`，存档为 -1 时跟随系统语言。启动日志会打印 `[FuelRace] Language: <名称> (cmd=… profile=…)`。
 - `-TextureClarity=1k|2k|4k`（也接受 `0/1/2`）：仅自动试玩使用，强制本次运行的「贴图清晰度」档位（等效于在选项第 07 行切换并保存），用于 1K/2K/4K 对比实拍与打包版冒烟；启动后日志 `[FuelRace] Graphics applied:` 会打印 `clarity=… mipBias=… pool=…`。
@@ -108,7 +113,10 @@ FuelRace.exe -game -AutoDemo [-AutoMode=race|free|sinai|photo|ui] [-AutoEvent=0|
 - `-AutoMode=free`：直接进入自由骑，顺序拍 4 种天气 `Auto_Free_Clear/Sandstorm/Thunder/Blizzard`。
 - `-AutoMode=sinai`：西奈 10 赛段自动驾驶整程巡游：起点发车格截 `SS01_Start`，之后每通过一道赛段门 1.5 s 后截 `SS02_Stage` … `SS10_Stage`，完赛截 `SS10_Finish_Result`（`-AutoRaceTime` 默认 430 s 兜底超时）。
 - `-AutoMode=photo`：西奈定点美术馆巡拍：沿路线停靠 12 个机位（使用路线采样器精确落在路面上，HUD 赛段标签同步），以 ULTRA 预设输出 `SS01_Start` … `SS10_FinishLine`（1920×1080）。
-- `-AutoMode=ui`：**画质选项 + 虚拟 XInput 手柄 QA 巡演**（约 48 s 游戏内时间线、11 张截图 `UI01…UI11`）：键盘打开标题 → 注入 `FFuelPadRaw` 让标题图例切到手柄 → 进 OPTIONS（14 行）先在第 07 行切「贴图清晰度」4K→2K→1K（UI03 拍 1K 档）再切回 4K，接着切 LOW / ULTRA / 90% 缩放 → 切 WINDOWED 1920×1080 → 切回 BORDERLESS → 返回标题进 FREE RIDE 用 RT+LS+X+A 驾驶 → Start 回标题 → 进 SINAI RALLY RAID → Start 暂停 → 打开选项 → 返回暂停 → Start 恢复比赛；每步截图并写 `[FuelRace] Graphics applied / Active input device / Screenshot requested` 日志。该模式会真正应用窗口/分辨率切换（默认存档槽 `FuelProfile_Auto`）。
+- `-AutoMode=ui`：**画质选项 + 虚拟 XInput 手柄 QA 巡演**（约 59.5 s 游戏内时间线、13 张截图 `UI01…UI13`）：键盘打开标题 → 注入 `FFuelPadRaw` 让标题图例切到手柄 → 进 OPTIONS（18 行滚动窗口）先在第 07 行切「贴图清晰度」4K→2K→1K（UI03 拍 1K 档）再切回 4K，接着切 LOW / HIGH / ULTRA / 90% 缩放 → 切 WINDOWED 1920×1080 → 切回 BORDERLESS → 滚到 13–17 行高级渲染项（UI12：Lumen 全局光照 / Lumen 反射 / 虚拟阴影贴图 / 抗锯齿 TSR / 恢复默认）→ 依次把抗锯齿降为关、虚拟阴影贴图关、Lumen 反射关、Lumen 全局光照关闭（UI13：预设变「自定义」、右侧引擎状态实时 cvar 读数随之变化）→ 返回标题进 FREE RIDE 用 RT+LS+X+A 驾驶 → Start 回标题 → 进 SINAI RALLY RAID → Start 暂停 → 打开选项 → 返回暂停 → Start 恢复比赛；每步截图并写 `[FuelRace] Graphics applied（含 live: ssgi sslr ssr vsm aam tsrq tsrpct aniso poolMB mb 实时回读）/ Active input device / Screenshot requested` 日志。该模式会真正应用窗口/分辨率切换（默认存档槽 `FuelProfile_Auto`）。
+- `-AutoMode=pitch -PitchStage=N [-PitchAtM=M] [-NoPitchFix]`：**崎岖路面俯仰 QA**——把车传送到第 N 赛段（0=SS1…9=SS10；`-PitchAtM` 可指定赛段内米数）交给自动驾驶 16 s，结束时打印 `PitchTest stage=.. pitchFix=.. peakDeg= meanDeg= peakRate= airPeak= topMps= resets=`，并抓拍 `Pitch_S0X_A/B` 两张图；用于俯仰修复的量化 A/B（见 `Docs/QA_Report.md` §3.4）。
+- `-AutoMode=hit`：**碰撞 QA**——用例 A 在 SS2 起点水马行以 22 m/s 撞飞可撞飞水马（日志 `HitTest A … knockHits=4 knockedProps=4`）；用例 B 撞 SS10 终点龙门塔腿（静态，`staticHits=3 speedBefore=12.3 speedAfter=6.7`）。抓拍 `Hit_A1_Barriers / Hit_A2_Knock / Hit_B2_Impact`。
+- `-AutoMode=col`：**碰撞净空审计**——启动后调用 `World->LogRouteClearance(6.0, 1.15)` 沿整条竞赛线扫描全部碰撞体，逐条输出 `RouteClear: BLOCK|EDGE col#… knock=… stage=… atM=… gap=…cm` 与汇总 `RouteClear summary: checked= blocked= edge=`，用于确认赛道可通行、无非预期挡路体。
 - 自动试玩使用独立存档槽 `FuelProfile_Auto`，不会污染玩家存档；非 `ui` 的自动试玩固定在 HIGH 预设（`photo` 为 ULTRA）并按命令行分辨率运行，保证截图确定性。
 
 ## 目录结构
@@ -123,7 +131,7 @@ ArtSource/Renders/         Blender Cycles 预览图（19 张，含 6 张西奈�
 ArtSource/Refs/Sinai/      10 张西奈赛段效果参考图（复刻依据）
 RawAssets/                 导入前原始资产：Meshes(56 FBX：27 基础 + 22 西奈 + 7 Poly Haven) / Textures(118 PNG：世界 3 + 车辆 30 + 西奈 85，4K/2K 规格) / Audio(10 WAV) / PolyHaven(80 JPG：40 张 4K + 40 张 2K 源，7 个扫描模型 FBX) / LegacyTextures_1K2K(旧 1K/2K 贴图归档，117 文件 255 MB，不参与加载)
 Content/FuelRace/          UE 资产：Meshes(56) / Textures(118) / Materials(10) / Audio(10) / Maps/PrimeRidge
-Tools/                     Env.ps1（环境脚本）、fetch_polyhaven.py（2K/4K 源下载）、build_ph_textures.py（4K 实拍贴图重建，v6）、import_assets.py（导入/材质/地图）、verify_vehicle_assets.py（车辆资产校验）、enable_nanite.py、ue_test.py
+Tools/                     Env.ps1（环境脚本）、fetch_polyhaven.py（2K/4K 源下载）、build_ph_textures.py（4K 实拍贴图重建，v6）、import_assets.py（导入/材质/地图；为 6 个碰撞足迹岩石网格设置 AllowCPUAccess）、enable_rock_cpu_access.py（对已导入的 6 个岩石网格开启 AllowCPUAccess 并保存，Cooked 构建保留 CPU 顶点数据）、verify_vehicle_assets.py（车辆资产校验）、enable_nanite.py、ue_test.py
 Screenshots/               自动试玩截图（西奈定点 12 张 + 西奈整程阶段图 + PR 赛事/自由骑/打包版冒烟）
 Docs/                      Design.md（设计文档）、AssetPipeline.md（资产管线）、QA_Report.md（测试报告）
 Build/                     Windows Shipping 打包产物
@@ -144,10 +152,11 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 无键位自定义（重映射）界面：键盘与 Xbox 手柄映射固定（见「操作」）。
 - 手柄震动与模拟量输入仅用虚拟 XInput 手柄（经与实体手柄相同的 `FFuelPadRaw → ProcessRaw → SetPadInput / 菜单分派 / 震动` 路径）在自动化环境中验证；本机环境没有实体 Xbox 手柄可做物理验证。
 - 单人游戏；AI 对手不会残影回放，个人最佳以计时数字记录。
-- 画质选项不包含硬件光线追踪（仍为 Lumen 软件光追 + DX12 SM6 渲染），其余画质/显示项均可调（见「操作」）。
+- 画质选项不包含硬件光线追踪（仍为 Lumen 软件光追 + DX12 SM6 渲染）；除常规画质/显示项外，高级渲染四项（Lumen 全局光照、Lumen 反射、虚拟阴影贴图、抗锯齿 TSR）均可单独调节甚至关闭（见「操作」）。
+- 碰撞覆盖「车辆 ↔ 场景物体」（地形/山体/岩壁/巨石/建筑/看台/龙门/灯杆等静态物 + 水马/导向杆/旗杆/轮胎堆/路牌/小货箱等可撞飞小件）；未做车与车之间的碰撞。个别峡谷岩板在弯道处被自动外推让出 8.8 m 净空（最多 15.3 m，共 16 块），对应弯心岩壁比原布置略外扩。项目未启用 Nanite（`r.Nanite.ProjectEnabled=False`），故无 Nanite 开关。
 - 西奈赛道全部美术为程序化原创（Blender 建模 + numpy/PIL 贴图）并叠加 Poly Haven CC0 实拍贴图/扫描模型；美术文字均为贴图，无文字几何。低模/平面色问题已在 HD 车辆、4K 贴图升级与高精度地形（Phases 1–2）中返修，见 `Docs/QA_Report.md`。
 - 贴图清晰度档位只决定运行时采样上限（`r.MipMapLODBias` 0/1/2 与流送池），4K 原图始终随包体分发；`RawAssets/LegacyTextures_1K2K/` 中的旧 1K/2K 原图仅作归档保留，不参与打包与加载。以 1K 档运行时显存/带宽占用更低但画面明显更软（对比见 `Docs/QA_Report.md` 3.3 节）。
-- 西奈 SS7 山脊高度定为 62 m（多次实测折中）：更高（104/122 m）时地形本身无障碍，但演示用自动驾驶（非 AI 车手）在坡中会因动力/重心后移而降速到 0 并触发自动复位；62 m 时整程仅在该段触发 2 次复位，5:38 完赛（金牌）。
+- 西奈 SS7 山脊高度定为 62 m（多次实测折中）：更高（104/122 m）时地形本身无障碍，但演示用自动驾驶（非 AI 车手）在坡中会因动力/重心后移而降速到 0 并触发自动复位；62 m + 俯仰修复（阻尼 + 腾空自动调平）后整程 05:44.24 完赛、金牌、**0 次复位**（第三轮碰撞接入后实测）。
 - 西奈低角度暖阳（GOLDEN HOUR）下 SS6 盐湖白色盐壳在实拍中略偏暖橙，属光照色彩，非贴图错误。
 - 自动驾驶整程测试（`-AutoMode=sinai`）保留每 2 s 一条 `[FuelRace] sinai diag` 诊断日志（仅该测试模式输出）。
 - 中文本地化采用内置对照表（`Source/FuelRace/FuelLoc.cpp`，约 350 条），未接入 UE 的 `.po / FText` 本地化管线（本项目 UI 全部为 Canvas 自绘）；AI 车手姓名（K. VOLKOV 等）、按键名（W/S/ENTER/RT/START…）与引擎控制台变量名（`r.ScreenPercentage` 等）保留英文原样。当前仅提供 English 与简体中文两种语言。

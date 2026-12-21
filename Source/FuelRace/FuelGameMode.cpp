@@ -60,6 +60,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("ui")) AutoMode = 5;
 		else if (ModeStr == TEXT("pitch")) AutoMode = 6;
 		else if (ModeStr == TEXT("hit")) AutoMode = 7;
+		else if (ModeStr == TEXT("col")) AutoMode = 8;
 		else AutoMode = 0;
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
@@ -1231,6 +1232,19 @@ namespace
 
 void AFuelGameMode::TickAutoDemo(float Dt)
 {
+	// QA: static collider clearance audit against the Sinai racing line (logs BLOCK / TIGHT entries, then exits).
+	if (AutoMode == 8)
+	{
+		if (AutoStage == 0)
+		{
+			AutoStage = 1;
+			if (World) World->LogRouteClearance(6.0f, 1.15f);
+		}
+		AutoStageTime += Dt;
+		if (AutoStageTime > 0.6f) ExitAutoDemo();
+		return;
+	}
+
 	// UI + gamepad tour: options page driven by a synthetic XInput pad, then a gamepad-driven Free Ride.
 	if (AutoMode == 5)
 	{
@@ -1345,7 +1359,12 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			Stage = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
 			AutoPitchStage = Stage;
 			FVector Dir;
-			const FVector P = World->SinaiStagePointCm(Stage, 0.015f, &Dir);
+			// Optional -PitchAtM=<metres into stage>: QA teleport point for inspecting a specific spot on the stage.
+			float PitchAtM = -1.f;
+			FParse::Value(FCommandLine::Get(), TEXT("PitchAtM="), PitchAtM);
+			const float StageLenM = FMath::Max(1.f, World->SinaiStageLengthM(Stage));
+			const float EntryFrac = PitchAtM >= 0.f ? FMath::Clamp(PitchAtM / StageLenM, 0.004f, 0.985f) : 0.015f;
+			const FVector P = World->SinaiStagePointCm(Stage, EntryFrac, &Dir);
 			Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
 			Player->ClearScriptedInput();
 			Player->SetFrozen(false);

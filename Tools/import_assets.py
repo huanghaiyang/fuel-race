@@ -76,6 +76,14 @@ def import_meshes():
             log('MESH MISSING after import: ' + name)
             continue
         try:
+            if name in ('SM_Sinai_Cliff_A', 'SM_Sinai_Cliff_B', 'SM_Sinai_Mesa', 'SM_Sinai_Spire', 'SM_PH_Cliff01', 'SM_PH_Cliff02'):
+                # RegisterRockISM / NudgeRocksClearOfRoute read LOD0 position vertices at runtime for footprint
+                # colliders; cooked builds strip CPU vertex data unless AllowCPUAccess is enabled on the asset.
+                sm.set_editor_property('allow_cpu_access', True)
+                EAL.save_asset(path, False)
+        except Exception as e:
+            log('MESH %s allow_cpu_access error %s' % (name, e))
+        try:
             b = sm.get_bounds()
             org = b.origin
             ext = b.box_extent

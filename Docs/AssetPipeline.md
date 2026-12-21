@@ -182,6 +182,7 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 - 来源：<https://polyhaven.com/>（全部 CC0）。`Tools/fetch_polyhaven.py` 走官方 API `https://api.polyhaven.com/files/<id>`，支持 `2k` / `4k` / 两者（`FR_PH_SIZES` 或参数）：已下载 2K 与 4K 两套源（`RawAssets/PolyHaven/Textures/*_{2k,4k}.jpg` 26 张 ×2、`Models/<id>/*_{2k,4k}.jpg` 14 张 ×2，共 80 张 JPG，其中 4K 40 张 508 MB）与 7 个模型 FBX（`namaqualand_cliff_01/02`、`namaqualand_boulder_02..06`），落盘 `RawAssets/PolyHaven/`（含 `manifest.json`）。
 - 贴图：`Tools/build_ph_textures.py`（v6，Blender 自带 python + PIL/numpy；`TILE=4096`、`ROAD_W,ROAD_H=4096,2048`、`ROAD_N=2048×1024`、模型 `diff/nor` 4K）按实拍覆盖米数调色/压缩对比后输出 4K 平铺图（`T_Sinai_Grain/Cliff/WadiMud/SaltPan/GravelField/CityPaving` + `_N`，Coverage：aerial_sand 15 m、cliff_side 1.83 m、mud_cracked_dry_03 1.5 m 等）、4K 叠加层（`T_PH_DuneSand / CoastSand / CanyonFloor / RockFace / Rubble`）与 10 套 4096×2048 道路条带 `T_Sinai_RoadSS1..10`（+SS2..9 `_N` 2048×1024），并拷贝模型 FBX 为 `RawAssets/Meshes/SM_PH_Cliff01/Cliff02/Boulder1..5`（含 4K `T_PH_*_diff/_N`）。
 - 导入：`Tools/import_assets.py`（`M_SinaiGround` 增加 `UVScale` 标量；`SM_PH_*` 设 `build_nanite=True`；支持 `FR_IMPORT_ONLY` 只跑指定步骤）；`Tools/enable_nanite.py` 对 7 个 SM_PH 资产写 `nanite_settings.enabled` 并保存。
+- 碰撞足迹网格的 CPU 顶点访问（2026-12-21）：`RegisterRockISM` / `NudgeRocksClearOfRoute` 在运行时读取 LOD0 `PositionVertexBuffer` 生成「地形裁剪顶点足迹」圆形碰撞体，而 Cooked（Shipping）构建在 `bAllowCPUAccess=false` 时会剥离 CPU 顶点数据（`GetNumVertices()>0` 但 `GetVertexData()==nullptr`，会导致打包版启动崩溃）。`Tools/import_assets.py` 导入后对 `SM_Sinai_Cliff_A/B`、`SM_Sinai_Mesa`、`SM_Sinai_Spire`、`SM_PH_Cliff01/02` 设 `allow_cpu_access=True`；已导入资产用 `Tools/enable_rock_cpu_access.py`（`-run=pythonscript -script=Tools/enable_rock_cpu_access.py`）补设并保存。C++ 侧另有 `GetVertexData()` 判空保护（缺数据时告警并跳过），`-AutoDiag=<path>` 可输出版本无关的世界构建诊断行（`rockVerts / rockNoCpuData / rockCircles` 等）。
 - 布置：`AFuelWorld::BuildSinaiProps` 中 `PHCliff(...)` / `PHBoulders(...)` 按赛道里程-横向偏移（米）实例化进 `SinaiISMs` ISM（材质 `MakeSinaiSurfaceMID("T_PH_<model>_diff")` 自动匹配 `_N`）。
 
 ## 7. 目录约定
@@ -192,7 +193,7 @@ Source/FuelRace/*.cpp              ▼ (UE 5.9 C++ 运行时加载 /Game/FuelRac
 | `ArtSource/Renders/` | Blender Cycles 预览渲染（13 张；车辆 5 张为带 PBR 贴图的装轮美化图：DuneReaper / DuneReaper_Rear / RidgeBreaker / SandViper / Wheels） |
 | `RawAssets/{Meshes,Textures,Audio}/` | 导入前的原始资产：FBX 56（27 基础 + 22 西奈 + 7 Poly Haven）、PNG 118（世界 3 + 车辆 30 + 西奈 85，4K 规格，1213.5 MB）、WAV 10；另有 `RawAssets/PolyHaven/`（80 JPG 2K/4K 源 + 模型 FBX）与 `RawAssets/LegacyTextures_1K2K/`（旧 1K/2K 贴图 117 文件 / 255.3 MB 归档，不加载） |
 | `Content/FuelRace/` | 已导入的 UE 资产（Meshes 56、Textures 118（1311.3 MB）、Materials 10、Audio 10、Maps/PrimeRidge） |
-| `Tools/` | `Env.ps1`（环境变量与工具路径）、`fetch_polyhaven.py`、`build_ph_textures.py`（4K v6）、`import_assets.py`（导入/材质/地图）、`verify_vehicle_assets.py`（车辆资产校验）、`enable_nanite.py`、`ue_test.py` |
+| `Tools/` | `Env.ps1`（环境变量与工具路径）、`fetch_polyhaven.py`、`build_ph_textures.py`（4K v6）、`import_assets.py`（导入/材质/地图）、`enable_rock_cpu_access.py`（6 个碰撞足迹岩石网格开启 `allow_cpu_access`）、`verify_vehicle_assets.py`（车辆资产校验）、`enable_nanite.py`、`ue_test.py` |
 | `Screenshots/` | 自动试玩截图（主流程 01–08、FreeRide 四天气、Event2 风暴、Event3 暴雪、Packaged 打包版冒烟） |
 | `Build/` | 打包后的 Windows Shipping 版本 |
 | `Docs/` | 设计文档、资产管线、QA 报告 |

@@ -80,6 +80,9 @@ public:
 	int32 GetKnockableCount() const { return Knockables.Num(); }
 	int32 CountKnockedProps() const;
 	void LogCollidersNear(const FVector& FromCm, float RadiusCm) const;
+	/** QA: scans every enabled collider against the Event-0 (Sinai) racing line and logs those that intrude into the
+	 *  drivable lane (road half width + vehicle half width). Used to find static colliders that block the route. */
+	void LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM) const;
 	/** Centre (cm) + current transform (cm) of the nearest knockable prop, for QA scripting. */
 	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
@@ -197,6 +200,13 @@ private:
 	void RegisterPropRoundCollider(UStaticMeshComponent* Comp, float RadiusCm);
 	void RegisterPropKnockable(UStaticMeshComponent* Comp, float MassKg); // knockable OBB from the mesh bounds
 	void RegisterISMColliders(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, bool bRound, float RoundRadiusCm, float RoundFactor);
+	/** Large rock slabs (cliffs / mesas / spires / scanned cliffs): the mesh AABB is up to 30 x 60 m and, once rotated onto a
+	 *  canyon rim, its box corners used to wall off the road on bends. This derives a handful of round colliders from the
+	 *  mesh's actual plan-view vertex footprint instead (tighter than the AABB, still solid where the rock really is). */
+	void RegisterRockISM(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, int32 MaxCirclesPerInstance = 4);
+	/** Pushes rock instances (terrain-clipped, car-height footprint) horizontally away from the racing line until they clear
+	 *  the lane by LaneClearCm — canyon-rim slabs that used to cut across hairpin apexes no longer wall off the road. */
+	void NudgeRocksClearOfRoute(TArray<FTransform>& Xf, const TCHAR* MeshName, int32 MaxCirclesPerInstance, float LaneClearCm);
 	void RegisterISMKnockables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float MassKg);
 	void RegisterGantryLegs(UStaticMeshComponent* Comp, float HalfSpanM, float LegHalfXM, float LegHalfYM, float LegHeightM);
 	void RegisterBillboardPosts(UStaticMeshComponent* Comp);
@@ -206,6 +216,12 @@ private:
 
 	TArray<FFuelCollider> Colliders;
 	TArray<FFuelKnockable> Knockables;
+	// Footprint-collider diagnostics (dumped to a text file when `-AutoDiag=<path>` is passed, since Shipping builds have no log).
+	int32 DiagRockMeshes = 0;
+	int32 DiagRockInstances = 0;
+	int32 DiagRockVerts = 0;
+	int32 DiagRockNoCpuData = 0;
+	int32 DiagRockCircles = 0;
 	int32 PylonColliderL = -1;
 	int32 PylonColliderR = -1;
 

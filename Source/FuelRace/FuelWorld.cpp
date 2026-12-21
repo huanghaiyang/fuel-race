@@ -11,11 +11,16 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
+#include "Rendering/PositionVertexBuffer.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Sound/SoundBase.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/CommandLine.h"
 
 namespace FuelWorldLocal
 {
@@ -117,6 +122,126 @@ namespace FuelWorldLocal
 			return Out;
 		}
 	};
+
+	// A single plan-view collision circle derived from a rock mesh's terrain-clipped vertex footprint (mesh-local cm).
+	struct FFootCircle { float X = 0.f; float Y = 0.f; float R = 0.f; };
+
+	// Plan-view footprint of ONE rock instance: the mesh vertices are binned into a grid and clipped to the band
+	// [terrain + 30 cm, terrain + 420 cm] (terrain = carved Sinai mesh height), so the buried lower half of canyon-rim
+	// slabs (seated ~13 m deep) never produces colliders. Occupied cells are grouped into <= MaxC compact circles.
+	void RockFootprintCircles(const FTransform& T, const FBoxSphereBounds& LB, const FPositionVertexBuffer* PB, int32 MaxC, TArray<FFootCircle>& Out)
+	{
+		Out.Reset();
+		if (!PB || !PB->GetVertexData()) return;
+		const uint32 NV = PB->GetNumVertices();
+		if (NV == 0) return;
+		const float HalfX = FMath::Max(LB.BoxExtent.X, 50.f), HalfY = FMath::Max(LB.BoxExtent.Y, 50.f);
+		const FVector Origin = LB.Origin;
+		const float Cell = FMath::Max(25.f, FMath::Max(HalfX, HalfY) / 16.f);
+		const int32 NX = FMath::Clamp(FMath::CeilToInt(2.f * HalfX / Cell), 4, 48);
+		const int32 NY = FMath::Clamp(FMath::CeilToInt(2.f * HalfY / Cell), 4, 48);
+		const float CellX = 2.f * HalfX / NX, CellY = 2.f * HalfY / NY;
+		TArray<float> CellH; CellH.SetNumUninitialized(NX * NY);
+		for (int32 IY = 0; IY < NY; ++IY)
+		{
+			for (int32 IX = 0; IX < NX; ++IX)
+			{
+				const FVector W = T.TransformPosition(FVector(Origin.X - HalfX + (IX + 0.5f) * CellX, Origin.Y - HalfY + (IY + 0.5f) * CellY, Origin.Z));
+				CellH[IY * NX + IX] = FFuelTerrain::SinaiMeshHeightCm(W.X, W.Y);
+			}
+		}
+		TArray<uint8> Occ; Occ.SetNumZeroed(NX * NY);
+		for (uint32 V = 0; V < NV; ++V)
+		{
+			const FVector3f P = PB->VertexPosition(V);
+			const int32 IX = FMath::Clamp(FMath::FloorToInt((P.X - Origin.X + HalfX) / (2.f * HalfX) * NX), 0, NX - 1);
+			const int32 IY = FMath::Clamp(FMath::FloorToInt((P.Y - Origin.Y + HalfY) / (2.f * HalfY) * NY), 0, NY - 1);
+			if (Occ[IY * NX + IX]) continue;
+			const FVector W = T.TransformPosition(FVector(P.X, P.Y, P.Z));
+			const float H = CellH[IY * NX + IX];
+			if (W.Z > H + 30.f && W.Z < H + 420.f) Occ[IY * NX + IX] = 1;
+		}
+		// Connected components (4-neighbour) of occupied cells.
+		TArray<int32> Comp; Comp.Init(-1, NX * NY);
+		TArray<TArray<int32>> Cells;
+		for (int32 I = 0; I < NX * NY; ++I)
+		{
+			if (!Occ[I] || Comp[I] >= 0) continue;
+			const int32 CI = Cells.AddDefaulted();
+			Comp[I] = CI;
+			TArray<int32> Stack; Stack.Add(I);
+			while (Stack.Num())
+			{
+				const int32 C = Stack.Pop(EAllowShrinking::No);
+				Cells[CI].Add(C);
+				const int32 CX = C % NX, CY = C / NX;
+				for (int32 K = 0; K < 4; ++K)
+				{
+					const int32 X2 = CX + (K == 0 ? 1 : (K == 1 ? -1 : 0));
+					const int32 Y2 = CY + (K == 2 ? 1 : (K == 3 ? -1 : 0));
+					if (X2 < 0 || Y2 < 0 || X2 >= NX || Y2 >= NY) continue;
+					const int32 I2 = Y2 * NX + X2;
+					if (Occ[I2] && Comp[I2] < 0) { Comp[I2] = CI; Stack.Add(I2); }
+				}
+			}
+		}
+		auto BoundsOf = [NX](const TArray<int32>& CL, float& MinX, float& MaxX, float& MinY, float& MaxY)
+		{
+			MinX = MinY = 1e9f; MaxX = MaxY = -1e9f;
+			for (int32 C : CL)
+			{
+				const float X = (C % NX) + 0.5f, Y = (C / NX) + 0.5f;
+				MinX = FMath::Min(MinX, X); MaxX = FMath::Max(MaxX, X); MinY = FMath::Min(MinY, Y); MaxY = FMath::Max(MaxY, Y);
+			}
+		};
+		const int32 MaxCClamp = FMath::Max(1, MaxC);
+		for (const TArray<int32>& CC : Cells)
+		{
+			TArray<TArray<int32>> Clusters; Clusters.Add(CC);
+			while (Clusters.Num() < MaxCClamp)
+			{
+				int32 Pick = -1; float BestR = -1.f;
+				for (int32 Q = 0; Q < Clusters.Num(); ++Q)
+				{
+					if (Clusters[Q].Num() < 4) continue;
+					float MinX, MaxX, MinY, MaxY; BoundsOf(Clusters[Q], MinX, MaxX, MinY, MaxY);
+					const float R = FMath::Max(MaxX - MinX, MaxY - MinY);
+					if (R > BestR) { BestR = R; Pick = Q; }
+				}
+				if (Pick < 0 || BestR < 1.5f) break;
+				TArray<int32> CL = Clusters[Pick];
+				Clusters.RemoveAtSwap(Pick);
+				float MinX, MaxX, MinY, MaxY; BoundsOf(CL, MinX, MaxX, MinY, MaxY);
+				const bool bSplitX = (MaxX - MinX) >= (MaxY - MinY);
+				const float Mid = bSplitX ? (MinX + MaxX) * 0.5f : (MinY + MaxY) * 0.5f;
+				TArray<int32> A, B;
+				for (int32 C : CL)
+				{
+					const float V = bSplitX ? (C % NX) + 0.5f : (C / NX) + 0.5f;
+					(V < Mid ? A : B).Add(C);
+				}
+				if (A.Num() == 0 || B.Num() == 0) { Clusters.Add(CL); break; }
+				Clusters.Add(MoveTemp(A)); Clusters.Add(MoveTemp(B));
+			}
+			for (const TArray<int32>& CL : Clusters)
+			{
+				float SX = 0.f, SY = 0.f;
+				for (int32 C : CL) { SX += (C % NX) + 0.5f; SY += (C / NX) + 0.5f; }
+				SX /= CL.Num(); SY /= CL.Num();
+				float R = 0.f;
+				for (int32 C : CL)
+				{
+					const float DX = (C % NX) + 0.5f - SX, DY = (C / NX) + 0.5f - SY;
+					R = FMath::Max(R, FMath::Sqrt(DX * DX + DY * DY));
+				}
+				FFootCircle F;
+				F.X = Origin.X - HalfX + SX * CellX;
+				F.Y = Origin.Y - HalfY + SY * CellY;
+				F.R = (R + 0.55f) * FMath::Max(CellX, CellY);
+				Out.Add(F);
+			}
+		}
+	}
 
 	const TCHAR* MeshPath(const TCHAR* Name)
 	{
@@ -252,6 +377,15 @@ void AFuelWorld::BuildWorld()
 	SetCachesVisible(false);
 	bWeatherBuilt = true;
 	UE_LOG(LogTemp, Display, TEXT("[FuelRace] World built: %d terrain cells, %d props, %d scatter comps, %d caches, %d colliders (%d knockable props)."), FuelConst::TerrainCells, PropComponents.Num(), ScatterISMs.Num(), CacheComponents.Num(), Colliders.Num(), Knockables.Num());
+	// Optional machine-readable diagnostics file for packaged (log-less) builds: `-AutoDiag=<absolute path>`.
+	FString DiagPath;
+	if (FParse::Value(FCommandLine::Get(), TEXT("AutoDiag="), DiagPath) && !DiagPath.IsEmpty())
+	{
+		const FString Text = FString::Printf(
+			TEXT("colliders=%d knockables=%d rockMeshes=%d rockInstances=%d rockVerts=%d rockNoCpuData=%d rockCircles=%d\n"),
+			Colliders.Num(), Knockables.Num(), DiagRockMeshes, DiagRockInstances, DiagRockVerts, DiagRockNoCpuData, DiagRockCircles);
+		FFileHelper::SaveStringToFile(Text, *FPaths::ConvertRelativePathToFull(DiagPath));
+	}
 }
 
 void AFuelWorld::BuildTerrain()
@@ -1718,13 +1852,21 @@ void AFuelWorld::BuildSinaiProps()
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Boulder_B"), XRock2, TEXT("T_Sinai_Cliff"), 1.2f)) RegisterISMColliders(M, XRock2, true, 0.f, 0.76f);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Rock_04"), XRock4, RedRockS)) RegisterISMColliders(M, XRock4, true, 0.f, 0.76f);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiISM(TEXT("SM_Rock_05"), XRock5, RedRockS)) RegisterISMColliders(M, XRock5, true, 0.f, 0.76f);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterISMColliders(M, XCliffA, false, 0.f, 1.f);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterISMColliders(M, XCliffB, false, 0.f, 1.f);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 6.0f)) RegisterISMColliders(M, XMesa, false, 0.f, 1.f);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f)) RegisterISMColliders(M, XSpire, false, 0.f, 1.f);
+	// Slot-wall slabs must never cut across a hairpin apex: nudge any slab whose (terrain-clipped, car-height) footprint
+// comes within 8.8 m of the racing line straight outwards, so the road corridor stays drivable with a bit of run-off.
+	NudgeRocksClearOfRoute(XCliffA, TEXT("SM_Sinai_Cliff_A"), 4, 880.f);
+	NudgeRocksClearOfRoute(XCliffB, TEXT("SM_Sinai_Cliff_B"), 4, 880.f);
+	NudgeRocksClearOfRoute(XMesa, TEXT("SM_Sinai_Mesa"), 6, 880.f);
+	NudgeRocksClearOfRoute(XSpire, TEXT("SM_Sinai_Spire"), 3, 880.f);
+	NudgeRocksClearOfRoute(XPHCliff01, TEXT("SM_PH_Cliff01"), 4, 880.f);
+	NudgeRocksClearOfRoute(XPHCliff02, TEXT("SM_PH_Cliff02"), 4, 880.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterRockISM(M, XCliffA, 4);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterRockISM(M, XCliffB, 4);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 6.0f)) RegisterRockISM(M, XMesa, 6);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f)) RegisterRockISM(M, XSpire, 3);
 	// Poly Haven scanned models (own UVs + 2K photo textures, UVScale 1).
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"))) RegisterISMColliders(M, XPHCliff01, false, 0.f, 1.f);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff02"), XPHCliff02, TEXT("T_PH_Cliff02_diff"))) RegisterISMColliders(M, XPHCliff02, false, 0.f, 1.f);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"))) RegisterRockISM(M, XPHCliff01, 4);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff02"), XPHCliff02, TEXT("T_PH_Cliff02_diff"))) RegisterRockISM(M, XPHCliff02, 4);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder1"), XPHB1, TEXT("T_PH_Boulder1_diff"))) RegisterISMColliders(M, XPHB1, true, 0.f, 0.72f);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder2"), XPHB2, TEXT("T_PH_Boulder2_diff"))) RegisterISMColliders(M, XPHB2, true, 0.f, 0.72f);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Boulder3"), XPHB3, TEXT("T_PH_Boulder3_diff"))) RegisterISMColliders(M, XPHB3, true, 0.f, 0.72f);
@@ -2442,6 +2584,113 @@ void AFuelWorld::RegisterISMKnockables(UInstancedStaticMeshComponent* ISM, const
 	for (int32 I = 0; I < Xf.Num(); ++I) RawRegisterKnockable(ISM, nullptr, I, Xf[I], MassKg);
 }
 
+void AFuelWorld::RegisterRockISM(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, int32 MaxCirclesPerInstance)
+{
+	using namespace FuelWorldLocal;
+	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return;
+	UStaticMesh* SM = ISM->GetStaticMesh();
+	const FBoxSphereBounds LB = SM->GetBounds();
+	const FStaticMeshRenderData* RD = SM->GetRenderData();
+	const FPositionVertexBuffer* PB = (RD && RD->LODResources.Num() > 0) ? &RD->LODResources[0].VertexBuffers.PositionVertexBuffer : nullptr;
+	// Cooked (Shipping) builds strip CPU vertex data unless the static mesh asset has AllowCPUAccess=true: the buffer
+	// then still reports NumVertices > 0 while GetVertexData() is null -> VertexPosition() would fault. Require both.
+	++DiagRockMeshes;
+	DiagRockInstances += Xf.Num();
+	DiagRockVerts += PB ? (int32)PB->GetNumVertices() : 0;
+	if (PB && !PB->GetVertexData())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] RockISM %s: CPU vertex data stripped in this build (enable AllowCPUAccess on the mesh asset) - footprint colliders skipped"), *SM->GetName());
+		DiagRockNoCpuData += Xf.Num();
+		PB = nullptr;
+	}
+	const float HalfZ = FMath::Max(LB.BoxExtent.Z, 50.f);
+	TArray<FFootCircle> Foot;
+	int32 Emitted = 0, TotalCircles = 0;
+	for (const FTransform& T : Xf)
+	{
+		RockFootprintCircles(T, LB, PB, MaxCirclesPerInstance, Foot);
+		if (Foot.Num() == 0) continue; // fully buried under the carved terrain -> nothing to collide with
+		const FVector S = T.GetScale3D().GetAbs();
+		const float ScaleXY = FMath::Max(S.X, S.Y);
+		++Emitted;
+		TotalCircles += Foot.Num();
+		for (const FFootCircle& F : Foot)
+		{
+			AddRoundCollider(T.TransformPosition(FVector(F.X, F.Y, LB.Origin.Z)), F.R * ScaleXY, HalfZ * S.Z);
+		}
+	}
+	DiagRockCircles += TotalCircles;
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RockISM %s: instances=%d emitted=%d totalCircles=%d (mesh half %.0f x %.0f, verts=%u)"),
+		*SM->GetName(), Xf.Num(), Emitted, TotalCircles, LB.BoxExtent.X, LB.BoxExtent.Y, PB ? PB->GetNumVertices() : 0u);
+}
+
+void AFuelWorld::NudgeRocksClearOfRoute(TArray<FTransform>& Xf, const TCHAR* MeshName, int32 MaxCirclesPerInstance, float LaneClearCm)
+{
+	using namespace FuelWorldLocal;
+	if (Xf.Num() == 0) return;
+	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, MeshPath(MeshName));
+	if (!SM) return;
+	const FBoxSphereBounds LB = SM->GetBounds();
+	const FStaticMeshRenderData* RD = SM->GetRenderData();
+	const FPositionVertexBuffer* PB = (RD && RD->LODResources.Num() > 0) ? &RD->LODResources[0].VertexBuffers.PositionVertexBuffer : nullptr;
+	if (PB && !PB->GetVertexData()) PB = nullptr; // stripped CPU vertex data in cooked builds -> skip nudging (and never dereference)
+	const auto& T0 = FFuelTracks::Get(0);
+	const int32 NS = T0.Samples.Num();
+	if (NS < 2) return;
+	TArray<FFootCircle> Foot;
+	int32 Moved = 0;
+	float MaxPush = 0.f;
+	for (FTransform& T : Xf)
+	{
+		float PushTotal = 0.f;
+		for (int32 Iter = 0; Iter < 14; ++Iter)
+		{
+			RockFootprintCircles(T, LB, PB, MaxCirclesPerInstance, Foot);
+			if (Foot.Num() == 0) break;
+			const FVector S = T.GetScale3D().GetAbs();
+			const float ScaleXY = FMath::Max(S.X, S.Y);
+			const FVector O = T.GetLocation();
+			float MinGap = 1e9f;
+			FVector NearP = T0.Samples[0];
+			for (int32 Sg = 0; Sg < NS - 1; ++Sg)
+			{
+				const FVector& A = T0.Samples[Sg];
+				const FVector& B = T0.Samples[Sg + 1];
+				const FVector Mid = (A + B) * 0.5f;
+				if (FVector::Dist2D(Mid, O) > 9000.f) continue; // route segment too far away to touch this slab
+				for (int32 K = 0; K <= 4; ++K)
+				{
+					const FVector P = FMath::Lerp(A, B, K * 0.25f);
+					for (const FFootCircle& F : Foot)
+					{
+						const FVector C = T.TransformPosition(FVector(F.X, F.Y, LB.Origin.Z));
+						const float Gap = FVector::Dist2D(P, C) - F.R * ScaleXY;
+						if (Gap < MinGap) { MinGap = Gap; NearP = P; }
+					}
+				}
+			}
+			if (MinGap >= LaneClearCm) break;
+			FVector Dir(O.X - NearP.X, O.Y - NearP.Y, 0.f);
+			if (!Dir.Normalize())
+			{
+				const int32 NearIdx = FFuelTracks::NearestSampleIndex(0, FVector(NearP.X, NearP.Y, 0.f));
+				const int32 J0 = FMath::Max(NearIdx - 1, 0), J1 = FMath::Min(NearIdx + 1, NS - 1);
+				const FVector Tan = (T0.Samples[J1] - T0.Samples[J0]).GetSafeNormal2D();
+				Dir = FVector(-Tan.Y, Tan.X, 0.f);
+			}
+			const float Step = FMath::Clamp(LaneClearCm - MinGap + 45.f, 45.f, 700.f);
+			T.AddToTranslation(Dir * Step);
+			PushTotal += Step;
+		}
+		if (PushTotal > 0.f)
+		{
+			++Moved;
+			MaxPush = FMath::Max(MaxPush, PushTotal);
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RockNudge %s: moved=%d/%d maxPush=%.1fm laneClear=%.0fcm"), MeshName, Moved, Xf.Num(), MaxPush * 0.01f, LaneClearCm);
+}
+
 void AFuelWorld::RegisterGantryLegs(UStaticMeshComponent* Comp, float HalfSpanM, float LegHalfXM, float LegHalfYM, float LegHeightM)
 {
 	if (!Comp) return;
@@ -2524,6 +2773,68 @@ void AFuelWorld::LogCollidersNear(const FVector& FromCm, float RadiusCm) const
 		if (N >= 36) break;
 	}
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace]   ... %d colliders within %.0f cm of (%.0f,%.0f)"), N, RadiusCm, FromCm.X, FromCm.Y);
+}
+
+void AFuelWorld::LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM) const
+{
+	using namespace FuelWorldLocal;
+	FSinaiRouteSampler RS;
+	RS.Init();
+	const auto& T = FFuelTracks::Get(0);
+	const int32 NS = T.Samples.Num();
+	if (NS < 2) return;
+	const float RoadCm = RoadHalfWidthM * 100.f;
+	const float LaneCm = (RoadHalfWidthM + VehicleHalfWidthM) * 100.f;
+	// 2D gap between a world point and the collider footprint (0 = point inside the footprint).
+	auto GapToCollider = [](const FFuelCollider& C, const FVector& P) -> float
+	{
+		if (C.bRound) return FMath::Max(0.f, FVector::Dist2D(P, C.Center) - C.HalfExt.X);
+		const float Sn = FMath::Sin(C.YawRad), Cs = FMath::Cos(C.YawRad);
+		const FVector D = P - C.Center;
+		const float LX = D.X * Cs + D.Y * Sn;
+		const float LY = -D.X * Sn + D.Y * Cs;
+		const float DX = FMath::Max(FMath::Abs(LX) - C.HalfExt.X, 0.f);
+		const float DY = FMath::Max(FMath::Abs(LY) - C.HalfExt.Y, 0.f);
+		return FMath::Sqrt(DX * DX + DY * DY);
+	};
+	int32 Blocked = 0, Tight = 0, Checked = 0;
+	for (int32 I = 0; I < Colliders.Num(); ++I)
+	{
+		const FFuelCollider& C = Colliders[I];
+		if (!C.bEnabled) continue;
+		++Checked;
+		float BestD = 1e9f;
+		int32 BestS = -1;
+		for (int32 S = 0; S < NS - 1; ++S)
+		{
+			const FVector& A = T.Samples[S];
+			const FVector& B = T.Samples[S + 1];
+			const FVector Mid = (A + B) * 0.5f;
+			const float SegHalf = FVector::Dist2D(A, B) * 0.5f;
+			if (FVector::Dist2D(Mid, C.Center) > SegHalf + C.BoundRadius + LaneCm + 200.f) continue;
+			for (int32 K = 0; K <= 4; ++K)
+			{
+				const FVector P = FMath::Lerp(A, B, K * 0.25f);
+				const float D = GapToCollider(C, P);
+				if (D < BestD) { BestD = D; BestS = S; }
+			}
+		}
+		if (BestS < 0 || BestD >= LaneCm) continue;
+		int32 Stage = 0;
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+		{
+			if (BestS >= RS.GateSample[K]) Stage = K;
+		}
+		const float AtM = T.SampleDistances[BestS] - RS.StageStartDist(Stage);
+		// BLOCK = footprint overlaps the road surface itself (gap < road half width); EDGE = just off the road edge but
+		// still within reach of a car hugging the edge (gap < road half + vehicle half).
+		const bool bBlock = BestD < RoadCm;
+		if (bBlock) ++Blocked; else ++Tight;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] RouteClear: %s col#%d c=(%.0f,%.0f,%.0f) half=(%.0f,%.0f,%.0f) yaw=%.0f round=%d knock=%d sample=%d stage=%d atM=%.1f gap=%.0fcm"),
+			bBlock ? TEXT("BLOCK") : TEXT("EDGE"), I, C.Center.X, C.Center.Y, C.Center.Z, C.HalfExt.X, C.HalfExt.Y, C.HalfExt.Z,
+			FMath::RadiansToDegrees(C.YawRad), C.bRound ? 1 : 0, C.KnockIdx, BestS, Stage + 1, AtM, BestD);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RouteClear summary: checked=%d blocked=%d edge=%d road=%.0fcm lane=%.0fcm"), Checked, Blocked, Tight, RoadCm, LaneCm);
 }
 
 int32 AFuelWorld::CountKnockedProps() const

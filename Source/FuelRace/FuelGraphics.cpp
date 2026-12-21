@@ -284,9 +284,15 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		AAMethod->Set(AA > 0 ? 4 : 0, ECVF_SetByGameSetting);
 	}
-	if (IConsoleVariable* PPAA = IConsoleManager::Get().FindConsoleVariable(TEXT("r.PostProcessAAQuality")))
+	// UE 5.9 dropped the legacy r.PostProcessAAQuality cvar; the TSR quality ladder is driven by the
+	// r.TSR.History.UpdateQuality / r.TSR.RejectionAntiAliasingQuality pair (0 = off ... 3 = max).
+	if (IConsoleVariable* TSRQ = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.History.UpdateQuality")))
 	{
-		PPAA->Set(AA > 0 ? (AA == 1 ? 2 : (AA == 2 ? 4 : 6)) : 0, ECVF_SetByGameSetting);
+		TSRQ->Set(AA, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* TSRRej = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.RejectionAntiAliasingQuality")))
+	{
+		TSRRej->Set(AA == 0 ? 0 : (AA >= 3 ? 2 : 1), ECVF_SetByGameSetting);
 	}
 	// v6 sharpness pass (4K textures): full anisotropic filtering on the ground / road / rock photo textures (the
 	// road ribbon and desert floor are viewed at very grazing angles, where trilinear filtering smeared them), and a
@@ -338,13 +344,14 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetInt() : -1;
 	};
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%d pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d aniso=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d ppaa=%d tsrpct=%d mb=%d"),
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%d pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d"),
 		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, S->MotionBlur,
 		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
-		Base >= 2 ? 16 : (Base == 1 ? 8 : 4), TSRHistoryPercent(AA),
+		TSRHistoryPercent(AA),
 		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.SSR.Quality")),
-		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.PostProcessAAQuality")),
-		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MotionBlurQuality")));
+		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.TSR.History.UpdateQuality")),
+		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MaxAnisotropy")), CVal(TEXT("r.Streaming.PoolSize")),
+		CVal(TEXT("r.MotionBlurQuality")));
 }
 
 void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
