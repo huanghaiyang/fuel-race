@@ -17,6 +17,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
 class USoundBase;
+class UFuelSandstormComponent;
 
 UCLASS()
 class FUELRACE_API AFuelWorld : public AActor
@@ -49,6 +50,9 @@ public:
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
 	void SetFlarePositions(const TArray<FVector>& Positions);
+	/** Sandstorm engine diagnostics (QA): log the current particle / drift / timing metrics line. */
+	void LogSandstormMetrics(const FString& Tag) const;
+	FString GetSandstormDiag() const;
 
 	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
 	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
@@ -111,6 +115,7 @@ protected:
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustPuffISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> FlarePuffISM;
+	UPROPERTY() TObjectPtr<UFuelSandstormComponent> Sandstorm;
 
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePylonL;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePylonR;

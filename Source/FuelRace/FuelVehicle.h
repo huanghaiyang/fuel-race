@@ -30,6 +30,8 @@ public:
 	void SetControlsEnabled(bool bEnabled);
 	void SetAIControlled(bool bAI);
 	void SetAutoPilot(bool bIn) { bAutoPilot = bIn; }
+	/** Linear aerodynamic acceleration (m/s^2) pushed by the sandstorm / tornado vortex; overwritten by AFuelWorld every tick. */
+	void SetWindAccelM(const FVector& InAccelM) { WindAccelM = InAccelM; }
 	void SetFrozen(bool bInFrozen);
 	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
 	void CycleCamera();
@@ -169,6 +171,7 @@ private:
 	// Rigid-body state (metres / seconds / radians)
 	FVector PosM = FVector::ZeroVector;
 	FVector VelM = FVector::ZeroVector;
+	FVector WindAccelM = FVector::ZeroVector;
 	FQuat RotQ = FQuat::Identity;
 	FVector OmegaW = FVector::ZeroVector;
 	float HeaveVel = 0.f;

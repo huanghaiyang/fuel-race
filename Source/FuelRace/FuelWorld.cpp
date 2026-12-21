@@ -1,4 +1,6 @@
 #include "FuelWorld.h"
+#include "FuelSandstorm.h"
+#include "FuelVehicle.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -21,6 +23,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/CommandLine.h"
+#include "EngineUtils.h"
 
 namespace FuelWorldLocal
 {
@@ -372,6 +375,10 @@ void AFuelWorld::BuildWorld()
 	BuildScatter();
 	BuildWeatherFX();
 	BuildPuffPools();
+	Sandstorm = NewObject<UFuelSandstormComponent>(this, TEXT("SandstormEngine"));
+	AddInstanceComponent(Sandstorm);
+	Sandstorm->RegisterComponent();
+	Sandstorm->Build(this);
 	SetWeather(EFuelWeather::Clear, true);
 	ShowRoute(-1);
 	SetCachesVisible(false);
@@ -819,7 +826,14 @@ void AFuelWorld::BuildSinaiOverlays()
 			}
 			SinaiOverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 			const FString Key = FString::Printf(TEXT("ovr|%s"), TexName);
-			if (UMaterialInstanceDynamic* MID = MakeSinaiSurfaceMID(GroundMaster, TexName, *Key)) SinaiOverlayMesh->SetMaterial(Section, MID);
+			if (UMaterialInstanceDynamic* MID = MakeSinaiSurfaceMID(GroundMaster, TexName, *Key))
+			{
+				// The wind-rippled aerial sand photo is far paler/creamier than the Sinai vertex-coloured dunes;
+				// tint it down to the dune palette so the flanking sheet melts into the ground instead of reading as a pale mat.
+				if (FCString::Stricmp(TexName, TEXT("T_PH_DuneSand")) == 0)
+					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.80f, 0.68f, 0.52f));
+				SinaiOverlayMesh->SetMaterial(Section, MID);
+			}
 			++Section;
 		}
 	};
@@ -829,11 +843,11 @@ void AFuelWorld::BuildSinaiOverlays()
 	// SS3 canyon floor, SS2 dune highway, SS4 shoreline, SS5 wadi mud, SS6 salt pan, SS8 maze dunes, SS9 gravel, SS10 paving.
 	// v6 (4K textures): every photo layer is 4096^2 now, so the tiling distances were pulled in to ~170-1100 px/m.
 	AddStrips(2, 15.f, 4.6f, TEXT("T_PH_CanyonFloor"));
-	AddStrips(1, 74.f, 24.f, TEXT("T_PH_DuneSand"));
+	AddStrips(1, 74.f, 46.f, TEXT("T_PH_DuneSand"));
 	AddStrips(3, 70.f, 24.f, TEXT("T_PH_CoastSand"));
 	AddStrips(4, 36.f, 5.0f, TEXT("T_Sinai_WadiMud"));
 	AddStrips(5, 74.f, 6.0f, TEXT("T_Sinai_SaltPan"));
-	AddStrips(7, 74.f, 24.f, TEXT("T_PH_DuneSand"));
+	AddStrips(7, 74.f, 46.f, TEXT("T_PH_DuneSand"));
 	AddStrips(8, 62.f, 5.0f, TEXT("T_Sinai_GravelField"));
 	AddStrips(9, 46.f, 4.0f, TEXT("T_Sinai_CityPaving"));
 
@@ -2118,10 +2132,10 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.WindX = 80.f; P.WindY = 40.f;
 		break;
 	case EFuelWeather::Sandstorm:
-		P.SunIntensity = 4.6f; P.SunColor = FLinearColor(1.f, 0.55f, 0.28f); P.SunPitch = -34.f; P.SunYaw = -45.f;
-		P.SkyIntensity = 1.0f; P.SkyColor = FLinearColor(1.f, 0.72f, 0.45f);
-		P.FogDensity = 0.115f; P.FogColor = FLinearColor(0.74f, 0.40f, 0.18f); P.FogFalloff = 0.065f;
-		P.MieScale = 5.5f; P.RayleighScale = 1.1f; P.ExposureBias = 0.55f; P.HeadlightFactor = 0.85f; P.Grip = 0.92f;
+		P.SunIntensity = 5.4f; P.SunColor = FLinearColor(1.f, 0.76f, 0.52f); P.SunPitch = -34.f; P.SunYaw = -45.f;
+		P.SkyIntensity = 1.0f; P.SkyColor = FLinearColor(1.f, 0.84f, 0.68f);
+		P.FogDensity = 0.060f; P.FogColor = FLinearColor(0.60f, 0.43f, 0.27f); P.FogFalloff = 0.085f;
+		P.MieScale = 2.6f; P.RayleighScale = 1.1f; P.ExposureBias = 0.35f; P.HeadlightFactor = 0.85f; P.Grip = 0.92f;
 		P.WindX = 2200.f; P.WindY = 650.f;
 		break;
 	case EFuelWeather::Thunder:
@@ -2161,7 +2175,7 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 	FlashIntensity = 0.f;
 	if (RainISM) RainISM->SetVisibility(InWeather == EFuelWeather::Thunder);
 	if (SnowISM) SnowISM->SetVisibility(InWeather == EFuelWeather::Blizzard);
-	if (DustISM) DustISM->SetVisibility(InWeather == EFuelWeather::Sandstorm);
+	if (DustISM) DustISM->SetVisibility(false); // basic sphere sandstorm superseded by UFuelSandstormComponent
 	UpdateWeatherVisuals(0.f);
 }
 
@@ -2297,21 +2311,8 @@ void AFuelWorld::UpdateParticles(float Dt)
 		SnowISM->BatchUpdateInstancesTransforms(0, SnowTransforms, true, true, true);
 	}
 
-	if (TargetWeather == EFuelWeather::Sandstorm && DustISM && SandParts.Num() == 420)
-	{
-		for (int32 I = 0; I < 420; ++I)
-		{
-			FParticle& P = SandParts[I];
-			if (P.Pos.Z < -40000.f) P.Pos = CamPos + FVector(FMath::FRandRange(-3800.f, 3800.f), FMath::FRandRange(-3800.f, 3800.f), FMath::FRandRange(-700.f, 900.f));
-			const float S = FMath::Sin(T * 2.2f + P.Phase);
-			const float C = FMath::Cos(T * 1.7f + P.Phase * 0.7f);
-			P.Vel = FVector(CurWindX * (1.15f + P.Seed * 0.5f) + S * 90.f, CurWindY * (1.15f + P.Seed * 0.5f) + C * 110.f, S * 35.f + 25.f);
-			P.Pos += P.Vel * Dt;
-			Wrap(P.Pos, FVector(3800.f, 3800.f, 900.f), FVector(0.f, 0.f, 120.f));
-			SandTransforms[I] = FTransform(FRotator(0.f, FMath::RadiansToDegrees(FMath::Atan2(CurWindY, CurWindX)) + P.Phase * 30.f, 0.f), P.Pos, FVector(1.1f + P.Size, 0.45f + P.Size * 0.25f, 0.26f + P.Size * 0.16f));
-		}
-		DustISM->BatchUpdateInstancesTransforms(0, SandTransforms, true, true, true);
-	}
+	// Sandstorm weather visuals are driven by UFuelSandstormComponent (blowing sand streaks, veils, flying stones,
+	// roaming tornado funnels and dynamic surface drifts), integrated in Tick.
 }
 
 void AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm)
@@ -2438,6 +2439,16 @@ void AFuelWorld::SetCacheCollectedMask(int32 Mask)
 	for (int32 I = 0; I < CacheCollected.Num(); ++I) CacheCollected[I] = (Mask & (1 << I)) != 0;
 }
 
+void AFuelWorld::LogSandstormMetrics(const FString& Tag) const
+{
+	if (Sandstorm) Sandstorm->LogMetrics(*Tag);
+}
+
+FString AFuelWorld::GetSandstormDiag() const
+{
+	return Sandstorm ? Sandstorm->GetMetricsLine() : FString();
+}
+
 void AFuelWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -2445,6 +2456,25 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	UpdateWeatherVisuals(Dt);
 	UpdateParticles(Dt);
+
+	// High-performance sandstorm engine (blowing sand + flying stones + tornadoes + surface sand accumulation).
+	if (Sandstorm)
+	{
+		APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0);
+		FVector CamPos = LastCamPos;
+		FVector CamFwd = FVector::ForwardVector;
+		if (PCM)
+		{
+			CamPos = PCM->GetCameraLocation();
+			CamFwd = PCM->GetCameraRotation().Vector();
+		}
+		Sandstorm->UpdateEngine(Dt, CamPos, CamFwd, FVector(CurWindX, CurWindY, 0.f), TargetWeather == EFuelWeather::Sandstorm);
+		// Aerodynamic push + tornado vortex pull on every vehicle (zero when calm).
+		for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+		{
+			It->SetWindAccelM(Sandstorm->GetVehicleWindAccelM(It->GetActorLocation()));
+		}
+	}
 
 	// Flare smoke columns at the active checkpoint(s)
 	if (bFlareActive && FlarePositions.Num() > 0)

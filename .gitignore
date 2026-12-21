@@ -55,12 +55,7 @@ __pycache__/
 *.tar.gz
 
 # ---------- QA 临时测试截图（不入库） ----------
-Screenshots/HitQA/
-Screenshots/PitchQA/
-Screenshots/CanyonQA/
-Screenshots/SinaiQA/
-Screenshots/GaeaQA/
-Screenshots/PackagedPhoto/
+Screenshots/
 
 # ---------- 系统与编辑器杂项 ----------
 Thumbs.db

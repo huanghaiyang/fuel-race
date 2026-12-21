@@ -61,6 +61,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("pitch")) AutoMode = 6;
 		else if (ModeStr == TEXT("hit")) AutoMode = 7;
 		else if (ModeStr == TEXT("col")) AutoMode = 8;
+		else if (ModeStr == TEXT("storm")) AutoMode = 9;
 		else AutoMode = 0;
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
@@ -98,7 +99,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA
+		if (AutoMode == 4 || AutoMode == 9) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else
@@ -124,7 +125,7 @@ void AFuelGameMode::BeginPlay()
 	// their screenshots stay deterministic; the interactive game follows the saved profile / system locale.
 	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
 	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
-	else if (bAutoDemo && AutoMode >= 1 && AutoMode <= 4) FFuelLoc::SetLanguage(FFuelLoc::EN);
+	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9)) FFuelLoc::SetLanguage(FFuelLoc::EN);
 	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
@@ -1294,6 +1295,70 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 		}
 		if (AutoStageTime > 59.5f)
 		{
+			ExitAutoDemo();
+		}
+		return;
+	}
+
+	// Sandstorm engine capture: SS2 dunes vantage, parked hero frame while the storm ramps up + tornado approaches,
+	// sand drifts / flying stones accumulate, then autopilot drives through the storm. Logs engine + frame metrics.
+	if (AutoMode == 9)
+	{
+		static TArray<double> StormFrameMs;
+		if (AutoStage == 0)
+		{
+			StartEvent(0);
+			AutoStage = 1; AutoPhase = 0; AutoStageTime = 0.f; AutoShotIdx = 0;
+			StormFrameMs.Reset();
+			return;
+		}
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		if (AutoPhase == 0)
+		{
+			FVector Dir;
+			const FVector P = World->SinaiStagePointCm(1, 0.22f, &Dir);
+			Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+			Player->ClearScriptedInput();
+			Player->SetFrozen(true);
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->PlaceOnGround(P.X, P.Y, Dir, true);
+			Player->RaceSeq = 1;
+			Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+			World->SetCheckpointMarker(SelectedEvent, FFuelTracks::GateControl(0, 1), true);
+			World->SetWeather(EFuelWeather::Sandstorm, true);
+			AutoPhase = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA start pos=(%.0f,%.0f,%.0f) fx=%s"), P.X, P.Y, P.Z,
+				*World->GetSandstormDiag());
+			return;
+		}
+		AutoStageTime += Dt;
+		if (AutoStageTime > 0.8f) StormFrameMs.Add((double)Dt * 1000.0);
+		if (AutoPhase == 1 && AutoStageTime >= 15.5f)
+		{
+			Player->SetFrozen(false);
+			Player->SetControlsEnabled(true);
+			Player->SetAutoPilot(true);
+			AutoPhase = 2;
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA autopilot engaged at t=%.1f"), AutoStageTime);
+		}
+		static const float StormShotTimes[7] = { 2.6f, 6.6f, 10.6f, 14.6f, 18.6f, 22.6f, 26.6f };
+		if (AutoShotIdx < 7 && AutoStageTime >= StormShotTimes[AutoShotIdx])
+		{
+			World->LogSandstormMetrics(FString::Printf(TEXT("storm t=%.1f shot=%d"), AutoStageTime, AutoShotIdx + 1));
+			TakeShot(FString::Printf(TEXT("Storm_%02d"), AutoShotIdx + 1));
+			++AutoShotIdx;
+		}
+		if (AutoStageTime >= 28.0f)
+		{
+			World->LogSandstormMetrics(TEXT("storm final"));
+			if (StormFrameMs.Num() > 1)
+			{
+				double Sum = 0.0, Peak = 0.0;
+				for (double V : StormFrameMs) { Sum += V; Peak = FMath::Max(Peak, V); }
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA frames=%d avgFrameMs=%.2f avgFps=%.1f worstFrameMs=%.2f"),
+					StormFrameMs.Num(), Sum / StormFrameMs.Num(), 1000.0 / FMath::Max(0.01, Sum / StormFrameMs.Num()), Peak);
+			}
 			ExitAutoDemo();
 		}
 		return;

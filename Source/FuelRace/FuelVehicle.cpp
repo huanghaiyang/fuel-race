@@ -416,6 +416,7 @@ void AFuelVehicle::ApplyAppearance()
 
 void AFuelVehicle::ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx)
 {
+	WindAccelM = FVector::ZeroVector;
 	VehicleType = FMath::Clamp(InVehicleType, 0, FFuelVehicles::Count() - 1);
 	ColorIndex = FMath::Clamp(InColorIndex, 0, FFuelVehicles::Get(VehicleType).Colors.Num() - 1);
 	bAIControlled = bInAI;
@@ -969,8 +970,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 		(void)WorstPen; // force stage; the durable "no sink" metric is recorded by the post-step clamp below
 	}
 
-	// Integrate linear motion
-	const FVector Accel = ForceSum / Spec.Mass;
+	// Integrate linear motion (external wind / vortex acceleration from the sandstorm engine, m/s^2)
+	const FVector Accel = ForceSum / Spec.Mass + WindAccelM;
 	VelM += Accel * Dt;
 	PosM += VelM * Dt;
 
