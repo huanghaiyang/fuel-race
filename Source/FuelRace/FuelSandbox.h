@@ -69,6 +69,8 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> StoneMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FunnelCoreMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FunnelOuterMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FunnelRopeInnerMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FunnelRopeOuterMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> VolumeMID;
 
 	// ---- sand bed (2D, cm) ----
@@ -122,6 +124,16 @@ private:
 	TArray<FVector2D> FunnelCoreUV, FunnelOuterUV;
 	TArray<FLinearColor> FunnelCoreC, FunnelOuterC;
 	TArray<FProcMeshTangent> FunnelCoreT, FunnelOuterT;
+	// Helical dust ropes (2 sets x 3 helices) wrapping upward around the funnel: makes the twist+updraft unmistakable.
+	static constexpr int32 RopeHelices = 3;
+	static constexpr int32 RopeRings = 56;
+	static constexpr int32 RopeSides = 8;
+	static constexpr int32 RopeVertsPerHelix = RopeRings * (RopeSides + 1);
+	static constexpr int32 RopeVerts = RopeHelices * RopeVertsPerHelix;
+	TArray<FVector> RopeInV, RopeInN, RopeOutV, RopeOutN;
+	TArray<FVector2D> RopeInUV, RopeOutUV;
+	TArray<FLinearColor> RopeInC, RopeOutC;
+	TArray<FProcMeshTangent> RopeInT, RopeOutT;
 	FVector SunDir = FVector(0.5f, -0.4f, 0.75f);
 	// Particle roles: 0 = core wall (Tp = height fraction), 1 = outer envelope, 2 = ground debris skirt (Tp in [0, 0.085]).
 	struct FParticle { float Tp = 0.f; float Phase = 0.f; float Size = 100.f; float Seed = 0.f; int32 Strand = 0; int32 Kind = 0; };
@@ -201,6 +213,7 @@ private:
 	void UpdateTwisterAxis(float Dt);
 	void InitFunnelMesh();
 	void UpdateFunnelMesh(float Dt);
+	void UpdateFunnelRopes(float Dt);
 	void TornadoAxisAt(float T, float& OutX, float& OutY) const; // lateral bend of the funnel axis at height fraction T
 	FVector TwisterFlowAt(const FVector& P, float* OutR = nullptr, float* OutRw = nullptr) const;
 	FVector BaseWindAt(const FVector& P) const;

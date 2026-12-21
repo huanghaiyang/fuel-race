@@ -342,3 +342,10 @@
 - 正式天气实拍：`Screenshots/StormQA/s1c/Storm_01..07.png`（Stationary 01–04：漏斗自山脊后升起、螺旋明暗带 + 飞沙流线 + 贴地碎石；AutoPilot 05–07：108–129 km/h 沙暴中自动驾驶，龙卷风持续保持在镜头前方，沙床滚动无穿帮，帧率稳定）。
 - 沙盒对照：`Screenshots/SandboxQA/p0i3/Sandbox_01..06.png`。
 - 验收口径：龙卷风在连续帧中可见快速旋转（材质横向滚动 2.2 tiles/s + 螺旋臂 6.2 rad/s + 粒子 9.5 rad/s）；飞沙/走石/沙粒堆积/车辆风压全部在正式 `Sandstorm` 天气中生效；`Build\Windows\FuelRace.exe` Shipping 包重新构建并冒烟。
+
+### 12.4 扭曲向上旋转（2026-12-21 追加）
+- **几何螺旋绳索**：`FunnelMesh` 新增 section 2/3 —— 两组各 3 根管状尘索（`RopeHelices=3 × RopeRings=56 × 9` 顶点）缠绕在漏斗外侧：内组半径 0.90R、管径 0.145R、绕轴 1.85 圈、6.6 rad/s；外组半径 1.16R、管径 0.105R、绕轴 1.20 圈、4.2 rad/s。绝对方位 `A = A0 + T·2π·Twist + t·Spin`，因此尘索同时「向上绞拧 + 绕轴旋转」，两端收尖融入主体；顶点 alpha 带 `sin(22T − 8t)` 向上行波，UV 沿绳 7 tiles 并以 `ScrollV = −3.2 / −2.4` 向上流动（`M_SandFunnelShell` 新 MID：内组暖深褐 `Gain 2.6`，外组浅沙色 `Gain 1.25`，统一纳入 `ApplyStormFade`）。
+- **壳层扭转**：波纹与明暗臂相位加入高度耦合项（核心 `3A−6.4t+18T`、外袖 `2A−4.2t+14T`；`ArmPh` 核心 `14T`、外袖 `10.5T`），把竖直肋变成沿壁螺旋上行的肋；UV 剪切提高到 `u=2A+3.05T` / `A+2.15T`，`ScrollV` 提高到 `−2.15 / −1.55`（更快向上抽吸）。
+- **粒子上升**：壳层核心上升速度 1820→3800cm/s、外袖 1180→2450cm/s、地面裙 260→430cm/s；5 臂/3 臂螺旋缠绕量 `Tc·8.5→Tc·14.5`、`Tc·4.4→Tc·9.2`，粒子明显沿螺旋线高速爬升。
+- **轴线摆动**：`TornadoAxisAt` 低频环绕分量 170/150cm → 310/270cm（更高频扭摆），漏斗上半部出现柔和 S 形扭曲。
+- **实拍**：`Screenshots/SandboxQA/p0j1/Sandbox_03/06.png`（双股尘索交叉绞拧上行）、`Screenshots/StormQA/s1d/Storm_02/05.png`（正式沙暴中螺旋带清晰、115km/h 行驶保持跟随）。
