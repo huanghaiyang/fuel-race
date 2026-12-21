@@ -1,5 +1,6 @@
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
+#include "FuelSandbox.h"
 #include "FuelVehicle.h"
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
@@ -15,6 +16,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "UnrealClient.h"
+#include "Camera/PlayerCameraManager.h"
 
 namespace
 {
@@ -62,6 +64,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("hit")) AutoMode = 7;
 		else if (ModeStr == TEXT("col")) AutoMode = 8;
 		else if (ModeStr == TEXT("storm")) AutoMode = 9;
+		else if (ModeStr == TEXT("sandbox")) AutoMode = 10;
 		else AutoMode = 0;
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
@@ -99,7 +102,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else
@@ -125,7 +128,7 @@ void AFuelGameMode::BeginPlay()
 	// their screenshots stay deterministic; the interactive game follows the saved profile / system locale.
 	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
 	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
-	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9)) FFuelLoc::SetLanguage(FFuelLoc::EN);
+	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9 || AutoMode == 10)) FFuelLoc::SetLanguage(FFuelLoc::EN);
 	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
@@ -1358,6 +1361,83 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 				for (double V : StormFrameMs) { Sum += V; Peak = FMath::Max(Peak, V); }
 				UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA frames=%d avgFrameMs=%.2f avgFps=%.1f worstFrameMs=%.2f"),
 					StormFrameMs.Num(), Sum / StormFrameMs.Num(), 1000.0 / FMath::Max(0.01, Sum / StormFrameMs.Num()), Peak);
+			}
+			ExitAutoDemo();
+		}
+		return;
+	}
+
+	// P0 sandstorm algorithm sandbox (AutoMode=sandbox): SS2 dunes vantage, parked car, three side-by-side dioramas
+	// (GPU sand bed, local 3D Eulerian dust volume + raymarch, TwisterForge-style tornado particle advection).
+	if (AutoMode == 10)
+	{
+		static TArray<double> SbFrameMs;
+		if (AutoStage == 0)
+		{
+			StartEvent(0);
+			AutoStage = 1; AutoPhase = 0; AutoStageTime = 0.f; AutoShotIdx = 0;
+			SbFrameMs.Reset();
+			return;
+		}
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		if (AutoPhase == 0)
+		{
+			FVector Dir;
+			const FVector P = World->SinaiStagePointCm(1, 0.22f, &Dir);
+			Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+			Player->ClearScriptedInput();
+			Player->SetFrozen(true);
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->PlaceOnGround(P.X, P.Y, Dir, true);
+			Player->RaceSeq = 1;
+			Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+			World->SetCheckpointMarker(SelectedEvent, FFuelTracks::GateControl(0, 1), true);
+			World->SetWeather(EFuelWeather::Clear, true);
+			AutoPhase = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SandboxQA start pos=(%.0f,%.0f,%.0f)"), P.X, P.Y, P.Z);
+			return;
+		}
+		AutoStageTime += Dt;
+		if (AutoPhase == 1 && AutoStageTime >= 0.6f)
+		{
+			// Camera has settled on the parked car now; anchor the sandbox diorama in front-right of the view.
+			FVector Dir;
+			const FVector P = World->SinaiStagePointCm(1, 0.22f, &Dir);
+			Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+			FVector CamLoc = P; FVector CamFwd = Dir;
+			if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0))
+			{
+				CamLoc = PCM->GetCameraLocation();
+				CamFwd = PCM->GetCameraRotation().Vector();
+			}
+			FActorSpawnParameters Sp2;
+			Sp2.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			SandboxActor = GetWorld()->SpawnActor<AFuelSandboxActor>(AFuelSandboxActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, Sp2);
+			if (SandboxActor) SandboxActor->InitSandbox(CamLoc, CamFwd);
+			AutoPhase = 2; AutoStageTime = 0.f;
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SandboxQA initialized cam=(%.0f,%.0f,%.0f) fwd=(%.2f,%.2f,%.2f)"),
+				CamLoc.X, CamLoc.Y, CamLoc.Z, CamFwd.X, CamFwd.Y, CamFwd.Z);
+			return;
+		}
+		if (AutoPhase < 2 || !SandboxActor) return;
+		if (AutoStageTime > 1.0f) SbFrameMs.Add((double)Dt * 1000.0);
+		static const float SbShotTimes[6] = { 2.5f, 5.5f, 8.5f, 11.5f, 14.5f, 17.5f };
+		if (AutoShotIdx < 6 && AutoStageTime >= SbShotTimes[AutoShotIdx])
+		{
+			SandboxActor->LogDiag(*FString::Printf(TEXT("sandbox t=%.1f shot=%d"), AutoStageTime, AutoShotIdx + 1));
+			TakeShot(FString::Printf(TEXT("Sandbox_%02d"), AutoShotIdx + 1));
+			++AutoShotIdx;
+		}
+		if (AutoStageTime >= 19.5f)
+		{
+			SandboxActor->LogDiag(TEXT("sandbox final"));
+			if (SbFrameMs.Num() > 1)
+			{
+				double Sum = 0.0, Peak = 0.0;
+				for (double V : SbFrameMs) { Sum += V; Peak = FMath::Max(Peak, V); }
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] SandboxQA frames=%d avgFrameMs=%.2f avgFps=%.1f worstFrameMs=%.2f"),
+					SbFrameMs.Num(), Sum / SbFrameMs.Num(), 1000.0 / FMath::Max(0.01, Sum / SbFrameMs.Num()), Peak);
 			}
 			ExitAutoDemo();
 		}

@@ -161,3 +161,5 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 西奈低角度暖阳（GOLDEN HOUR）下 SS6 盐湖白色盐壳在实拍中略偏暖橙，属光照色彩，非贴图错误。
 - 自动驾驶整程测试（`-AutoMode=sinai`）保留每 2 s 一条 `[FuelRace] sinai diag` 诊断日志（仅该测试模式输出）。
 - 中文本地化采用内置对照表（`Source/FuelRace/FuelLoc.cpp`，约 350 条），未接入 UE 的 `.po / FText` 本地化管线（本项目 UI 全部为 Canvas 自绘）；AI 车手姓名（K. VOLKOV 等）、按键名（W/S/ENTER/RT/START…）与引擎控制台变量名（`r.ScreenPercentage` 等）保留英文原样。当前仅提供 English 与简体中文两种语言。
+## 沙暴天气（2026-12-21）
+- 沙暴天气由混合分层引擎驱动：2D Bagnold/Werner 沙床 CA（随风滚动、龙卷风冲刷坑 + 堆积环、道路走廊保护）、32×32×16 局部 3D 流体 + 16 切片图集体积 raymarch、双壳层高速旋转漏斗（材质滚动 + 螺旋臂 + 4200 粒子 + 地面卷尘裙）、1300 条相机锚定飞沙、150 颗贴地翻滚碎石；车辆受环境风压与龙卷风吸力/旋卷/升力。技术细节与性能数据见 `Docs/Sandstorm_TechPlan.md` 第 12 节；画质档位随「画质 → 效果」等级调节风暴密度（低/中/高/极致）。

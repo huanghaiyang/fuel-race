@@ -8,6 +8,7 @@
 
 class AFuelVehicle;
 class AFuelWorld;
+class AFuelSandboxActor;
 class UFuelSaveGame;
 class USoundBase;
 
@@ -110,6 +111,8 @@ public:
 	float GetCurrentLapTime() const { return RaceTime; }
 	FVector GetShowcasePos() const;
 	FVector GetShowcaseForward() const;
+
+	UPROPERTY() TObjectPtr<AFuelSandboxActor> SandboxActor;
 
 	// Automated capture / QA tour
 	bool bAutoDemo = false;

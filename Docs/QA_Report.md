@@ -466,3 +466,9 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 6 个用于运行时碰撞足迹计算的岩石网格（`SM_Sinai_Cliff_A/B`、`SM_Sinai_Mesa`、`SM_Sinai_Spire`、`SM_PH_Cliff01/02`）开启了 `AllowCPUAccess` 以便 Cooked 构建保留 CPU 顶点数据（约 +1.1 MB 顶点内存）；若以后重导这些网格，`Tools/import_assets.py` 会自动补上该属性。
 - 个别峡谷岩板在弯道处为让出 8.8 m 净空被自动外推（`NudgeRocksClearOfRoute`，最多 15.3 m，共 16 块），对应弯心岩壁比原布置略外扩。
 - `r.Nanite.ProjectEnabled=False`（项目未启用 Nanite），因此高级渲染项中没有 Nanite 开关。
+## 沙暴引擎重构验收（2026-12-21，详见 `Docs/Sandstorm_TechPlan.md` 第 12 节）
+- **正式天气接入**：`UFuelSandstormComponent` 已改为 `AFuelSandboxActor` 混合分层引擎的包装器，`-AutoMode=storm`（`StormQA/s1c`）实测：龙卷风双壳层漏斗（材质横向滚动 2.6 tiles/s + 旋转螺旋明暗臂 6.2 rad/s + 粒子 9.5 rad/s）、1300 条相机锚定飞沙流线、150 颗贴地翻滚碎石、风暴单元随车跟随（相机前馈 + 松弛）、256² 沙床 CA 随相机滚动（道路走廊隐藏堆积）、3D 流体体积盒同步跟随。
+- **车辆受力**：环境风压 + 龙卷风 34m 内吸力/旋卷/升力加速度经 `AFuelWorld` 既有链路作用于全部车辆。
+- **画质档位**：`EffectsQuality 0..4 → 密度 {0.45,0.60,0.80,1.0,1.0}`，`-StormFx=` 可强制；调试开关 `-SbNoVol/-SbNoTwister/-SbDebugTwister` 保留。
+- **性能**：1600×900 编辑器 `-game` 正式风暴实测引擎 ema ≈ 31.3 ms/帧（wind 7.2 + sand 4.5 + fluid 10.4 + twister 4.9 + upload 4.4），StormQA 平均 27.7 ms（36.2 fps）；CPU 原型尚未迁 GPU compute（后续可把流体/沙床迁 RDG compute 降至 <8 ms）。
+- **已知取舍**：沙床随相机滚动时道路掩码仅在显示顶点层重算（视觉不压赛道，模拟网格内部沿用旧掩码）；单龙卷风（`tornados=1`）；沙盒入口 `-AutoMode=sandbox` 保留用于算法对照与调参。
