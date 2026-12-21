@@ -1,0 +1,108 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "FuelTypes.h"
+#include "FuelSinaiMap.generated.h"
+
+class AFuelWorld;
+class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UTextRenderComponent;
+
+/** Samples the Sinai rally ribbon (Event 0, open route) by stage and metres travelled into that stage. */
+struct FUELRACE_API FFuelSinaiRouteSampler
+{
+	const FTrackData* T = nullptr;
+	int32 GateSample[FuelConst::SinaiStageCount + 1]; // sample index of the stage start / finish boundaries
+
+	void Init();
+	float StageStartDist(int32 Stage) const;
+	float StageLen(int32 Stage) const;
+	// World cm on the centreline (or LateralM to the right) at AtM metres into Stage; snaps Z to the carved terrain.
+	FVector PosAt(int32 Stage, float AtM, FVector* OutDir = nullptr, float LateralM = 0.f) const;
+};
+
+/**
+ * Sinai desert rally map (Event 0) — owns every map-specific asset and builder:
+ *   - 1024^2 vertex terrain split into 4x4 chunks, Red Sea surface, 10-stage road ribbon and ground overlays
+ *   - live tyre tracks laid onto the road ribbon, dev-only QA grid matrix (A1..S20 cells + labels)
+ *   - every Sinai bridge/gantry, grandstand, barrier, flag row, dune marker, lamp, tent, palm, boulder, cliff,
+ *     Poly Haven scanned rock, Sharm El-Sheikh city block and sponsor hoarding (instanced batches)
+ * AFuelWorld only provides shared services (prop factory, scene-collider registry, lighting/weather/sandstorm).
+ */
+UCLASS()
+class FUELRACE_API AFuelSinaiMap : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AFuelSinaiMap();
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Builds the whole map. Host must be the AFuelWorld that owns this map (shared prop / collider services). */
+	void Build(AFuelWorld* InHost);
+
+	// World-cm point on the stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
+	FVector StagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
+	// Length of sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
+	float StageLengthM(int32 Stage) const;
+
+	/** Road ribbon visibility (route view: Event 0 or the free-roam / menu backdrop show it). Also clears tyre tracks when hidden. */
+	void SetRoadVisible(bool bVisible);
+	/** Dev-only QA grid matrix (100 m cells A1..S20) visibility toggle; no-op in Shipping builds. */
+	void SetDevGridVisible(bool bVisible);
+	bool IsDevGridVisible() const { return bDevGridVisible; }
+
+protected:
+	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
+	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> TerrainChunks;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SeaMesh;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> OverlayMesh;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RoadMesh;
+	// Live tyre tracks laid onto the road ribbon behind the player's wheels (ring buffer of quads).
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TireTrackMesh;
+	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
+	UPROPERTY() TArray<TObjectPtr<UTextRenderComponent>> DevGridLabels;
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> SinaiISMs;
+	UPROPERTY() TObjectPtr<UMaterialInterface> RoadMaster;
+	UPROPERTY() TObjectPtr<UMaterialInterface> GroundMaster;
+	UPROPERTY() TObjectPtr<UMaterialInterface> SeaMaster;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> MapMIDs;
+	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
+	UPROPERTY() TObjectPtr<AFuelWorld> Host;
+
+	void BuildTerrain();
+	void BuildSea();
+	void BuildRoad();
+	void InitTireTrackMesh();
+	void ClearTireTracks();
+	void UpdateTireTracks(float Dt);
+	void BuildOverlays();
+	void BuildProps();
+	void BuildDevGrid();
+	void UpdateDevGridLabels();
+
+	UMaterialInstanceDynamic* MakeSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f);
+	UInstancedStaticMeshComponent* SpawnISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
+	UInstancedStaticMeshComponent* SpawnTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
+
+	int32 TireTrackHead = 0;
+	bool bTireTrackReady = false;
+	bool bTireTrackDirty = false;
+	FVector TireTrackPrev[4];
+	bool bTireTrackValid[4] = { false, false, false, false };
+	TArray<FVector> TireTrackVerts;
+	TArray<FVector> TireTrackNormals;
+	TArray<FVector2D> TireTrackUVs;
+	TArray<FLinearColor> TireTrackColors;
+
+	bool bDevGridVisible = true;
+	TArray<uint8> DevGridLabelOn;
+	int32 DevGridCurCell = -1;
+	FVector LastDevCamPos = FVector::ZeroVector;
+};

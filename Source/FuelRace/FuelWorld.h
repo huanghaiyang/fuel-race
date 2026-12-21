@@ -5,7 +5,8 @@
 #include "FuelTypes.h"
 #include "FuelWorld.generated.h"
 
-class UProceduralMeshComponent;
+class AFuelSinaiMap;
+class AFuelPrimeMap;
 class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
 class UDirectionalLightComponent;
@@ -18,12 +19,24 @@ class UMaterialInterface;
 class UStaticMesh;
 class USoundBase;
 class UFuelSandstormComponent;
-class UTextRenderComponent;
 
+/**
+ * AFuelWorld — shared world services for the whole game:
+ *   lighting / sky / fog / post-process, weather + particles + puff pools, the sandstorm engine, the prop
+ *   material factory (SpawnProp / SpawnPropAt / ApplyPalette) and the analytic scene-collision registry
+ *   (solid colliders + knockable small props).
+ * Map-specific content lives in its own actor / file:
+ *   - AFuelSinaiMap  (FuelSinaiMap.h/.cpp)  : Sinai desert rally, Event 0 (terrain, sea, road, overlays, props, QA grid)
+ *   - AFuelPrimeMap  (FuelPrimeMap.h/.cpp)  : Prime Ridge hub + Storm / Whiteout circuit maps (terrain, ribbons, props, caches, scatter)
+ * This actor only spawns them, forwards the small public API surface and provides the shared services.
+ */
 UCLASS()
 class FUELRACE_API AFuelWorld : public AActor
 {
 	GENERATED_BODY()
+
+	friend class AFuelSinaiMap;
+	friend class AFuelPrimeMap;
 
 public:
 	AFuelWorld();
@@ -38,7 +51,7 @@ public:
 	void SetCachesVisible(bool bVisible);
 	void CollectCache(int32 Index);
 	void SetCacheCollectedMask(int32 Mask);
-	const TArray<FVector>& GetCachePositions() const { return CachePositions; }
+	const TArray<FVector>& GetCachePositions() const;
 	FVector GetCachePosition(int32 Index) const;
 
 	EFuelWeather GetWeather() const { return TargetWeather; }
@@ -46,6 +59,7 @@ public:
 	float GetHeadlightFactor() const { return CurHeadlightFactor; }
 	FVector GetWindVectorCm() const { return FVector(CurWindX, CurWindY, 0.f); }
 	float GetFogDensityNow() const { return CurFogDensity; }
+	int32 GetActiveRouteView() const { return ActiveRouteView; }
 
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
@@ -55,11 +69,12 @@ public:
 	void LogSandstormMetrics(const FString& Tag) const;
 	FString GetSandstormDiag() const;
 
+	// Sinai map facade (AFuelSinaiMap owns the implementation):
 	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
 	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
 	// Dev-only QA grid matrix (100 m cells A1..S20) visibility toggle; no-op in Shipping builds.
 	void SetDevGridVisible(bool bVisible);
-	bool IsDevGridVisible() const { return bDevGridVisible; }
+	bool IsDevGridVisible() const;
 	// Length of Sinai sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
 	float SinaiStageLengthM(int32 Stage) const;
 
@@ -96,25 +111,12 @@ public:
 
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TerrainMesh;
-	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> RouteMeshes;
-	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> RouteMIDs;
-	// Sinai desert rally map (separate terrain, Red Sea surface, ground overlays, sign materials)
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiTerrainMesh;
-	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
-	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SinaiTerrainChunks;
-	// Live tyre tracks laid onto the Sinai road ribbon behind the player's wheels (ring buffer of quads).
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TireTrackMesh;
-	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
-	UPROPERTY() TArray<TObjectPtr<UTextRenderComponent>> DevGridLabels;
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiSeaMesh;
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiOverlayMesh;
-	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> SinaiISMs;
+	// Maps (each map owns its meshes / materials / runtime state in its own class + file).
+	UPROPERTY() TObjectPtr<AFuelSinaiMap> SinaiMap;
+	UPROPERTY() TObjectPtr<AFuelPrimeMap> PrimeMap;
+
+	// Shared prop material factory (used by both maps through SpawnPropAt / ApplyPalette).
 	UPROPERTY() TObjectPtr<UMaterialInterface> SignMaster;
-	UPROPERTY() TObjectPtr<UMaterialInterface> RoadMaster;
-	UPROPERTY() TObjectPtr<UMaterialInterface> GroundMaster;
-	UPROPERTY() TObjectPtr<UMaterialInterface> SeaMaster;
 	UPROPERTY() TObjectPtr<UDirectionalLightComponent> SunLight;
 	UPROPERTY() TObjectPtr<USkyLightComponent> SkyLight;
 	UPROPERTY() TObjectPtr<USkyAtmosphereComponent> SkyAtmosphere;
@@ -128,14 +130,10 @@ protected:
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> FlarePuffISM;
 	UPROPERTY() TObjectPtr<UFuelSandstormComponent> Sandstorm;
 
-	UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePylonL;
-	UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePylonR;
+	// Every standalone prop component spawned through SpawnPropAt (both maps' props end up here for collision / QA).
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PropComponents;
-	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> CacheComponents;
-	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> ScatterISMs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaletteMIDs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> ParticleMIDs;
-	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PylonMID;
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParamMaster;
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParticleMaster;
 	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
@@ -238,39 +236,10 @@ private:
 	int32 DiagRockVerts = 0;
 	int32 DiagRockNoCpuData = 0;
 	int32 DiagRockCircles = 0;
-	int32 PylonColliderL = -1;
-	int32 PylonColliderR = -1;
 
-	void BuildTerrain();
-	void BuildRouteRibbon(int32 EventIdx);
-	void BuildSinaiTerrain();
-	void BuildSinaiSea();
-	void BuildSinaiRoad();
-	void InitTireTrackMesh();
-	void ClearTireTracks();
-	void UpdateTireTracks(float Dt);
-	int32 TireTrackHead = 0;
-	bool bTireTrackReady = false;
-	bool bTireTrackDirty = false;
-	FVector TireTrackPrev[4];
-	bool bTireTrackValid[4] = { false, false, false, false };
-	TArray<FVector> TireTrackVerts;
-	TArray<FVector> TireTrackNormals;
-	TArray<FVector2D> TireTrackUVs;
-	TArray<FLinearColor> TireTrackColors;
-	void BuildSinaiOverlays();
-	void BuildSinaiProps();
-	void BuildSinaiDevGrid();
-	bool bDevGridVisible = true;
-	void UpdateDevGridLabels();
-	TArray<uint8> DevGridLabelOn;
-	int32 DevGridCurCell = -1;
 	void BuildLighting();
-	void BuildProps();
-	void BuildScatter();
 	void BuildWeatherFX();
 	void BuildPuffPools();
-	void BuildCaches();
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
 	void UpdateWeatherVisuals(float Dt);
@@ -281,14 +250,7 @@ private:
 	void ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant = -1);
 	UMaterialInstanceDynamic* GetPaletteMID(const FString& Key, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap);
 	UMaterialInstanceDynamic* GetSignMID(const FString& SlotKey, int32 Variant);
-	UInstancedStaticMeshComponent* SpawnSinaiISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
-	UInstancedStaticMeshComponent* SpawnSinaiTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
-	UMaterialInstanceDynamic* MakeSinaiSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f);
-	UInstancedStaticMeshComponent* MakeScatterISM(const FString& MeshPath, const FString& MatKey, const FLinearColor& RockColor, bool bSnowCap, const FLinearColor& FoliageColor = FLinearColor(0.05f, 0.14f, 0.035f));
-	void ScatterInstances(UInstancedStaticMeshComponent* ISM, int32 Count, float MinDistM, float MaxDistM, float MinScale, float MaxScale, int32 BiomeMask, int32 Seed, float MinTrackDistance = 3000.f, int32 ColliderKind = 0);
 
-	TArray<FVector> CachePositions;
-	TArray<bool> CacheCollected;
 	TArray<FVector> FlarePositions;
 	bool bFlareActive = false;
 	float FlareAccum = 0.f;

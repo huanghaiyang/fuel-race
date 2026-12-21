@@ -168,3 +168,10 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 开发版（Editor `-game` / Development，Shipping 不包含）把整张西奈赛道区域划成 **100 m 行列矩阵**：列 A–S（局部 lx −300…+1600 m）、行 1–20（第 1 行在北，ly +700…−1300 m）。贴地发光网格线（主网格线青色、普通线黄色）随地形起伏；每个格子有一块 3.2 m 高的黄色标牌写着格号（如 `Q10`），标牌朝向最近赛道行进方向，仅在相机 18–210 m 内显示并在镜头所在格变为青色；HUD 左上角同步显示 `[DEV GRID] CELL Q10 X=… Y=…`，因此任何截图都能直接报出问题格号。
 - 定点排查：`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy] [-CellYaw=90] [-AutoShotDir=…]` 直接把车放到该格中心（默认朝赛道行进方向）约 2.4 s 后截一张 `Cell_Q10.png` 并退出（单实例约 1 分钟），无需跑完整局；运行中控制台命令 `FuelCell Q10 [yaw]` 瞬移、`FuelGrid 0|1` 开关网格；`-NoDevGrid` 可整局关闭。
 - 复位/净空诊断日志同步带上格号（`sinai RESET … cell=Q10`、`RouteClear … cell=…`），世界构建日志输出各维修营地布点（`Camp SS9#1 cell=R14 tentOffRoute=32.7m`）。
+
+## 地图代码按地图拆分（2026-12-21）
+- 原先混在 `FuelWorld.cpp/.h`（约 3670 行）里的各张地图代码已拆出，每张地图一个独立 Actor + 独立文件，`FuelWorld` 只保留通用服务：
+  - `Source/FuelRace/FuelSinaiMap.h/.cpp` — `AFuelSinaiMap`：西奈沙漠拉力（Event 0）全部内容。1024² 顶点的 4×4 分块地形、红海海面、10 赛段路面网格、地表覆盖条带（Poly Haven 照片贴图）、实时车辙带、开发网格矩阵、全部西奈道具（龙门/看台/水马/旗杆/沙丘标/路灯/帐篷/棕榈/建筑/清真寺/砂岩崖壁与巨石/Poly Haven 扫描岩体等 ISM 批次）。同时提供 `FFuelSinaiRouteSampler`（按赛段/米数采样赛道中心线）。
+  - `Source/FuelRace/FuelPrimeMap.h/.cpp` — `AFuelPrimeMap`：Prime Ridge 嘉年华枢纽与 Storm / Whiteout 程序化赛道地图。地形网格、赛道条带、节庆道具/地标（起点龙门、广告牌、补给站、风电机、无线电塔、天文台、拱门等）、检查点火焰塔、燃油缓存、生物群系散布（岩石/仙人掌/松树/枯树/灌木）。
+  - `Source/FuelRace/FuelWorld.h/.cpp` — `AFuelWorld`：共享服务（光照/天空/雾/后处理、天气与粒子/烟团池、沙暴引擎、道具材质工厂 `SpawnProp/SpawnPropAt/ApplyPalette`、解析式场景碰撞注册表与可撞飞小件）。`BuildWorld()` 只负责生成两个地图 Actor 并调用其 `Build(this)`，对外保留原有门面 API（`SinaiStagePointCm / SinaiStageLengthM / SetDevGridVisible / ShowRoute / SetCheckpointMarker / CollectCache / …`）并转发给对应地图。
+- 验证：编译 `Result: Succeeded`；单格实拍 `-AutoMode=cell -Cell=Q10` 通过，日志与拆分前一致（`World built: 300 terrain cells, 123 props, 25 scatter comps, 12 caches, 3230 colliders (689 knockable props)`，6 个营地格号 K7/G11/P4/Q3/P12/R14 完全相同，DevGrid 19×20/380 标牌），渲染截图无差异。
