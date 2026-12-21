@@ -144,6 +144,10 @@ public:
 	float AutoStatA = 0.f;
 	float AutoStatB = 0.f;
 	int32 AutoPitchStage = 1;
+	// AutoMode 11 (dev cell jump): QA-grid cell id (-Cell=Q10), optional in-cell offset (m) and heading override.
+	FString AutoCellName = TEXT("A1");
+	FVector2D AutoCellOffM = FVector2D::ZeroVector;
+	float AutoCellYaw = 0.f;
 
 private:
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);

@@ -131,6 +131,13 @@ namespace FuelConst
 	constexpr int32 SinaiTerrainCells = 1024;     // 1025^2 verts (1.05M), 3.906 m cells == Content/Data/SinaiHeight.bin nodes
 	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
 	constexpr int32 SinaiStageCount = 10;
+	// Dev-only QA matrix laid over the Sinai route region: 100 m cells, columns A..S (local lx -300..1600 m),
+	// rows 1..20 (row 1 = north, local ly 600..700 m down to row 20 = ly -1300..-1200 m).
+	constexpr int32 SinaiGridCols = 19;
+	constexpr int32 SinaiGridRows = 20;
+	constexpr float SinaiGridCellCm = 10000.f;
+	constexpr float SinaiGridMinLxM = -300.f;
+	constexpr float SinaiGridMaxLyM = 700.f;
 }
 
 namespace FFuelTerrain
@@ -160,6 +167,9 @@ namespace FFuelTerrain
 	void SinaiNearest(float X, float Y, int32& OutStage, float& OutDistCm);
 	FVector SinaiLocalToWorldCm(float LX, float LY, float ZCm = 0.f);
 	FVector2D SinaiWorldToLocalM(const FVector& WorldCm);
+	// Dev QA matrix helpers: cell id ("Q10") of a world point, and the centre (world cm) of a cell id.
+	FString SinaiGridNameCm(float X, float Y);
+	bool SinaiGridCenterCm(const FString& CellName, float& OutX, float& OutY);
 }
 
 namespace FFuelTracks

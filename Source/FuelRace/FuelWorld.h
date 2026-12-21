@@ -18,6 +18,7 @@ class UMaterialInterface;
 class UStaticMesh;
 class USoundBase;
 class UFuelSandstormComponent;
+class UTextRenderComponent;
 
 UCLASS()
 class FUELRACE_API AFuelWorld : public AActor
@@ -56,6 +57,9 @@ public:
 
 	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
 	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
+	// Dev-only QA grid matrix (100 m cells A1..S20) visibility toggle; no-op in Shipping builds.
+	void SetDevGridVisible(bool bVisible);
+	bool IsDevGridVisible() const { return bDevGridVisible; }
 	// Length of Sinai sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
 	float SinaiStageLengthM(int32 Stage) const;
 
@@ -97,6 +101,13 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> RouteMIDs;
 	// Sinai desert rally map (separate terrain, Red Sea surface, ground overlays, sign materials)
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiTerrainMesh;
+	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SinaiTerrainChunks;
+	// Live tyre tracks laid onto the Sinai road ribbon behind the player's wheels (ring buffer of quads).
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TireTrackMesh;
+	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
+	UPROPERTY() TArray<TObjectPtr<UTextRenderComponent>> DevGridLabels;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiSeaMesh;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SinaiOverlayMesh;
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> SinaiISMs;
@@ -235,8 +246,25 @@ private:
 	void BuildSinaiTerrain();
 	void BuildSinaiSea();
 	void BuildSinaiRoad();
+	void InitTireTrackMesh();
+	void ClearTireTracks();
+	void UpdateTireTracks(float Dt);
+	int32 TireTrackHead = 0;
+	bool bTireTrackReady = false;
+	bool bTireTrackDirty = false;
+	FVector TireTrackPrev[4];
+	bool bTireTrackValid[4] = { false, false, false, false };
+	TArray<FVector> TireTrackVerts;
+	TArray<FVector> TireTrackNormals;
+	TArray<FVector2D> TireTrackUVs;
+	TArray<FLinearColor> TireTrackColors;
 	void BuildSinaiOverlays();
 	void BuildSinaiProps();
+	void BuildSinaiDevGrid();
+	bool bDevGridVisible = true;
+	void UpdateDevGridLabels();
+	TArray<uint8> DevGridLabelOn;
+	int32 DevGridCurCell = -1;
 	void BuildLighting();
 	void BuildProps();
 	void BuildScatter();

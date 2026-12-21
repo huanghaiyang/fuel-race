@@ -65,7 +65,23 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("col")) AutoMode = 8;
 		else if (ModeStr == TEXT("storm")) AutoMode = 9;
 		else if (ModeStr == TEXT("sandbox")) AutoMode = 10;
+		else if (ModeStr == TEXT("cell")) AutoMode = 11;
 		else AutoMode = 0;
+	}
+	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
+	FParse::Value(Cmd, TEXT("Cell="), AutoCellName);
+	FParse::Value(Cmd, TEXT("CellYaw="), AutoCellYaw);
+	{
+		FString CellOffStr;
+		if (FParse::Value(Cmd, TEXT("CellOff="), CellOffStr))
+		{
+			FString OffA, OffB;
+			if (CellOffStr.Split(TEXT(","), &OffA, &OffB))
+			{
+				AutoCellOffM.X = FCString::Atof(*OffA);
+				AutoCellOffM.Y = FCString::Atof(*OffB);
+			}
+		}
 	}
 	FParse::Value(Cmd, TEXT("AutoEvent="), AutoEvent);
 	FParse::Value(Cmd, TEXT("AutoRaceTime="), AutoRaceCaptureTime);
@@ -1249,6 +1265,77 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 		return;
 	}
 
+	// Dev cell jump: park on one QA-matrix cell and take a single shot, so a defect inside one 100 m cell can be
+	// inspected in ~20 s instead of replaying the whole 10-stage rally.
+	if (AutoMode == 11)
+	{
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player)
+			{
+				Player->SetAutoPilot(false);
+				Player->SetControlsEnabled(false);
+				Player->SetFrozen(true);
+			}
+			AutoStage = 1; AutoStageTime = 0.f;
+			return;
+		}
+		if (AutoStage == 1)
+		{
+			// Wait out the 3.9 s start countdown; only then teleport and let the camera/HUD settle for a couple of seconds.
+			if (Flow != EFuelFlow::Racing || !Player) return;
+			if (AutoStageTime <= 0.f)
+			{
+				AutoStageTime = 2.4f;
+				float CX = 0.f, CY = 0.f;
+				if (!FFuelTerrain::SinaiGridCenterCm(AutoCellName, CX, CY))
+				{
+					UE_LOG(LogTemp, Error, TEXT("[FuelRace] cell jump: bad -Cell=%s (expected A1..S20)"), *AutoCellName);
+					ExitAutoDemo();
+					return;
+				}
+				const FVector P(CX + AutoCellOffM.X * 100.f, CY + AutoCellOffM.Y * 100.f, 0.f);
+				// Face along the nearest point of the Sinai racing line unless -CellYaw overrides it.
+				FVector Dir(1.f, 0.f, 0.f);
+				const TArray<FVector>& Samples = FFuelTracks::Get(0).Samples;
+				if (Samples.Num() > 4)
+				{
+					int32 BestI = 0;
+					float BestD2 = TNumericLimits<float>::Max();
+					for (int32 I = 0; I < Samples.Num(); ++I)
+					{
+						const float DDX = Samples[I].X - P.X, DDY = Samples[I].Y - P.Y;
+						const float D2 = DDX * DDX + DDY * DDY;
+						if (D2 < BestD2) { BestD2 = D2; BestI = I; }
+					}
+					Dir = (Samples[FMath::Min(BestI + 2, Samples.Num() - 1)] - Samples[FMath::Max(BestI - 2, 0)]).GetSafeNormal2D();
+				}
+				if (AutoCellYaw != 0.f) Dir = FRotator(0.f, AutoCellYaw, 0.f).RotateVector(FVector(1.f, 0.f, 0.f));
+				int32 NearStage = 0; float NearDist = 0.f;
+				FFuelTerrain::SinaiNearest(P.X, P.Y, NearStage, NearDist);
+				Player->PlaceOnGround(P.X, P.Y, Dir, true);
+				Player->RaceSeq = NearStage;
+				Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] cell jump cell=%s pos=(%.0f,%.0f,%.0f) yaw=%.0f stage=%d offRoute=%.1fm"), *AutoCellName, P.X, P.Y, FFuelTerrain::HeightCm(P.X, P.Y), FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)), NearStage + 1, NearDist * 0.01f);
+				return;
+			}
+			AutoStageTime -= Dt;
+			if (AutoStageTime <= 0.f)
+			{
+				TakeShot(FString::Printf(TEXT("Cell_%s"), *AutoCellName));
+				AutoStage = 9; AutoStageTime = 0.f;
+			}
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.0f) ExitAutoDemo();
+		}
+		return;
+	}
+
 	// UI + gamepad tour: options page driven by a synthetic XInput pad, then a gamepad-driven Free Ride.
 	if (AutoMode == 5)
 	{
@@ -1719,6 +1806,10 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			// back on the racing line a couple of samples ahead so the tour always completes.
 			if (Player->FlipTimer > 1.2f || Player->StuckTimer > 2.6f)
 			{
+				const FVector RPM = Player->GetChassisWorldPosM();
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] sinai RESET seq=%d cell=%s pos=(%.0f,%.0f,%.0f) flipTime=%.2f stuckTime=%.2f spd=%.1f"),
+					Player->RaceSeq, *FFuelTerrain::SinaiGridNameCm(RPM.X * 100.f, RPM.Y * 100.f), RPM.X, RPM.Y, RPM.Z, Player->FlipTimer, Player->StuckTimer, Player->GetForwardSpeed());
+				if (World) World->LogCollidersNear(FVector(RPM.X * 100.f, RPM.Y * 100.f, RPM.Z * 100.f), 1600.f);
 				Player->RecoverToTrack(true);
 				Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
 				++Player->Resets;

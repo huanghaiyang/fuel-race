@@ -10,6 +10,8 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Engine/Font.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/StaticMesh.h"
@@ -286,6 +288,23 @@ AFuelWorld::AFuelWorld()
 	SinaiTerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SinaiTerrainMesh->SetMobility(EComponentMobility::Movable);
 	SinaiTerrainMesh->bUseAsyncCooking = false;
+	// Tyre-track ribbon ring buffer (procedural quads laid just above the road behind the player's wheels).
+	TireTrackMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TireTrackMesh"));
+	TireTrackMesh->SetupAttachment(SceneRoot);
+	TireTrackMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TireTrackMesh->SetMobility(EComponentMobility::Movable);
+	TireTrackMesh->SetCastShadow(false);
+	TireTrackMesh->bUseAsyncCooking = false;
+#if !UE_BUILD_SHIPPING
+	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
+	DevGridMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("DevGridMesh"));
+	DevGridMesh->SetupAttachment(SceneRoot);
+	DevGridMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	DevGridMesh->SetMobility(EComponentMobility::Movable);
+	DevGridMesh->SetCastShadow(false);
+	DevGridMesh->bUseAsyncCooking = false;
+	DevGridMesh->SetVisibility(false);
+#endif
 	SinaiSeaMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("SinaiSeaMesh"));
 	SinaiSeaMesh->SetupAttachment(SceneRoot);
 	SinaiSeaMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -371,6 +390,7 @@ void AFuelWorld::BuildWorld()
 	BuildLighting();
 	BuildProps();
 	BuildSinaiProps();
+	BuildSinaiDevGrid();
 	BuildCaches();
 	BuildScatter();
 	BuildWeatherFX();
@@ -588,9 +608,56 @@ void AFuelWorld::BuildSinaiTerrain()
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
 		}
 	}
+	// 4x4 chunks: each gets its own bounds so the GPU/CPU frustum culling drops everything behind / beside the camera
+	// and the shadow pass only rasterises the chunks that can contribute. Replaces the single 1M-vertex section.
+	for (UProceduralMeshComponent* Chunk : SinaiTerrainChunks) { if (Chunk) Chunk->DestroyComponent(); }
+	SinaiTerrainChunks.Reset();
 	P->ClearAllMeshSections();
-	P->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
-	if (TerrainMat) P->SetMaterial(0, TerrainMat);
+	const int32 CPS = 4;
+	const int32 ChunkCells = Cells / CPS;
+	const int32 CV = ChunkCells + 1;
+	const int32 ChunkVerts = CV * CV;
+	for (int32 CY = 0; CY < CPS; ++CY)
+	{
+		for (int32 CX = 0; CX < CPS; ++CX)
+		{
+			TArray<FVector> CVerts; TArray<FVector> CNormals; TArray<int32> CTris; TArray<FVector2D> CUVs; TArray<FLinearColor> CColors; TArray<FProcMeshTangent> CTangents;
+			CVerts.Reserve(ChunkVerts); CNormals.Reserve(ChunkVerts); CUVs.Reserve(ChunkVerts); CColors.Reserve(ChunkVerts);
+			CTris.Reserve(ChunkCells * ChunkCells * 6);
+			const int32 X0 = CX * ChunkCells, Y0 = CY * ChunkCells;
+			for (int32 LY = 0; LY < CV; ++LY)
+			{
+				for (int32 LX = 0; LX < CV; ++LX)
+				{
+					const int32 GI = (Y0 + LY) * V + (X0 + LX);
+					CVerts.Add(Verts[GI]);
+					CNormals.Add(Normals[GI]);
+					CUVs.Add(UVs[GI]);
+					CColors.Add(Colors[GI]);
+				}
+			}
+			for (int32 LY = 0; LY < ChunkCells; ++LY)
+			{
+				for (int32 LX = 0; LX < ChunkCells; ++LX)
+				{
+					const int32 A = LY * CV + LX, B = A + 1, C = A + CV, Dc = C + 1;
+					CTris.Add(A); CTris.Add(C); CTris.Add(B);
+					CTris.Add(B); CTris.Add(C); CTris.Add(Dc);
+				}
+			}
+			UProceduralMeshComponent* ChunkComp = NewObject<UProceduralMeshComponent>(this, NAME_None);
+			AddInstanceComponent(ChunkComp);
+			ChunkComp->SetupAttachment(SceneRoot);
+			ChunkComp->RegisterComponent();
+			ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			ChunkComp->SetMobility(EComponentMobility::Movable);
+			ChunkComp->bUseAsyncCooking = false;
+			ChunkComp->CreateMeshSection_LinearColor(0, CVerts, CTris, CNormals, CUVs, CColors, CTangents, false, false);
+			ChunkComp->SetMaterial(0, TerrainMat);
+			SinaiTerrainChunks.Add(ChunkComp);
+		}
+	}
+	(void)TerrainMat;
 }
 
 void AFuelWorld::BuildSinaiSea()
@@ -682,38 +749,45 @@ void AFuelWorld::BuildSinaiRoad()
 	const FTrackData& T = FFuelTracks::Get(0);
 	FSinaiRouteSampler RS; RS.Init();
 	M->ClearAllMeshSections();
+	InitTireTrackMesh();
 	for (int32 Stage = 0; Stage < FuelConst::SinaiStageCount; ++Stage)
 	{
 		const int32 S0 = RS.GateSample[Stage], S1 = RS.GateSample[Stage + 1];
 		if (S1 <= S0) continue;
 		const float HalfW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage);
 		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+		const float ShoulderCm = 190.f;
+		const int32 Cols = 5;
+		const float Offs[5] = { -HalfW - ShoulderCm, -HalfW, 0.f, HalfW, HalfW + ShoulderCm };
+		const float VCoord[5] = { -0.17f, 0.f, 0.5f, 1.f, 1.17f };
 		const int32 Count = S1 - S0 + 1;
-		Verts.Reserve(Count * 3); Normals.Reserve(Count * 3); UVs.Reserve(Count * 3); Colors.Reserve(Count * 3);
+		Verts.Reserve(Count * Cols); Normals.Reserve(Count * Cols); UVs.Reserve(Count * Cols); Colors.Reserve(Count * Cols);
 		for (int32 I = S0; I <= S1; ++I)
 		{
 			const FVector& P = T.Samples[I];
 			const FVector& D = T.SampleDirs[I];
 			const FVector R(-D.Y, D.X, 0.f);
 			const float U = T.SampleDistances[I] / 24.f;
-			const float Offs[3] = { -HalfW, 0.f, HalfW };
-			for (int32 J = 0; J < 3; ++J)
+			for (int32 J = 0; J < Cols; ++J)
 			{
 				const FVector Q = P + R * Offs[J];
 				// Glue the ribbon to the *rendered* terrain triangles (not the analytic surface) and float it a few
 				// centimetres clear so the coarse 8.9 m terrain mesh can never poke through the road.
-				const float Z = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y) + 1.2f + (J == 1 ? 1.8f : 0.f); // slight crown in the middle
+				const float BaseZ = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y);
+				const bool bShoulder = (J == 0 || J == Cols - 1);
+				// Road keeps a slight crown; the 1.9 m shoulder columns tuck down to the ground and blend to local sand.
+				const float Z = BaseZ + (bShoulder ? 0.4f : 1.2f + (J == 2 ? 1.8f : 0.f));
 				Verts.Add(FVector(Q.X, Q.Y, Z));
-				Normals.Add(J == 1 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
-				UVs.Add(FVector2D(U, J * 0.5f));
-				Colors.Add(FLinearColor::White);
+				Normals.Add(J == 2 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
+				UVs.Add(FVector2D(U, VCoord[J]));
+				Colors.Add(bShoulder ? FFuelTerrain::ColorAt(Q.X, Q.Y) : FLinearColor::White);
 			}
 		}
 		for (int32 I = 0; I < Count - 1; ++I)
 		{
-			for (int32 J = 0; J < 2; ++J)
+			for (int32 J = 0; J < Cols - 1; ++J)
 			{
-				const int32 A = I * 3 + J, B = A + 1, C = (I + 1) * 3 + J, Dd = C + 1;
+				const int32 A = I * Cols + J, B = A + 1, C = (I + 1) * Cols + J, Dd = C + 1;
 				Tris.Add(A); Tris.Add(B); Tris.Add(C);
 				Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
 			}
@@ -736,6 +810,103 @@ void AFuelWorld::BuildSinaiRoad()
 			M->SetMaterial(Stage, MID);
 			RouteMIDs.Add(MID);
 		}
+	}
+}
+
+void AFuelWorld::InitTireTrackMesh()
+{
+	if (!TireTrackMesh) return;
+	TireTrackMesh->ClearAllMeshSections();
+	const int32 Cap = 512;
+	const int32 QuadsPerSlot = 4;          // one quad per wheel per emit
+	const int32 VertsPerSlot = QuadsPerSlot * 4;
+	const int32 NumVerts = Cap * VertsPerSlot;
+	TireTrackVerts.Init(FVector(0.f, 0.f, -20000.f), NumVerts);
+	TireTrackNormals.Init(FVector::UpVector, NumVerts);
+	TireTrackUVs.SetNumZeroed(NumVerts);
+	TireTrackColors.Init(FLinearColor::White, NumVerts);
+	TArray<int32> Tris; Tris.Reserve(Cap * QuadsPerSlot * 6);
+	for (int32 S = 0; S < Cap; ++S)
+	{
+		for (int32 Q = 0; Q < QuadsPerSlot; ++Q)
+		{
+			const int32 B = S * VertsPerSlot + Q * 4;
+			Tris.Add(B); Tris.Add(B + 1); Tris.Add(B + 2);
+			Tris.Add(B + 1); Tris.Add(B + 3); Tris.Add(B + 2);
+		}
+	}
+	TArray<FProcMeshTangent> Tangents;
+	Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), NumVerts);
+	TireTrackMesh->CreateMeshSection_LinearColor(0, TireTrackVerts, Tris, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false, false);
+	if (UMaterialInterface* TrackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_TireTrack.M_TireTrack")))
+		TireTrackMesh->SetMaterial(0, TrackMat);
+	TireTrackHead = 0;
+	bTireTrackReady = true;
+	bTireTrackDirty = false;
+	for (int32 W = 0; W < 4; ++W) bTireTrackValid[W] = false;
+}
+
+void AFuelWorld::ClearTireTracks()
+{
+	if (!TireTrackMesh || !bTireTrackReady) return;
+	for (FVector& Vv : TireTrackVerts) Vv = FVector(0.f, 0.f, -20000.f);
+	TArray<FProcMeshTangent> Tangents;
+	Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), TireTrackVerts.Num());
+	TireTrackMesh->UpdateMeshSection_LinearColor(0, TireTrackVerts, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false);
+	TireTrackHead = 0;
+	bTireTrackDirty = false;
+	for (int32 W = 0; W < 4; ++W) bTireTrackValid[W] = false;
+}
+
+// Live tyre tracks: every ~1.35 m of travel each wheel stamps a dark quad onto the road surface (4.6 cm above the
+// rendered terrain triangles, i.e. just above the ribbon's 1.2-3.0 cm crown). Old quads are recycled ring-buffer style
+// (~690 m of history per wheel), so the ribbon costs one small mesh update per emit and zero extra draw calls.
+void AFuelWorld::UpdateTireTracks(float Dt)
+{
+	if (!bTireTrackReady || !TireTrackMesh || ActiveRouteView != 0) return;
+	const int32 Cap = 512;
+	const int32 VertsPerSlot = 16;
+	bool bWrote = false;
+	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+	{
+		AFuelVehicle* Veh = *It;
+		if (!Veh || Veh->IsAIDriven()) continue;
+		for (int32 W = 0; W < 4; ++W)
+		{
+			const FVector Cur = Veh->GetWheelContactWorld(W);
+			if (!bTireTrackValid[W]) { TireTrackPrev[W] = Cur; bTireTrackValid[W] = true; continue; }
+			FVector Delta = Cur - TireTrackPrev[W];
+			Delta.Z = 0.f;
+			const float Len = Delta.Size();
+			if (Len < 135.f) continue;
+			const FVector A = TireTrackPrev[W];
+			TireTrackPrev[W] = Cur;
+			if (Len > 900.f) continue; // reset / teleport: break the ribbon instead of smearing across the map
+			int32 Sg; float Dcm;
+			FFuelTerrain::SinaiNearest(Cur.X, Cur.Y, Sg, Dcm);
+			const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1));
+			if (Dcm > Hw + 60.f) continue; // off the road ribbon (open sand): nothing to stamp
+			const FVector Dir = Delta / Len;
+			const FVector Perp(-Dir.Y, Dir.X, 0.f);
+			const float HalfTrack = 11.5f;
+			FVector V0 = A - Perp * HalfTrack, V1 = A + Perp * HalfTrack, V2 = Cur - Perp * HalfTrack, V3 = Cur + Perp * HalfTrack;
+			V0.Z = FFuelTerrain::SinaiMeshHeightCm(V0.X, V0.Y) + 4.6f;
+			V1.Z = FFuelTerrain::SinaiMeshHeightCm(V1.X, V1.Y) + 4.6f;
+			V2.Z = FFuelTerrain::SinaiMeshHeightCm(V2.X, V2.Y) + 4.6f;
+			V3.Z = FFuelTerrain::SinaiMeshHeightCm(V3.X, V3.Y) + 4.6f;
+			const int32 Base = TireTrackHead * VertsPerSlot + W * 4;
+			TireTrackVerts[Base] = V0; TireTrackVerts[Base + 1] = V1; TireTrackVerts[Base + 2] = V2; TireTrackVerts[Base + 3] = V3;
+			TireTrackUVs[Base] = FVector2D(0.f, 0.f); TireTrackUVs[Base + 1] = FVector2D(1.f, 0.f);
+			TireTrackUVs[Base + 2] = FVector2D(0.f, 1.f); TireTrackUVs[Base + 3] = FVector2D(1.f, 1.f);
+			bWrote = true;
+		}
+		if (bWrote) TireTrackHead = (TireTrackHead + 1) % Cap;
+	}
+	if (bWrote)
+	{
+		TArray<FProcMeshTangent> Tangents;
+		Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), TireTrackVerts.Num());
+		TireTrackMesh->UpdateMeshSection_LinearColor(0, TireTrackVerts, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false);
 	}
 }
 
@@ -890,6 +1061,199 @@ void AFuelWorld::BuildSinaiOverlays()
 		if (UMaterialInstanceDynamic* MID = MakeSinaiSurfaceMID(GroundMaster, TEXT("T_Sinai_CityPaving"), TEXT("ovr|startpad"))) SinaiOverlayMesh->SetMaterial(Section, MID);
 		++Section;
 	}
+}
+
+void AFuelWorld::SetDevGridVisible(bool bVisible)
+{
+	bDevGridVisible = bVisible;
+	if (DevGridMesh) DevGridMesh->SetVisibility(bVisible);
+	for (UTextRenderComponent* Tx : DevGridLabels)
+	{
+		if (Tx) Tx->SetVisibility(bVisible);
+	}
+}
+
+// Dev-only QA matrix (never in Shipping): 100 m cells across the whole Sinai route region, drawn as ground-hugging
+// glow lines (1600+ terrain-conforming quads in one procedural section) with a 3D id label (A1..S20) in every cell.
+// Any defect can then be named as a cell (e.g. "Q10") and jumped to with `-AutoDemo -AutoMode=cell -Cell=Q10`.
+void AFuelWorld::BuildSinaiDevGrid()
+{
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("NoDevGrid"))) return;
+	if (!DevGridMesh) return;
+	const float CellCm = FuelConst::SinaiGridCellCm;
+	const int32 Cols = FuelConst::SinaiGridCols;
+	const int32 Rows = FuelConst::SinaiGridRows;
+	const float X0 = FuelConst::SinaiOriginXCm + FuelConst::SinaiGridMinLxM * 100.f;
+	const float Y1 = FuelConst::SinaiGridMaxLyM * 100.f;
+	const float X1 = X0 + Cols * CellCm;
+	const float Y0 = Y1 - Rows * CellCm;
+
+	TArray<FVector> Verts, Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<int32> Tris;
+	TArray<FProcMeshTangent> Tangents;
+	auto AddLine = [&](const FVector2D& A, const FVector2D& B, float WidthCm, const FLinearColor& Col, float LiftCm)
+	{
+		const float LenCm = static_cast<float>(FVector2D::Distance(A, B));
+		const int32 Segs = FMath::Max(1, FMath::CeilToInt(LenCm / 900.f));
+		const FVector2D Dir = (B - A) / LenCm;
+		const FVector2D Side(-Dir.Y, Dir.X);
+		const float HW = WidthCm * 0.5f;
+		for (int32 S = 0; S < Segs; ++S)
+		{
+			const FVector2D P0 = FMath::Lerp(A, B, static_cast<float>(S) / Segs);
+			const FVector2D P1 = FMath::Lerp(A, B, static_cast<float>(S + 1) / Segs);
+			const FVector2D Corners[4] = { P0 - Side * HW, P0 + Side * HW, P1 + Side * HW, P1 - Side * HW };
+			float MaxZ = -1e9f;
+			for (int32 K = 0; K < 4; ++K) MaxZ = FMath::Max(MaxZ, FFuelTerrain::SinaiMeshHeightCm(Corners[K].X, Corners[K].Y));
+			const int32 Base = Verts.Num();
+			for (int32 K = 0; K < 4; ++K)
+			{
+				Verts.Add(FVector(Corners[K].X, Corners[K].Y, MaxZ + LiftCm));
+				Normals.Add(FVector::UpVector);
+				UVs.Add(FVector2D((K == 1 || K == 2) ? 1.f : 0.f, (K >= 2) ? 1.f : 0.f));
+				Colors.Add(Col);
+				Tangents.Add(FProcMeshTangent(1.f, 0.f, 0.f));
+			}
+			// Up-facing winding (C0 -> C2 -> C1 / C0 -> C3 -> C2).
+			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+		}
+	};
+	const FLinearColor MinorCol(1.f, 0.80f, 0.12f, 0.50f);
+	const FLinearColor MajorCol(0.15f, 0.95f, 1.f, 0.95f);
+	for (int32 C = 0; C <= Cols; ++C)
+	{
+		const bool bMajor = (C % 5 == 0) || C == 0 || C == Cols;
+		const float X = X0 + C * CellCm;
+		AddLine(FVector2D(X, Y0), FVector2D(X, Y1), bMajor ? 280.f : 90.f, bMajor ? MajorCol : MinorCol, bMajor ? 36.f : 24.f);
+	}
+	for (int32 R = 0; R <= Rows; ++R)
+	{
+		const bool bMajor = (R % 5 == 0) || R == 0 || R == Rows;
+		const float Y = Y1 - R * CellCm;
+		AddLine(FVector2D(X0, Y), FVector2D(X1, Y), bMajor ? 280.f : 90.f, bMajor ? MajorCol : MinorCol, bMajor ? 36.f : 24.f);
+	}
+	DevGridMesh->ClearAllMeshSections();
+	DevGridMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
+	if (UMaterialInterface* GridMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_DevGrid.M_DevGrid")))
+		DevGridMesh->SetMaterial(0, GridMat);
+	DevGridMesh->SetVisibility(bDevGridVisible);
+
+	UFont* GridFont = LoadObject<UFont>(nullptr, TEXT("/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField"));
+	UMaterialInterface* GridTextMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/AntiAliasedTextMaterialTranslucent.AntiAliasedTextMaterialTranslucent"));
+	if (!GridTextMat) GridTextMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultTextMaterialOpaque.DefaultTextMaterialOpaque"));
+	if (GridTextMat) GridTextMat->AddToRoot(); // keep alive for runtime-built text components in -game
+	if (GridFont) GridFont->AddToRoot();
+	// UTextRender geometry lies in its local YZ plane (text right = +Y, text up = +Z, faces +X). Flat-on-the-ground
+	// text is unreadable from the chase camera, so every cell id is an upright sign rotated to face the oncoming
+	// driver: normal = -route tangent, up = world Z, right = cross(up, normal).
+	const TArray<FVector>& RSamples = FFuelTracks::Get(0).Samples;
+	const int32 RSampleCount = RSamples.Num();
+	for (int32 R = 0; R < Rows; ++R)
+	{
+		for (int32 C = 0; C < Cols; ++C)
+		{
+			const float CX = X0 + (C + 0.5f) * CellCm;
+			const float CY = Y1 - (R + 0.5f) * CellCm;
+			FVector Dir(1.f, 0.f, 0.f);
+			if (RSampleCount > 4)
+			{
+				int32 BestI = 0;
+				float BestD2 = TNumericLimits<float>::Max();
+				for (int32 I = 0; I < RSampleCount; ++I)
+				{
+					const float DDX = RSamples[I].X - CX, DDY = RSamples[I].Y - CY;
+					const float D2 = DDX * DDX + DDY * DDY;
+					if (D2 < BestD2) { BestD2 = D2; BestI = I; }
+				}
+				const FVector Tan = (RSamples[FMath::Min(BestI + 2, RSampleCount - 1)] - RSamples[FMath::Max(BestI - 2, 0)]).GetSafeNormal2D();
+				if (!Tan.IsNearlyZero()) Dir = Tan;
+			}
+			const FVector XAxis = -Dir;
+			const FVector ZAxis(0.f, 0.f, 1.f);
+			const FVector YAxis = FVector::CrossProduct(ZAxis, XAxis);
+			const FRotator SignRot = FMatrix(XAxis, YAxis, ZAxis, FVector::ZeroVector).Rotator();
+			const FString Name = FString::Printf(TEXT("%c%d"), static_cast<TCHAR>(TEXT('A') + C), R + 1);
+			UTextRenderComponent* Tx = NewObject<UTextRenderComponent>(this);
+			AddInstanceComponent(Tx);
+			Tx->SetMobility(EComponentMobility::Movable);
+			Tx->SetupAttachment(SceneRoot);
+			Tx->SetText(FText::FromString(Name));
+			Tx->SetTextRenderColor(FColor(255, 236, 70));
+			Tx->SetHorizontalAlignment(EHTA_Center);
+			Tx->SetVerticalAlignment(EVRTA_TextCenter);
+			Tx->SetWorldSize(320.f); // 3.2 m glyphs: readable ~20-100 m ahead, never blocking the chase camera
+			Tx->SetCastShadow(false);
+			Tx->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Tx->SetCanEverAffectNavigation(false);
+			if (GridTextMat) Tx->SetTextMaterial(GridTextMat);
+			if (GridFont) Tx->SetFont(GridFont);
+			Tx->SetWorldLocationAndRotation(FVector(CX, CY, FFuelTerrain::SinaiMeshHeightCm(CX, CY) + 360.f), SignRot);
+			Tx->RegisterComponent();
+			Tx->SetVisibility(false);
+			DevGridLabels.Add(Tx);
+		}
+	}
+	DevGridLabelOn.Init(0, DevGridLabels.Num());
+	DevGridCurCell = -1;
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] DevGrid built: %dx%d cells (%d labels, %d line verts), origin=(%.0f,%.0f) cell=%.0fcm"), Cols, Rows, DevGridLabels.Num(), Verts.Num(), X0, Y0, CellCm);
+#endif
+}
+
+// Per-frame dev grid label LOD: only cells within 210 m of the chase camera show their id sign (the cell the camera
+// is over is highlighted cyan), so screenshots stay clean and the overlay costs a few dozen visibility checks.
+void AFuelWorld::UpdateDevGridLabels()
+{
+#if !UE_BUILD_SHIPPING
+	const int32 Num = DevGridLabels.Num();
+	if (Num == 0 || DevGridLabelOn.Num() != Num) return;
+	if (!bDevGridVisible)
+	{
+		for (int32 I = 0; I < Num; ++I)
+		{
+			if (DevGridLabelOn[I]) { DevGridLabelOn[I] = 0; if (DevGridLabels[I]) DevGridLabels[I]->SetVisibility(false); }
+		}
+		DevGridCurCell = -1;
+		return;
+	}
+	APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const FVector Cam = PCM ? PCM->GetCameraLocation() : LastCamPos;
+	const float CellCm = FuelConst::SinaiGridCellCm;
+	const int32 Cols = FuelConst::SinaiGridCols;
+	const int32 Rows = FuelConst::SinaiGridRows;
+	const float X0 = FuelConst::SinaiOriginXCm + FuelConst::SinaiGridMinLxM * 100.f;
+	const float Y1 = FuelConst::SinaiGridMaxLyM * 100.f;
+	const int32 CurCol = FMath::FloorToInt((Cam.X - X0) / CellCm);
+	const int32 CurRow = FMath::FloorToInt((Y1 - Cam.Y) / CellCm);
+	const int32 CurCell = (CurCol >= 0 && CurCol < Cols && CurRow >= 0 && CurRow < Rows) ? CurRow * Cols + CurCol : -1;
+	if (CurCell != DevGridCurCell)
+	{
+		if (DevGridCurCell >= 0 && DevGridLabels.IsValidIndex(DevGridCurCell) && DevGridLabels[DevGridCurCell])
+			DevGridLabels[DevGridCurCell]->SetTextRenderColor(FColor(255, 236, 70));
+		if (CurCell >= 0 && DevGridLabels.IsValidIndex(CurCell) && DevGridLabels[CurCell])
+			DevGridLabels[CurCell]->SetTextRenderColor(FColor(40, 235, 255));
+		DevGridCurCell = CurCell;
+	}
+	const float ShowR2 = 21000.f * 21000.f; // 210 m
+	for (int32 I = 0; I < Num; ++I)
+	{
+		const int32 R = I / Cols, C = I % Cols;
+		const float DX = X0 + (C + 0.5f) * CellCm - Cam.X;
+		const float DY = Y1 - (R + 0.5f) * CellCm - Cam.Y;
+		const float D2 = DX * DX + DY * DY;
+		// 18 m..210 m from the camera: the cell the camera is parked in never covers its own shot (that id is in the
+		// dev HUD readout), neighbours stay readable as small signposts.
+		const uint8 bOn = (D2 < ShowR2 && D2 > 1800.f * 1800.f) ? 1 : 0;
+		if (bOn != DevGridLabelOn[I])
+		{
+			DevGridLabelOn[I] = bOn;
+			if (DevGridLabels[I]) DevGridLabels[I]->SetVisibility(bOn != 0);
+		}
+	}
+#endif
 }
 
 void AFuelWorld::BuildLighting()
@@ -1361,6 +1725,15 @@ void AFuelWorld::BuildSinaiProps()
 		return SpawnPropAt(Path(MeshName), P, FRotator(0.f, YawDeg, 0.f), Scale, Rock, OrangeNeon, false, Variant);
 	};
 	auto Xf = [](const FVector& P, float YawDeg, float Scale) { return FTransform(FRotator(0.f, YawDeg, 0.f), P, FVector(Scale)); };
+	// Route-clearance guard: a point must keep ExtraM metres beyond the half-width of EVERY stage's road corridor
+	// (not just the leg it was laid out from). Switchbacks / hairpins put another leg of the same stage right next to
+	// a point that looks 15 m "off-road" in local coordinates, which is how boulders used to end up on the raceline.
+	auto RouteClear = [](const FVector& Q, float ExtraM)
+	{
+		int32 Sg; float Dcm; FFuelTerrain::SinaiNearest(Q.X, Q.Y, Sg, Dcm);
+		const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1));
+		return Dcm > Hw + ExtraM * 100.f;
+	};
 
 	// ---------------------------------------------------------------- Gates (1 start gantry + 9 stage gates + finish arch)
 	{
@@ -1431,6 +1804,7 @@ void AFuelWorld::BuildSinaiProps()
 		{
 			FVector D;
 			const FVector P = RS.PosAt(Stage, AtM, &D, LateralM);
+			if (!RouteClear(P, 6.f)) return;
 			const float Yaw = YawOf(D) + (LateralM > 0.f ? -90.f : 90.f);
 			// Concrete grandstand block: solid oriented box collider.
 			if (UStaticMeshComponent* C = AddProp(TEXT("SM_Sinai_Grandstand"), FVector(P.X, P.Y, P.Z - 16.f), Yaw, Scale, StandRock, -1))
@@ -1531,11 +1905,14 @@ void AFuelWorld::BuildSinaiProps()
 	}
 	// Water barriers: SS1 start straight, SS4 coast road, SS10 finish boulevard.
 	{
-		auto BarrierLine = [&](int32 Stage, float A0, float A1, float Step, int32 SideFilter)
+		auto BarrierLine = [&](int32 Stage, float A0, float A1, float Step, int32 SideFilter, int32 GapEvery = 0)
 		{
 			const float HW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
-			for (float At = A0; At <= A1; At += Step)
+			int32 N = 0;
+			for (float At = A0; At <= A1; At += Step, ++N)
 			{
+				// Optional breathable gaps (every Nth unit missing) so long straights don't read as an endless red-white tunnel.
+				if (GapEvery > 0 && (N % GapEvery) == (GapEvery - 1)) continue;
 				for (int32 Sd = -1; Sd <= 1; Sd += 2)
 				{
 					if (SideFilter != 0 && Sd != SideFilter) continue;
@@ -1546,10 +1923,11 @@ void AFuelWorld::BuildSinaiProps()
 			}
 		};
 		BarrierLine(0, 2.f, 164.f, 3.15f, 0);
-		BarrierLine(3, 26.f, 140.f, 3.3f, 0);
+		// SS4 coastal gravel: two shorter barrier runs with regular gaps instead of a wall-to-wall tunnel.
 		{
 			const float L4 = RS.StageLen(3);
-			BarrierLine(3, L4 - 120.f, L4 - 20.f, 3.3f, 0);
+			BarrierLine(3, 30.f, 104.f, 3.3f, 0, 6);
+			BarrierLine(3, L4 - 100.f, L4 - 26.f, 3.3f, 0, 6);
 		}
 		{
 			const float L10 = RS.StageLen(9);
@@ -1599,11 +1977,126 @@ void AFuelWorld::BuildSinaiProps()
 				XPalm.Add(Xf(FVector(Q.X, Q.Y, Q.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.85f, 1.15f)));
 			}
 		}
-		for (float At = 12.f; At <= 170.f; At += 23.f)
+		for (float At = 8.f; At <= 168.f; At += 23.f)
 		{
 			FVector Dd;
 			const FVector Q = RS.PosAt(0, At, &Dd, -10.2f);
 			XPalm.Add(Xf(FVector(Q.X, Q.Y, Q.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.8f, 1.1f)));
+		}
+		// SS4 Red Sea coast: palm clusters on both verges (scattered gaps) turn the coast road into an oasis strip.
+		{
+			const float L4 = RS.StageLen(3);
+			const float HW4 = FFuelTerrain::SinaiRoadHalfWidthCm(3) * 0.01f;
+			for (float At = 40.f; At <= L4 - 36.f; At += 17.f)
+			{
+				for (int32 Sd = -1; Sd <= 1; Sd += 2)
+				{
+					if (Rng.FRand() < 0.30f) continue; // natural gaps, not a hedge
+					FVector Dd4;
+					const float Lat = Sd * (HW4 + Rng.FRandRange(8.0f, 12.5f));
+					const FVector Q4 = RS.PosAt(3, At + Rng.FRandRange(-4.f, 4.f), &Dd4, Lat);
+					int32 Sg4; float Dcm4; FFuelTerrain::SinaiNearest(Q4.X, Q4.Y, Sg4, Dcm4);
+					if (Dcm4 < (HW4 + 6.0f) * 100.f) continue; // skip palms that land near another road segment on a switchback
+					XPalm.Add(Xf(FVector(Q4.X, Q4.Y, Q4.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.8f, 1.25f)));
+				}
+			}
+		}
+		// Mid-stage service camps SS2..SS9: two rally service halts per stage (tent pair + tyre stack + flag pairs + container)
+		// so the long desert stages no longer read as empty sand between gates.
+		{
+			// Guard: keep camp furniture clear of EVERY route segment (switchbacks/hairpins put another leg of the stage nearby).
+			auto CampOk = [](const FVector& Q, float MinM)
+			{
+				int32 Sg; float Dcm; FFuelTerrain::SinaiNearest(Q.X, Q.Y, Sg, Dcm);
+				return Dcm > MinM * 100.f;
+			};
+			for (int32 Stage = 1; Stage <= 8; ++Stage)
+			{
+				if (Stage == 2) continue; // SS3 canyon slot: rock walls already at 22 m, no room for service camps
+				const float CLen = RS.StageLen(Stage);
+				const float CHW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
+				for (int32 Camp = 0; Camp < 2; ++Camp)
+				{
+					// Only plant the camp on a straight-ish stretch (cars running wide out of a bend at 150+ km/h must not be
+					// speared by solid tents / container). Search +-100 m around the nominal spot, skip the camp if none.
+					float At = CLen * (Camp == 0 ? 0.30f : 0.68f) + Rng.FRandRange(-12.f, 12.f);
+					bool bCampStraight = false;
+					const float CampShifts[13] = { 0.f, 24.f, -24.f, 48.f, -48.f, 72.f, -72.f, 96.f, -96.f, 120.f, -120.f, 144.f, -144.f };
+					for (int32 CTry = 0; CTry < 13 && !bCampStraight; ++CTry)
+					{
+						const float Cand = FMath::Clamp(At + CampShifts[CTry], 75.f, CLen - 75.f);
+						FVector Dca, Dcb;
+						const FVector Pa = RS.PosAt(Stage, Cand - 55.f, &Dca, 0.f);
+						const FVector Pb = RS.PosAt(Stage, Cand + 55.f, &Dcb, 0.f);
+						if (FVector::DotProduct(Dca.GetSafeNormal2D(), Dcb.GetSafeNormal2D()) < 0.985f) continue;
+						// the whole 110 m window must hug its chord within 1.3 m, i.e. the camp sits mid-leg, >55 m from any
+						// control point, so cars that run wide out of a bend rejoin long before reaching the solid props.
+						const FVector Chord = (Pb - Pa).GetSafeNormal2D();
+						bool bCampFlat = true;
+						for (int32 CK = 1; CK <= 4 && bCampFlat; ++CK)
+						{
+							FVector Dcm;
+							const FVector Pm = RS.PosAt(Stage, Cand - 55.f + CK * 22.f, &Dcm, 0.f);
+							const FVector Rel = Pm - Pa;
+							const float Along = FVector::DotProduct(Rel.GetSafeNormal2D(), Chord) * Rel.Size2D();
+							const float Dev = FMath::Sqrt(FMath::Max(0.f, Rel.SizeSquared2D() - Along * Along));
+							if (Dev > 130.f) bCampFlat = false;
+						}
+						if (bCampFlat) { At = Cand; bCampStraight = true; }
+					}
+					if (!bCampStraight) continue;
+					const float Side = ((Stage + Camp) & 1) ? 1.f : -1.f;
+					FVector DCamp;
+					{
+						// Dev QA: record where each camp landed (cell id + real distance to the nearest racing line).
+						FVector DC0;
+						const FVector C0 = RS.PosAt(Stage, At, &DC0, Side * (CHW + 26.0f));
+						int32 SgC = 0; float DcmC = 0.f;
+						FFuelTerrain::SinaiNearest(C0.X, C0.Y, SgC, DcmC);
+						UE_LOG(LogTemp, Display, TEXT("[FuelRace] Camp SS%d#%d At=%.0f side=%.0f cell=%s tentOffRoute=%.1fm (road %.1fm) nearestStage=%d"),
+							Stage + 1, Camp, At, Side, *FFuelTerrain::SinaiGridNameCm(C0.X, C0.Y), DcmC * 0.01f, CHW, SgC + 1);
+					}
+					// two tents, slightly staggered along the road, set well back from the run-off zone
+					for (int32 T = 0; T < 2; ++T)
+					{
+						const FVector PT = RS.PosAt(Stage, At + T * 9.f, &DCamp, Side * (CHW + 26.0f + T * 3.4f));
+						if (!CampOk(PT, CHW + 19.0f)) continue;
+						XTent.Add(Xf(FVector(PT.X, PT.Y, PT.Z - 8.f), YawOf(DCamp) + (Side > 0 ? -90.f : 90.f), Rng.FRandRange(0.95f, 1.1f)));
+					}
+					// tyre stack + a pair of flag poles framing the camp entrance
+					{
+						FVector Dt;
+						const FVector PTire = RS.PosAt(Stage, At - 6.f, &Dt, Side * (CHW + 13.0f));
+						if (CampOk(PTire, CHW + 9.0f)) XTire.Add(Xf(FVector(PTire.X, PTire.Y, PTire.Z), YawOf(Dt), 1.0f));
+					}
+					for (int32 F = 0; F < 2; ++F)
+					{
+						FVector Df;
+						const float A2 = At + (F == 0 ? -14.f : 26.f);
+						const FVector PFlag = RS.PosAt(Stage, A2, &Df, Side * (CHW + 11.0f));
+						if (CampOk(PFlag, CHW + 8.0f)) XFlag.Add(Xf(PFlag, YawOf(Df) - 90.f, 1.0f));
+					}
+					// sea container shelter (solid oriented-box collider), furthest out of all camp furniture
+					{
+						FVector Dc;
+						const FVector PCont = RS.PosAt(Stage, At + 20.f, &Dc, Side * (CHW + 31.0f));
+						if (CampOk(PCont, CHW + 24.0f))
+						{
+							if (UStaticMeshComponent* C = AddProp(TEXT("SM_Container"), FVector(PCont.X, PCont.Y, PCont.Z - 10.f),
+								YawOf(Dc) + (Side > 0 ? -90.f : 90.f) + Rng.FRandRange(-14.f, 14.f), 1.0f, GateSteel, 0))
+							{
+								RegisterPropCollider(C);
+							}
+						}
+					}
+					// a single palm to finish the vignette
+					{
+						FVector Dp;
+						const FVector PPalm = RS.PosAt(Stage, At + 4.f, &Dp, Side * (CHW + 18.0f));
+						if (CampOk(PPalm, CHW + 13.0f)) XPalm.Add(Xf(FVector(PPalm.X, PPalm.Y, PPalm.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.85f, 1.15f)));
+					}
+				}
+			}
 		}
 		for (int32 I = 0; I < 14; ++I)
 		{
@@ -1642,6 +2135,18 @@ void AFuelWorld::BuildSinaiProps()
 		AddBld(XBldB, 9, L10 - 300.f, -48.f, 0.f, 1.0f);
 		AddBld(XBldA, 9, L10 - 356.f, -58.f, 0.f, 1.0f);
 		AddBld(XBldD, 9, L10 - 420.f, -62.f, 0.f, 1.0f);
+		// Second-row skyline blocks (8-10 m further back, taller stagger) so the city has depth instead of a paper-thin street wall.
+		AddBld(XBldB, 9, L10 - 30.f, 82.f, 12.f, 1.15f);
+		AddBld(XBldD, 9, L10 - 84.f, 88.f, -8.f, 1.2f);
+		AddBld(XBldA, 9, L10 - 138.f, 86.f, 6.f, 1.1f);
+		AddBld(XBldC, 9, L10 - 196.f, 92.f, -12.f, 1.22f);
+		AddBld(XBldB, 9, L10 - 268.f, 88.f, 4.f, 1.18f);
+		AddBld(XBldD, 9, L10 - 344.f, 94.f, 10.f, 1.25f);
+		AddBld(XBldA, 9, L10 - 60.f, -86.f, -10.f, 1.18f);
+		AddBld(XBldC, 9, L10 - 122.f, -90.f, 8.f, 1.12f);
+		AddBld(XBldD, 9, L10 - 214.f, -88.f, 0.f, 1.2f);
+		AddBld(XBldB, 9, L10 - 300.f, -92.f, -6.f, 1.24f);
+		AddBld(XBldC, 9, L10 - 388.f, -96.f, 10.f, 1.15f);
 	}
 	// Boulders & crags: SS3 canyon walls, SS7 mountain, SS5 wadi, SS9 gravel shelf, SS4 coast.
 	{
@@ -1651,17 +2156,23 @@ void AFuelWorld::BuildSinaiProps()
 			const float A0 = FMath::Clamp(StartM, 6.f, Len - 6.f), A1 = FMath::Clamp(EndM, A0 + 1.f, Len - 6.f);
 			for (int32 I = 0; I < Count; ++I)
 			{
-				FVector D;
-				const float At = FMath::Lerp(A0, A1, (I + Rng.FRand()) / Count);
-				const float Side = SideMode == 0 ? ((I & 1) ? 1.f : -1.f) : SideMode;
-				const float Lat = Side * Rng.FRandRange(LatMin, LatMax);
-				const FVector P = RS.PosAt(Stage, At, &D, Lat);
-				const float Sc = Rng.FRandRange(SMin, SMax);
-				const float Yaw = Rng.FRandRange(0.f, 360.f);
-				const FTransform T = Xf(FVector(P.X, P.Y, P.Z - 25.f * Sc), Yaw, Sc);
-				// 西奈巨石改用高精度砂岩 Boulder_A/B (8k tris, box-UV, T_Sinai_Cliff PBR)；旧 PR SM_Rock_01..05 不再散布。
-				const int32 Pick = Rng.RandRange(0, 1);
-				(Pick == 0 ? XRock1 : XRock2).Add(T);
+				// Pick a candidate, reject it if it lands on ANY road leg, retry a few times with fresh samples.
+				for (int32 Try = 0; Try < 6; ++Try)
+				{
+					const float At = FMath::Lerp(A0, A1, (I + Rng.FRand()) / Count);
+					const float Side = SideMode == 0 ? ((I & 1) ? 1.f : -1.f) : SideMode;
+					const float Lat = Side * Rng.FRandRange(LatMin, LatMax);
+					FVector Dr;
+					const FVector Pr = RS.PosAt(Stage, At, &Dr, Lat);
+					const float Sc = Rng.FRandRange(SMin, SMax);
+					const float Yaw = Rng.FRandRange(0.f, 360.f);
+					if (!RouteClear(Pr, 5.0f + 1.6f * Sc)) continue;
+					const FTransform Tr = Xf(FVector(Pr.X, Pr.Y, Pr.Z - 25.f * Sc), Yaw, Sc);
+					// 西奈巨石改用高精度砂岩 Boulder_A/B (8k tris, box-UV, T_Sinai_Cliff PBR)；旧 PR SM_Rock_01..05 不再散布。
+					const int32 Pick = Rng.RandRange(0, 1);
+					(Pick == 0 ? XRock1 : XRock2).Add(Tr);
+					break;
+				}
 			}
 		};
 		Rocks(2, 16, 11.f, 26.f, 0, 1.1f, 2.6f, 20.f, 980.f);
@@ -1701,6 +2212,7 @@ void AFuelWorld::BuildSinaiProps()
 				const float Sc = bMesa ? Rng.FRandRange(0.85f, 1.05f) : Rng.FRandRange(0.95f, 1.28f);
 				const float Yaw = YawOf(D) + 90.f + Rng.FRandRange(-16.f, 16.f);
 				const FVector Q(P.X, P.Y, P.Z - (bMesa ? 1450.f : 1320.f) * Sc);
+				if (!RouteClear(P, bMesa ? 16.f : 11.f)) continue; // never let a rim block land on a neighbouring leg
 				if (bMesa) XMesa.Add(Xf(Q, Yaw + 180.f, Sc)); // wider flat-topped block breaks the rhythm
 				else ((K & 1) == 0 ? XCliffA : XCliffB).Add(Xf(Q, Yaw, Sc));
 			}
@@ -1715,6 +2227,7 @@ void AFuelWorld::BuildSinaiProps()
 				const float At = FMath::Lerp(30.f, Len7 - 30.f, (I + Rng.FRand()) / 12.f);
 				const FVector P = RS.PosAt(6, At, &D, Side * Rng.FRandRange(30.f, 62.f));
 				const float Sc = Rng.FRandRange(0.62f, 1.05f);
+				if (!RouteClear(P, 8.f + 5.f * Sc)) continue;
 				XSpire.Add(Xf(FVector(P.X, P.Y, P.Z - 380.f * Sc), Rng.FRandRange(0.f, 360.f), Sc));
 			}
 			for (int32 I = 0; I < 5; ++I)
@@ -1724,6 +2237,7 @@ void AFuelWorld::BuildSinaiProps()
 				const float At = FMath::Lerp(40.f, Len7 - 40.f, (I + Rng.FRand()) / 5.f);
 				const FVector P = RS.PosAt(6, At, &D, Side * Rng.FRandRange(34.f, 58.f));
 				const float Sc = Rng.FRandRange(0.55f, 0.9f);
+				if (!RouteClear(P, 8.f + 6.f * Sc)) continue;
 				XCliffB.Add(Xf(FVector(P.X, P.Y, P.Z - 850.f * Sc), Rng.FRandRange(0.f, 360.f), Sc));
 			}
 			for (int32 I = 0; I < 4; ++I)
@@ -1733,6 +2247,7 @@ void AFuelWorld::BuildSinaiProps()
 				const float At = FMath::Lerp(60.f, Len7 - 60.f, (I + Rng.FRand()) / 4.f);
 				const FVector P = RS.PosAt(6, At, &D, Side * Rng.FRandRange(90.f, 150.f));
 				const float Sc = Rng.FRandRange(0.8f, 1.3f);
+				if (!RouteClear(P, 14.f + 12.f * Sc)) continue;
 				XMesa.Add(Xf(FVector(P.X, P.Y, P.Z - 700.f * Sc), Rng.FRandRange(0.f, 360.f), Sc));
 			}
 		}
@@ -1777,14 +2292,20 @@ void AFuelWorld::BuildSinaiProps()
 			const float Len = RS.StageLen(Stage);
 			for (int32 I = 0; I < Count; ++I)
 			{
-				FVector D;
-				const float At = FMath::Lerp(30.f, Len - 30.f, (I + Rng.FRand()) / Count);
-				const float Side = (I & 1) ? 1.f : -1.f;
-				const FVector P = RS.PosAt(Stage, At, &D, Side * Rng.FRandRange(LatMin, LatMax));
-				const float Sc = Rng.FRandRange(ScMin, ScMax);
-				const float Yaw = bAlongRoad ? (YawOf(D) + Rng.FRandRange(-12.f, 12.f) + ((I & 1) ? 180.f : 0.f)) : Rng.FRandRange(0.f, 360.f);
-				const int32 Pick = MeshPick >= 0 ? MeshPick : Rng.RandRange(0, 1);
-				(Pick == 0 ? XPHCliff01 : XPHCliff02).Add(Xf(FVector(P.X, P.Y, P.Z - SinkM * Sc), Yaw, Sc));
+				for (int32 Try = 0; Try < 6; ++Try)
+				{
+					const float At = FMath::Lerp(30.f, Len - 30.f, (I + Rng.FRand()) / Count);
+					const float Side = (I & 1) ? 1.f : -1.f;
+					FVector Dc;
+					const FVector Pc = RS.PosAt(Stage, At, &Dc, Side * Rng.FRandRange(LatMin, LatMax));
+					const float Sc = Rng.FRandRange(ScMin, ScMax);
+					const float Yaw = bAlongRoad ? (YawOf(Dc) + Rng.FRandRange(-12.f, 12.f) + ((I & 1) ? 180.f : 0.f)) : Rng.FRandRange(0.f, 360.f);
+					const int32 Pick = MeshPick >= 0 ? MeshPick : Rng.RandRange(0, 1);
+					// Long scanned cliffs (~8-20 m half length at scale 1): keep them well clear of every road leg.
+					if (!RouteClear(Pc, 8.0f + (Pick == 1 ? 6.0f : 3.0f) * Sc)) continue;
+					(Pick == 0 ? XPHCliff01 : XPHCliff02).Add(Xf(FVector(Pc.X, Pc.Y, Pc.Z - SinkM * Sc), Yaw, Sc));
+					break;
+				}
 			}
 		};
 		// SS3 canyon: tall Cliff02 walls flanking both rims along the slot + Cliff01 outcrops at the slot foot.
@@ -1805,6 +2326,7 @@ void AFuelWorld::BuildSinaiProps()
 					const FVector P = RS.PosAt(2, At + (SideI == 0 ? 0.f : 23.f) + Rng.FRandRange(-4.f, 4.f), &D, Lat);
 					const float Sc = Rng.FRandRange(2.6f, 3.2f);
 					const float Yaw = YawOf(D) + (((K + SideI) & 1) ? 180.f : 0.f) + Rng.FRandRange(-7.f, 7.f);
+					if (!RouteClear(P, 10.f)) continue;
 					XPHCliff02.Add(Xf(FVector(P.X, P.Y, P.Z - 150.f * Sc), Yaw, Sc));
 				}
 			}
@@ -1821,23 +2343,29 @@ void AFuelWorld::BuildSinaiProps()
 			const float Len = RS.StageLen(Stage);
 			for (int32 I = 0; I < Count; ++I)
 			{
-				FVector D;
-				const float At = FMath::Lerp(8.f, Len - 8.f, (I + Rng.FRand()) / Count);
-				const float Side = (I & 1) ? 1.f : -1.f;
-				const FVector P = RS.PosAt(Stage, At, &D, Side * Rng.FRandRange(LatMin, LatMax));
-				const float Sc = Rng.FRandRange(ScMin, ScMax);
-				const FTransform T = Xf(FVector(P.X, P.Y, P.Z - SinkM * Sc), Rng.FRandRange(0.f, 360.f), Sc);
-				switch (Rng.RandRange(0, 4))
+				for (int32 Try = 0; Try < 6; ++Try)
 				{
-				case 0: XPHB1.Add(T); break;
-				case 1: XPHB2.Add(T); break;
-				case 2: XPHB3.Add(T); break;
-				case 3: XPHB4.Add(T); break;
-				default: XPHB5.Add(T); break;
+					FVector Db;
+					const float At = FMath::Lerp(8.f, Len - 8.f, (I + Rng.FRand()) / Count);
+					const float Side = (I & 1) ? 1.f : -1.f;
+					const FVector Pb = RS.PosAt(Stage, At, &Db, Side * Rng.FRandRange(LatMin, LatMax));
+					const float Sc = Rng.FRandRange(ScMin, ScMax);
+					// Scanned boulders reach ~2.5 m half width at scale 1: keep them + 4.5 m clear of every road leg.
+					if (!RouteClear(Pb, 4.5f + 1.1f * Sc)) continue;
+					const FTransform Tb = Xf(FVector(Pb.X, Pb.Y, Pb.Z - SinkM * Sc), Rng.FRandRange(0.f, 360.f), Sc);
+					switch (Rng.RandRange(0, 4))
+					{
+					case 0: XPHB1.Add(Tb); break;
+					case 1: XPHB2.Add(Tb); break;
+					case 2: XPHB3.Add(Tb); break;
+					case 3: XPHB4.Add(Tb); break;
+					default: XPHB5.Add(Tb); break;
+					}
+					break;
 				}
 			}
 		};
-		PHBoulders(2, 10, 11.f, 24.f, 1.0f, 2.2f, 18.f);   // SS3 canyon floor
+		PHBoulders(2, 10, 14.5f, 26.f, 1.0f, 2.2f, 18.f);   // SS3 canyon floor (kept off the racing-line shoulders)
 		PHBoulders(6, 10, 10.f, 28.f, 0.9f, 2.2f, 18.f);   // SS7 mountain
 		PHBoulders(4, 14, 8.f, 30.f, 1.0f, 2.4f, 18.f);    // SS5 wadi
 		PHBoulders(3, 10, 7.5f, 30.f, 0.7f, 1.8f, 12.f);   // SS4 coast
@@ -1876,7 +2404,7 @@ void AFuelWorld::BuildSinaiProps()
 	NudgeRocksClearOfRoute(XPHCliff02, TEXT("SM_PH_Cliff02"), 4, 880.f);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterRockISM(M, XCliffA, 4);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f)) RegisterRockISM(M, XCliffB, 4);
-	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 6.0f)) RegisterRockISM(M, XMesa, 6);
+	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 2.2f)) RegisterRockISM(M, XMesa, 6);
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f)) RegisterRockISM(M, XSpire, 3);
 	// Poly Haven scanned models (own UVs + 2K photo textures, UVScale 1).
 	if (UInstancedStaticMeshComponent* M = SpawnSinaiTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"))) RegisterRockISM(M, XPHCliff01, 4);
@@ -2476,6 +3004,10 @@ void AFuelWorld::Tick(float DeltaSeconds)
 		}
 	}
 
+	// Live tyre tracks behind the player's wheels on the Sinai road ribbon.
+	UpdateTireTracks(Dt);
+	UpdateDevGridLabels();
+
 	// Flare smoke columns at the active checkpoint(s)
 	if (bFlareActive && FlarePositions.Num() > 0)
 	{
@@ -2860,8 +3392,8 @@ void AFuelWorld::LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM
 		// still within reach of a car hugging the edge (gap < road half + vehicle half).
 		const bool bBlock = BestD < RoadCm;
 		if (bBlock) ++Blocked; else ++Tight;
-		UE_LOG(LogTemp, Log, TEXT("[FuelRace] RouteClear: %s col#%d c=(%.0f,%.0f,%.0f) half=(%.0f,%.0f,%.0f) yaw=%.0f round=%d knock=%d sample=%d stage=%d atM=%.1f gap=%.0fcm"),
-			bBlock ? TEXT("BLOCK") : TEXT("EDGE"), I, C.Center.X, C.Center.Y, C.Center.Z, C.HalfExt.X, C.HalfExt.Y, C.HalfExt.Z,
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] RouteClear: %s col#%d cell=%s c=(%.0f,%.0f,%.0f) half=(%.0f,%.0f,%.0f) yaw=%.0f round=%d knock=%d sample=%d stage=%d atM=%.1f gap=%.0fcm"),
+			bBlock ? TEXT("BLOCK") : TEXT("EDGE"), I, *FFuelTerrain::SinaiGridNameCm(C.Center.X, C.Center.Y), C.Center.X, C.Center.Y, C.Center.Z, C.HalfExt.X, C.HalfExt.Y, C.HalfExt.Z,
 			FMath::RadiansToDegrees(C.YawRad), C.bRound ? 1 : 0, C.KnockIdx, BestS, Stage + 1, AtM, BestD);
 	}
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RouteClear summary: checked=%d blocked=%d edge=%d road=%.0fcm lane=%.0fcm"), Checked, Blocked, Tight, RoadCm, LaneCm);

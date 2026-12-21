@@ -888,6 +888,32 @@ float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
 	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
 }
 
+FString FFuelTerrain::SinaiGridNameCm(float X, float Y)
+{
+	const float LXM = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+	const float LYM = Y * 0.01f;
+	const float CellM = FuelConst::SinaiGridCellCm * 0.01f;
+	const int32 Col = FMath::FloorToInt((LXM - FuelConst::SinaiGridMinLxM) / CellM);
+	const int32 Row = FMath::FloorToInt((FuelConst::SinaiGridMaxLyM - LYM) / CellM);
+	if (Col < 0 || Col >= FuelConst::SinaiGridCols || Row < 0 || Row >= FuelConst::SinaiGridRows) return TEXT("--");
+	return FString::Printf(TEXT("%c%d"), static_cast<TCHAR>(TEXT('A') + Col), Row + 1);
+}
+
+bool FFuelTerrain::SinaiGridCenterCm(const FString& CellName, float& OutX, float& OutY)
+{
+	const FString Trim = CellName.TrimStartAndEnd().ToUpper();
+	if (Trim.Len() < 2) return false;
+	const int32 Col = static_cast<int32>(Trim[0] - TEXT('A'));
+	const int32 RowIdx = FCString::Atoi(*Trim.Mid(1)) - 1;
+	if (Col < 0 || Col >= FuelConst::SinaiGridCols || RowIdx < 0 || RowIdx >= FuelConst::SinaiGridRows) return false;
+	const float CellM = FuelConst::SinaiGridCellCm * 0.01f;
+	const float LXM = FuelConst::SinaiGridMinLxM + (Col + 0.5f) * CellM;
+	const float LYM = FuelConst::SinaiGridMaxLyM - (RowIdx + 0.5f) * CellM;
+	OutX = FuelConst::SinaiOriginXCm + LXM * 100.f;
+	OutY = LYM * 100.f;
+	return true;
+}
+
 float FFuelTerrain::SinaiRoadHalfWidthCm(int32 StageIdx)
 {
 	const FSinaiGeom& G = SinaiGeom();

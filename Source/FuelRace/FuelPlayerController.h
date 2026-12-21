@@ -29,6 +29,14 @@ public:
 	virtual void PlayerTick(float DeltaTime) override;
 	void DrawFuelHUD(UCanvas* InCanvas);
 
+	// ---- Dev console helpers (non-shipping QA; the grid matrix is laid out as 100 m cells A1..S20) ----
+	/** Teleport the player car onto a QA-grid cell, e.g. `FuelCell Q10` or `FuelCell Q10 90` (heading override, degrees). */
+	UFUNCTION(Exec)
+	void FuelCell(const FString& CellName, float YawDeg = 0.f);
+	/** Show / hide the dev QA grid matrix and its cell labels: `FuelGrid 0` / `FuelGrid 1`. */
+	UFUNCTION(Exec)
+	void FuelGrid(int32 Show = 1);
+
 	/** True while the XInput gamepad was the last device used (HUD switches its button prompts accordingly). */
 	bool bUsingGamepad = false;
 	/** Smoothed frame-rate / frame-time readout shown on the options page. */

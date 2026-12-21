@@ -472,3 +472,9 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - **画质档位**：`EffectsQuality 0..4 → 密度 {0.45,0.60,0.80,1.0,1.0}`，`-StormFx=` 可强制；调试开关 `-SbNoVol/-SbNoTwister/-SbDebugTwister` 保留。
 - **性能**：1600×900 编辑器 `-game` 正式风暴实测引擎 ema ≈ 31.3 ms/帧（wind 7.2 + sand 4.5 + fluid 10.4 + twister 4.9 + upload 4.4），StormQA 平均 27.7 ms（36.2 fps）；CPU 原型尚未迁 GPU compute（后续可把流体/沙床迁 RDG compute 降至 <8 ms）。
 - **已知取舍**：沙床随相机滚动时道路掩码仅在显示顶点层重算（视觉不压赛道，模拟网格内部沿用旧掩码）；单龙卷风（`tornados=1`）；沙盒入口 `-AutoMode=sandbox` 保留用于算法对照与调参。
+
+## 地图打磨 P0–P2 与开发模式网格矩阵（2026-12-21）
+- **P0**：① 全部岩石/巨石/崖壁/看台/营地道具增加距最近赛道中线的净空检查（`RouteClear`），SS3 岩壁段整段 0 复位；② `M_SinaiTerrain` 增加 PixelDepth 远景衰减（5000→50000 cm 渐隐 grain/rock 细节，消除远山摩尔纹）；③ 赛道带改为 5 列（路肩列顶点色 = 地形色）并重建 `M_SinaiRoad`（UV.y 越界混合到路肩底色），路缘与沙地无硬边。
+- **P1**：① 动态车辙 `M_TireTrack` + 8192 顶点环形缓冲（512 段），玩家车行驶时在路面留下双条 23 cm 半透明胎痕；② 维修营地改为只在 110 m 弦偏差 <1.3 m 的直道中段布点、帐篷位于路沿外 26–29.4 m、集装箱 31 m，实测 6 个营地 `tentOffRoute=28.8–33.8 m`（路宽 4.5–5.5 m），弯道冲出区不再有实体障碍；SS10 增加第二排 11 栋城市建筑、Mesa UV 6.0→2.2。
+- **P2**：地形 4×4 分块（16 个 257×257 顶点 `UProceduralMeshComponent`）供视锥/阴影剔除；新增开发模式 QA 网格矩阵与格子跳转工具（见 README「开发模式 QA 网格矩阵」）：`-AutoDemo -AutoMode=cell -Cell=Q10` 单格定点截图，控制台 `FuelCell` / `FuelGrid`。
+- **验证方式调整**：按要求停止整局反复跑图，改用单格瞬移逐点排查（`DevCell_q10` 验证 Q10 网格线/HUD 读数/标牌朝向；`DevCell_p11` 验证 SS9 营地与赛道间距）；完整 10 赛段回归与 Shipping 重打包留待最终验收时单实例执行一次。

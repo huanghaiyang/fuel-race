@@ -442,6 +442,36 @@ void AFuelPlayerController::BeginPlay()
 	SetInputMode(Mode);
 }
 
+void AFuelPlayerController::FuelCell(const FString& CellName, float YawDeg)
+{
+#if !UE_BUILD_SHIPPING
+	AFuelGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AFuelGameMode>() : nullptr;
+	if (!GM || !GM->Player || !GM->World) return;
+	float CX = 0.f, CY = 0.f;
+	if (!FFuelTerrain::SinaiGridCenterCm(CellName, CX, CY))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] FuelCell: unknown cell '%s' (expected A1..S20)"), *CellName);
+		return;
+	}
+	FVector Dir = YawDeg != 0.f ? FRotator(0.f, YawDeg, 0.f).RotateVector(FVector(1.f, 0.f, 0.f)) : FVector(1.f, 0.f, 0.f);
+	GM->Player->PlaceOnGround(CX, CY, Dir, true);
+	GM->Player->FlipTimer = 0.f;
+	GM->Player->StuckTimer = 0.f;
+	int32 NearStage = 0; float NearDist = 0.f;
+	FFuelTerrain::SinaiNearest(CX, CY, NearStage, NearDist);
+	GM->Player->RaceSeq = NearStage;
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] FuelCell %s -> pos=(%.0f,%.0f) stage=%d offRoute=%.1fm"), *CellName, CX, CY, NearStage + 1, NearDist * 0.01f);
+#endif
+}
+
+void AFuelPlayerController::FuelGrid(int32 Show)
+{
+#if !UE_BUILD_SHIPPING
+	AFuelGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AFuelGameMode>() : nullptr;
+	if (GM && GM->World) GM->World->SetDevGridVisible(Show != 0);
+#endif
+}
+
 void AFuelPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
@@ -672,6 +702,17 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		DrawBanner(P, GM);
 		break;
 	}
+#if !UE_BUILD_SHIPPING
+	// Dev QA grid readout: the id (A1..S20) of the 100 m cell the car is in, drawn small under the stage header so
+	// every screenshot self-identifies without any world-space text blocking the view.
+	if (GM->World && GM->World->IsDevGridVisible() && GM->Player && (GM->Flow == EFuelFlow::Racing || GM->Flow == EFuelFlow::Countdown || GM->Flow == EFuelFlow::FreeRide))
+	{
+		const FVector CarCm = GM->Player->GetActorLocation();
+		const FString Info = FString::Printf(TEXT("[DEV GRID] CELL %s   X=%.0f m  Y=%.0f m   (FuelGrid 0 hides)"),
+			*FFuelTerrain::SinaiGridNameCm(CarCm.X, CarCm.Y), CarCm.X * 0.01f, CarCm.Y * 0.01f);
+		P.Text(Info, 24.f, 252.f, 14.f, FLinearColor(0.25f, 0.95f, 1.f), 3, 0, 1.5f, 0.8f);
+	}
+#endif
 }
 
 void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* GM)

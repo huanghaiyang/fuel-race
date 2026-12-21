@@ -163,3 +163,8 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 中文本地化采用内置对照表（`Source/FuelRace/FuelLoc.cpp`，约 350 条），未接入 UE 的 `.po / FText` 本地化管线（本项目 UI 全部为 Canvas 自绘）；AI 车手姓名（K. VOLKOV 等）、按键名（W/S/ENTER/RT/START…）与引擎控制台变量名（`r.ScreenPercentage` 等）保留英文原样。当前仅提供 English 与简体中文两种语言。
 ## 沙暴天气（2026-12-21）
 - 沙暴天气由混合分层引擎驱动：2D Bagnold/Werner 沙床 CA（随风滚动、龙卷风冲刷坑 + 堆积环、道路走廊保护）、32×32×16 局部 3D 流体 + 16 切片图集体积 raymarch、双壳层高速旋转漏斗（材质滚动 + 螺旋臂 + 4200 粒子 + 地面卷尘裙）、1300 条相机锚定飞沙、150 颗贴地翻滚碎石；车辆受环境风压与龙卷风吸力/旋卷/升力。技术细节与性能数据见 `Docs/Sandstorm_TechPlan.md` 第 12 节；画质档位随「画质 → 效果」等级调节风暴密度（低/中/高/极致）。
+
+## 开发模式 QA 网格矩阵（2026-12-21）
+- 开发版（Editor `-game` / Development，Shipping 不包含）把整张西奈赛道区域划成 **100 m 行列矩阵**：列 A–S（局部 lx −300…+1600 m）、行 1–20（第 1 行在北，ly +700…−1300 m）。贴地发光网格线（主网格线青色、普通线黄色）随地形起伏；每个格子有一块 3.2 m 高的黄色标牌写着格号（如 `Q10`），标牌朝向最近赛道行进方向，仅在相机 18–210 m 内显示并在镜头所在格变为青色；HUD 左上角同步显示 `[DEV GRID] CELL Q10 X=… Y=…`，因此任何截图都能直接报出问题格号。
+- 定点排查：`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy] [-CellYaw=90] [-AutoShotDir=…]` 直接把车放到该格中心（默认朝赛道行进方向）约 2.4 s 后截一张 `Cell_Q10.png` 并退出（单实例约 1 分钟），无需跑完整局；运行中控制台命令 `FuelCell Q10 [yaw]` 瞬移、`FuelGrid 0|1` 开关网格；`-NoDevGrid` 可整局关闭。
+- 复位/净空诊断日志同步带上格号（`sinai RESET … cell=Q10`、`RouteClear … cell=…`），世界构建日志输出各维修营地布点（`Camp SS9#1 cell=R14 tentOffRoute=32.7m`）。
