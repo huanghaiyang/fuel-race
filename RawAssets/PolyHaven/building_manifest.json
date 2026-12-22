@@ -1,0 +1,27 @@
+{
+ "source": "https://polyhaven.com/textures",
+ "license": "CC0",
+ "resolution": "2k",
+ "textures": {
+  "beige_wall_002": {
+   "tile_m": 3.0,
+   "use": "Plaster"
+  },
+  "red_plaster_weathered": {
+   "tile_m": 2.0,
+   "use": "Terracotta"
+  },
+  "plastered_wall": {
+   "tile_m": 2.0,
+   "use": "White"
+  },
+  "large_sandstone_blocks": {
+   "tile_m": 3.0,
+   "use": "Sandstone"
+  },
+  "concrete_wall_004": {
+   "tile_m": 2.0,
+   "use": "Concrete"
+  }
+ }
+}

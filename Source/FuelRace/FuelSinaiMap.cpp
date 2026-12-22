@@ -1421,55 +1421,82 @@ void AFuelSinaiMap::BuildProps()
 				}
 			}
 		}
-		for (int32 I = 0; I < 14; ++I)
+		// SS10 palm promenade: palm crowns line the outer edge of the sidewalk (16.4-17.4 m) between the kerb
+		// (sidewalk ends at 15.3 m) and the 21.5 m building line; skip the six grandstand bays (13.6-18.6 m).
+		for (int32 I = 0; I < 68; ++I)
 		{
-			FVector Dd;
-			const float At = L10 - 30.f - I * 16.f;
+			const float DistB = 12.f + I * 6.6f;
+			if (DistB > L10 - 10.f) break;
 			const float Side = (I & 1) ? 1.f : -1.f;
-			const FVector Q = RS.PosAt(9, FMath::Max(6.f, At), &Dd, Side * Rng.FRandRange(24.f, 34.f));
-			XPalm.Add(Xf(FVector(Q.X, Q.Y, Q.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.9f, 1.35f)));
+			const float StandB[3] = { Side > 0.f ? 40.f : 24.f, Side > 0.f ? 76.f : 58.f, Side > 0.f ? 112.f : 94.f };
+			bool bClash = false;
+			for (int32 S = 0; S < 3; ++S) if (FMath::Abs(DistB - StandB[S]) < 9.5f) bClash = true;
+			if (bClash) continue;
+			FVector Dd;
+			const FVector Q = RS.PosAt(9, L10 - DistB, &Dd, Side * Rng.FRandRange(16.4f, 17.4f));
+			XPalm.Add(Xf(FVector(Q.X, Q.Y, Q.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.9f, 1.2f)));
 		}
 	}
 	// Sharm El-Sheikh city blocks along the final boulevard (both sides), mosque landmark.
+	// Street section (SS10 road half width 8.5 m): road 8.5 | verge 2.6 | sidewalk 4.2 (11.1..15.3) | palm promenade
+	// 16.4..17.4 | building line 21.5 m. Front-row facades sit on that line, second row is staggered behind at 48.5 m.
+	// Frontages are the rebuilt mesh sizes (A 24.7, B 16.9, C 24.6, D 15.7, Mosque 20.5 m) spaced with 3.5-5 m gaps.
 	{
 		const float L10 = RS.StageLen(9);
-		auto AddBld = [&](TArray<FTransform>& Arr, int32 Stage, float BackM, float LateralM, float YawOff, float Scale)
+		const float FrontLine = 21.5f, BackLine = 48.5f;
+		auto AddBld = [&](TArray<FTransform>& Arr, float BackM, float Side, float FaceExtM, float YawOff, float Scale, float LineM)
 		{
 			FVector D;
-			const FVector P = RS.PosAt(Stage, BackM, &D, LateralM);
-			const float Yaw = YawOf(D) + (LateralM > 0.f ? -90.f : 90.f) + YawOff;
+			const float Lat = Side * (LineM + FaceExtM * Scale);
+			const float AtM = FMath::Clamp(L10 - BackM, 8.f, L10 - 8.f);
+			const FVector P = RS.PosAt(9, AtM, &D, Lat);
+			const float Yaw = YawOf(D) + (Side > 0.f ? -90.f : 90.f) + YawOff;
 			Arr.Add(Xf(FVector(P.X, P.Y, P.Z - 20.f), Yaw, Scale));
 		};
-		// Right side (inland)
-		AddBld(XBldC, 9, L10 - 26.f, 42.f, 0.f, 1.0f);
-		AddBld(XBldA, 9, L10 - 64.f, 48.f, 0.f, 1.0f);
-		AddBld(XBldB, 9, L10 - 108.f, 54.f, 0.f, 1.0f);
-		AddBld(XBldD, 9, L10 - 152.f, 46.f, 0.f, 1.0f);
-		AddBld(XBldA, 9, L10 - 206.f, 52.f, 0.f, 1.0f);
-		AddBld(XBldB, 9, L10 - 262.f, 50.f, 0.f, 1.0f);
-		AddBld(XBldD, 9, L10 - 330.f, 60.f, 0.f, 1.0f);
-		AddBld(XBldC, 9, L10 - 392.f, 50.f, 0.f, 1.0f);
-		// Left side (seaward)
-		AddBld(XBldB, 9, L10 - 46.f, -50.f, 0.f, 1.0f);
-		AddBld(XBldA, 9, L10 - 92.f, -54.f, 0.f, 1.0f);
-		AddBld(XBldC, 9, L10 - 132.f, -46.f, 0.f, 1.0f);
-		AddBld(XMosque, 9, L10 - 186.f, -56.f, 25.f, 1.0f);
-		AddBld(XBldD, 9, L10 - 244.f, -54.f, 0.f, 1.0f);
-		AddBld(XBldB, 9, L10 - 300.f, -48.f, 0.f, 1.0f);
-		AddBld(XBldA, 9, L10 - 356.f, -58.f, 0.f, 1.0f);
-		AddBld(XBldD, 9, L10 - 420.f, -62.f, 0.f, 1.0f);
-		// Second-row skyline blocks (8-10 m further back, taller stagger) so the city has depth instead of a paper-thin street wall.
-		AddBld(XBldB, 9, L10 - 30.f, 82.f, 12.f, 1.15f);
-		AddBld(XBldD, 9, L10 - 84.f, 88.f, -8.f, 1.2f);
-		AddBld(XBldA, 9, L10 - 138.f, 86.f, 6.f, 1.1f);
-		AddBld(XBldC, 9, L10 - 196.f, 92.f, -12.f, 1.22f);
-		AddBld(XBldB, 9, L10 - 268.f, 88.f, 4.f, 1.18f);
-		AddBld(XBldD, 9, L10 - 344.f, 94.f, 10.f, 1.25f);
-		AddBld(XBldA, 9, L10 - 60.f, -86.f, -10.f, 1.18f);
-		AddBld(XBldC, 9, L10 - 122.f, -90.f, 8.f, 1.12f);
-		AddBld(XBldD, 9, L10 - 214.f, -88.f, 0.f, 1.2f);
-		AddBld(XBldB, 9, L10 - 300.f, -92.f, -6.f, 1.24f);
-		AddBld(XBldC, 9, L10 - 388.f, -96.f, 10.f, 1.15f);
+		// Mesh front extent measured from the pivot towards the road: A balconies, B awning, C colonnade, D canopy, Mosque steps.
+		const float ExtA = 9.4f, ExtB = 10.2f, ExtC = 8.3f, ExtD = 10.4f, ExtM = 12.6f;
+		struct FBldSlot { TCHAR Type; float BackM; };
+		// Right side (inland): C A B D repeating, 17 blocks from 18 m before the finish line to ~430 m.
+		static const FBldSlot RSeq[] = {
+			{ 'C', 30.3f }, { 'A', 59.0f }, { 'B', 83.3f }, { 'D', 103.0f }, { 'A', 127.2f }, { 'C', 155.8f }, { 'B', 180.0f },
+			{ 'D', 199.8f }, { 'A', 224.0f }, { 'C', 252.6f }, { 'B', 276.8f }, { 'D', 296.6f }, { 'A', 320.8f }, { 'C', 349.4f },
+			{ 'B', 373.6f }, { 'D', 393.4f }, { 'A', 417.6f },
+		};
+		// Left side (seaward): B A C [Mosque @112 m] D A C B D A C B D A C B, 16 blocks.
+		static const FBldSlot LSeq[] = {
+			{ 'B', 30.4f }, { 'A', 55.2f }, { 'C', 83.8f }, { 'M', 112.4f }, { 'D', 135.5f }, { 'A', 159.7f }, { 'C', 188.3f },
+			{ 'B', 212.5f }, { 'D', 232.3f }, { 'A', 256.5f }, { 'C', 285.1f }, { 'B', 309.3f }, { 'D', 329.1f }, { 'A', 353.3f },
+			{ 'C', 381.9f }, { 'B', 406.1f },
+		};
+		auto Place = [&](TCHAR Type, float BackM, float Side, float YawOff, float Scale, float LineM)
+		{
+			switch (Type)
+			{
+			case 'A': AddBld(XBldA, BackM, Side, ExtA, YawOff, Scale, LineM); break;
+			case 'B': AddBld(XBldB, BackM, Side, ExtB, YawOff, Scale, LineM); break;
+			case 'C': AddBld(XBldC, BackM, Side, ExtC, YawOff, Scale, LineM); break;
+			case 'D': AddBld(XBldD, BackM, Side, ExtD, YawOff, Scale, LineM); break;
+			default: AddBld(XMosque, BackM, Side, ExtM, YawOff, Scale, LineM); break;
+			}
+		};
+		for (const FBldSlot& S : RSeq) Place(S.Type, S.BackM, 1.f, 0.f, 1.0f, FrontLine);
+		for (const FBldSlot& S : LSeq) Place(S.Type, S.BackM, -1.f, 0.f, 1.0f, FrontLine);
+		// Second-row skyline (16 blocks): 48.5 m facade line, yaw nudged +-6..11 deg and 1.00-1.04 scale for depth.
+		static const FBldSlot R2[] = {
+			{ 'D', 52.0f }, { 'A', 98.0f }, { 'B', 144.0f }, { 'D', 188.0f }, { 'C', 234.0f }, { 'A', 290.0f }, { 'D', 344.0f }, { 'B', 398.0f },
+		};
+		static const FBldSlot L2[] = {
+			{ 'A', 50.0f }, { 'D', 94.0f }, { 'B', 138.0f }, { 'C', 182.0f }, { 'A', 236.0f }, { 'D', 292.0f }, { 'B', 348.0f }, { 'C', 402.0f },
+		};
+		static const float R2Yaw[8] = { 8.f, -10.f, 6.f, -8.f, 10.f, -6.f, 9.f, -7.f };
+		static const float R2Scale[8] = { 1.04f, 1.02f, 1.00f, 1.03f, 1.04f, 1.00f, 1.02f, 1.00f };
+		static const float L2Yaw[8] = { -9.f, 7.f, -11.f, 8.f, -6.f, 10.f, -8.f, 7.f };
+		static const float L2Scale[8] = { 1.02f, 1.04f, 1.00f, 1.02f, 1.00f, 1.03f, 1.00f, 1.04f };
+		for (int32 I = 0; I < 8; ++I)
+		{
+			Place(R2[I].Type, R2[I].BackM, 1.f, R2Yaw[I], R2Scale[I], BackLine);
+			Place(L2[I].Type, L2[I].BackM, -1.f, L2Yaw[I], L2Scale[I], BackLine);
+		}
 	}
 	// Boulders & crags: SS3 canyon walls, SS7 mountain, SS5 wadi, SS9 gravel shelf, SS4 coast.
 	{

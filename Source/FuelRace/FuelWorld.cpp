@@ -336,6 +336,16 @@ UMaterialInstanceDynamic* AFuelWorld::GetPaletteMID(const FString& InKey, const 
 	const FString Key = InKey.ToLower();
 	const FString CacheKey = FString::Printf(TEXT("%s|%.2f%.2f%.2f%.2f|%.2f%.2f%.2f|%d"), *Key, RockColor.R, RockColor.G, RockColor.B, RockColor.A, NeonColor.R, NeonColor.G, NeonColor.B, bSnowCap ? 1 : 0);
 	if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(CacheKey)) return Found->Get();
+	// City building wall slots ('BldPlaster', 'BldTerracotta', 'BldWhite', 'BldSandstone', 'BldConcrete') get the
+	// textured Poly Haven PBR material instead of the flat palette colour.
+	if (Key.StartsWith(TEXT("bld")))
+	{
+		if (UMaterialInstanceDynamic* BldMID = GetBuildingPBRMID(Key))
+		{
+			MIDCache.Add(CacheKey, BldMID);
+			return BldMID;
+		}
+	}
 	if (!ParamMaster) ParamMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParam.M_FuelParam"));
 	if (!ParamMaster) return nullptr;
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(ParamMaster, this);
@@ -430,6 +440,79 @@ UMaterialInstanceDynamic* AFuelWorld::GetPaletteMID(const FString& InKey, const 
 	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), Emissive);
 	MIDCache.Add(CacheKey, MID);
 	PaletteMIDs.Add(MID);
+	return MID;
+}
+
+UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
+{
+	// One shared MID per wall set: UVMul converts the 3 m box-UV grid baked into the building meshes to the real
+	// world coverage of each Poly Haven texture (3.0 / 2.0 / 2.0 / 3.0 / 2.1 m per tile).
+	const FString Key = InKey.ToLower();
+	FString SetName, TexPrefix;
+	FLinearColor Tint(1.f, 1.f, 1.f, 1.f);
+	float UVMul = 1.f, RoughMul = 1.f, Spec = 0.35f, Metallic = 0.f;
+	// Tints > 1 lift the weathered Poly Haven albedos (linear mean measured from the 2K diffuse maps: plaster 0.23/0.16/0.09,
+	// terracotta 0.31/0.14/0.08, white render 0.44/0.40/0.34, sandstone 0.10/0.10/0.08, concrete 0.18/0.17/0.13) to sun-bleached
+	// Sharm El-Sheikh facade values while keeping their grain and normal detail.
+	if (Key.Contains(TEXT("plaster")))
+	{
+		SetName = TEXT("plaster"); TexPrefix = TEXT("T_Sinai_WallPlaster"); Tint = FLinearColor(1.45f, 1.40f, 1.32f); UVMul = 1.0f; Spec = 0.32f;
+	}
+	else if (Key.Contains(TEXT("terracotta")))
+	{
+		SetName = TEXT("terracotta"); TexPrefix = TEXT("T_Sinai_WallTerracotta"); Tint = FLinearColor(0.99f, 0.94f, 0.90f); UVMul = 1.5f; Spec = 0.32f;
+	}
+	else if (Key.Contains(TEXT("sandstone")) || Key.Contains(TEXT("stone")))
+	{
+		SetName = TEXT("sandstone"); TexPrefix = TEXT("T_Sinai_WallSandstone"); Tint = FLinearColor(2.20f, 2.00f, 1.62f); UVMul = 1.0f; Spec = 0.34f;
+	}
+	else if (Key.Contains(TEXT("white")))
+	{
+		SetName = TEXT("white"); TexPrefix = TEXT("T_Sinai_WallWhite"); Tint = FLinearColor(1.0f, 0.99f, 0.96f); UVMul = 1.5f; RoughMul = 1.05f; Spec = 0.38f;
+	}
+	else if (Key.Contains(TEXT("concrete")) || Key.Contains(TEXT("cement")))
+	{
+		SetName = TEXT("concrete"); TexPrefix = TEXT("T_Sinai_WallConcrete"); Tint = FLinearColor(1.70f, 1.65f, 1.55f); UVMul = 1.5f; Spec = 0.30f;
+	}
+	else
+	{
+		return nullptr;
+	}
+
+	const FString CacheKey = FString::Printf(TEXT("bpbr|%s"), *SetName);
+	if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(CacheKey)) return Found->Get();
+	if (!BuildingPBRMaster) BuildingPBRMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_BuildingPBR.M_BuildingPBR"));
+	if (!BuildingPBRMaster)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] Missing M_BuildingPBR master material"));
+		return nullptr;
+	}
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BuildingPBRMaster, this);
+	auto SetTex = [MID, &TexPrefix](const TCHAR* Param, const FString& Suffix)
+	{
+		const FString TexName = TexPrefix + Suffix;
+		if (UTexture* Tex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName)))
+		{
+			MID->SetTextureParameterValue(Param, Tex);
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[FuelRace] Missing building wall texture: %s"), *TexName);
+		}
+	};
+	SetTex(TEXT("BaseTex"), TEXT(""));
+	SetTex(TEXT("NormalTex"), TEXT("_N"));
+	SetTex(TEXT("RoughTex"), TEXT("_R"));
+	SetTex(TEXT("AOTex"), TEXT("_AO"));
+	MID->SetVectorParameterValue(TEXT("Tint"), Tint);
+	MID->SetScalarParameterValue(TEXT("UVMul"), UVMul);
+	MID->SetScalarParameterValue(TEXT("RoughMul"), RoughMul);
+	MID->SetScalarParameterValue(TEXT("AOStrength"), 0.78f);
+	MID->SetScalarParameterValue(TEXT("Specular"), Spec);
+	MID->SetScalarParameterValue(TEXT("Metallic"), Metallic);
+	MIDCache.Add(CacheKey, MID);
+	PaletteMIDs.Add(MID);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Building PBR MID: set=%s uvMul=%.2f tint=(%.2f,%.2f,%.2f)"), *SetName, UVMul, Tint.R, Tint.G, Tint.B);
 	return MID;
 }
 

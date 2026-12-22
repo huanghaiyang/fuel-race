@@ -568,3 +568,39 @@
 
 - 新增音乐/撞击音效资产（需新 WAV 生成与导入管线，未改动 `Audio/`）。
 - Shipping 重打包与发布（按「如非必要不整局跑」的约定，本轮只做编辑器 -game 的单格/定点自动化回归，未跑整局与 200 s 打包）。
+
+## 11. 沙姆沙伊赫城市建筑：尺寸修正 + Poly Haven PBR 贴图（2026-12-22）
+
+### 11.1 问题确认
+- 旧建筑网格由 `ArtSource/Blender/build_sinai.py` 的 `build_building_a..d / build_mosque` 生成：仅 7.2–34 m 高低不一的素方盒 + 少量窗片，**没有任何 UV**，所以无法贴图。
+- `FuelSinaiMap.cpp` 中建筑 ISM 布点 lat 42–96 m，离 15.3 m 外侧人行道还有二三十米，终点大道两侧看不到街墙。
+- `ApplyPalette` 对所有非 `sign*` 槽都走 `M_FuelParam`（`GetPaletteMID` 纯色），墙面无任何 PBR 贴图。
+
+### 11.2 本轮改造
+1. **建筑重建**（`build_sinai.py`）：按真实层高（首层 4.2–4.4 m、标准层 3.4–3.5 m）重写五栋楼，加入阳台/窗框/拱窗/柱廊/穹顶/宣礼尖塔/女儿墙/屋顶水箱·空调·天线等细节；`_box_uv(tile=3.0)` 生成 3 m 世界盒投影 UV；槽名改为 `BldPlaster/BldTerracotta/BldWhite/BldSandstone/BldConcrete`（+ `Glass/Metal/Yellow/Neon/Awn`）。新增 `--only-buildings [--render]` 快速重建路径，预览 `ArtSource/Renders/Preview_Sinai_City.png`。
+2. **PBR 贴图**（`Tools/fetch_building_textures.py`）：从 Poly Haven 下载 5 套 2K 墙面贴图（diff/nor_dx/rough/ao），清单写入 `RawAssets/PolyHaven/building_manifest.json`：
+   | 槽位 | Poly Haven 素材 | 真实 tile |
+   |---|---|---|
+   | BldPlaster | `beige_wall_002`（4:1 条带已由 `Tools/square_wall_strip.py` 纵向平铺为 2048²；缺 nor_dx 由 `Tools/fix_gl_normal.py` 翻转绿通道生成） | 3.0 m |
+   | BldTerracotta | `red_plaster_weathered` | 2.0 m |
+   | BldWhite | `plastered_wall` | 2.0 m |
+   | BldSandstone | `large_sandstone_blocks` | 3.0 m |
+   | BldConcrete | `concrete_wall_004` | 2.0 m |
+3. **UE 导入与材质**（`Tools/build_building_pbr.py`，commandlet）：重导 5 个 FBX，导入 20 张贴图 `T_Sinai_Wall{Plaster,Terracotta,White,Sandstone,Concrete}[_N|_R|_AO]`（法线 TC_NORMALMAP 非 sRGB、粗糙/AO 线性、不流送），新建 `M_BuildingPBR`：`BaseColor = BaseTex.rgb * Tint * Lerp(1, AO, AOStrength)`、`Roughness = saturate(RoughTex.r * RoughMul)`、`Normal = NormalTex`。
+4. **C++ 接入**：`AFuelWorld::GetBuildingPBRMID`（`FuelWorld.h/.cpp`）按槽位选贴图前缀、Tint、UVMul（把 3 m 盒 UV 换算到各贴图真实覆盖）、RoughMul、Spec、AOStrength(0.78)，缓存键 `bpbr|<set>`；`GetPaletteMID` 顶部拦截 `bld*` 槽；`bld` 之外的槽位行为不变。Tint 依据实测的贴图线性均值把风化偏暗的 albedo 提升到日照下的沙姆沙伊赫立面明度（如 plaster 均值 0.23/0.16/0.09 → Tint 1.45/1.40/1.32，sandstone 0.10/0.10/0.08 → Tint 2.20/2.00/1.62）。
+5. **城市布点**（`FuelSinaiMap.cpp` SS10）：前排临街立面线 21.5 m（右 17 栋、左 16 栋，按每型 `FaceExt` 算侧向距离），第二排 48.5 m（16 栋，yaw ±6–11°，scale 1.00–1.04）；棕榈列 68 棵、lat 16.4–17.4、每 6.6 m 交替并避开看台位；碰撞继续走 `RegisterISMColliders` 包围盒（世界构建 3311 colliders 不变）。
+
+### 11.3 验证（单实例，1920×1080）
+| 项 | 方式 | 结果 |
+|---|---|---|
+| 编译 | `Build.bat FuelRaceEditor Win64 Development` | `Result: Succeeded` |
+| 网格 | Blender 重建 + UE 导入日志 | A 19.63×24.66×29.36 m / B 18.58×16.86×27.88 / C 14.55×24.60×11.35 / D 18.75×15.70×50.88 / Mosque 22.25×20.50×27.69 |
+| 贴图 | commandlet 日志 `[FR-BLDPBR]` | 20/20 张 2048×2048 导入，`M_BuildingPBR` 重建保存 |
+| 材质参数 | `Saved/Logs/FuelRace.log` | 5 套 `Building PBR MID`（plaster/sandstone/terracotta/white/concrete）按新 Tint 创建 |
+| R16（SS10 大道） | `run_qa.ps1 -Mode cell -Cell R16 -Tag bld16c` | 街道峡谷成形：两侧前排建筑齐线、白饰带/挑檐/阳台/棕榈列可见；提亮后阴影侧墙面均值 (60,44,34)→(78,58,43)（sRGB 0–255） |
+| Q17（城市外场） | `-Cell Q17 -Tag bld17c` | 矮楼+穹顶+清真寺尖塔近景：砂岩基座块缝、白窗框、穹顶白灰泥可辨；墙面均值 (114,85,51)→(129,95,56) |
+
+### 11.4 取舍与后续
+- `beige_wall_002` 的 Poly Haven 原图本身是 2048×512 条带，采用纵向 4 次平铺而非拉伸，保留颗粒尺度；`nor_gl → nor_dx` 绿通道翻转在离线脚本完成，避免运行时多一次采样。
+- 建筑仍为 ISM + 世界盒 UV（每栋按同一投影），未来若需要窗台/门洞等「非盒面」可改为每栋独立 StaticMesh 或加第二套 UV；贴图目前 2K，后续可按现有画质档位接入 4K 版本（`T_Sinai_Wall*` 命名已预留）。
+- 本轮截图：`Screenshots/QA_bld16c/Cell_R16.png`、`Screenshots/QA_bld17c/Cell_Q17.png`。

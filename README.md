@@ -181,3 +181,9 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - P1：Options 新增 FOV / 转向灵敏度 / 手柄死区 / 震动强度 / 驾驶辅助 / 显示帧率 / AI 难度；车-车碰撞；分段计时与个人最佳；Top5 本地榜；AI 完赛预估（取消 ON TRACK）；车库三部件升级（Q/E 选、U 买，手柄 LB/RB + X）；损伤系统与 HUD；自由骑 90 秒冲刺；中文本地化补齐。
 - P2：`Tools/run_qa.ps1` 单实例互斥 QA 启动器、`Tools/check_loc.py` 本地化覆盖检查、文档回填。
 - 证据：`Screenshots/QA_p0c|p0g|p0l|p0r|p0storm|p1perf/`。
+
+## 2026-12-22 — 沙姆沙伊赫建筑：尺寸修正 + PBR 贴图
+- `ArtSource/Blender/build_sinai.py` 按真实层高重建 `SM_Sinai_Building_A–D` 与 `SM_Sinai_Mosque`（阳台/窗框/拱窗/柱廊/穹顶/宣礼塔/女儿墙/屋顶设备，3 m 世界盒 UV），新增 `--only-buildings [--render]` 快速重建。
+- 从 Poly Haven 下载 5 套 2K 墙面 PBR（`beige_wall_002 / red_plaster_weathered / plastered_wall / large_sandstone_blocks / concrete_wall_004`，见 `Tools/fetch_building_textures.py` 与 `RawAssets/PolyHaven/building_manifest.json`），由 `Tools/build_building_pbr.py` 导入 20 张贴图并重建 `M_BuildingPBR`（BaseColor×Tint×AO、RoughTex、NormalTex）。
+- `AFuelWorld::GetBuildingPBRMID` 按槽位 `bldplaster/bldterracotta/bldwhite/bldsandstone/bldconcrete` 分派 PBR MID，Tint 按贴图实测均值提亮；SS10 城市布点前立面线 21.5 m / 第二排 48.5 m、棕榈列 68 棵。
+- 验证：`Result: Succeeded`；单实例 R16/Q17（`Screenshots/QA_bld16c`、`QA_bld17c`）。细节见 `Docs/DesertMap_Defects_and_TechPlan.md` 第 11 节。

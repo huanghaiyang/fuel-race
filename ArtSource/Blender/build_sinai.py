@@ -438,204 +438,490 @@ def build_palm():
 
 
 # ---------------------------------------------------------------------------
-#  SHARM EL-SHEIKH CITY BUILDINGS
+#  SHARM EL-SHEIKH CITY BUILDINGS  (metric scale, PBR slots 'Bld*' + world box UVs)
+#  Real-world proportions: ground floor 4.2-4.4 m, upper floors 3.4-3.5 m, hotel
+#  window bays 3.8-4.0 m, windows 1.7-2.2 m wide. Every textured slot is prefixed
+#  'Bld' so AFuelWorld::GetPaletteMID routes it to M_BuildingPBR (Poly Haven CC0
+#  plaster / white render / red clay plaster / sandstone ashlar / tiled concrete).
 # ---------------------------------------------------------------------------
-def _window_grid(B, face_x, x, y0, y1, z0, z1, rows, cols, mat='Glass', sw=0.95, sh=1.45):
-    for r in range(rows):
-        zc = z0 + (z1 - z0) * (r + 0.5) / rows
-        for cidx in range(cols):
-            yc = y0 + (y1 - y0) * (cidx + 0.5) / cols
-            B.box(center=(x, yc, zc), size=(0.10, sw, sh), mat=mat)
-            B.box(center=(x, yc, zc - sh * 0.5 - 0.06), size=(0.16, sw + 0.22, 0.10), mat='White', bevel=0.02)
+BLD_PL = 'BldPlaster'      # beige sand plaster walls      (beige_wall_001, 3.0 m tile)
+BLD_TC = 'BldTerracotta'   # red-ochre clay plaster trims  (red_plaster_weathered, 2.0 m tile)
+BLD_WH = 'BldWhite'        # white lime-render trim/domes  (plastered_wall_05, 2.0 m tile)
+BLD_SS = 'BldSandstone'    # sandstone ashlar base        (large_sandstone_blocks, 3.0 m tile)
+BLD_CC = 'BldConcrete'     # tiled concrete facade panels (concrete_tile_facade, 2.1 m tile)
+BLD_GL = 'Glass'
+BLD_MT = 'Metal'
+BLD_YL = 'Yellow'
+BLD_AW = 'Awn'
+BLD_NE = 'Neon'
+
+
+def _p_face(face, plane, d, u, z, th=0.0, w=0.0, h=0.0):
+    """Face-local placement: face in ('X+','X-','Y+','Y-'), `plane` is the wall coordinate on that axis,
+    `d` is distance proud of the wall, `u` the along-wall coordinate, `z` the height."""
+    s = 1.0 if face[1] == '+' else -1.0
+    if face[0] == 'X':
+        return (plane + s * d, u, z), (th, w, h)
+    return (u, plane + s * d, z), (w, th, h)
+
+
+def _wb(B, face, plane, d, u, z, th, w, h, mat, bevel=0.0):
+    c, s = _p_face(face, plane, d, u, z, th, w, h)
+    B.box(center=c, size=s, mat=mat, bevel=bevel)
+
+
+def _disc(B, face, plane, d, u, z, r, th, mat, segs=18):
+    s = 1.0 if face[1] == '+' else -1.0
+    if face[0] == 'X':
+        B.cyl((plane + s * d, u, z), (plane + s * (d + th), u, z), r, mat, segs=segs, smooth=False)
+    else:
+        B.cyl((u, plane + s * d, z), (u, plane + s * (d + th), z), r, mat, segs=segs, smooth=False)
+
+
+def _win(B, face, plane, u, zc, w=1.8, h=1.5, frame=BLD_WH, glass=BLD_GL, proud=0.10, fr=0.12, mull=True, sill=True):
+    """Rectangular window: recessed-looking glass plate + proud lintel / sill / jambs (+ centre mullion)."""
+    _wb(B, face, plane, proud * 0.42, u, zc, 0.05, w, h, glass)
+    _wb(B, face, plane, proud * 0.92, u, zc + h * 0.5 + fr * 0.5, 0.12, w + 2 * fr, fr, frame)
+    sb = fr * 1.25 if sill else fr
+    _wb(B, face, plane, proud * (1.06 if sill else 0.92), u, zc - h * 0.5 - sb * 0.5, 0.14 if sill else 0.12, w + 2.4 * fr, sb, frame)
+    for sg in (-1, 1):
+        _wb(B, face, plane, proud * 0.92, u + sg * (w * 0.5 + fr * 0.5), zc, 0.12, fr, h, frame)
+    if mull:
+        _wb(B, face, plane, proud * 0.86, u, zc, 0.10, 0.055, h, frame)
+
+
+def _arch_win(B, face, plane, u, z0, w, h_rect, frame=BLD_WH, glass=BLD_GL, proud=0.11, fr=0.12, sill=True):
+    """Round-headed (horseshoe-free) arched window: glass plate + semicircle + arch ring + jambs + sill."""
+    zc = z0 + h_rect * 0.5
+    _wb(B, face, plane, proud * 0.40, u, zc, 0.05, w, h_rect, glass)
+    _disc(B, face, plane, proud * 0.42, u, z0 + h_rect, w * 0.5, 0.05, glass, segs=16)
+    _disc(B, face, plane, proud * 0.40 - 0.012, u, z0 + h_rect, w * 0.5 + fr, 0.045, frame, segs=18)
+    sb = fr * 1.2 if sill else fr
+    _wb(B, face, plane, proud * 0.92, u, z0 - sb * 0.5, 0.14, w + 2.4 * fr, sb, frame)
+    for sg in (-1, 1):
+        _wb(B, face, plane, proud * 0.92, u + sg * (w * 0.5 + fr * 0.5), zc, 0.12, fr, h_rect, frame)
+
+
+def _dome(B, cx, cy, z0, profile, mat=BLD_WH, segs=28):
+    B.lathe(profile, mat, axis='z', origin=(cx, cy, z0), segs=segs, closed=False, smooth=True)
+
+
+def _merlons_x(B, x, y0, y1, z, n, mat=BLD_WH, w=0.55, d=0.34, h=0.58):
+    """Crenellation row along Y at fixed X."""
+    step = (y1 - y0) / n
+    for i in range(n):
+        B.box(center=(x, y0 + (i + 0.5) * step, z + h * 0.5), size=(d, w, h), mat=mat, bevel=0.03)
+
+
+def _merlons_y(B, y, x0, x1, z, n, mat=BLD_WH, w=0.55, d=0.34, h=0.58):
+    step = (x1 - x0) / n
+    for i in range(n):
+        B.box(center=(x0 + (i + 0.5) * step, y, z + h * 0.5), size=(w, d, h), mat=mat, bevel=0.03)
+
+
+def _ac_unit(B, cx, cy, z, mat=BLD_CC):
+    B.box(center=(cx, cy, z + 0.47), size=(1.9, 1.25, 0.94), mat=mat, bevel=0.05)
+    B.cyl(P(cx - 0.45, cy, z + 0.96), P(cx - 0.45, cy, z + 1.0), 0.40, BLD_GL, segs=14)
+    B.cyl(P(cx + 0.45, cy, z + 0.96), P(cx + 0.45, cy, z + 1.0), 0.40, BLD_GL, segs=14)
+
+
+def _water_tank(B, cx, cy, z, r=1.15, h=1.9):
+    B.cyl(P(cx, cy, z), P(cx, cy, z + 0.25), r * 0.95, BLD_CC, segs=16)
+    B.cyl(P(cx, cy, z + 0.25), P(cx, cy, z + 0.25 + h), r, BLD_WH, segs=18)
+    B.cyl(P(cx, cy, z + 0.25 + h), P(cx, cy, z + 0.25 + h + 0.42), r, BLD_YL, segs=18, r1=r * 0.22)
 
 
 def build_building_a():
-    """Beach hotel block, 8 floors."""
+    """Beach hotel: ground lobby + 6 room floors (H=24.8 m, parapet 25.8 m), 16 m deep x 24 m wide, balconies on +X."""
     B = Builder('SM_Sinai_Building_A')
-    W, D, H = 12.4, 16.4, 23.5       # Y, X, height
-    F = 8
-    fh = H / F
-    B.box(center=(0, 0, H * 0.5), size=(D, W, H), mat='Plaster', bevel=0.12, segs=2)
-    # terracotta end piers
+    HX, HY = 8.0, 12.0
+    HGF, FH, NF = 4.4, 3.4, 6
+    H = HGF + NF * FH                     # 24.8
+    B.box(center=(0, 0, H * 0.5), size=(2 * HX, 2 * HY, H), mat=BLD_PL, bevel=0.10, segs=2)
+    B.box(center=(0, 0, 0.36), size=(2 * HX + 0.5, 2 * HY + 0.5, 0.72), mat=BLD_SS, bevel=0.04)
+    # terracotta end piers on the street front
     for sy in (-1, 1):
-        B.box(center=(0, sy * (W * 0.5 + 0.12), H * 0.5), size=(D + 0.4, 0.55, H + 0.4), mat='Terracotta', bevel=0.06)
-    # floor slabs (protruding on the front +X and sides)
-    for f in range(F + 1):
-        z = f * fh
-        B.box(center=(0.25, 0, z), size=(D + 0.9, W + 0.5, 0.24), mat='White', bevel=0.04)
-    # window / balcony strips on front + back
-    for f in range(F):
-        zc = (f + 0.5) * fh + 0.1
-        for face in (1, -1):
-            B.box(center=(face * (D * 0.5 + 0.02), 0, zc), size=(0.10, W - 2.6, fh * 0.52), mat='Glass')
-            # balcony rail
-            B.box(center=(face * (D * 0.5 + 0.42), 0, zc - fh * 0.20), size=(0.08, W - 2.0, 0.72), mat='Glass')
-            B.box(center=(face * (D * 0.5 + 0.44), 0, zc - fh * 0.20 + 0.38), size=(0.10, W - 2.0, 0.08), mat='White')
-    # side windows
-    for face in (1, -1):
-        for f in range(F):
-            zc = (f + 0.5) * fh + 0.1
-            B.box(center=(0, face * (W * 0.5 + 0.02), zc), size=(D - 4.0, 0.10, fh * 0.5), mat='Glass')
-    # roof: parapet, tanks, AC units, canopy
-    B.box(center=(0, 0, H + 0.35), size=(D + 0.5, W + 0.5, 0.70), mat='White', bevel=0.06)
-    for tx in (-3.2, 0.0, 3.2):
-        B.cyl(P(tx, -3.4, H + 0.7), P(tx, -3.4, H + 2.6), 1.05, 'White', segs=16)
-        B.cyl(P(tx, -3.4, H + 2.6), P(tx, -3.4, H + 2.85), 1.10, 'Yellow', segs=16)
-    for k in range(4):
-        B.box(center=(-4.0 + k * 2.6, 3.6, H + 1.15), size=(1.9, 1.3, 0.95), mat='Metal', bevel=0.05)
-        B.cyl(P(-4.0 + k * 2.6, 3.6, H + 1.63), P(-4.0 + k * 2.6, 3.6, H + 1.68), 0.42, 'Glass', segs=12)
-    # entrance canopy + columns
-    B.box(center=(D * 0.5 + 1.6, 0, 3.5), size=(3.4, 6.6, 0.30), mat='Terracotta', bevel=0.06)
-    for sy in (-2.9, 2.9):
-        B.tube([(D * 0.5 + 2.9, sy, 0), (D * 0.5 + 2.9, sy, 3.4)], 0.17, 'White', sides=10, smooth=True)
-    B.box(center=(D * 0.5 + 0.05, 0, 1.55), size=(0.12, 3.1, 3.0), mat='Glass')
-    B.box(center=(D * 0.5 + 0.1, 0, 3.25), size=(0.16, 3.5, 0.22), mat='Yellow')
-    return B.finalize(weighted=True)
+        B.box(center=(HX + 0.08, sy * (HY - 0.52), H * 0.5), size=(0.55, 1.2, H), mat=BLD_TC, bevel=0.05)
+    # painted slab bands at every upper floor line
+    for f in range(NF):
+        z = HGF + f * FH
+        B.box(center=(HX + 0.07, 0, z), size=(0.22, 2 * HY + 0.36, 0.26), mat=BLD_WH, bevel=0.03)
+        B.box(center=(-HX - 0.07, 0, z), size=(0.22, 2 * HY + 0.36, 0.26), mat=BLD_WH, bevel=0.03)
+        for sy in (-1, 1):
+            B.box(center=(0, sy * (HY + 0.07), z), size=(2 * HX, 0.22, 0.26), mat=BLD_WH, bevel=0.03)
+    # roof cornice + parapet with terracotta coping
+    B.box(center=(0, 0, H + 0.18), size=(2 * HX + 0.66, 2 * HY + 0.66, 0.36), mat=BLD_WH, bevel=0.05)
+    PH = 1.0
+    for sx in (-1, 1):
+        B.box(center=(sx * (HX - 0.14), 0, H + 0.36 + PH * 0.5), size=(0.30, 2 * HY + 0.4, PH), mat=BLD_CC, bevel=0.03)
+        B.box(center=(sx * (HX - 0.14), 0, H + 0.36 + PH + 0.05), size=(0.44, 2 * HY + 0.5, 0.10), mat=BLD_TC, bevel=0.02)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (HY - 0.14), H + 0.36 + PH * 0.5), size=(2 * HX - 0.5, 0.30, PH), mat=BLD_CC, bevel=0.03)
+        B.box(center=(0, sy * (HY - 0.14), H + 0.36 + PH + 0.05), size=(2 * HX - 0.5, 0.44, 0.10), mat=BLD_TC, bevel=0.02)
+    # front bays: 6 balconied room bays, 3.8 m centres
+    bays = [-9.5 + i * 3.8 for i in range(6)]
+    for f in range(NF):
+        fl = HGF + f * FH
+        for yb in bays:
+            # recessed sliding-door + side light behind the balcony
+            _win(B, 'X+', HX, yb, fl + 1.88, w=2.35, h=2.15, frame=BLD_WH, fr=0.11)
+            # balcony slab
+            B.box(center=(HX + 0.70, yb, fl + 0.10), size=(1.40, 3.05, 0.20), mat=BLD_WH, bevel=0.03)
+            # glass balustrade + posts + top rail
+            B.box(center=(HX + 1.34, yb, fl + 0.20 + 0.46), size=(0.05, 2.86, 0.86), mat=BLD_GL)
+            B.box(center=(HX + 1.34, yb, fl + 1.10), size=(0.09, 3.05, 0.07), mat=BLD_WH, bevel=0.02)
+            for sy in (-1, 1):
+                B.box(center=(HX + 1.34, yb + sy * 1.46, fl + 0.62), size=(0.08, 0.08, 0.98), mat=BLD_WH)
+            B.box(center=(HX + 0.06, yb, fl + 0.88), size=(0.10, 2.9, 0.06), mat=BLD_WH)  # side rail tie
+    # back facade: plain punched windows (6 bays x 6 floors)
+    for f in range(NF):
+        fl = HGF + f * FH
+        for yb in bays:
+            _win(B, 'X-', -HX, yb, fl + 1.82, w=1.7, h=1.5, fr=0.11)
+    # side facades: 3 window columns x 6 floors
+    for face, plane in (('Y+', HY), ('Y-', -HY)):
+        for f in range(NF):
+            fl = HGF + f * FH
+            for ux in (-4.6, 0.0, 4.6):
+                _win(B, face, plane, ux, fl + 1.82, w=1.8, h=1.5, fr=0.11)
+    # ground floor: lobby glazing, entrance portal, canopy, steps
+    for yg in (-9.0, -5.4, 5.4, 9.0):
+        _win(B, 'X+', HX, yg, 2.45, w=2.55, h=3.0, frame=BLD_WH, fr=0.14, mull=True)
+    _wb(B, 'X+', HX, 0.07, 0.0, 1.95, 0.08, 3.3, 3.5, BLD_GL)
+    for yg in (-1.68, 0.0, 1.68):
+        _wb(B, 'X+', HX, 0.13, yg, 1.95, 0.10, 0.12, 3.5, BLD_WH)
+    _wb(B, 'X+', HX, 0.13, 0.0, 3.76, 0.12, 3.7, 0.15, BLD_WH)
+    B.box(center=(HX + 1.65, 0, 4.06), size=(3.30, 7.4, 0.30), mat=BLD_TC, bevel=0.05)
+    B.box(center=(HX + 3.22, 0, 3.86), size=(0.10, 7.4, 0.12), mat=BLD_YL)
+    for sy in (-3.2, 3.2):
+        B.cyl(P(HX + 2.95, sy, 0.0), P(HX + 2.95, sy, 3.92), 0.24, BLD_WH, segs=14)
+        B.cyl(P(HX + 2.95, sy, 0.0), P(HX + 2.95, sy, 0.22), 0.34, BLD_WH, segs=14)
+    B.box(center=(HX + 0.95, 0, 0.16), size=(1.1, 6.6, 0.32), mat=BLD_SS, bevel=0.03)
+    B.box(center=(HX + 1.55, 0, 0.08), size=(1.3, 7.2, 0.16), mat=BLD_SS, bevel=0.03)
+    # ground floor side + back shopfronts
+    for face, plane in (('Y+', HY), ('Y-', -HY)):
+        for ux in (-3.2, 3.2):
+            _win(B, face, plane, ux, 2.35, w=2.6, h=2.6, fr=0.13)
+    for yg in (-6.4, 0.0, 6.4):
+        _win(B, 'X-', -HX, yg, 2.35, w=2.6, h=2.6, fr=0.13)
+    # roof: floor slab, stair bulkhead, tanks, AC banks, antenna
+    ZR = H + 0.36
+    B.box(center=(0, 0, ZR + 0.04), size=(2 * HX - 0.7, 2 * HY - 0.7, 0.08), mat=BLD_CC)
+    B.box(center=(-3.6, 3.6, ZR + 1.45), size=(3.4, 4.4, 2.9), mat=BLD_PL, bevel=0.06)
+    B.box(center=(-3.6, 3.6, ZR + 2.98), size=(3.8, 4.8, 0.20), mat=BLD_WH, bevel=0.03)
+    B.box(center=(-1.84, 3.6, ZR + 1.05), size=(0.08, 0.95, 2.05), mat=BLD_GL)
+    for ty in (-8.2, -4.8, -1.4):
+        _water_tank(B, -2.2, ty, ZR + 0.08)
+    for k in range(3):
+        _ac_unit(B, 1.4 + k * 2.4, -6.0, ZR + 0.08)
+    B.tube([(5.8, -10.2, ZR), (5.8, -10.2, ZR + 4.2)], 0.07, BLD_MT, sides=8, radii=[0.11, 0.035])
+    B.box(center=(5.8, -9.55, ZR + 3.85), size=(0.06, 1.25, 0.06), mat=BLD_MT)
+    return _box_uv(B.finalize(weighted=True), 3.0)
 
 
 def build_building_b():
-    """Warm plaster block with arched rhythm and a dome."""
+    """Domed resort block: ground + 4 floors (H=18.0 m), 16 x 16 m, corner turrets, drum + dome to 28.5 m."""
     B = Builder('SM_Sinai_Building_B')
-    W, D, H = 12.0, 12.0, 15.0
-    F = 5
-    fh = H / F
-    B.box(center=(0, 0, H * 0.5), size=(D, W, H), mat='Awn', bevel=0.14, segs=2)
-    B.box(center=(0, 0, 0.5), size=(D + 0.5, W + 0.5, 1.0), mat='Plaster', bevel=0.08)
-    for f in range(1, F):
-        B.box(center=(0, 0, f * fh), size=(D + 0.36, W + 0.36, 0.20), mat='Terracotta', bevel=0.04)
-    for f in range(F):
-        zc = (f + 0.5) * fh + 0.15
-        for face in (1, -1):
-            # window + arch
-            for k in range(3):
-                yc = -3.6 + k * 3.6
-                B.box(center=(face * (D * 0.5 + 0.04), yc, zc), size=(0.12, 1.5, 2.1), mat='Glass')
-                B.cyl(P(face * (D * 0.5 + 0.05), yc, zc + 1.05), P(face * (D * 0.5 + 0.06), yc, zc + 1.06), 0.76, 'Glass', segs=14)
-                B.box(center=(face * (D * 0.5 + 0.08), yc, zc - 1.12), size=(0.20, 1.9, 0.12), mat='White', bevel=0.02)
-            for k in range(2):
-                yc = -2.7 + k * 5.4
-                B.box(center=(face * (D * 0.5 + 0.04), yc, zc), size=(0.12, 1.4, 2.0), mat='Glass')
-    B.box(center=(0, 0, H + 0.3), size=(D + 0.6, W + 0.6, 0.6), mat='White', bevel=0.06)
-    # corner turrets
+    HX = HY = 8.0
+    HGF, FH, NF = 4.4, 3.4, 4
+    H = HGF + NF * FH                     # 18.0
+    B.box(center=(0, 0, H * 0.5), size=(2 * HX, 2 * HY, H), mat=BLD_PL, bevel=0.12, segs=2)
+    B.box(center=(0, 0, 0.45), size=(2 * HX + 0.5, 2 * HY + 0.5, 0.90), mat=BLD_SS, bevel=0.05)
+    # terracotta string courses
+    for f in range(NF):
+        z = HGF + f * FH
+        B.box(center=(0, 0, z), size=(2 * HX + 0.30, 2 * HY + 0.30, 0.22), mat=BLD_TC, bevel=0.03)
+    # corner turrets with conical clay caps
     for sx in (-1, 1):
         for sy in (-1, 1):
-            B.cyl(P(sx * (D * 0.5 - 0.4), sy * (W * 0.5 - 0.4), H), P(sx * (D * 0.5 - 0.4), sy * (W * 0.5 - 0.4), H + 2.4), 1.0, 'White', segs=16)
-            B.lathe([(1.02, 0.0), (1.02, 0.35), (0.55, 0.95), (0.1, 1.3), (0.001, 1.32)], 'Terracotta', axis='z', origin=(sx * (D * 0.5 - 0.4), sy * (W * 0.5 - 0.4), H + 2.4), segs=16, closed=False)
-    # central dome
-    B.cyl(P(0, 0, H + 0.6), P(0, 0, H + 3.0), 4.1, 'White', segs=28)
-    dome = [(4.25, 0.0), (4.3, 0.25), (3.95, 1.3), (3.0, 2.45), (1.8, 3.25), (0.75, 3.7), (0.18, 3.86), (0.18, 4.5), (0.36, 4.62), (0.001, 4.66)]
-    B.lathe(dome, 'White', axis='z', origin=(0, 0, H + 3.0), segs=28, closed=False, smooth=True)
-    B.sphere((0, 0, H + 3.0 + 4.85), 0.24, 'Yellow', subdiv=2)
-    # drum windows
+            tx, ty = sx * (HX - 0.85), sy * (HY - 0.85)
+            B.cyl(P(tx, ty, H - 0.4), P(tx, ty, H + 2.5), 1.08, BLD_WH, segs=18)
+            B.cyl(P(tx, ty, H + 2.5), P(tx, ty, H + 2.75), 1.30, BLD_TC, segs=18)
+            B.lathe([(1.16, 0.0), (1.02, 0.45), (0.62, 1.25), (0.24, 1.72), (0.001, 1.86)], BLD_TC, axis='z',
+                    origin=(tx, ty, H + 2.75), segs=18, closed=False, smooth=True)
+    # roof cornice + parapet
+    B.box(center=(0, 0, H + 0.22), size=(2 * HX + 0.66, 2 * HY + 0.66, 0.44), mat=BLD_WH, bevel=0.05)
+    PH = 0.72
+    for sx in (-1, 1):
+        B.box(center=(sx * (HX - 0.14), 0, H + 0.44 + PH * 0.5), size=(0.28, 2 * HY + 0.3, PH), mat=BLD_CC, bevel=0.03)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (HY - 0.14), H + 0.44 + PH * 0.5), size=(2 * HX - 0.4, 0.28, PH), mat=BLD_CC, bevel=0.03)
+    # upper floors: arched windows, 3 bays on each face
+    for face, plane in (('X+', HX), ('X-', -HX), ('Y+', HY), ('Y-', -HY)):
+        for f in range(NF):
+            fl = HGF + f * FH
+            for ub in (-4.6, 0.0, 4.6):
+                _arch_win(B, face, plane, ub, fl + 0.92, w=1.55, h_rect=1.72, fr=0.12)
+    # ground floor: shop arches on front + sides, plain arch on back
+    for face, plane in (('X+', HX), ('Y+', HY), ('Y-', -HY), ('X-', -HX)):
+        for ub in (-5.0, 5.0):
+            _arch_win(B, face, plane, ub, 1.05, w=2.35, h_rect=1.95, fr=0.14)
+    # entrance portal on +X
+    _arch_win(B, 'X+', HX, 0.0, 0.35, w=2.45, h_rect=2.55, fr=0.16)
+    _wb(B, 'X+', HX, 0.16, 0.0, 1.62, 0.12, 0.08, 3.05, BLD_WH)
+    for sy in (-1, 1):
+        B.box(center=(HX + 0.20, sy * 1.72, 2.05), size=(0.42, 0.46, 4.1), mat=BLD_SS, bevel=0.04)
+    B.box(center=(HX + 0.22, 0, 4.22), size=(0.48, 4.1, 0.36), mat=BLD_TC, bevel=0.04)
+    B.box(center=(HX + 1.18, 0, 3.72), size=(1.9, 4.4, 0.22), mat=BLD_AW, bevel=0.03)
+    B.box(center=(HX + 0.92, 0, 0.11), size=(1.0, 4.6, 0.22), mat=BLD_SS, bevel=0.03)
+    # central balcony on floor 2 front
+    fl2 = HGF + 2 * FH
+    B.box(center=(HX + 0.62, 0, fl2 + 0.10), size=(1.24, 4.3, 0.20), mat=BLD_WH, bevel=0.03)
+    B.box(center=(HX + 1.18, 0, fl2 + 1.12), size=(0.09, 4.3, 0.07), mat=BLD_MT, bevel=0.02)
+    for k in range(6):
+        B.box(center=(HX + 1.18, -1.85 + k * 0.74, fl2 + 0.64), size=(0.05, 0.05, 0.92), mat=BLD_MT)
+    # drum + dome
+    B.cyl(P(0, 0, H + 0.44), P(0, 0, H + 3.70), 4.55, BLD_WH, segs=32)
     for k in range(10):
         a = TAU * k / 10
-        B.box(center=(4.13 * math.cos(a), 4.13 * math.sin(a), H + 1.8), size=(0.10, 0.7, 1.4), mat='Glass', rot=(0, 0, a + math.pi / 2))
-    return B.finalize(weighted=True)
+        cx, cy = 4.55 * math.cos(a), 4.55 * math.sin(a)
+        B.box(center=(cx, cy, H + 2.05), size=(0.12, 0.95, 1.85), mat=BLD_GL, rot=(0, 0, a + math.pi / 2))
+        B.box(center=(cx * 1.02, cy * 1.02, H + 1.08), size=(0.18, 1.25, 0.14), mat=BLD_WH, rot=(0, 0, a + math.pi / 2))
+        B.box(center=(4.635 * math.cos(a + 0.314), 4.635 * math.sin(a + 0.314), H + 2.07),
+              size=(0.22, 0.30, 2.55), mat=BLD_WH, rot=(0, 0, a + 0.314 + math.pi / 2))
+    dome_prof = [(4.72, 0.0), (4.80, 0.30), (4.42, 1.55), (3.42, 2.95), (2.10, 3.88), (0.86, 4.34), (0.22, 4.52),
+                 (0.22, 5.25), (0.42, 5.38), (0.001, 5.44)]
+    _dome(B, 0, 0, H + 3.70, dome_prof, BLD_WH, segs=32)
+    B.sphere((0, 0, H + 3.70 + 5.72), 0.30, BLD_MT, subdiv=2)
+    B.sphere((0, 0, H + 3.70 + 5.98), 0.20, BLD_YL, subdiv=2)
+    # roof ancillaries (back half clear of the drum)
+    ZR = H + 0.44
+    _water_tank(B, -5.6, 3.6, ZR, r=0.92, h=1.65)
+    _water_tank(B, -5.6, -3.6, ZR, r=0.92, h=1.65)
+    _ac_unit(B, 5.2, 4.2, ZR)
+    _ac_unit(B, 5.2, -4.2, ZR)
+    return _box_uv(B.finalize(weighted=True), 3.0)
 
 
 def build_building_c():
-    """Low resort wing with a row of domes + arcade."""
+    """Low resort wing: ground + 1 floor (H=7.4 m), 12 m deep x 24 m wide, front arcade of 9 columns, 4 domes."""
     B = Builder('SM_Sinai_Building_C')
-    W, D, H = 10.0, 22.0, 7.2      # Y, X, height
-    B.box(center=(0, 0, H * 0.5), size=(D, W, H), mat='Plaster', bevel=0.14, segs=2)
-    B.box(center=(0, 0, 0.45), size=(D + 0.5, W + 0.5, 0.9), mat='Awn', bevel=0.06)
-    # upper floor windows on the sides
-    for face in (1, -1):
-        for k in range(5):
-            yc = -8.4 + k * 4.2
-            B.box(center=(face * (D * 0.5 + 0.03), yc, 5.4), size=(0.12, 2.4, 1.7), mat='Glass')
-            B.box(center=(face * (D * 0.5 + 0.20), yc, 4.35), size=(0.5, 2.6, 0.10), mat='White')
-            B.box(center=(face * (D * 0.5 + 0.42), yc, 4.78), size=(0.06, 2.6, 0.72), mat='Glass')
-    # arcade on the front (+Y) side: columns + arches + fascia
-    for k in range(7):
-        xc = -9.6 + k * 3.2
-        B.box(center=(xc, W * 0.5 + 1.5, 1.9), size=(0.62, 0.62, 3.8), mat='White', bevel=0.06)
-        if k < 6:
-            B.box(center=(xc + 1.6, W * 0.5 + 1.5, 3.55), size=(2.9, 0.5, 0.5), mat='White', bevel=0.06)
-    B.box(center=(0, W * 0.5 + 1.5, 3.98), size=(D + 0.6, 1.6, 0.42), mat='White', bevel=0.06)
-    B.box(center=(0, W * 0.5 + 1.5, 4.38), size=(D + 0.9, 2.6, 0.40), mat='Terracotta', bevel=0.08)
-    for k in range(5):
-        xc = -9.6 + k * 4.8
-        B.box(center=(xc, W * 0.5 + 0.04, 1.9), size=(2.6, 0.12, 2.9), mat='Glass')
-    # roof: 4 domes + parapet
-    B.box(center=(0, 0, H + 0.25), size=(D + 0.3, W + 0.3, 0.5), mat='White', bevel=0.05)
-    for k in range(4):
-        xc = -7.5 + k * 5.0
-        B.cyl(P(xc, -1.2, H + 0.5), P(xc, -1.2, H + 1.7), 2.15, 'White', segs=22)
-        dome = [(2.22, 0.0), (2.25, 0.15), (2.05, 0.72), (1.55, 1.35), (0.9, 1.80), (0.3, 2.02), (0.001, 2.06)]
-        B.lathe(dome, 'White', axis='z', origin=(xc, -1.2, H + 1.7), segs=22, closed=False, smooth=True)
-        B.sphere((xc, -1.2, H + 1.7 + 2.15), 0.13, 'Yellow', subdiv=2)
-    return B.finalize(weighted=True)
+    HX, HY = 6.0, 12.0
+    HGF, FH, NF = 4.0, 3.4, 1
+    H = HGF + NF * FH                     # 7.4
+    B.box(center=(0, 0, H * 0.5), size=(2 * HX, 2 * HY, H), mat=BLD_PL, bevel=0.10, segs=2)
+    B.box(center=(0, 0, 0.36), size=(2 * HX + 0.5, 2 * HY + 0.5, 0.72), mat=BLD_SS, bevel=0.04)
+    # arcade roof slab + terracotta coping + arcade beam
+    AD = 2.0
+    B.box(center=(HX + AD * 0.5, 0, 4.06), size=(AD + 0.35, 2 * HY + 0.5, 0.34), mat=BLD_WH, bevel=0.04)
+    B.box(center=(HX + AD + 0.02, 0, 4.30), size=(0.46, 2 * HY + 0.6, 0.14), mat=BLD_TC, bevel=0.03)
+    B.box(center=(HX + AD - 0.10, 0, 3.62), size=(0.34, 2 * HY + 0.3, 0.52), mat=BLD_WH, bevel=0.03)
+    # colonnade: 9 square columns
+    for k in range(9):
+        yc = -11.2 + k * 2.8
+        B.box(center=(HX + AD - 0.10, yc, 0.19), size=(0.66, 0.66, 0.38), mat=BLD_SS, bevel=0.04)
+        B.box(center=(HX + AD - 0.10, yc, 2.02), size=(0.46, 0.46, 3.28), mat=BLD_WH, bevel=0.04)
+        B.box(center=(HX + AD - 0.10, yc, 3.74), size=(0.66, 0.66, 0.24), mat=BLD_WH, bevel=0.04)
+    # under-arcade shopfronts
+    for yg in (-9.4, -4.7, 0.0, 4.7, 9.4):
+        _win(B, 'X+', HX, yg, 1.85, w=3.45, h=3.0, fr=0.14, mull=True)
+    # upper terrace: glass balustrade segments + top rail, 6 bays
+    bays = [-10.0 + i * 4.0 for i in range(6)]
+    for yb in bays:
+        _win(B, 'X+', HX, yb, 5.55, w=1.85, h=2.15, fr=0.11)
+        B.box(center=(HX + AD - 0.05, yb, 4.56), size=(0.05, 3.1, 0.84), mat=BLD_GL)
+        B.box(center=(HX + AD - 0.05, yb, 5.02), size=(0.09, 3.16, 0.07), mat=BLD_WH, bevel=0.02)
+        for sy in (-1, 1):
+            B.box(center=(HX + AD - 0.05, yb + sy * 1.56, 4.55), size=(0.08, 0.08, 0.98), mat=BLD_WH)
+    # string course + roof cornice + parapet
+    B.box(center=(0, 0, HGF), size=(2 * HX + 0.28, 2 * HY + 0.28, 0.22), mat=BLD_TC, bevel=0.03)
+    B.box(center=(0, 0, H + 0.16), size=(2 * HX + 0.6, 2 * HY + 0.6, 0.32), mat=BLD_WH, bevel=0.04)
+    PH = 0.62
+    for sx in (-1, 1):
+        B.box(center=(sx * (HX - 0.14), 0, H + 0.32 + PH * 0.5), size=(0.28, 2 * HY + 0.3, PH), mat=BLD_CC, bevel=0.03)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (HY - 0.14), H + 0.32 + PH * 0.5), size=(2 * HX - 0.4, 0.28, PH), mat=BLD_CC, bevel=0.03)
+        B.box(center=(0, sy * (HY - 0.14), H + 0.32 + PH + 0.04), size=(2 * HX - 0.2, 0.42, 0.09), mat=BLD_TC, bevel=0.02)
+    # side + back windows
+    for face, plane in (('Y+', HY), ('Y-', -HY)):
+        for ux in (-2.6, 2.6):
+            _win(B, face, plane, ux, 5.5, w=1.7, h=1.6, fr=0.11)
+        for ux in (-2.6, 2.6):
+            _win(B, face, plane, ux, 2.0, w=2.2, h=2.4, fr=0.13)
+    for yg in (-7.0, -2.4, 2.4, 7.0):
+        _win(B, 'X-', -HX, yg, 5.5, w=1.7, h=1.6, fr=0.11)
+    for yg in (-6.0, 0.0, 6.0):
+        _win(B, 'X-', -HX, yg, 2.0, w=2.4, h=2.4, fr=0.13)
+    # four white domes on drums
+    ZR = H + 0.32
+    for yd in (-8.1, -2.7, 2.7, 8.1):
+        B.cyl(P(-1.2, yd, ZR), P(-1.2, yd, ZR + 1.25), 1.95, BLD_WH, segs=24)
+        B.cyl(P(-1.2, yd, ZR + 1.25), P(-1.2, yd, ZR + 1.40), 2.12, BLD_TC, segs=24)
+        prof = [(2.02, 0.0), (2.08, 0.14), (1.90, 0.68), (1.44, 1.26), (0.84, 1.68), (0.28, 1.88), (0.001, 1.92)]
+        _dome(B, -1.2, yd, ZR + 1.40, prof, BLD_WH, segs=24)
+        B.sphere((-1.2, yd, ZR + 1.40 + 2.08), 0.15, BLD_YL, subdiv=2)
+    _water_tank(B, 3.6, 0.0, ZR, r=0.85, h=1.5)
+    _ac_unit(B, 3.4, 6.0, ZR)
+    _ac_unit(B, 3.4, -6.0, ZR)
+    return _box_uv(B.finalize(weighted=True), 3.0)
 
 
 def build_building_d():
-    """Glass-front tower."""
+    """Glass curtain-wall tower: 2-storey sandstone podium + 10 floors (parapet 42.8 m), antenna mast to 50.4 m."""
     B = Builder('SM_Sinai_Building_D')
-    W, D, H = 11.0, 11.0, 34.0
-    B.box(center=(0, 0, H * 0.5), size=(D, W, H), mat='Plaster', bevel=0.16, segs=2)
-    # full-height glazing on front/back + corners
-    for face in (1, -1):
-        B.box(center=(face * (D * 0.5 + 0.03), 0, H * 0.5), size=(0.12, W - 2.6, H - 2.4), mat='Glass')
-        for k in range(11):
-            z = 1.4 + k * 2.95
-            B.box(center=(face * (D * 0.5 + 0.10), 0, z), size=(0.20, W - 2.2, 0.16), mat='White')
-        B.box(center=(face * (D * 0.5 + 0.02), 0, H * 0.5), size=(0.14, 0.5, H - 2.4), mat='White')
-        for sy in (-2.6, 2.6):
-            B.box(center=(face * (D * 0.5 + 0.02), sy, H * 0.5), size=(0.14, 0.36, H - 2.4), mat='White')
-    for face in (1, -1):
-        B.box(center=(0, face * (W * 0.5 + 0.03), H * 0.5), size=(D - 2.4, 0.12, H - 2.6), mat='Glass')
-        for k in range(11):
-            z = 1.4 + k * 2.95
-            B.box(center=(0, face * (W * 0.5 + 0.08), z), size=(D - 1.8, 0.20, 0.16), mat='White')
+    HX = HY = 7.5
+    HFG, FH = 4.2, 3.5
+    HP = 7.8                             # podium: 4.2 ground + 3.6 mezzanine
+    NF = 10
+    HT = HP + NF * FH                    # 42.8 tower top
+    TH = 6.7                             # tower half size
+    # podium
+    B.box(center=(0, 0, HP * 0.5), size=(2 * HX, 2 * HY, HP), mat=BLD_SS, bevel=0.12, segs=2)
+    B.box(center=(0, 0, HP + 0.16), size=(2 * HX + 0.7, 2 * HY + 0.7, 0.32), mat=BLD_WH, bevel=0.04)
+    # podium parapet
+    for sx in (-1, 1):
+        B.box(center=(sx * (HX - 0.14), 0, HP + 0.32 + 0.35), size=(0.28, 2 * HY + 0.3, 0.70), mat=BLD_CC, bevel=0.03)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (HY - 0.14), HP + 0.32 + 0.35), size=(2 * HX - 0.4, 0.28, 0.70), mat=BLD_CC, bevel=0.03)
+    # podium lobby glazing (+X) and side/back shopfront bays
+    _wb(B, 'X+', HX, 0.08, 0.0, 2.45, 0.10, 9.0, 4.3, BLD_GL)
+    for yg in (-4.5, -1.5, 1.5, 4.5):
+        _wb(B, 'X+', HX, 0.16, yg, 2.45, 0.12, 0.16, 4.3, BLD_WH)
+    _wb(B, 'X+', HX, 0.16, 0.0, 4.68, 0.14, 9.3, 0.18, BLD_WH)
+    _wb(B, 'X+', HX, 0.16, 0.0, 0.22, 0.14, 9.3, 0.20, BLD_WH)
+    for face, plane in (('Y+', HY), ('Y-', -HY), ('X-', -HX)):
+        for ub in (-4.0, 0.0, 4.0):
+            _win(B, face, plane, ub, 2.4, w=2.7, h=3.0, fr=0.14, frame=BLD_WH)
+    # entrance canopy + neon strip + columns
+    B.box(center=(HX + 1.7, 0, 4.92), size=(3.4, 5.6, 0.24), mat=BLD_MT, bevel=0.04)
+    B.box(center=(HX + 1.7, 0, 4.78), size=(3.2, 5.2, 0.07), mat=BLD_NE)
+    for sy in (-2.2, 2.2):
+        B.cyl(P(HX + 3.0, sy, 0.0), P(HX + 3.0, sy, 4.82), 0.19, BLD_WH, segs=14)
+    B.box(center=(HX + 1.2, 0, 0.10), size=(2.2, 6.4, 0.20), mat=BLD_SS, bevel=0.03)
+    # tower shaft: concrete spandrel core + full-height glazing skin + white mullion fins
+    B.box(center=(0, 0, HP + (HT - HP) * 0.5), size=(2 * TH, 2 * TH, HT - HP), mat=BLD_CC, bevel=0.08)
+    GZ0, GZ1 = HP + 0.95, HT - 0.75
+    GZC, GZH = (GZ0 + GZ1) * 0.5, (GZ1 - GZ0)
+    for sx in (-1, 1):
+        B.box(center=(sx * (TH + 0.05), 0, GZC), size=(0.10, 2 * TH - 2.4, GZH), mat=BLD_GL)
+        B.box(center=(sx * (TH - 0.66), 0, HP + 0.48), size=(0.08, 2 * TH - 2.5, 0.85), mat=BLD_GL)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (TH + 0.05), GZC), size=(2 * TH - 2.4, 0.10, GZH), mat=BLD_GL)
+        B.box(center=(0, sy * (TH - 0.66), HP + 0.48), size=(2 * TH - 2.5, 0.08, 0.85), mat=BLD_GL)
+    # vertical mullion fins on all four faces
+    for u in (-5.25, -2.6, 0.0, 2.6, 5.25):
+        for sx in (-1, 1):
+            B.box(center=(sx * (TH + 0.11), u, GZC), size=(0.18, 0.22, GZH), mat=BLD_WH, bevel=0.02)
+        for sy in (-1, 1):
+            B.box(center=(u, sy * (TH + 0.11), GZC), size=(0.22, 0.18, GZH), mat=BLD_WH, bevel=0.02)
+    # corner sandstone piers
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            B.box(center=(sx * (TH + 0.18), sy * (TH + 0.18), HP + (HT - HP) * 0.5), size=(1.15, 1.15, HT - HP + 0.2),
+                  mat=BLD_SS, bevel=0.06)
+    # horizontal spandrel bands at every floor + terracotta accent band at the top
+    for k in range(1, NF):
+        z = HP + k * FH - 0.30
+        B.box(center=(0, 0, z), size=(2 * TH + 0.34, 2 * TH + 0.34, 0.42), mat=BLD_CC, bevel=0.03)
+    B.box(center=(0, 0, HT - 0.28), size=(2 * TH + 0.42, 2 * TH + 0.42, 0.56), mat=BLD_TC, bevel=0.04)
     # crown
-    B.box(center=(0, 0, H + 0.5), size=(D * 0.72, W * 0.72, 1.0), mat='White', bevel=0.08)
-    B.box(center=(0, 0, H + 1.05), size=(D * 0.5, W * 0.5, 0.6), mat='Terracotta', bevel=0.06)
-    B.tube([(0, 0, H + 1.3), (0, 0, H + 7.5)], 0.13, 'Metal', sides=8, radii=[0.15, 0.05])
-    B.sphere((0, 0, H + 7.6), 0.24, 'Neon', subdiv=2)
-    # base podium
-    B.box(center=(0, 0, 0.7), size=(D + 1.6, W + 1.6, 1.4), mat='Awn', bevel=0.10)
-    return B.finalize(weighted=True)
+    B.box(center=(0, 0, HT + 0.10), size=(2 * TH + 0.5, 2 * TH + 0.5, 0.22), mat=BLD_WH, bevel=0.03)
+    B.box(center=(0, 0, HT + 0.90), size=(2 * TH - 3.2, 2 * TH - 3.2, 1.40), mat=BLD_PL, bevel=0.06)
+    B.box(center=(0, 0, HT + 2.05), size=(2 * TH - 6.2, 2 * TH - 6.2, 1.00), mat=BLD_TC, bevel=0.05)
+    _ac_unit(B, -3.6, 4.4, HT + 0.22)
+    _ac_unit(B, 1.8, 4.6, HT + 0.22)
+    B.tube([(0, 0, HT + 2.4), (0, 0, HT + 7.6)], 0.10, BLD_MT, sides=10, radii=[0.17, 0.05])
+    B.sphere((0, 0, HT + 7.78), 0.30, BLD_NE, subdiv=2)
+    B.box(center=(0, 0.95, HT + 5.9), size=(0.07, 1.85, 0.07), mat=BLD_MT)
+    return _box_uv(B.finalize(weighted=True), 3.0)
 
 
 def build_mosque():
+    """Sharm el-Sheikh grand mosque: 18 x 18 m hall (H=12.2 m), sandstone plinth, pishtaq portal, drum + dome
+    (top 23 m) and four 27.6 m minarets with twin balconies."""
     B = Builder('SM_Sinai_Mosque')
-    W, D, H = 13.0, 13.0, 9.5
-    B.box(center=(0, 0, H * 0.5), size=(D, W, H), mat='Plaster', bevel=0.16, segs=2)
-    B.box(center=(0, 0, 0.6), size=(D + 0.8, W + 0.8, 1.2), mat='Awn', bevel=0.08)
-    B.box(center=(0, 0, H - 0.35), size=(D + 0.5, W + 0.5, 0.7), mat='White', bevel=0.08)
-    # tall arched windows on all four sides
-    for face in range(4):
-        ang = face * math.pi * 0.5
-        ca, sa = math.cos(ang), math.sin(ang)
-        for k in (-3.4, 0.0, 3.4):
-            px, py = ca * (D * 0.5 + 0.05) - sa * k, sa * (D * 0.5 + 0.05) + ca * k
-            B.box(center=(px, py, 4.6), size=(0.14 if face % 2 == 0 else 1.5, 0.14 if face % 2 == 1 else 1.5, 3.6), mat='Glass')
-            B.cyl(P(px, py, 6.42), P(px, py, 6.44), 0.78 if face % 2 == 0 else 0.78, 'Glass', segs=14, caps=False) if False else None
-    # entrance portal on +X
-    B.box(center=(D * 0.5 + 0.25, 0, 4.2), size=(0.7, 5.2, 6.6), mat='White', bevel=0.08)
-    B.box(center=(D * 0.5 + 0.62, 0, 3.4), size=(0.10, 3.0, 5.2), mat='Glass')
-    B.box(center=(D * 0.5 + 0.60, 0, 6.75), size=(0.14, 5.4, 0.32), mat='Yellow')
-    # central drum + dome
-    B.cyl(P(0, 0, H), P(0, 0, H + 3.2), 4.9, 'White', segs=30)
-    dome = [(5.05, 0.0), (5.10, 0.30), (4.70, 1.6), (3.55, 3.0), (2.1, 4.05), (0.85, 4.62), (0.20, 4.82), (0.20, 5.7), (0.42, 5.86), (0.001, 5.92)]
-    B.lathe(dome, 'White', axis='z', origin=(0, 0, H + 3.2), segs=30, closed=False, smooth=True)
-    B.sphere((0, 0, H + 3.2 + 6.2), 0.30, 'Yellow', subdiv=2)
-    for k in range(12):
-        a = TAU * k / 12
-        B.box(center=(4.93 * math.cos(a), 4.93 * math.sin(a), H + 1.9), size=(0.10, 1.1, 1.9), mat='Glass', rot=(0, 0, a + math.pi / 2))
-    # 4 corner minarets
+    HX = HY = 9.0
+    H = 12.2
+    B.box(center=(0, 0, 0.75), size=(2 * HX + 1.0, 2 * HY + 1.0, 1.50), mat=BLD_SS, bevel=0.08)
+    B.box(center=(0, 0, H * 0.5 + 0.4), size=(2 * HX, 2 * HY, H), mat=BLD_PL, bevel=0.14, segs=2)
+    # corner pilasters
     for sx in (-1, 1):
         for sy in (-1, 1):
-            mx, my = sx * (D * 0.5 - 0.3), sy * (W * 0.5 - 0.3)
-            B.box(center=(mx, my, 1.6), size=(2.2, 2.2, 3.2), mat='Plaster', bevel=0.10)
-            B.tube([(mx, my, 3.2), (mx, my, 19.5)], 0.85, 'White', sides=14, smooth=True, radii=[0.80, 0.62])
-            B.cyl(P(mx, my, 13.6), P(mx, my, 14.1), 0.86, 'Terracotta', segs=14)
-            # balcony
-            B.lathe([(0.62, 0), (1.45, -0.15), (1.45, 0.45), (1.35, 0.45), (1.35, 0.05), (0.62, 0.12)], 'White', axis='z', origin=(mx, my, 16.4), segs=18, closed=True)
-            B.cyl(P(mx, my, 16.6), P(mx, my, 18.9), 0.66, 'White', segs=14)
-            B.lathe([(0.72, 0.0), (0.78, 0.3), (0.55, 0.95), (0.2, 1.38), (0.001, 1.5)], 'Terracotta', axis='z', origin=(mx, my, 19.5), segs=16, closed=False)
-            B.sphere((mx, my, 21.15), 0.16, 'Yellow', subdiv=2)
-    return B.finalize(weighted=True)
+            B.box(center=(sx * (HX - 0.10), sy * (HY - 0.10), H * 0.5 + 0.4), size=(1.15, 1.15, H), mat=BLD_WH, bevel=0.05)
+    # cornice + parapet with crenellations
+    B.box(center=(0, 0, H + 0.42), size=(2 * HX + 0.62, 2 * HY + 0.62, 0.66), mat=BLD_WH, bevel=0.06)
+    ZP = H + 0.75
+    for sx in (-1, 1):
+        B.box(center=(sx * (HX - 0.12), 0, ZP + 0.30), size=(0.32, 2 * HY - 0.5, 0.60), mat=BLD_WH, bevel=0.03)
+        _merlons_x(B, sx * (HX - 0.12), -HY + 1.2, HY - 1.2, ZP + 0.60, 15)
+    for sy in (-1, 1):
+        B.box(center=(0, sy * (HY - 0.12), ZP + 0.30), size=(2 * HX - 0.5, 0.32, 0.60), mat=BLD_WH, bevel=0.03)
+        _merlons_y(B, sy * (HY - 0.12), -HX + 1.2, HX - 1.2, ZP + 0.60, 15)
+    # tall arched windows: 3 bays on -X and +-Y, 2 bays flanking the portal on +X
+    for face, plane, us in (('X-', -HX, (-4.9, 0.0, 4.9)), ('Y+', HY, (-4.9, 0.0, 4.9)), ('Y-', -HY, (-4.9, 0.0, 4.9)),
+                            ('X+', HX, (-5.2, 5.2))):
+        for ub in us:
+            _arch_win(B, face, plane, ub, 3.9, w=1.55, h_rect=4.0, fr=0.15)
+    # pishtaq entrance portal on +X
+    PX0, PX1 = HX, HX + 1.35
+    PXC = (PX0 + PX1) * 0.5
+    B.box(center=(PXC, 0, 7.5), size=(1.35, 6.6, 15.0), mat=BLD_PL, bevel=0.08)
+    B.box(center=(PXC, 0, 1.05), size=(1.55, 6.9, 2.1), mat=BLD_SS, bevel=0.06)
+    B.box(center=(PXC, 0, 15.16), size=(1.75, 7.0, 0.32), mat=BLD_WH, bevel=0.04)
+    for sy in (-1, 1):
+        B.box(center=(PXC + 0.02, sy * 3.32, 8.0), size=(0.42, 0.52, 14.4), mat=BLD_WH, bevel=0.04)
+    _arch_win(B, 'X+', PX1, 0.0, 1.1, w=3.15, h_rect=6.4, fr=0.26, proud=0.12)
+    _wb(B, 'X+', PX1, 0.16, 0.0, 9.92, 0.14, 4.5, 0.26, BLD_YL)
+    _merlons_x(B, PXC, -2.6, 2.6, 15.32, 5, w=0.5)
+    for sy in (-3.1, 3.1):
+        B.cyl(P(PXC, sy, 15.32), P(PXC, sy, 18.4), 0.34, BLD_WH, segs=12)
+        B.lathe([(0.42, 0.0), (0.36, 0.35), (0.22, 0.9), (0.001, 1.18)], BLD_TC, axis='z', origin=(PXC, sy, 18.4), segs=12, closed=False)
+        B.sphere((PXC, sy, 19.62), 0.12, BLD_YL, subdiv=1)
+    # steps
+    B.box(center=(HX + 1.85, 0, 0.15), size=(1.1, 7.6, 0.30), mat=BLD_SS, bevel=0.03)
+    B.box(center=(HX + 2.45, 0, 0.075), size=(1.1, 8.4, 0.15), mat=BLD_SS, bevel=0.03)
+    # drum with 12 arched windows + dome
+    ZD = H + 0.75
+    B.cyl(P(0, 0, ZD), P(0, 0, ZD + 4.0), 5.30, BLD_WH, segs=36)
+    for k in range(12):
+        a = TAU * k / 12
+        cx, cy = 5.30 * math.cos(a), 5.30 * math.sin(a)
+        B.box(center=(cx, cy, ZD + 2.0), size=(0.12, 1.0, 2.45), mat=BLD_GL, rot=(0, 0, a + math.pi / 2))
+        B.cyl(P(cx, cy, ZD + 3.22), P(cx, cy, ZD + 3.26), 0.52, BLD_GL, segs=14) if False else None
+        B.box(center=(cx * 1.02, cy * 1.02, ZD + 0.72), size=(0.2, 1.3, 0.14), mat=BLD_WH, rot=(0, 0, a + math.pi / 2))
+    B.cyl(P(0, 0, ZD + 4.0), P(0, 0, ZD + 4.22), 5.52, BLD_WH, segs=36)
+    dome_prof = [(5.38, 0.0), (5.50, 0.35), (5.15, 1.70), (4.10, 3.40), (2.62, 4.70), (1.12, 5.40), (0.28, 5.65),
+                 (0.28, 6.50), (0.50, 6.66), (0.001, 6.72)]
+    _dome(B, 0, 0, ZD + 4.22, dome_prof, BLD_WH, segs=36)
+    ZT = ZD + 4.22 + 6.72
+    B.cyl(P(0, 0, ZT - 0.1), P(0, 0, ZT + 1.7), 0.10, BLD_MT, segs=8, r1=0.06)
+    B.sphere((0, 0, ZT + 0.45), 0.34, BLD_YL, subdiv=2)
+    B.sphere((0, 0, ZT + 1.05), 0.26, BLD_YL, subdiv=2)
+    B.sphere((0, 0, ZT + 1.60), 0.20, BLD_YL, subdiv=2)
+    # small corner cupolas
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            ux, uy = sx * 6.5, sy * 6.5
+            B.cyl(P(ux, uy, ZP), P(ux, uy, ZP + 1.0), 1.20, BLD_WH, segs=16)
+            prof = [(1.26, 0.0), (1.30, 0.10), (1.16, 0.50), (0.84, 0.92), (0.46, 1.20), (0.14, 1.33), (0.001, 1.36)]
+            _dome(B, ux, uy, ZP + 1.0, prof, BLD_WH, segs=16)
+            B.sphere((ux, uy, ZP + 1.0 + 1.46), 0.11, BLD_YL, subdiv=1)
+    # four minarets (~27.6 m)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            mx, my = sx * 8.55, sy * 8.55
+            B.box(center=(mx, my, 2.65), size=(2.55, 2.55, 5.30), mat=BLD_SS, bevel=0.08)
+            B.box(center=(mx, my, 5.42), size=(2.80, 2.80, 0.26), mat=BLD_WH, bevel=0.04)
+            B.cyl(P(mx, my, 5.55), P(mx, my, 17.5), 1.04, BLD_WH, segs=18, r1=0.92)
+            B.cyl(P(mx, my, 17.5), P(mx, my, 17.85), 1.06, BLD_TC, segs=18)
+            # lower balcony
+            B.lathe([(0.90, 0.0), (1.70, -0.40), (1.70, 0.26), (1.50, 0.26), (1.50, -0.06), (0.90, 0.04)], BLD_WH, axis='z',
+                    origin=(mx, my, 17.85), segs=20, closed=True)
+            B.cyl(P(mx, my, 18.10), P(mx, my, 21.9), 0.82, BLD_WH, segs=18, r1=0.74)
+            B.cyl(P(mx, my, 21.9), P(mx, my, 22.18), 0.86, BLD_TC, segs=18)
+            # upper balcony
+            B.lathe([(0.72, 0.0), (1.42, -0.34), (1.42, 0.22), (1.24, 0.22), (1.24, -0.05), (0.72, 0.03)], BLD_WH, axis='z',
+                    origin=(mx, my, 22.18), segs=20, closed=True)
+            B.cyl(P(mx, my, 22.40), P(mx, my, 25.30), 0.66, BLD_WH, segs=16, r1=0.58)
+            for a in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
+                B.box(center=(mx + 0.61 * math.cos(a), my + 0.61 * math.sin(a), 24.05), size=(0.10, 0.42, 1.25),
+                      mat=BLD_GL, rot=(0, 0, a + math.pi / 2))
+            B.cyl(P(mx, my, 25.30), P(mx, my, 25.52), 0.76, BLD_WH, segs=16)
+            B.lathe([(0.74, 0.0), (0.80, 0.26), (0.58, 0.92), (0.22, 1.40), (0.001, 1.55)], BLD_TC, axis='z',
+                    origin=(mx, my, 25.52), segs=18, closed=False, smooth=True)
+            B.cyl(P(mx, my, 27.02), P(mx, my, 27.48), 0.045, BLD_MT, segs=8)
+            B.sphere((mx, my, 27.52), 0.17, BLD_YL, subdiv=2)
+    return _box_uv(B.finalize(weighted=True), 3.0)
 
 
 # ---------------------------------------------------------------------------
@@ -800,6 +1086,25 @@ def main():
     os.makedirs(MESH_DIR, exist_ok=True)
     init_sign_mats()
     objs = {}
+    only_bld = '--only-buildings' in sys.argv
+    if only_bld:
+        objs['SM_Sinai_Building_A'] = build_building_a()
+        objs['SM_Sinai_Building_B'] = build_building_b()
+        objs['SM_Sinai_Building_C'] = build_building_c()
+        objs['SM_Sinai_Building_D'] = build_building_d()
+        objs['SM_Sinai_Mosque'] = build_mosque()
+        if '--render' in sys.argv:
+            city = [('SM_Sinai_Building_A', 0.0, -2.0), ('SM_Sinai_Building_B', 0.0, 20.0), ('SM_Sinai_Building_C', 0.0, 36.0),
+                    ('SM_Sinai_Building_D', 0.0, 54.0), ('SM_Sinai_Mosque', 0.0, 74.0)]
+            for nme, x, y in city:
+                objs[nme].location = (x, y, 0.0)
+            bpy.context.view_layer.update()
+            studio_render(os.path.join(RENDER_DIR, 'Preview_Sinai_City.png'), [objs[c[0]] for c in city], direction=(0.72, 0.60, 0.20),
+                          res=(1500, 720), samples=18, ground_z=0.0, focal=46, distance=112.0, target=(0.0, 40.0, 22.0), key_color=(1.0, 0.80, 0.62))
+        for name, obj in objs.items():
+            export_fbx(obj, os.path.join(MESH_DIR, name + '.fbx'))
+        print('[FuelRace] buildings rebuilt: %d objects' % len(objs))
+        return
     objs['SM_Sinai_Gantry'] = build_gantry('SM_Sinai_Gantry')
     objs['SM_Sinai_FinishGate'] = build_gantry('SM_Sinai_FinishGate', half=11.0, zb=8.8, truss_d=2.0, banner_w=18.0, banner_h=4.6,
                                                tower_hw=0.62, plinth=2.5, big=True, flags=True, sponsor_base=3)

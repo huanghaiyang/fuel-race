@@ -136,6 +136,8 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> ParticleMIDs;
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParamMaster;
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParticleMaster;
+	// City building master material (M_BuildingPBR: Poly Haven CC0 plaster / clay / white render / sandstone / concrete)
+	UPROPERTY() TObjectPtr<UMaterialInterface> BuildingPBRMaster;
 	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
 	UPROPERTY() TObjectPtr<USoundBase> ThunderSound;
 
@@ -249,6 +251,7 @@ private:
 	UStaticMeshComponent* SpawnPropAt(const FString& AssetPath, const FVector& PosCm, const FRotator& Rot, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap = false, int32 SignVariant = -1);
 	void ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant = -1);
 	UMaterialInstanceDynamic* GetPaletteMID(const FString& Key, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap);
+	UMaterialInstanceDynamic* GetBuildingPBRMID(const FString& Key);
 	UMaterialInstanceDynamic* GetSignMID(const FString& SlotKey, int32 Variant);
 
 	TArray<FVector> FlarePositions;
