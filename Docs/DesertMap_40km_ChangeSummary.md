@@ -75,3 +75,10 @@
 4) 地形穿模：compose 关闭路线走廊硬开挖（t=1，保持真实 DEM；此前的 smoothing 会把路线两侧压成阴影沟/巨石坡）；路面直接贴合粗网格+安全余量，物理与渲染共用 HeightCm。
 5) 车-车硬分离：UpdateRace 每帧 2D 胶囊 50/50 位置分离 + 速度冲量（玩家<->AI 与 AI<->AI 同一循环），起跑格横向 4.7 m、纵向 7.2 m 不重叠。实测日志 (QA_p0_race)：`CAR CONTACT YOU vs K. VOLKOV rel=5.1 m/s overlap=22cm -> 0cm`、`rel=2.3 m/s overlap=11cm -> 0cm`，两车随后继续行驶。
 6) 验收证据：Screenshots/QA_p0_ovJ (Overview_Coast/Erg/RouteFootprint, DuneRidge_SS02_Air, DuneRidge_SS08_Air，全部 dark<30 = 0.0%)；Screenshots/QA_p0_S4_final/Cell_S4.png；Screenshots/QA_p0_Z6f/Cell_Z6.png；Screenshots/QA_p0_race 日志。空中新 SS2 路带连续橙色、无黑带/破洞/穿插。
+
+
+## P0 v2 贴图/地表回归修复 (2026-12-22)
+- 路带 UV：`U = AtM / 24.f`（85705d8 中误乘 100 导致 24 cm 一 tile、被 mip 平均成纯色）；恢复 24 m/tile，保留 5 列 shoulder 混合与显式切线。
+- 路旁近景地贴：重做 `AddStrips` 为 2.5 m 行距的 dense verge sheet，贴在 `max(HeightCm, CoarseMeshZCm+9)` 基准上（+2.5 cm 内缘、外缘 feather 入地），正确朝上绕序 + 显式切线 + `SetCastShadow(false)`，宽度每侧约 40–46 m，沿用 CanyonFloor/DuneSand/CoastSand/WadiMud/SaltPan/GravelField/CityPaving 贴图。
+- M_SinaiTerrain：baseTint 0.47/0.36/0.235 → 0.62/0.50/0.34；7 层 splat 权重按像素归一化（平均权重和仅 0.36，原来 64% 落到无层 grain 底色），不再出现暗棕噪点底色。
+- 验收：Screenshots/QA_cur_photo2/SS01..SS09（9 段全部重拍，路带纹理清晰、路旁有地表细节、无黑带/破洞）；Screenshots/QA_p0_ovK（5 张俯瞰，dark<25 = 0.0%）。

@@ -109,9 +109,12 @@ float outside = saturate((max(abs(lx), abs(ly)) - 19850.0) / 450.0);  // horizon
 float inMap = 1.0 - outside;
 wDune *= inMap; wCoast *= inMap; wCanyon *= inMap; wWadi *= inMap; wSalt *= inMap; wGravel *= inMap; wRubble *= inMap;
 float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
-float wScale = min(1.0, 0.94 / max(wSum, 0.001));
-wDune *= wScale; wCoast *= wScale; wCanyon *= wScale; wWadi *= wScale; wSalt *= wScale; wGravel *= wScale; wRubble *= wScale;
-float wBase = saturate(1.0 - (wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble));
+// P0: the 2049 masks only sum to ~0.36 on average (Dune .30, Gravel .05, Rubble .11 ...), so most pixels used to fall
+// back to the dark grain*baseTint. Normalize the layer weights to sum to 1 wherever any layer is present.
+float cov = saturate(wSum / 0.08);
+float wNorm = cov / max(wSum, 0.001);
+wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+float wBase = saturate(1.0 - cov);
 
 float farF = saturate((Depth - 5000.0) / 55000.0);
 float farA = 0.92 * farF;
@@ -129,7 +132,7 @@ ALBEDO_BASE = r'''
 float3 grain = Texture2DSample(GrainTexObj, GrainTexObjSampler, pm / 42.0).rgb;
 float gLum = max(dot(grain, float3(0.299, 0.587, 0.114)), 0.05);
 grain = lerp(grain, gLum.xxx, 0.55) / 0.38;
-float3 baseTint = float3(0.47, 0.36, 0.235);
+float3 baseTint = float3(0.62, 0.50, 0.34);
 float3 albedo = grain * baseTint * macro * Boost;
 if (outside > 0.001) {
     float3 farSand = baseTint * (0.92 + 0.16 * sin(lx * 0.00043 + ly * 0.00029) + 0.08 * sin(lx * 0.0011 - ly * 0.0009));
@@ -180,9 +183,12 @@ float outside = saturate((max(abs(lx), abs(ly)) - 19850.0) / 450.0);
 float inMap = 1.0 - outside;
 wDune *= inMap; wCoast *= inMap; wCanyon *= inMap; wWadi *= inMap; wSalt *= inMap; wGravel *= inMap; wRubble *= inMap;
 float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
-float wScale = min(1.0, 0.94 / max(wSum, 0.001));
-wDune *= wScale; wCoast *= wScale; wCanyon *= wScale; wWadi *= wScale; wSalt *= wScale; wGravel *= wScale; wRubble *= wScale;
-float wBase = saturate(1.0 - (wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble));
+// P0: the 2049 masks only sum to ~0.36 on average (Dune .30, Gravel .05, Rubble .11 ...), so most pixels used to fall
+// back to the dark grain*baseTint. Normalize the layer weights to sum to 1 wherever any layer is present.
+float cov = saturate(wSum / 0.08);
+float wNorm = cov / max(wSum, 0.001);
+wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+float wBase = saturate(1.0 - cov);
 float farF = saturate((Depth - 5000.0) / 55000.0);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0071 + ly * 0.0053 + 0.3) * sin(lx * 0.0037 - ly * 0.0061 + 1.9);
 float3 n = normalize(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).rgb * 2.0 - 1.0);

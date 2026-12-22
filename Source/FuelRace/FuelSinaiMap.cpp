@@ -687,7 +687,7 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 			const FVector P = RS.PosAt(Stage, AtM, &D, 0.f);
 			D = FVector(D.X, D.Y, 0.f).GetSafeNormal();
 			const FVector R(-D.Y, D.X, 0.f);
-			const float U = (AtM * 100.f) / 24.f;
+			const float U = AtM / 24.f; // 24 m per tile (AtM already in metres; *100 tiled every 24 cm -> flat colour)
 			for (int32 J = 0; J < Cols; ++J)
 			{
 				const FVector Q = P + R * Offs[J];
@@ -875,6 +875,7 @@ void AFuelSinaiMap::BuildOverlays()
 	const FTrackData& T = FFuelTracks::Get(0);
 	FFuelSinaiRouteSampler RS; RS.Init(0);
 	OverlayMesh->ClearAllMeshSections();
+	OverlayMesh->SetCastShadow(false);
 
 	int32 Section = 0;
 	// Tiling ground sheets flanking the stage road (left + right strips): the inner column sits 25 cm outside
@@ -882,39 +883,37 @@ void AFuelSinaiMap::BuildOverlays()
 	// under the soil. Every vertex rides the rendered terrain mesh so each sheet follows the visible triangles.
 	auto AddStrips = [&](int32 Stage, float HalfWidthM, float TileM, const TCHAR* TexName)
 	{
-		const int32 S0 = RS.GateSample[Stage], S1 = RS.GateSample[Stage + 1];
-		if (S1 <= S0) return;
+		// P0 v2: dense verge sheets (2.5 m rows) that ride the *rendered* coarse mesh + 9 cm (same datum as the road
+		// ribbon) and feather underground at the outer edge. Up-facing winding, explicit tangent, no shadow casting.
+		const float StageLen = FMath::Max(1.f, RS.StageLen(Stage));
 		const float RoadHalfM = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
-		const float InnerM = RoadHalfM + 0.25f;
-		if (HalfWidthM <= InnerM + 6.f) return;
-		// P0: 5-column feathered skirt. inner (6 cm above terrain) -> mid (2.5 cm) -> 72% (-5 cm) -> 90% (-38 cm) ->
-		// 100% (-170 cm). The outer two columns dive under the rendered terrain, so the sheet boundary becomes an
-		// irregular terrain-intersection line instead of a ruler-straight 36-74 m wide hard edge.
-		const float D0 = T.SampleDistances[S0];
-		const float Cols[5] = { InnerM, FMath::Lerp(InnerM, HalfWidthM, 0.38f), FMath::Lerp(InnerM, HalfWidthM, 0.72f), FMath::Lerp(InnerM, HalfWidthM, 0.90f), HalfWidthM };
-		const float ZOff[5] = { 6.f, 2.5f, -5.f, -38.f, -170.f };
+		const float InnerM = RoadHalfM + 2.05f; // just outside the 1.9 m road shoulder
+		const float HW = FMath::Clamp(HalfWidthM, InnerM + 8.f, 46.f);
+		const int32 Count = FMath::Clamp(FMath::CeilToInt(StageLen / 2.5f) + 1, 2, 6000);
+		const int32 NC = 5;
+		const float Fr[5] = { 0.f, 0.52f, 0.80f, 0.93f, 1.f };
+		const float ZOff[5] = { 2.5f, 2.0f, -8.f, -55.f, -220.f };
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
-			const int32 Count = S1 - S0 + 1;
-			const int32 NC = 5;
-			Verts.Reserve(Count * NC); Normals.Reserve(Count * NC); UVs.Reserve(Count * NC); Colors.Reserve(Count * NC);
-			for (int32 I = S0; I <= S1; ++I)
+			Verts.Reserve(Count * NC); Normals.Reserve(Count * NC); UVs.Reserve(Count * NC); Colors.Reserve(Count * NC); Tangents.Reserve(Count * NC);
+			for (int32 I = 0; I < Count; ++I)
 			{
-				const FVector& P = T.Samples[I];
-				const FVector& D = T.SampleDirs[I];
+				const float AtM = StageLen * static_cast<float>(I) / static_cast<float>(Count - 1);
+				FVector D;
+				const FVector P = RS.PosAt(Stage, AtM, &D, 0.f);
+				D = FVector(D.X, D.Y, 0.f).GetSafeNormal();
 				const FVector R(-D.Y, D.X, 0.f);
-				const float U = (T.SampleDistances[I] - D0) / TileM;
+				const float U = AtM / TileM;
 				for (int32 J = 0; J < NC; ++J)
 				{
-					const float OffM = Side * Cols[J];
-					const FVector Q = P + R * (OffM * 100.f);
-					// Ride the rendered terrain but never climb the map-edge rim / interior massifs: wide sheets on tight
-					// hairpins used to reach those walls and stretch into a huge curtain, so clamp to the road datum.
-					const float Zv = FMath::Clamp(FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y) + ZOff[J], P.Z - 1000.f, P.Z + 1600.f);
-					Verts.Add(FVector(Q.X, Q.Y, Zv));
+					const float OffM = InnerM + (HW - InnerM) * Fr[J];
+					const FVector Q = P + R * (Side * OffM * 100.f);
+					const float BaseZ = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y), SinaiCoarseMeshZCm(Q.X, Q.Y) + 9.f);
+					Verts.Add(FVector(Q.X, Q.Y, BaseZ + ZOff[J]));
 					Normals.Add(FFuelTerrain::NormalAt(Q.X, Q.Y));
-					UVs.Add(FVector2D(U, OffM / TileM));
+					UVs.Add(FVector2D(U, Side * OffM / TileM));
+					Tangents.Add(FProcMeshTangent(D.X, D.Y, D.Z));
 					Colors.Add(FLinearColor::White);
 				}
 			}
@@ -923,28 +922,16 @@ void AFuelSinaiMap::BuildOverlays()
 				for (int32 J = 0; J < NC - 1; ++J)
 				{
 					const int32 A = I * NC + J, B = A + 1, C = (I + 1) * NC + J, Dd = C + 1;
-					if (Side > 0)
-					{
-						Tris.Add(A); Tris.Add(B); Tris.Add(C);
-						Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
-					}
-					else
-					{
-						Tris.Add(A); Tris.Add(C); Tris.Add(B);
-						Tris.Add(B); Tris.Add(C); Tris.Add(Dd);
-					}
+					if (Side > 0) { Tris.Add(A); Tris.Add(B); Tris.Add(C); Tris.Add(B); Tris.Add(Dd); Tris.Add(C); }
+					else { Tris.Add(A); Tris.Add(C); Tris.Add(B); Tris.Add(B); Tris.Add(C); Tris.Add(Dd); }
 				}
 			}
 			OverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 			const FString Key = FString::Printf(TEXT("ovr|%s"), TexName);
 			if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TexName, *Key))
 			{
-				// The wind-rippled aerial sand photo is far paler/creamier than the Sinai vertex-coloured dunes;
-				// tint it down to the dune palette so the flanking sheet melts into the ground instead of reading as a pale mat.
-				if (FCString::Stricmp(TexName, TEXT("T_PH_DuneSand")) == 0)
-					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.96f, 0.95f, 0.93f));
-				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_SaltPan")) == 0)
-					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.94f, 0.94f, 0.92f));
+				if (FCString::Stricmp(TexName, TEXT("T_Sinai_CityPaving")) == 0)
+					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.96f, 0.94f, 0.90f));
 				OverlayMesh->SetMaterial(Section, MID);
 			}
 			++Section;
@@ -1006,14 +993,14 @@ void AFuelSinaiMap::BuildOverlays()
 	// v8 (2026-12-22): those 4K tiles read as busy micro-noise / obvious repeat grids at ground level, so the strip
 	// tiling distances were stretched ~2x (density halved): gravel / mud / salt / canyon floor / paving now span 6-12 m
 	// per tile instead of 4-6 m.
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(2, 15.f, 10.f, TEXT("T_PH_CanyonFloor"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(1, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(3, 52.f, 32.f, TEXT("T_PH_CoastSand"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(4, 34.f, 10.0f, TEXT("T_Sinai_WadiMud"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(5, 58.f, 12.0f, TEXT("T_Sinai_SaltPan"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(7, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(8, 44.f, 10.0f, TEXT("T_Sinai_GravelField"));
-	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(9, 40.f, 6.0f, TEXT("T_Sinai_CityPaving"));
+	AddStrips(2, 42.f, 10.f, TEXT("T_PH_CanyonFloor"));
+	AddStrips(1, 46.f, 46.f, TEXT("T_PH_DuneSand"));
+	AddStrips(3, 44.f, 32.f, TEXT("T_PH_CoastSand"));
+	AddStrips(4, 42.f, 10.f, TEXT("T_Sinai_WadiMud"));
+	AddStrips(5, 46.f, 12.f, TEXT("T_Sinai_SaltPan"));
+	AddStrips(7, 46.f, 46.f, TEXT("T_PH_DuneSand"));
+	AddStrips(8, 42.f, 10.f, TEXT("T_Sinai_GravelField"));
+	AddStrips(9, 40.f, 6.f, TEXT("T_Sinai_CityPaving"));
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
 	{
