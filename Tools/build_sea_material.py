@@ -111,13 +111,15 @@ def main():
         MEL.connect_material_expressions(glint_amt, '', gc2, 'B')
     except Exception as ex:
         log('glint amt: %s' % str(ex)[:160])
-    em_base = mul(m, vc, const(m, 0.10, -900, 620), -560, 700)
+    em_base = mul(m, vc, const(m, 0.16, -900, 620), -560, 700)
     em = add(m, em_base, gc2, 40, 300)
     MEL.connect_material_property(em, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-    op = scalar_param(m, 'Opacity', 0.90, -900, 800)
+    op = scalar_param(m, 'Opacity', 0.93, -900, 800)
     MEL.connect_material_property(op, '', unreal.MaterialProperty.MP_OPACITY)
-    rg = scalar_param(m, 'Roughness', 0.05, -900, 920)
+    # Higher roughness (0.18) than the old mirror-like 0.05: at 40 km overview altitude Fresnel otherwise reflects
+# a flat grey sky and hides the turquoise shelf / deep-blue gradient baked into the sea vertex colours.
+    rg = scalar_param(m, 'Roughness', 0.18, -900, 920)
     MEL.connect_material_property(rg, '', unreal.MaterialProperty.MP_ROUGHNESS)
     sp = const(m, 0.72, -560, 980)
     MEL.connect_material_property(sp, '', unreal.MaterialProperty.MP_SPECULAR)

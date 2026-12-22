@@ -17,6 +17,8 @@
 #include "HAL/PlatformMisc.h"
 #include "UnrealClient.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Camera/CameraActor.h"
+#include "GameFramework/HUD.h"
 
 namespace
 {
@@ -67,6 +69,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("sandbox")) AutoMode = 10;
 		else if (ModeStr == TEXT("cell")) AutoMode = 11;
 		else if (ModeStr == TEXT("perf")) AutoMode = 12;
+		else if (ModeStr == TEXT("overview")) AutoMode = 13;
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -74,7 +77,8 @@ void AFuelGameMode::BeginPlay()
 	FParse::Value(Cmd, TEXT("CellYaw="), AutoCellYaw);
 	{
 		FString CellOffStr;
-		if (FParse::Value(Cmd, TEXT("CellOff="), CellOffStr))
+		// bShouldStopOnSeparator=false: the value contains a comma (`-CellOff=dx,dy`); the default parser stops at it.
+		if (FParse::Value(Cmd, TEXT("CellOff="), CellOffStr, false))
 		{
 			FString OffA, OffB;
 			if (CellOffStr.Split(TEXT(","), &OffA, &OffB))
@@ -1688,6 +1692,88 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 					SbFrameMs.Num(), Sum / SbFrameMs.Num(), 1000.0 / FMath::Max(0.01, Sum / SbFrameMs.Num()), Peak);
 			}
 			ExitAutoDemo();
+		}
+		return;
+	}
+
+	// 40 km map scale tour (`-AutoMode=overview`): high free cameras showing the Red Sea shelf, far ergs,
+	// Gaea mountain rim and the rally corridor footprint. Uses the same single-instance QA harness.
+	if (AutoMode == 13)
+	{
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player)
+			{
+				Player->SetAutoPilot(false);
+				Player->SetControlsEnabled(false);
+				Player->SetFrozen(true);
+			}
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		APlayerController* OPC = UGameplayStatics::GetPlayerController(this, 0);
+		if (!OPC) return;
+		if (AutoStage == 1)
+		{
+			if (Flow != EFuelFlow::Racing) return;
+			if (!OverviewCam)
+			{
+				FActorSpawnParameters SP;
+				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				OverviewCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FVector(FuelConst::SinaiOriginXCm - 600000.f, -400000.f, 110000.f), FRotator(-20.f, 45.f, 0.f), SP);
+				if (OverviewCam)
+				{
+					OPC->SetViewTarget(OverviewCam);
+					if (AHUD* H = OPC->GetHUD()) H->bShowHUD = false;
+				}
+			}
+			AutoStage = 2; AutoStageTime = 0.f;
+			return;
+		}
+		if (AutoStage == 2 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 2.2f) { TakeShot(TEXT("Overview_Coast_40km")); AutoStage = 3; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 3 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 0.7f)
+			{
+				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm, 0.f, 210000.f), FRotator(-25.f, 45.f, 0.f));
+				AutoStage = 4; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 4 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.6f) { TakeShot(TEXT("Overview_Erg_40km")); AutoStage = 5; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 5 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 0.7f)
+			{
+				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 200000.f, 0.f, 100000.f), FRotator(-58.f, -100.f, 0.f));
+				AutoStage = 6; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 6 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.6f) { TakeShot(TEXT("Overview_RouteFootprint_40km")); AutoStage = 7; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 7)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 0.9f) ExitAutoDemo();
 		}
 		return;
 	}

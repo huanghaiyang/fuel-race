@@ -141,6 +141,7 @@ void AFuelSinaiMap::Build(AFuelWorld* InHost)
 {
 	Host = InHost;
 	BuildTerrain();
+	BuildHorizonLand();
 	BuildSea();
 	BuildRoad();
 	BuildOverlays();
@@ -209,10 +210,11 @@ void AFuelSinaiMap::BuildTerrain()
 	TArray<FVector> Verts;
 	TArray<FVector> Normals;
 	TArray<int32> Tris;
-	TArray<FVector2D> UVs;
+	TArray<FVector2D> UVs, UV1, UV2, UV3;
 	TArray<FLinearColor> Colors;
 	TArray<FProcMeshTangent> Tangents;
 	Verts.Reserve(V * V); Normals.Reserve(V * V); Colors.Reserve(V * V); UVs.Reserve(V * V);
+	UV1.Reserve(V * V); UV2.Reserve(V * V); UV3.Reserve(V * V);
 	Tris.Reserve(Cells * Cells * 6);
 	for (int32 IY = 0; IY < V; ++IY)
 	{
@@ -223,8 +225,18 @@ void AFuelSinaiMap::BuildTerrain()
 			const float Z = FFuelTerrain::HeightCm(X, Y);
 			Zs[IY * V + IX] = Z;
 			Verts.Add(FVector(X, Y, Z));
-			UVs.Add(FVector2D(X / 4200.f, Y / 4200.f)); // world-planar 42 m seamless grain tiles (4K T_Sinai_Grain -> 98 px/m, must match the sand uv in M_SinaiTerrain); large tile hides repetition
-			Colors.Add(FFuelTerrain::ColorAt(X, Y));
+			// World-planar 42 m UV0 keeps a non-degenerate tangent basis for the layered normal maps.
+			// Seven terrain surface layers are packed for M_SinaiTerrain: Dune/Coast in UV1, Canyon/Wadi in UV2,
+			// Salt/Gravel in UV3 and Rubble in vertex alpha. Base T_Sinai_Grain takes the remaining weight budget.
+			float W[7];
+			FFuelTerrain::SinaiLayerWeightsAt(X, Y, W);
+			FLinearColor C = FFuelTerrain::ColorAt(X, Y);
+			C.A = FMath::Clamp(W[6], 0.f, 1.f);
+			Colors.Add(C);
+			UVs.Add(FVector2D(X / 4200.f, Y / 4200.f));
+			UV1.Add(FVector2D(W[0], W[1]));
+			UV2.Add(FVector2D(W[2], W[3]));
+			UV3.Add(FVector2D(W[4], W[5]));
 		}
 	}
 	for (int32 IY = 0; IY < V; ++IY)
@@ -250,11 +262,11 @@ void AFuelSinaiMap::BuildTerrain()
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
 		}
 	}
-	// 4x4 chunks: each gets its own bounds so the GPU/CPU frustum culling drops everything behind / beside the camera
-	// and the shadow pass only rasterises the chunks that can contribute. Replaces the single 1M-vertex section.
+	// 8x8 chunks over 40 km: each chunk owns 257^2 verts and independent bounds, so frustum culling drops the
+	// 3/4 of the map behind/beside the camera and the shadow pass only rasterises nearby chunks.
 	for (UProceduralMeshComponent* Chunk : TerrainChunks) { if (Chunk) Chunk->DestroyComponent(); }
 	TerrainChunks.Reset();
-	const int32 CPS = 4;
+	const int32 CPS = 8;
 	const int32 ChunkCells = Cells / CPS;
 	const int32 CV = ChunkCells + 1;
 	const int32 ChunkVerts = CV * CV;
@@ -262,8 +274,9 @@ void AFuelSinaiMap::BuildTerrain()
 	{
 		for (int32 CX = 0; CX < CPS; ++CX)
 		{
-			TArray<FVector> CVerts; TArray<FVector> CNormals; TArray<int32> CTris; TArray<FVector2D> CUVs; TArray<FLinearColor> CColors; TArray<FProcMeshTangent> CTangents;
+			TArray<FVector> CVerts; TArray<FVector> CNormals; TArray<int32> CTris; TArray<FVector2D> CUVs, CUV1, CUV2, CUV3; TArray<FLinearColor> CColors; TArray<FProcMeshTangent> CTangents;
 			CVerts.Reserve(ChunkVerts); CNormals.Reserve(ChunkVerts); CUVs.Reserve(ChunkVerts); CColors.Reserve(ChunkVerts);
+			CUV1.Reserve(ChunkVerts); CUV2.Reserve(ChunkVerts); CUV3.Reserve(ChunkVerts); CTangents.Reserve(ChunkVerts);
 			CTris.Reserve(ChunkCells * ChunkCells * 6);
 			const int32 X0 = CX * ChunkCells, Y0 = CY * ChunkCells;
 			for (int32 LY = 0; LY < CV; ++LY)
@@ -274,7 +287,13 @@ void AFuelSinaiMap::BuildTerrain()
 					CVerts.Add(Verts[GI]);
 					CNormals.Add(Normals[GI]);
 					CUVs.Add(UVs[GI]);
+					CUV1.Add(UV1[GI]);
+					CUV2.Add(UV2[GI]);
+					CUV3.Add(UV3[GI]);
 					CColors.Add(Colors[GI]);
+					// World-planar UV0 => tangent +X, bitangent derived from the terrain normal. Without an explicit
+					// tangent the procedural mesh tangent basis is degenerate and layered normal maps shade black.
+					CTangents.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
 				}
 			}
 			for (int32 LY = 0; LY < ChunkCells; ++LY)
@@ -293,12 +312,100 @@ void AFuelSinaiMap::BuildTerrain()
 			ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			ChunkComp->SetMobility(EComponentMobility::Movable);
 			ChunkComp->bUseAsyncCooking = false;
-			ChunkComp->CreateMeshSection_LinearColor(0, CVerts, CTris, CNormals, CUVs, CColors, CTangents, false, false);
+			ChunkComp->CreateMeshSection_LinearColor(0, CVerts, CTris, CNormals, CUVs, CUV1, CUV2, CUV3, CColors, CTangents, false, false);
 			ChunkComp->SetMaterial(0, TerrainMat);
 			TerrainChunks.Add(ChunkComp);
 		}
 	}
 	(void)TerrainMat;
+}
+
+void AFuelSinaiMap::BuildHorizonLand()
+{
+	using namespace FuelSinaiLocal;
+	// Non-playable horizon skirt: the 40 km x 40 km square is the *playable* map, but from high vantage points a
+	// bare square reads as a floating slab. Four coarse strips continue the desert (and the Red Sea shelf) out
+	// to +-90 km, blended from the exact rim heights on the boundary. No collision, no shadows.
+	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
+	const float OX = FuelConst::SinaiOriginXCm;
+	const float HalfCm = FuelConst::SinaiHalfCm;
+	const float HalfM = HalfCm * 0.01f;
+	const float OutCm = 9000000.f; // 90 km from origin
+	if (HorizonLandMesh)
+	{
+		HorizonLandMesh->ClearAllMeshSections();
+	}
+	else
+	{
+		HorizonLandMesh = NewObject<UProceduralMeshComponent>(this, NAME_None);
+		AddInstanceComponent(HorizonLandMesh);
+		HorizonLandMesh->SetupAttachment(SceneRoot);
+		HorizonLandMesh->RegisterComponent();
+		HorizonLandMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		HorizonLandMesh->SetMobility(EComponentMobility::Movable);
+		HorizonLandMesh->SetCastShadow(false);
+		HorizonLandMesh->bUseAsyncCooking = false;
+	}
+	TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
+	TArray<FVector2D> UVs, UV1, UV2, UV3; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+
+	auto SkirtHeight = [&](float AX, float AY) -> float
+	{
+		const float LX = (AX - OX) * 0.01f, LY = AY * 0.01f;
+		const float CX = FMath::Clamp(LX, -HalfM, HalfM), CY = FMath::Clamp(LY, -HalfM, HalfM);
+		const float EdgeZ = FFuelTerrain::HeightCm(OX + CX * 100.f, CY * 100.f);
+		const float DOut = FMath::Max(FMath::Abs(LX), FMath::Abs(LY)) - HalfM;
+		if (DOut <= 0.f) return EdgeZ;
+		const float T = SS(0.f, 8500.f, DOut);
+		float Outer = 3300.f
+			+ 1100.f * FMath::Sin(LX * 0.00021f + 0.4f)
+			+ 800.f * FMath::Sin(LY * 0.00017f + 1.7f)
+			+ 600.f * FMath::Sin((LX + LY) * 0.00031f + 0.9f)
+			+ 450.f * FMath::Sin(LX * 0.00057f - LY * 0.00043f + 2.3f);
+		const float CoastD = (LX + LY) * 0.70710678f;
+		Outer = FMath::Lerp(-2500.f, Outer, SS(40.f, 1200.f, CoastD));
+		return FMath::Lerp(EdgeZ, Outer, T);
+	};
+
+	auto AddGrid = [&](float X0, float X1, float Y0, float Y1, int32 NX, int32 NY)
+	{
+		const int32 Base = Verts.Num();
+		for (int32 IY = 0; IY <= NY; ++IY)
+		{
+			const float TY = static_cast<float>(IY) / static_cast<float>(NY);
+			for (int32 IX = 0; IX <= NX; ++IX)
+			{
+				const float TX = static_cast<float>(IX) / static_cast<float>(NX);
+				const float AX = X0 + (X1 - X0) * TX, AY = Y0 + (Y1 - Y0) * TY;
+				Verts.Add(FVector(AX, AY, SkirtHeight(AX, AY)));
+				Normals.Add(FVector::UpVector);
+				UVs.Add(FVector2D(AX / 4200.f, AY / 4200.f));
+				UV1.Add(FVector2D(0.36f, 0.f)); // a little dune-sand layer variation far out, no layers near seam
+				UV2.Add(FVector2D::ZeroVector);
+				UV3.Add(FVector2D::ZeroVector);
+				const float N = FMath::Sin(AX * 0.00007f + AY * 0.00005f) * 0.5f + 0.5f;
+				Colors.Add(FLinearColor(0.67f + 0.04f * N, 0.48f + 0.03f * N, 0.29f + 0.02f * N, 0.f));
+				Tangents.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+			}
+		}
+		for (int32 IY = 0; IY < NY; ++IY)
+		{
+			for (int32 IX = 0; IX < NX; ++IX)
+			{
+				const int32 A = Base + IY * (NX + 1) + IX, B = A + 1, C = A + (NX + 1), Dc = C + 1;
+				Tris.Add(A); Tris.Add(C); Tris.Add(B);
+				Tris.Add(B); Tris.Add(C); Tris.Add(Dc);
+			}
+		}
+	};
+
+	const float Inn = HalfCm;
+	AddGrid(OX - OutCm, OX + OutCm, Inn, OutCm, 96, 36);      // north
+	AddGrid(OX - OutCm, OX + OutCm, -OutCm, -Inn, 96, 36);    // south
+	AddGrid(OX - OutCm, OX - Inn, -Inn, Inn, 36, 40);         // west
+	AddGrid(OX + Inn, OX + OutCm, -Inn, Inn, 36, 40);         // east
+	HorizonLandMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, UV1, UV2, UV3, Colors, Tangents, false, false);
+	if (TerrainMat) HorizonLandMesh->SetMaterial(0, TerrainMat);
 }
 
 void AFuelSinaiMap::BuildSea()
@@ -307,24 +414,47 @@ void AFuelSinaiMap::BuildSea()
 	UProceduralMeshComponent* P = SeaMesh;
 	if (!SeaMaster) SeaMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_Sea.M_Sea"));
 	const float OX = FuelConst::SinaiOriginXCm;
-	const float HalfM = FuelConst::SinaiHalfCm * 0.01f;
-	const int32 Cells = 64;
+	const float HalfM = FuelConst::SinaiHalfCm * 0.01f; // 20 km
+	const int32 Cells = 512;                            // 78 m cells: keeps the 40 km coastline / surf band readable
 	const float StepCm = (HalfM * 2.f * 100.f) / static_cast<float>(Cells);
-	const FLinearColor Deep(0.008f, 0.085f, 0.235f, 1.f);
-	const FLinearColor Shallow(0.035f, 0.58f, 0.58f, 1.f);
-	const FLinearColor Foam(0.90f, 0.95f, 0.94f, 1.f);
+	const FLinearColor Deep(0.005f, 0.055f, 0.175f, 1.f);
+	const FLinearColor Shallow(0.020f, 0.46f, 0.48f, 1.f);
+	const FLinearColor Foam(0.92f, 0.96f, 0.95f, 1.f);
 	auto SeaColor = [&](float LXm, float LYm) -> FLinearColor
 	{
 		const float CoastD = (LXm + LYm) * 0.70710678f;
-		const float Shal = FMath::Clamp(1.f - SS(-720.f, 0.f, CoastD), 0.f, 1.f);
-		FLinearColor C = FMath::Lerp(Deep, Shallow, FMath::Pow(Shal, 1.35f));
+		// 40 km Red Sea: a broad turquoise shelf (~9 km) before the deep blue; old 4 km map only had ~700 m.
+		// The shelf has to read from the 40 km overview cameras, where the visible sea starts 6-13 km offshore.
+		const float Shal = FMath::Clamp(1.f - SS(-9000.f, 0.f, CoastD), 0.f, 1.f);
+		FLinearColor C = FMath::Lerp(Deep, Shallow, FMath::Pow(Shal, 1.10f));
 		// P0: double surf line - a wide turquoise-white wash followed by a crisp breaker band right at the beach.
-		const float Wash = SS(-70.f, -20.f, CoastD) * (1.f - SS(-4.f, 26.f, CoastD));
-		const float Surf = SS(-42.f, -14.f, CoastD) * (1.f - SS(-8.f, 8.f, CoastD));
-		C = FMath::Lerp(C, Foam, FMath::Clamp(Wash * 0.42f + Surf * 0.72f, 0.f, 1.f) * 0.85f);
+		const float Wash = SS(-260.f, -50.f, CoastD) * (1.f - SS(-8.f, 70.f, CoastD));
+		const float Surf = SS(-150.f, -38.f, CoastD) * (1.f - SS(-20.f, 30.f, CoastD));
+		C = FMath::Lerp(C, Foam, FMath::Clamp(Wash * 0.40f + Surf * 0.68f, 0.f, 1.f) * 0.82f);
 		return C;
 	};
 	TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+	// Outer deep-water ring FIRST so the translucent material blends the inner shelf grid ON TOP of it.
+	// (With the ring appended last, its 93%-opaque Deep colour covered the turquoise shelf in draw order.)
+	{
+		const float OutM = 140000.f;
+		auto AddQuad = [&](float X0, float Y0, float X1, float Y1, const FLinearColor& Col)
+		{
+			const int32 A = Verts.Num();
+			// Outer deep-water ring 4 cm below the inner sea grid to avoid coplanar z-fighting.
+			Verts.Add(FVector(X0, Y0, -4.f)); Verts.Add(FVector(X1, Y0, -4.f)); Verts.Add(FVector(X0, Y1, -4.f)); Verts.Add(FVector(X1, Y1, -4.f));
+			for (int32 K = 0; K < 4; ++K) { Normals.Add(FVector::UpVector); UVs.Add(FVector2D::ZeroVector); Colors.Add(Col); }
+			Tris.Add(A); Tris.Add(A + 2); Tris.Add(A + 1);
+			Tris.Add(A + 1); Tris.Add(A + 2); Tris.Add(A + 3);
+		};
+		const float XL = OX - OutM * 100.f, XR = OX + HalfM * 100.f, XT = OX + OutM * 100.f;
+		const float YN = HalfM * 100.f, YS = -HalfM * 100.f, YE = OutM * 100.f;
+		AddQuad(XL, YS, XR, YE, Deep);   // west block
+		AddQuad(XR, YN, XT, YE, Deep);   // north-east block beyond the grid
+		AddQuad(XR, YS, XT, YE, Deep);   // east block
+		AddQuad(XL, -YE, XR, YS, Deep);  // south block
+		AddQuad(XR, YE, XT, -YE, Deep);  // far south-east block
+	}
 	// Inner grid over the playable square: only cells touching the sea side are emitted.
 	TMap<int32, int32> VM;
 	auto VertIdx = [&](int32 IX, int32 IY) -> int32
@@ -349,37 +479,19 @@ void AFuelSinaiMap::BuildSea()
 			const float LX1 = LX0 + StepCm * 0.01f, LY1 = LY0 + StepCm * 0.01f;
 			const float MinCoast = (LX0 + LY0) * 0.70710678f; // smallest corner (south-west)
 			const float MaxCoast = (LX1 + LY1) * 0.70710678f;
-			// P0: cover every cell that touches the coast (60 m band) or any depression dug below sea level.
-			if (MinCoast > 60.f)
+			// P0: cover every cell that touches the coast (3-cell surf band) or any depression dug below sea level.
+			if (MinCoast > 240.f)
 			{
 				const float MX = OX + (LX0 + LX1) * 50.f;
 				const float MY = (LY0 + LY1) * 50.f;
-				if (FFuelTerrain::SinaiMeshHeightCm(MX, MY) > -30.f) continue; // fully inland and above sea level
+				if (FFuelTerrain::SinaiMeshHeightCm(MX, MY) > -130.f) continue; // fully inland and above sea level
 			}
 			const int32 A = VertIdx(IX, IY), B = VertIdx(IX + 1, IY), C = VertIdx(IX, IY + 1), D = VertIdx(IX + 1, IY + 1);
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
 		}
 	}
-	// Outer deep-water ring so the sea runs all the way to the horizon.
-	{
-		const float OutM = 14000.f;
-		auto AddQuad = [&](float X0, float Y0, float X1, float Y1, const FLinearColor& Col)
-		{
-			const int32 A = Verts.Num();
-			Verts.Add(FVector(X0, Y0, 0.f)); Verts.Add(FVector(X1, Y0, 0.f)); Verts.Add(FVector(X0, Y1, 0.f)); Verts.Add(FVector(X1, Y1, 0.f));
-			for (int32 K = 0; K < 4; ++K) { Normals.Add(FVector::UpVector); UVs.Add(FVector2D::ZeroVector); Colors.Add(Col); }
-			Tris.Add(A); Tris.Add(A + 2); Tris.Add(A + 1);
-			Tris.Add(A + 1); Tris.Add(A + 2); Tris.Add(A + 3);
-		};
-		const float XL = OX - OutM * 100.f, XR = OX + HalfM * 100.f, XT = OX + OutM * 100.f;
-		const float YN = HalfM * 100.f, YS = -HalfM * 100.f, YE = OutM * 100.f;
-		AddQuad(XL, YS, XR, YE, Deep);   // west block
-		AddQuad(XR, YN, XT, YE, Deep);   // north-east block beyond the grid
-		AddQuad(XR, YS, XT, YE, Deep);   // east block
-		AddQuad(XL, -YE, XR, YS, Deep);  // south block
-		AddQuad(XR, YE, XT, -YE, Deep);  // far south-east block
-	}
+	// (outer deep-water ring was added before the inner shelf grid above)
 	P->ClearAllMeshSections();
 	P->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 	if (SeaMaster)

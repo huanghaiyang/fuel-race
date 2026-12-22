@@ -125,10 +125,12 @@ namespace FuelConst
 	constexpr float HubGroundOffsetCm = 860.f;
 
 	// Sinai desert rally map (Event 0). Local metres (lx, ly) -> world cm (SinaiOriginXCm + lx*100, ly*100).
-	constexpr float SinaiOriginXCm = 380000.f;
-	constexpr float SinaiHalfCm = 200000.f;      // terrain half extent around the origin
-	constexpr float SinaiPlayHalfCm = 197000.f;  // drivable half extent
-	constexpr int32 SinaiTerrainCells = 1024;     // 1025^2 verts (1.05M), 3.906 m cells == Content/Data/SinaiHeight.bin nodes
+	// 40 km x 40 km open desert: the origin sits far enough east that the whole square (including the
+	// south-west Red Sea shelf) stays clear of Prime Ridge and satisfies IsSinaiX().
+	constexpr float SinaiOriginXCm = 2200000.f;   // 22 km east of world origin
+	constexpr float SinaiHalfCm = 2000000.f;      // 40 km x 40 km terrain (local lx, ly in [-20000, 20000] m)
+	constexpr float SinaiPlayHalfCm = 1990000.f;  // drivable half extent (rim wall sits inside this)
+	constexpr int32 SinaiTerrainCells = 2048;     // 2049^2 verts (~19.5 m cells == Content/Data/SinaiHeight.bin nodes)
 	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
 	constexpr int32 SinaiStageCount = 10;
 	// Dev-only QA matrix laid over the Sinai route region: 100 m cells, columns A..S (local lx -300..1600 m),
@@ -160,6 +162,8 @@ namespace FFuelTerrain
 	// ground overlays and props use this so they sit flush on the visible triangles instead of the analytic surface.
 	float SinaiMeshHeightCm(float X, float Y);
 	FLinearColor SinaiColorAt(float X, float Y);
+	// Seven surface blend weights packed for M_SinaiTerrain: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble.
+	void SinaiLayerWeightsAt(float X, float Y, float OutW[7]);
 	float SinaiGripAt(float X, float Y);
 	float SinaiTrackMaskAt(float X, float Y);
 	FString SinaiSurfaceName(float X, float Y);

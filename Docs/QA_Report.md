@@ -1,6 +1,8 @@
 # FUEL: AFTERBURN — 测试与验证报告
 
-测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修；Poly Haven 资产；画质设置 + Xbox 手柄支持；中文支持；4K 贴图升级与贴图清晰度 1K–4K） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
+测试日期：2026-12-19（初版）／2026-12-20（车辆 HD 重建 + PBR 贴图重测；西奈 10 赛段世界 + 美术返修；Poly Haven 资产；画质设置 + Xbox 手柄支持；中文支持；4K 贴图升级与贴图清晰度 1K–4K）／2026-12-22（西奈沙漠 40 km×40 km 大地图 + 7 层地表材质） · 环境：Windows x64、UE 5.9.0、MSVC 14.44.35230（工程内 AutoSDK）、Blender 5.2.2
+
+> **2026-12-22 增补：西奈沙漠 40 km×40 km 扩展**——地形由 4 km×4 km 扩至 40 km×40 km（2049² 顶点、≈19.53 m 网格、8×8 分块），新增 7 层权重化地表（Dune/Coast/Canyon/Wadi/Salt/Gravel/Rubble，各组 albedo+normal）、±90 km 地平线沙地裙边、140 km 外环海面与 9 km 浅海陆棚、40 km overview 摄影模式；`FuelRaceEditor Win64 Development` 编译成功，材质脚本在 `-AllowCommandletRendering` 下无 HLSL 错误，QA photo 12 格（119 s）、单格 L1/G9/N7/Q17、overview 3 张均成功。详细变更、命令与截图清单见 `Docs/DesertMap_40km_ChangeSummary.md`；美术监督验收见 `Docs/ArtSupervision_40km.md`。本报告正文以下各节仍为 4 km 版时期记录。
 
 ## 1. 构建验证
 

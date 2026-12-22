@@ -61,6 +61,8 @@ protected:
 	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> TerrainChunks;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SeaMesh;
+	// Non-playable low-detail desert skirt from the 40 km edge out to the horizon (hides the square map boundary).
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> HorizonLandMesh;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> OverlayMesh;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RoadMesh;
 	// Live tyre tracks laid onto the road ribbon behind the player's wheels (ring buffer of quads).
@@ -77,6 +79,7 @@ protected:
 	UPROPERTY() TObjectPtr<AFuelWorld> Host;
 
 	void BuildTerrain();
+	void BuildHorizonLand();
 	void BuildSea();
 	void BuildRoad();
 	void InitTireTrackMesh();

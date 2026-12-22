@@ -429,18 +429,21 @@ namespace
 			const float W = 1.f - SS(100.f, 215.f, D[9]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.66f + 0.05f * N2, 0.56f + 0.04f * N2, 0.42f + 0.03f * N1, 1.f), W * 0.85f);
 		}
-		// Rim mountains: dark rock.
+		// Rim mountains: dark rock around the full 40 km map edge.
 		{
 			const float Edge = FMath::Max(FMath::Abs(LX), FMath::Abs(LY));
-			const float BW = SS(1760.f, 1990.f, Edge) * SS(-280.f, 140.f, CoastD);
+			const float BW = SS(17000.f, 19700.f, Edge) * SS(-280.f, 140.f, CoastD);
 			if (BW > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.31f + 0.07f * N1, 0.24f + 0.05f * N1, 0.185f + 0.04f * N2, 1.f), BW * 0.9f);
 		}
 		// Interior sandstone massifs & high crags anywhere (>= 80 m off every route, excluding salt pan / city):
-		// layered ochre-red rock above ~24 m elevation.
+		// layered ochre-red rock above ~24 m elevation. Far-field mountains (40 km map) darken above ~90 m.
 		{
 			float DRoute = D[0];
 			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
-			const float RW = SS(16.f, 40.f, H) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9])) * SS(75.f, 170.f, DRoute);
+			const float NearRouteW = 1.f - SS(2200.f, 4800.f, DRoute);
+			const float NearRock = SS(16.f, 40.f, H) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9])) * SS(75.f, 170.f, DRoute) * NearRouteW;
+			const float FarRock = SS(72.f, 145.f, H) * 0.95f;
+			const float RW = FMath::Max(NearRock, FarRock);
 			if (RW > 0.f)
 			{
 				const float Band = 0.80f + 0.20f * FMath::Sin(H * 0.34f + N1 * 5.f);
@@ -513,9 +516,9 @@ namespace
 	}
 
 	// ------------------------------------------------------------------ baked Gaea height field (Content/Data/SinaiHeight.bin)
-	// Binary layout: char[4]="FSHR", int32 version=1, int32 N (1025), float stepCm (390.625), int16 heights[N*N] in cm.
-	// Row 0 = south (ly = -2000 m), column 0 = west (lx = -2000 m); node spacing == the rendered mesh cell size
-	// (FuelConst::SinaiTerrainCells = 1024 cells), and both use the same (A,C,B)/(B,C,D) triangle split, so the
+	// Binary layout: char[4]="FSHR", int32 version=1, int32 N (2049), float stepCm (1953.125), int16 heights[N*N] in cm.
+	// Row 0 = south (ly = -20000 m), column 0 = west (lx = -20000 m); node spacing == the rendered mesh cell size
+	// (FuelConst::SinaiTerrainCells = 2048 cells), and both use the same (A,C,B)/(B,C,D) triangle split, so the
 	// physics surface returned here is *exactly* the rendered terrain triangles (wheels / props / road ribbon agree).
 	struct FSinaiHeightField
 	{
@@ -892,6 +895,56 @@ float FFuelTerrain::SinaiGripAt(float X, float Y)
 float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
 {
 	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
+}
+
+void FFuelTerrain::SinaiLayerWeightsAt(float X, float Y, float OutW[7])
+{
+	for (int32 I = 0; I < 7; ++I) OutW[I] = 0.f;
+	const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+	const float LY = Y * 0.01f;
+	const FSinaiGeom& G = SinaiGeom();
+	float D[FuelConst::SinaiStageCount];
+	for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+	float DRoute = D[0];
+	for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
+	const float H = SinaiGridCmImpl(X, Y) * 0.01f;
+	const float CoastD = (LX + LY) * 0.70710678f;
+	const float N1 = 0.5f + 0.5f * Fbm(LX * 0.0014f + 1.3f, LY * 0.0014f + 4.7f, 3, 401);
+	const float N2 = 0.5f + 0.5f * Fbm(LX * 0.0038f + 6.1f, LY * 0.0038f + 2.9f, 2, 409);
+	const float Land = SS(-20.f, 120.f, CoastD);
+	const float FarMask = SS(550.f, 1700.f, DRoute) * Land * (1.f - SS(100.f, 215.f, D[9]));
+
+	// 0 Dune: SS2 high dunes + SS8 maze + far erg seas.
+	float WDune = FMath::Max(1.f - SS(150.f, 440.f, D[1]), 1.f - SS(70.f, 205.f, D[7]));
+	WDune = FMath::Max(WDune, SS(0.54f, 0.70f, N1) * FarMask * 0.88f);
+	OutW[0] = WDune;
+
+	// 1 Coast: pale beach + SS4 coral shelf.
+	float WCoast = SS(-60.f, 20.f, CoastD) * (1.f - SS(35.f, 145.f, CoastD)) * 0.95f;
+	WCoast = FMath::Max(WCoast, (1.f - SS(80.f, 230.f, D[3])) * 0.85f);
+	OutW[1] = WCoast;
+
+	// 2 Canyon red floor, 3 wadi mud, 4 salt crust, 5 gravel shelf.
+	OutW[2] = (1.f - SS(80.f, 158.f, D[2])) * 0.95f;
+	OutW[3] = (1.f - SS(45.f, 125.f, D[4])) * 0.95f;
+	OutW[4] = (1.f - SS(125.f, 195.f, D[5])) * 0.97f;
+	float WGravel = (1.f - SS(70.f, 185.f, D[8])) * 0.92f;
+	WGravel = FMath::Max(WGravel, SS(0.46f, 0.30f, N1) * FarMask * 0.62f);
+	OutW[5] = WGravel;
+
+	// 6 Rubble / reg talus: near-route rocky aprons and far mountain skirts.
+	const float NearRubble = SS(15.f, 38.f, H) * SS(60.f, 165.f, DRoute) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9])) * 0.72f;
+	const float FarRubble = SS(58.f, 130.f, H) * FarMask * 0.80f;
+	OutW[6] = FMath::Max(NearRubble, FarRubble);
+
+	// Keep the layer stack additive-safe; base grain takes whatever budget is left.
+	float Sum = 0.f;
+	for (int32 I = 0; I < 7; ++I) Sum += OutW[I];
+	if (Sum > 0.97f)
+	{
+		const float Sc = 0.97f / Sum;
+		for (int32 I = 0; I < 7; ++I) OutW[I] *= Sc;
+	}
 }
 
 FString FFuelTerrain::SinaiGridNameCm(float X, float Y)

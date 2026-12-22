@@ -169,6 +169,9 @@ public:
 	FString AutoCellName = TEXT("A1");
 	FVector2D AutoCellOffM = FVector2D::ZeroVector;
 	float AutoCellYaw = 0.f;
+	// AutoMode 13 (40 km map overview): free camera for scale/aerial capture.
+	UPROPERTY()
+	TObjectPtr<AActor> OverviewCam;
 
 private:
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);
