@@ -1,6 +1,8 @@
-"""P0: rebuild M_Sea with animated wave glints + brighter shallow band.
-Run:  UnrealEditor-Cmd.exe FuelRace.uproject -run=pythonscript -script=Tools/build_sea_material.py -unattended -nosplash
-Idempotent: replaces /Game/FuelRace/Materials/M_Sea only.
+"""Rebuild M_Sea: layered shallow->deep colour comes from sea mesh vertex colours (gradient computed from
+real DEM coastline distance); this material adds animated shore wash / breaker foam from VertexColor.A
+(shore distance encoded 0..1 = 0..16 km), wave glints and a deep emissive lift so the shelf reads at 40 km.
+
+Run: UE_EDITOR_CMD ... -run=pythonscript -script=Tools/build_sea_material.py -AllowCommandletRendering
 """
 import unreal
 
@@ -38,32 +40,53 @@ def const(mat, v, x, y):
     return e
 
 
-def mul(mat, a, b, x, y):
-    e = expr(mat, unreal.MaterialExpressionMultiply, x, y)
-    MEL.connect_material_expressions(a, '', e, 'A')
-    MEL.connect_material_expressions(b, '', e, 'B')
-    return e
+def add_custom(mat, code, out_type, inputs, conns, x, y):
+    c = expr(mat, unreal.MaterialExpressionCustom, x, y)
+    c.set_editor_property('code', code)
+    c.set_editor_property('output_type', out_type)
+    arr = []
+    for nm in inputs:
+        ci = unreal.CustomInput()
+        ci.set_editor_property('input_name', nm)
+        arr.append(ci)
+    c.set_editor_property('inputs', arr)
+    for nm, node in conns:
+        MEL.connect_material_expressions(node, '', c, nm)
+    return c
 
 
-def add(mat, a, b, x, y):
-    e = expr(mat, unreal.MaterialExpressionAdd, x, y)
-    MEL.connect_material_expressions(a, '', e, 'A')
-    MEL.connect_material_expressions(b, '', e, 'B')
-    return e
-
-
-GLINT_HLSL = r"""
-// Two crossing swell trains + wind chop -> moving sun-glint streaks and a slow brightness swell.
+SEA_HLSL = r'''
+// P = world cm, VC.rgb = layered water colour, DIST = shore distance / 16 km
 float2 p = P.xy * 0.01;
+float s = DIST * 16.0;                      // km from shore (beyond the 40 km square = deep open sea)
 float t = T;
+// shore wash 0-120 m + two breaker bands at ~220 m and ~550 m with moving scalloped edges
+float wave = sin(p.x * 0.013 + p.y * 0.011 + t * 1.4) * 0.5 + sin(p.x * 0.031 - p.y * 0.027 - t * 2.1) * 0.35;
+float wash = 1.0 - smoothstep(0.0, 0.13 + 0.02 * wave, s);
+float b1 = exp(-pow((s - 0.24 - 0.025 * wave) / 0.055, 2.0));
+float b2 = exp(-pow((s - 0.58 - 0.04 * wave) / 0.10, 2.0));
+float b3 = exp(-pow((s - 1.15 - 0.06 * wave) / 0.20, 2.0)) * 0.35;
+float foam = saturate(wash * 0.95 + (b1 * 0.85 + b2 * 0.55 + b3) * (0.62 + 0.38 * saturate(wave + 0.5)));
+
+// extra turquoise / aqua shelf band 0-900 m and a deep-blue push beyond 9 km
+float aqua = (1.0 - smoothstep(0.0, 1.1, s));
+float deep = smoothstep(5.5, 13.0, s);
+float3 c = VC.rgb;
+c = lerp(c, float3(0.070, 0.560, 0.520), aqua * 0.55);
+c = lerp(c, float3(0.004, 0.042, 0.135), deep * 0.55);
+// subtle large-scale swirls in the water colour (reef / current patches)
+float swirl = 0.5 + 0.5 * sin(p.x * 0.0019 + sin(p.y * 0.0023) * 1.7 + p.y * 0.0011);
+c *= 0.90 + 0.18 * swirl * (1.0 - deep * 0.5);
+c = lerp(c, float3(0.94, 0.97, 0.96), foam * 0.90);
+
+// glint on open water only
 float ph1 = dot(p, float2(0.83, 0.55)) * (6.2831853 / 7.0) + t * 1.9;
 float ph2 = dot(p, float2(-0.42, 0.91)) * (6.2831853 / 13.0) + t * 1.15;
 float ph3 = dot(p, float2(0.64, -0.77)) * (6.2831853 / 2.3) + t * 3.4;
-float ph4 = dot(p, float2(-0.90, -0.44)) * (6.2831853 / 1.3) - t * 4.1;
-float a = sin(ph1) * 0.5 + sin(ph2) * 0.5 + sin(ph3) * 0.28 + sin(ph4) * 0.16;
-float glint = pow(saturate(a * 0.42 + 0.18), 14.0);
-return saturate(glint);
-"""
+float a = sin(ph1) * 0.5 + sin(ph2) * 0.5 + sin(ph3) * 0.28;
+float glint = pow(saturate(a * 0.42 + 0.18), 14.0) * saturate(smoothstep(0.8, 2.2, s));
+return float4(c, saturate(foam + glint));
+'''
 
 
 def main():
@@ -72,63 +95,48 @@ def main():
         EAL.delete_asset(path)
     m = AT.create_asset('M_Sea', BASE + '/Materials', unreal.Material, unreal.MaterialFactoryNew())
     vc = expr(m, unreal.MaterialExpressionVertexColor, -900, -220)
-    tint = vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -900, 20)
-    base = mul(m, vc, tint, -560, -140)
-    MEL.connect_material_property(base, '', unreal.MaterialProperty.MP_BASE_COLOR)
-
-    # animated glint term
+    vc_a = expr(m, unreal.MaterialExpressionVertexColor, -900, -100)
     wp = expr(m, unreal.MaterialExpressionWorldPosition, -900, 300)
     tm = expr(m, unreal.MaterialExpressionTime, -900, 460)
-    custom = expr(m, unreal.MaterialExpressionCustom, -560, 320)
-    custom.set_editor_property('code', GLINT_HLSL)
-    custom.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    custom = add_custom(m, SEA_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT4, ['P', 'T', 'VC', 'DIST'],
+                        [('P', wp), ('T', tm), ('VC', vc)], -560, 120)
     try:
-        custom.set_editor_property('description', 'WaveGlint')
-        ins = []
-        i1 = unreal.CustomInput()
-        i1.set_editor_property('input_name', 'P')
-        ins.append(i1)
-        i2 = unreal.CustomInput()
-        i2.set_editor_property('input_name', 'T')
-        ins.append(i2)
-        custom.set_editor_property('inputs', ins)
+        MEL.connect_material_expressions(vc_a, 'A', custom, 'DIST')
     except Exception as ex:
-        log('custom inputs: %s' % str(ex)[:160])
-    try:
-        MEL.connect_material_expressions(wp, '', custom, 'P')
-        MEL.connect_material_expressions(tm, '', custom, 'T')
-    except Exception as ex:
-        log('custom connect: %s' % str(ex)[:160])
-    glint_col = vec_param(m, 'GlintColor', (0.85, 0.93, 1.0, 1.0), -560, 100)
-    glint_amt = scalar_param(m, 'GlintAmount', 0.22, -560, 560)
-    gc = mul(m, glint_col, custom, -320, 160)
-    try:
-        MEL.connect_material_expressions(custom, '', gc, 'B')
-    except Exception as ex:
-        log('glint mul: %s' % str(ex)[:160])
-    gc2 = mul(m, gc, glint_amt, -160, 200)
-    try:
-        MEL.connect_material_expressions(glint_amt, '', gc2, 'B')
-    except Exception as ex:
-        log('glint amt: %s' % str(ex)[:160])
-    em_base = mul(m, vc, const(m, 0.16, -900, 620), -560, 700)
-    em = add(m, em_base, gc2, 40, 300)
-    MEL.connect_material_property(em, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        log('vc alpha: %s' % ex)
+        MEL.connect_material_expressions(vc_a, '', custom, 'DIST')
+    out_rgb = expr(m, unreal.MaterialExpressionComponentMask, -300, 100)
+    out_rgb.set_editor_property('r', True); out_rgb.set_editor_property('g', True); out_rgb.set_editor_property('b', True); out_rgb.set_editor_property('a', False)
+    MEL.connect_material_expressions(custom, '', out_rgb, '')
+    MEL.connect_material_property(out_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    out_f = expr(m, unreal.MaterialExpressionComponentMask, -300, 260)
+    out_f.set_editor_property('r', False); out_f.set_editor_property('g', False); out_f.set_editor_property('b', False); out_f.set_editor_property('a', True)
+    MEL.connect_material_expressions(custom, '', out_f, '')
+    # emissive: deep water lift + foam / glint glow
+    em_col = vec_param(m, 'EmissiveTint', (0.80, 0.90, 1.0, 1.0), -560, 420)
+    em = expr(m, unreal.MaterialExpressionMultiply, -60, 380)
+    MEL.connect_material_expressions(out_rgb, '', em, 'A')
+    MEL.connect_material_expressions(const(m, 0.20, -320, 520), '', em, 'B')
+    foam_em = expr(m, unreal.MaterialExpressionMultiply, -60, 560)
+    MEL.connect_material_expressions(out_f, '', foam_em, 'A')
+    MEL.connect_material_expressions(const(m, 0.55, -320, 650), '', foam_em, 'B')
+    em_sum = expr(m, unreal.MaterialExpressionAdd, 140, 440)
+    MEL.connect_material_expressions(em, '', em_sum, 'A')
+    MEL.connect_material_expressions(foam_em, '', em_sum, 'B')
+    MEL.connect_material_property(em_sum, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-    op = scalar_param(m, 'Opacity', 0.93, -900, 800)
+    op = scalar_param(m, 'Opacity', 0.94, -560, 760)
     MEL.connect_material_property(op, '', unreal.MaterialProperty.MP_OPACITY)
-    # Higher roughness (0.18) than the old mirror-like 0.05: at 40 km overview altitude Fresnel otherwise reflects
-# a flat grey sky and hides the turquoise shelf / deep-blue gradient baked into the sea vertex colours.
-    rg = scalar_param(m, 'Roughness', 0.18, -900, 920)
+    rg = scalar_param(m, 'Roughness', 0.16, -560, 860)
     MEL.connect_material_property(rg, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    sp = const(m, 0.72, -560, 980)
+    sp = const(m, 0.78, -560, 940)
     MEL.connect_material_property(sp, '', unreal.MaterialProperty.MP_SPECULAR)
     m.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
     m.set_editor_property('two_sided', True)
     try:
         m.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     except Exception as ex:
-        log('tl mode: %s' % str(ex)[:100])
+        log('tl: %s' % ex)
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh'):
         try:
             m.set_editor_property(prop, True)
@@ -137,9 +145,9 @@ def main():
     try:
         MEL.recompile_material(m)
     except Exception as ex:
-        log('recompile: %s' % str(ex)[:120])
+        log('recompile: %s' % ex)
     EAL.save_loaded_asset(m)
-    log('M_Sea rebuilt with wave glints')
+    log('M_Sea rebuilt: shelf gradient + shore wash + breaker foam + glints')
 
 
 if __name__ == '__main__':

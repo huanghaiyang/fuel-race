@@ -32,6 +32,13 @@ TEXTURES = {
     'gravel_road': 2.0,
     'concrete_pavers_02': 2.0,
     'asphalt_04': 4.04,
+    # 2026-12-22 desert layer expansion (6 additional CC0 photo sets)
+    'sand_03': 2.2,
+    'coast_sand_03': 8.0,
+    'gravel_floor_02': 2.5,
+    'brown_mud_dry': 2.5,
+    'old_sandstone_02': 4.0,
+    'dry_mud_field_001': 2.0,
 }
 
 MODELS = [

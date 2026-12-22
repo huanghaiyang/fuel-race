@@ -1,0 +1,390 @@
+{
+  "$id": "1",
+  "Assets": {
+    "$id": "2",
+    "$values": [
+      {
+        "$id": "3",
+        "Terrain": {
+          "$id": "4",
+          "Id": "8a4cd252-221e-4619-a034-5030772bb4f6",
+          "Nodes": {
+            "$id": "5001",
+            "401": {
+              "$id": "5005",
+              "$type": "QuadSpinner.Gaea.Nodes.File, Gaea.Nodes",
+              "FileName": "D:/sgames/fuel-race/.tmp/gaea_tiles/input/tile_r0_c2.png",
+              "RelativePath": false,
+              "IsRGB": false,
+              "Id": 401,
+              "Name": "File",
+              "Position": {
+                "$id": "5007",
+                "X": 26000.0,
+                "Y": 26000.0
+              },
+              "SaveDefinition": {
+                "$id": "5008",
+                "Node": 401,
+                "Filename": "TileDEM",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "5009",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "5011",
+                "$values": [
+                  {
+                    "$id": "5006",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5005"
+                    }
+                  },
+                  {
+                    "$id": "5010",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5005"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5012",
+                "$values": []
+              }
+            },
+            "402": {
+              "$id": "5013",
+              "$type": "QuadSpinner.Gaea.Nodes.Erosion2, Gaea.Nodes",
+              "Duration": 0.28,
+              "Downcutting": 0.4,
+              "ErosionScale": 110.0,
+              "Seed": 8102,
+              "Shape": 0.62,
+              "ShapeSharpness": 0.55,
+              "ShapeDetailScale": 0.5,
+              "SuspendedLoadDischargeAmount": 0.22,
+              "CoarseSedimentsDischargeAmount": 0.32,
+              "BedLoadDischargeAmount": 0.18,
+              "DepositionBoost": 0.08,
+              "Version": 2,
+              "Id": 402,
+              "Name": "Erosion2",
+              "Position": {
+                "$id": "5016",
+                "X": 26260.0,
+                "Y": 26000.0
+              },
+              "SaveDefinition": {
+                "$id": "5017",
+                "Node": 402,
+                "Filename": "TileEroded",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "5018",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "5024",
+                "$values": [
+                  {
+                    "$id": "5014",
+                    "Name": "In",
+                    "Type": "PrimaryIn, Required",
+                    "Record": {
+                      "$id": "5015",
+                      "From": 401,
+                      "To": 402,
+                      "FromPort": "Out",
+                      "ToPort": "In",
+                      "IsValid": true
+                    },
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  },
+                  {
+                    "$id": "5019",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  },
+                  {
+                    "$id": "5020",
+                    "Name": "Precipitation",
+                    "Type": "In",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  },
+                  {
+                    "$id": "5021",
+                    "Name": "Flow",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  },
+                  {
+                    "$id": "5022",
+                    "Name": "Wear",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  },
+                  {
+                    "$id": "5023",
+                    "Name": "Deposits",
+                    "Type": "Out",
+                    "IsExporting": false,
+                    "Parent": {
+                      "$ref": "5013"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5025",
+                "$values": []
+              }
+            },
+            "403": {
+              "$id": "5026",
+              "$type": "QuadSpinner.Gaea.Nodes.Ridge, Gaea.Nodes",
+              "Scale": 0.34,
+              "Height": 0.35,
+              "Definition": 0.25,
+              "Seed": 9102,
+              "ScaleX": 0.1,
+              "ScaleY": 3.2,
+              "Id": 403,
+              "Name": "Ridge",
+              "Position": {
+                "$id": "5028",
+                "X": 26000.0,
+                "Y": 26190.0
+              },
+              "SaveDefinition": {
+                "$id": "5029",
+                "Node": 403,
+                "Filename": "TileRidges",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "5030",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "5032",
+                "$values": [
+                  {
+                    "$id": "5027",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5026"
+                    }
+                  },
+                  {
+                    "$id": "5031",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5026"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5033",
+                "$values": []
+              }
+            },
+            "404": {
+              "$id": "5034",
+              "$type": "QuadSpinner.Gaea.Nodes.DuneSea, Gaea.Nodes",
+              "Scale": 0.38,
+              "DuneType": "B",
+              "Chaos": "Medium",
+              "Undulation": "Medium",
+              "Direction": 38,
+              "Height": 0.48,
+              "Softness": 7,
+              "Sharpness": 0.86,
+              "Seed": 7711,
+              "Id": 404,
+              "Name": "DuneSea",
+              "Position": {
+                "$id": "5036",
+                "X": 26000.0,
+                "Y": 26380.0
+              },
+              "SaveDefinition": {
+                "$id": "5037",
+                "Node": 404,
+                "Filename": "TileDunes",
+                "Format": "PNG16",
+                "IsEnabled": true,
+                "DisabledInProfiles": {
+                  "$id": "5038",
+                  "$values": []
+                }
+              },
+              "Ports": {
+                "$id": "5040",
+                "$values": [
+                  {
+                    "$id": "5035",
+                    "Name": "In",
+                    "Type": "PrimaryIn",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5034"
+                    }
+                  },
+                  {
+                    "$id": "5039",
+                    "Name": "Out",
+                    "Type": "PrimaryOut",
+                    "IsExporting": true,
+                    "Parent": {
+                      "$ref": "5034"
+                    }
+                  }
+                ]
+              },
+              "Modifiers": {
+                "$id": "5041",
+                "$values": []
+              }
+            }
+          },
+          "Groups": {
+            "$id": "5002"
+          },
+          "Notes": {
+            "$id": "5003"
+          },
+          "GraphTabs": {
+            "$id": "14",
+            "$values": [
+              {
+                "$id": "15",
+                "Name": "Graph 1",
+                "Color": "Brass",
+                "ZoomFactor": 1.0,
+                "ViewportLocation": {
+                  "$id": "16",
+                  "X": 26000.0,
+                  "Y": 26000.0
+                }
+              }
+            ]
+          },
+          "Width": 5000.0,
+          "Height": 2500.0,
+          "Ratio": 0.5,
+          "Regions": {
+            "$id": "5004",
+            "$values": []
+          }
+        },
+        "Automation": {
+          "$id": "18",
+          "Bindings": {
+            "$id": "19",
+            "$values": []
+          },
+          "Expressions": {
+            "$id": "20"
+          },
+          "Variables": {
+            "$id": "21"
+          }
+        },
+        "BuildDefinition": {
+          "$id": "22",
+          "Type": "Standard",
+          "Destination": "<Builds>\\[Filename]\\[+++]",
+          "Resolution": 1024,
+          "BakeResolution": 1024,
+          "TileResolution": 1024,
+          "BucketResolution": 2048,
+          "NumberOfTiles": 3,
+          "EdgeBlending": 0.25,
+          "TileZeroIndex": true,
+          "TilePattern": "_y%Y%_x%X%",
+          "OrganizeFiles": "NodeSubFolder",
+          "ColorSpace": "sRGB"
+        },
+        "State": {
+          "$id": "23",
+          "BakeResolution": 1024,
+          "PreviewResolution": 1024,
+          "HDResolution": 4096,
+          "SelectedNode": 525,
+          "NodeBookmarks": {
+            "$id": "24",
+            "$values": []
+          },
+          "Viewport": {
+            "$id": "25",
+            "CameraPosition": {
+              "$id": "26",
+              "$values": []
+            },
+            "Camera": {
+              "$id": "27"
+            },
+            "RenderMode": "Realistic",
+            "AmbientOcclusion": true,
+            "Shadows": true
+          }
+        },
+        "BuildProfiles": {
+          "$id": "28"
+        }
+      }
+    ]
+  },
+  "Id": "ef6b7510",
+  "Branch": 1,
+  "Macros": {
+    "$id": "29",
+    "$values": []
+  },
+  "Metadata": {
+    "$id": "30",
+    "Name": "",
+    "Description": "",
+    "Version": "2.3.1.0",
+    "Edition": "Community",
+    "Owner": "",
+    "DateCreated": "2026-12-22 06:23:19Z",
+    "DateLastBuilt": "2026-12-22 06:23:19Z",
+    "DateLastSaved": "2026-12-22 06:23:19Z",
+    "ModifiedVersion": "2.3.1.0"
+  }
+}

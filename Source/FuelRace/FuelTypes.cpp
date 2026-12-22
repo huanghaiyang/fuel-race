@@ -112,44 +112,44 @@ namespace
 		Sinai.Laps = 1;
 		Sinai.bOpen = true;
 		Sinai.GateRadiusCm = 3600.f;
-		Sinai.ParGold = 385.f;
-		Sinai.ParSilver = 425.f;
-		Sinai.ParBronze = 480.f;
+		// 40 km x 40 km layout (local lx,ly in [-20000,20000] m) shared with Tools/sinai_events.py:
+		// NW coast -> north erg -> east mountains -> salt basin -> south dune maze -> SE Sharm finish.
+		Sinai.ParGold = 1500.f;
+		Sinai.ParSilver = 1650.f;
+		Sinai.ParBronze = 1820.f;
 		Sinai.RewardGold = 5200.f;
 		Sinai.Accent = FLinearColor(1.f, 0.42f, 0.07f);
-		const float OX = FuelConst::SinaiOriginXCm * 0.01f; // 3800 m
+		const float OX = FuelConst::SinaiOriginXCm * 0.01f; // 22000 m
 		Sinai.ControlMeters = {
-			// SS1  Gulf of Suez desert highway start (0-3)
-			{OX - 1220, 1320}, {OX - 1092, 1192}, {OX - 964, 1064}, {OX - 836, 936},
-			// SS2  High-speed dunes (4-11)
-			{OX - 700, 1010}, {OX - 540, 1080}, {OX - 380, 1000}, {OX - 230, 1090}, {OX - 60, 1070}, {OX + 90, 1150}, {OX + 250, 1090}, {OX + 400, 1080},
-			// SS3  Rock canyon (12-18)
-			{OX + 520, 980}, {OX + 480, 840}, {OX + 600, 760}, {OX + 740, 800}, {OX + 800, 660}, {OX + 930, 620}, {OX + 1040, 560},
-			// SS4  Red Sea coastal gravel (19-30)
-			{OX + 1060, 420}, {OX + 1000, 280}, {OX + 900, 180}, {OX + 780, 120}, {OX + 650, 90}, {OX + 520, 40}, {OX + 440, -40}, {OX + 390, -130}, {OX + 330, -220}, {OX + 450, -330}, {OX + 560, -420}, {OX + 680, -510},
-			// SS5  Dry riverbed crossing (31-37)
-			{OX + 760, -420}, {OX + 860, -350}, {OX + 880, -230}, {OX + 990, -190}, {OX + 1030, -90}, {OX + 1080, 10}, {OX + 1170, 80},
-			// SS6  Salt flat (38-41)
-			{OX + 1235, 180}, {OX + 1295, 300}, {OX + 1350, 420}, {OX + 1400, 540},
-			// SS7  Mountain climb (42-49)
-			{OX + 1500, 610}, {OX + 1620, 570}, {OX + 1700, 660}, {OX + 1780, 560}, {OX + 1750, 430}, {OX + 1640, 390}, {OX + 1580, 280}, {OX + 1520, 320},
-			// SS8  Maze dunes (50-55)
-			{OX + 1430, 250}, {OX + 1510, 170}, {OX + 1430, 100}, {OX + 1530, 30}, {OX + 1460, -50}, {OX + 1390, -70},
-			// SS9  Gravel attack (56-60)
-			{OX + 1350, -190}, {OX + 1280, -290}, {OX + 1330, -410}, {OX + 1400, -530}, {OX + 1440, -650},
-			// SS10 Sharm El-Sheikh finish sprint (61-65)
-			{OX + 1470, -770}, {OX + 1450, -890}, {OX + 1410, -1000}, {OX + 1360, -1090}, {OX + 1320, -1180}
+			// SS1  Gulf coast start (NW)
+			{OX + -1500.f, 17000.f}, {OX + -500.f, 16500.f}, {OX + 500.f, 16200.f}, {OX + 1400.f, 15800.f},
+			// SS2  Northern erg dunes
+			{OX + 2300.f, 15300.f}, {OX + 3800.f, 14600.f}, {OX + 7000.f, 13700.f}, {OX + 8000.f, 12600.f},
+			// SS3  Canyon gate
+			{OX + 9200.f, 11500.f}, {OX + 10400.f, 10700.f}, {OX + 11600.f, 9900.f}, {OX + 12600.f, 8600.f}, {OX + 13400.f, 7500.f},
+			// SS4  Eastern wadi
+			{OX + 14200.f, 6600.f}, {OX + 15000.f, 5600.f}, {OX + 15800.f, 4600.f}, {OX + 16600.f, 3900.f}, {OX + 17200.f, 3000.f},
+			// SS5  Plateau gravel
+			{OX + 17000.f, 2300.f}, {OX + 16600.f, 1500.f}, {OX + 17100.f, 700.f}, {OX + 16400.f, 200.f},
+			// SS6  Salt basin
+			{OX + 16000.f, -700.f}, {OX + 15200.f, -1300.f}, {OX + 14400.f, -2400.f}, {OX + 13400.f, -3300.f},
+			// SS7  Mountain pass
+			{OX + 13000.f, -4100.f}, {OX + 13000.f, -5900.f}, {OX + 13500.f, -6800.f}, {OX + 12500.f, -7400.f},
+			// SS8  South dune maze
+			{OX + 12700.f, -8400.f}, {OX + 13400.f, -9200.f}, {OX + 15100.f, -11100.f}, {OX + 15900.f, -12000.f},
+			// SS9  Gravel attack
+			{OX + 17000.f, -13000.f}, {OX + 17900.f, -14600.f}, {OX + 18350.f, -16800.f}
 		};
-		Sinai.GateControls = { 4, 12, 19, 31, 38, 42, 50, 56, 61, 65 };
+		Sinai.GateControls = { 3, 6, 9, 13, 17, 21, 25, 29, 33, 36 };
 		Sinai.StageNames = {
-			TEXT("SS1 · GULF OF SUEZ START"),
-			TEXT("SS2 · HIGH-SPEED DUNES"),
-			TEXT("SS3 · ROCK CANYON"),
-			TEXT("SS4 · RED SEA COAST"),
-			TEXT("SS5 · DRY RIVERBED"),
-			TEXT("SS6 · SALT FLAT"),
-			TEXT("SS7 · MOUNTAIN CLIMB"),
-			TEXT("SS8 · DUNE MAZE"),
+			TEXT("SS1 · GULF COAST START"),
+			TEXT("SS2 · NORTHERN ERG"),
+			TEXT("SS3 · CANYON GATE"),
+			TEXT("SS4 · EASTERN WADI"),
+			TEXT("SS5 · PLATEAU GRAVEL"),
+			TEXT("SS6 · SALT BASIN"),
+			TEXT("SS7 · MOUNTAIN PASS"),
+			TEXT("SS8 · SOUTH DUNE MAZE"),
 			TEXT("SS9 · GRAVEL ATTACK"),
 			TEXT("SS10 · SHARM EL-SHEIKH FINISH")
 		};
@@ -191,6 +191,118 @@ namespace
 			{-400, 500}, {-260, 350}, {-110, 190}
 		};
 		E.Add(Whiteout);
+
+		// ---------------------------------------------------------------------------------------------
+		// Sinai multi-event family: same 40 km x 40 km map, independent point-to-point routes.
+		// Coordinates mirror Tools/sinai_events.py (local metres + OX); each event has its own gates,
+		// stage names, par times, start/finish and corridor grading baked into SinaiHeight.bin.
+		// ---------------------------------------------------------------------------------------------
+		FFuelEventDef Endurance;
+		Endurance.Name = TEXT("SINAI ENDURANCE");
+		Endurance.Subtitle = TEXT("SHARM EL-SHEIKH  //  GULF COAST  //  10 STAGES");
+		Endurance.Description = TEXT("Reverse crossing of the Sinai: launch from Sharm in the south-east, climb the eastern mountain spine, cross the salt basin and northern erg, finish on the Gulf coast.");
+		Endurance.Weather = EFuelWeather::Clear;
+		Endurance.WeatherName = TEXT("DAWN CONVOY");
+		Endurance.Laps = 1;
+		Endurance.bOpen = true;
+		Endurance.GateRadiusCm = 3600.f;
+		Endurance.ParGold = 1360.f;
+		Endurance.ParSilver = 1500.f;
+		Endurance.ParBronze = 1660.f;
+		Endurance.RewardGold = 4800.f;
+		Endurance.Accent = FLinearColor(0.15f, 0.62f, 0.85f);
+		Endurance.ControlMeters = {
+			{OX + 17600.f, -18200.f}, {OX + 16800.f, -17000.f}, {OX + 17500.f, -15800.f}, {OX + 17000.f, -14400.f},
+			{OX + 16600.f, -13200.f}, {OX + 15800.f, -12000.f}, {OX + 15100.f, -11200.f}, {OX + 14600.f, -10200.f},
+			{OX + 14100.f, -9200.f}, {OX + 13400.f, -8300.f}, {OX + 13900.f, -7100.f}, {OX + 13200.f, -6100.f},
+			{OX + 12800.f, -5300.f}, {OX + 12100.f, -4500.f}, {OX + 12600.f, -3300.f}, {OX + 13400.f, -2600.f},
+			{OX + 14200.f, -1800.f}, {OX + 15000.f, -1000.f}, {OX + 15600.f, -100.f}, {OX + 16000.f, 800.f},
+			{OX + 15800.f, 1600.f}, {OX + 15000.f, 2400.f}, {OX + 14200.f, 3000.f}, {OX + 13800.f, 4000.f},
+			{OX + 14100.f, 5000.f}, {OX + 14700.f, 6000.f}, {OX + 14500.f, 7200.f}, {OX + 13800.f, 8000.f},
+			{OX + 13200.f, 8800.f}, {OX + 12200.f, 9400.f}, {OX + 11600.f, 10400.f}, {OX + 10600.f, 10800.f},
+			{OX + 9800.f, 11600.f}, {OX + 8800.f, 12200.f}, {OX + 8000.f, 13000.f}, {OX + 7000.f, 13600.f},
+			{OX + 5600.f, 14200.f}, {OX + 3200.f, 15400.f}
+		};
+		Endurance.GateControls = { 3, 7, 11, 15, 19, 23, 27, 31, 35, 39 };
+		Endurance.StageNames = {
+			TEXT("SS1 · SHARM REVERSE LAUNCH"),
+			TEXT("SS2 · COASTAL WADI"),
+			TEXT("SS3 · DUNE CLIMB"),
+			TEXT("SS4 · MOUNTAIN SPINE"),
+			TEXT("SS5 · SALT CROSSING"),
+			TEXT("SS6 · PLATEAU RUN"),
+			TEXT("SS7 · CANYON DESCENT"),
+			TEXT("SS8 · NORTHERN ERG"),
+			TEXT("SS9 · COASTAL PLAIN"),
+			TEXT("SS10 · GULF COAST FINISH")
+		};
+		E.Add(Endurance);
+
+		FFuelEventDef Sprint;
+		Sprint.Name = TEXT("SINAI SPRINT CUP");
+		Sprint.Subtitle = TEXT("SHARM  //  SALT BASIN  //  4 STAGES");
+		Sprint.Description = TEXT("Short, sharp desert sprint: four flat-out stages from the Sharm hinterland through the southern dunes and mountain cut to the salt flats.");
+		Sprint.Weather = EFuelWeather::Clear;
+		Sprint.WeatherName = TEXT("MIDDAY HEAT");
+		Sprint.Laps = 1;
+		Sprint.bOpen = true;
+		Sprint.GateRadiusCm = 3600.f;
+		Sprint.ParGold = 620.f;
+		Sprint.ParSilver = 690.f;
+		Sprint.ParBronze = 770.f;
+		Sprint.RewardGold = 3200.f;
+		Sprint.Accent = FLinearColor(0.95f, 0.78f, 0.12f);
+		Sprint.ControlMeters = {
+			{OX + 17600.f, -17600.f}, {OX + 17000.f, -16200.f}, {OX + 17600.f, -14800.f}, {OX + 17100.f, -13500.f},
+			{OX + 16500.f, -12300.f}, {OX + 15800.f, -11300.f}, {OX + 15000.f, -10400.f}, {OX + 14400.f, -9200.f},
+			{OX + 13600.f, -8000.f}, {OX + 14200.f, -6800.f}, {OX + 13400.f, -5600.f}, {OX + 12800.f, -4400.f},
+			{OX + 13600.f, -3200.f}, {OX + 14600.f, -2200.f}, {OX + 15400.f, -1200.f}, {OX + 16200.f, -200.f}
+		};
+		Sprint.GateControls = { 3, 7, 11, 15 };
+		Sprint.StageNames = {
+			TEXT("SS1 · SHARM SPRINT"),
+			TEXT("SS2 · DUNE SLALOM"),
+			TEXT("SS3 · MOUNTAIN CUT"),
+			TEXT("SS4 · SALT FLAT SPRINT")
+		};
+		E.Add(Sprint);
+
+		FFuelEventDef Khamsin;
+		Khamsin.Name = TEXT("KHAMSIN RUSH");
+		Khamsin.Subtitle = TEXT("NORTH RIM  //  SOUTH DUNES  //  8 STAGES");
+		Khamsin.Description = TEXT("Sandstorm raid along the northern rim and eastern mountains into the southern dune maze. Low visibility, drifting sand and a different route every stage.");
+		Khamsin.Weather = EFuelWeather::Sandstorm;
+		Khamsin.WeatherName = TEXT("KHAMSIN");
+		Khamsin.Laps = 1;
+		Khamsin.bOpen = true;
+		Khamsin.GateRadiusCm = 3600.f;
+		Khamsin.ParGold = 1180.f;
+		Khamsin.ParSilver = 1300.f;
+		Khamsin.ParBronze = 1450.f;
+		Khamsin.RewardGold = 4500.f;
+		Khamsin.Accent = FLinearColor(0.85f, 0.48f, 0.20f);
+		Khamsin.ControlMeters = {
+			{OX + -2000.f, 16800.f}, {OX + -800.f, 16000.f}, {OX + 600.f, 16200.f}, {OX + 1800.f, 15600.f},
+			{OX + 2800.f, 14800.f}, {OX + 4000.f, 14200.f}, {OX + 5200.f, 14800.f}, {OX + 6400.f, 14000.f},
+			{OX + 7200.f, 13000.f}, {OX + 7800.f, 11800.f}, {OX + 9000.f, 11400.f}, {OX + 9800.f, 10400.f},
+			{OX + 10400.f, 9600.f}, {OX + 11400.f, 9200.f}, {OX + 12200.f, 8400.f}, {OX + 12600.f, 7400.f},
+			{OX + 13000.f, 6600.f}, {OX + 14000.f, 6400.f}, {OX + 14400.f, 5400.f}, {OX + 15200.f, 4800.f},
+			{OX + 15800.f, 4000.f}, {OX + 16800.f, 3400.f}, {OX + 17200.f, 2200.f}, {OX + 16600.f, 1200.f},
+			{OX + 16800.f, 200.f}, {OX + 16200.f, -800.f}, {OX + 15200.f, -1400.f}, {OX + 14600.f, -2400.f},
+			{OX + 13800.f, -3000.f}, {OX + 13200.f, -4000.f}, {OX + 13800.f, -5200.f}, {OX + 13000.f, -6200.f}, {OX + 12400.f, -7200.f}
+		};
+		Khamsin.GateControls = { 3, 7, 11, 15, 19, 23, 27, 32 };
+		Khamsin.StageNames = {
+			TEXT("SS1 · KHAMSIN COAST"),
+			TEXT("SS2 · NORTH RIM"),
+			TEXT("SS3 · CANYON GATE"),
+			TEXT("SS4 · EASTERN WADI"),
+			TEXT("SS5 · SALT RUN"),
+			TEXT("SS6 · PASS CROSSING"),
+			TEXT("SS7 · RED SLOPE"),
+			TEXT("SS8 · DUNE MAZE FINISH")
+		};
+		E.Add(Khamsin);
 
 		return E;
 	}
@@ -263,41 +375,63 @@ namespace
 	struct FSinaiGeom
 	{
 		bool bReady = false;
+		int32 EventIdx = 0;
+		int32 NumStages = 0;
 		TArray<FVector2D> Ctrl;   // local metres
 		TArray<int32> Gates;      // control indices of the gates (last = finish)
 		int32 NumSeg = 0;
-		TArray<int32> SegStage;   // stage index (0..9) per segment
+		TArray<int32> SegStage;   // stage index per segment
 		FSinaiStageGeom Stages[FuelConst::SinaiStageCount];
 	};
 
-	FSinaiGeom& SinaiGeom()
+	// Builds (once) the local-metre geometry of one Sinai event. Events 0/3/4/5 share the 40 km map:
+	// 0 = Rally Raid (10 stages), 3 = Endurance (10), 4 = Sprint Cup (4), 5 = Khamsin Rush (8).
+	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 	{
-		static FSinaiGeom G;
+		static FSinaiGeom GCache[6];
+		const int32 E = (EventIdx == 0 || EventIdx == 3 || EventIdx == 4 || EventIdx == 5) ? EventIdx : 0;
+		FSinaiGeom& G = GCache[E];
 		if (!G.bReady)
 		{
-			const FFuelEventDef& D = FFuelEvents::Get(0);
+			const FFuelEventDef& D = FFuelEvents::Get(E);
 			const int32 N = D.ControlMeters.Num();
 			const float OX = FuelConst::SinaiOriginXCm * 0.01f;
+			G.EventIdx = E;
 			G.Ctrl.Reset();
 			G.Ctrl.Reserve(N);
 			for (int32 I = 0; I < N; ++I) G.Ctrl.Add(FVector2D(D.ControlMeters[I].X - OX, D.ControlMeters[I].Y));
 			G.Gates = D.GateControls;
+			G.NumStages = FMath::Clamp(G.Gates.Num(), 1, FuelConst::SinaiStageCount);
 			G.NumSeg = FMath::Max(0, N - 1);
 			G.SegStage.SetNumZeroed(G.NumSeg);
+			static const float HalfW[FuelConst::SinaiStageCount] = { 600.f, 500.f, 420.f, 450.f, 550.f, 500.f, 450.f, 500.f, 550.f, 850.f };
+			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) G.Stages[K].HalfWidthCm = HalfW[K];
 			int32 Prev = 0;
 			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
 			{
-				const int32 End = G.Gates.IsValidIndex(K) ? FMath::Min(G.Gates[K], G.NumSeg) : G.NumSeg;
-				G.Stages[K].FirstSeg = Prev;
-				G.Stages[K].EndSeg = FMath::Max(Prev, End);
-				for (int32 S = Prev; S < End; ++S) G.SegStage[S] = K;
-				Prev = G.Stages[K].EndSeg;
+				if (K < G.NumStages)
+				{
+					const int32 End = G.Gates.IsValidIndex(K) ? FMath::Min(G.Gates[K], G.NumSeg) : G.NumSeg;
+					G.Stages[K].FirstSeg = Prev;
+					G.Stages[K].EndSeg = FMath::Max(Prev, End);
+					for (int32 S = Prev; S < G.Stages[K].EndSeg; ++S) G.SegStage[S] = K;
+					Prev = G.Stages[K].EndSeg;
+				}
+				else
+				{
+					G.Stages[K].FirstSeg = G.NumSeg;
+					G.Stages[K].EndSeg = G.NumSeg;
+				}
 			}
-			static const float HalfW[FuelConst::SinaiStageCount] = { 600.f, 500.f, 420.f, 450.f, 550.f, 500.f, 450.f, 500.f, 550.f, 850.f };
-			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) G.Stages[K].HalfWidthCm = HalfW[K];
 			G.bReady = true;
 		}
 		return G;
+	}
+
+	// Geometry of the event currently selected in gameplay (defaults to Event 0 / Rally Raid).
+	const FSinaiGeom& SinaiGeom()
+	{
+		return SinaiGeomFor(FFuelTracks::GetActiveEvent());
 	}
 
 	// Closest point on the control polyline of stage K. Returns the distance in metres; OutT is the
@@ -516,16 +650,15 @@ namespace
 	}
 
 	// ------------------------------------------------------------------ baked Gaea height field (Content/Data/SinaiHeight.bin)
-	// Binary layout: char[4]="FSHR", int32 version=1, int32 N (2049), float stepCm (1953.125), int16 heights[N*N] in cm.
-	// Row 0 = south (ly = -20000 m), column 0 = west (lx = -20000 m); node spacing == the rendered mesh cell size
-	// (FuelConst::SinaiTerrainCells = 2048 cells), and both use the same (A,C,B)/(B,C,D) triangle split, so the
-	// physics surface returned here is *exactly* the rendered terrain triangles (wheels / props / road ribbon agree).
+	// Binary layout v2 (2026-12-22): char[4]="FSHR", int32 version=2, int32 N (4097), float stepCm (976.5625),
+	// int32 heights[N*N] in cm (real Copernicus DEM + Gaea tiles reach 1200 m, beyond int16 cm range).
+	// Row 0 = south (ly = -20000 m), column 0 = west (lx = -20000 m).
 	struct FSinaiHeightField
 	{
 		bool bTried = false;
 		int32 Num = 0;
 		float StepCm = 0.f;
-		TArray<int16> H;
+		TArray<int32> H;
 
 		void Ensure()
 		{
@@ -549,8 +682,8 @@ namespace
 			FMemory::Memcpy(&Ver, &Raw[4], 4);
 			FMemory::Memcpy(&GridN, &Raw[8], 4);
 			FMemory::Memcpy(&InStep, &Raw[12], 4);
-			const int64 Need = 16 + static_cast<int64>(GridN) * GridN * 2;
-			if (Ver != 1 || GridN < 2 || static_cast<int64>(Raw.Num()) < Need)
+			const int64 Need = 16 + static_cast<int64>(GridN) * GridN * (Ver == 2 ? 4 : 2);
+			if ((Ver != 1 && Ver != 2) || GridN < 2 || static_cast<int64>(Raw.Num()) < Need)
 			{
 				UE_LOG(LogTemp, Error, TEXT("[Fuel] SinaiHeight.bin invalid payload (ver %d, N %d, %d bytes)"), Ver, GridN, Raw.Num());
 				return;
@@ -558,8 +691,16 @@ namespace
 			Num = GridN;
 			StepCm = InStep;
 			H.SetNumUninitialized(GridN * GridN);
-			FMemory::Memcpy(H.GetData(), &Raw[16], static_cast<SIZE_T>(GridN) * GridN * 2);
-			UE_LOG(LogTemp, Display, TEXT("[Fuel] Sinai height field loaded: %dx%d nodes, %.3f cm step, %d bytes"), Num, Num, StepCm, Raw.Num());
+			if (Ver == 2)
+			{
+				FMemory::Memcpy(H.GetData(), &Raw[16], static_cast<SIZE_T>(GridN) * GridN * 4);
+			}
+			else
+			{
+				const int16* S16 = reinterpret_cast<const int16*>(&Raw[16]);
+				for (int32 I = 0; I < GridN * GridN; ++I) H[I] = S16[I];
+			}
+			UE_LOG(LogTemp, Display, TEXT("[Fuel] Sinai height field loaded: %dx%d nodes, %.3f cm step, %d bytes (v%d)"), Num, Num, StepCm, Raw.Num(), Ver);
 		}
 	};
 
@@ -585,7 +726,7 @@ namespace
 		const int32 IY = FMath::FloorToInt(FY);
 		const float U = FX - IX;
 		const float V = FY - IY;
-		const int16* G = F.H.GetData();
+		const int32* G = F.H.GetData();
 		const float ZA = static_cast<float>(G[IY * F.Num + IX]);
 		const float ZB = static_cast<float>(G[IY * F.Num + IX + 1]);
 		const float ZC = static_cast<float>(G[(IY + 1) * F.Num + IX]);
@@ -955,15 +1096,22 @@ FString FFuelTerrain::SinaiGridNameCm(float X, float Y)
 	const int32 Col = FMath::FloorToInt((LXM - FuelConst::SinaiGridMinLxM) / CellM);
 	const int32 Row = FMath::FloorToInt((FuelConst::SinaiGridMaxLyM - LYM) / CellM);
 	if (Col < 0 || Col >= FuelConst::SinaiGridCols || Row < 0 || Row >= FuelConst::SinaiGridRows) return TEXT("--");
-	return FString::Printf(TEXT("%c%d"), static_cast<TCHAR>(TEXT('A') + Col), Row + 1);
+	FString ColName;
+	if (Col < 26) ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + Col));
+	else { ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + (Col / 26) - 1)); ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + (Col % 26))); }
+	return FString::Printf(TEXT("%s%d"), *ColName, Row + 1);
 }
 
 bool FFuelTerrain::SinaiGridCenterCm(const FString& CellName, float& OutX, float& OutY)
 {
 	const FString Trim = CellName.TrimStartAndEnd().ToUpper();
-	if (Trim.Len() < 2) return false;
-	const int32 Col = static_cast<int32>(Trim[0] - TEXT('A'));
-	const int32 RowIdx = FCString::Atoi(*Trim.Mid(1)) - 1;
+	int32 Split = 0;
+	while (Split < Trim.Len() && Trim[Split] >= TEXT('A') && Trim[Split] <= TEXT('Z')) ++Split;
+	if (Split <= 0 || Split >= Trim.Len()) return false;
+	int32 Col = 0;
+	for (int32 I = 0; I < Split; ++I) Col = Col * 26 + static_cast<int32>(Trim[I] - TEXT('A') + 1);
+	Col -= 1;
+	const int32 RowIdx = FCString::Atoi(*Trim.Mid(Split)) - 1;
 	if (Col < 0 || Col >= FuelConst::SinaiGridCols || RowIdx < 0 || RowIdx >= FuelConst::SinaiGridRows) return false;
 	const float CellM = FuelConst::SinaiGridCellCm * 0.01f;
 	const float LXM = FuelConst::SinaiGridMinLxM + (Col + 0.5f) * CellM;
@@ -1119,6 +1267,23 @@ namespace FFuelTracks
 		}
 
 		S.bReady = true;
+	}
+
+	static int32 GActiveSinaiEvent = 0;
+
+	bool IsSinaiEvent(int32 EventIdx)
+	{
+		return EventIdx == 0 || EventIdx == 3 || EventIdx == 4 || EventIdx == 5;
+	}
+
+	void SetActiveEvent(int32 EventIdx)
+	{
+		GActiveSinaiEvent = IsSinaiEvent(EventIdx) ? EventIdx : 0;
+	}
+
+	int32 GetActiveEvent()
+	{
+		return GActiveSinaiEvent;
 	}
 
 	const FTrackData& Get(int32 EventIdx)

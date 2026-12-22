@@ -565,6 +565,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	if (!World || !Player) return;
 	const int32 Count = FFuelEvents::Count();
 	SelectedEvent = FMath::Clamp(EventIdx, 0, Count - 1);
+	FFuelTracks::SetActiveEvent(SelectedEvent); // routes / stage samplers / terrain layer lookups follow the selected event
 	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
 	Page = EFuelPage::Events;
 	Flow = EFuelFlow::Countdown;
@@ -675,6 +676,7 @@ void AFuelGameMode::StartFreeRide()
 {
 	if (!World || !Player) return;
 	SelectedEvent = 0;
+	FFuelTracks::SetActiveEvent(0);
 	Flow = EFuelFlow::FreeRide;
 	Page = EFuelPage::Events;
 	BannerTime = 0.f;
@@ -908,9 +910,9 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	V->CheckpointFlash = 1.f;
 	const bool bIsPlayer = (V == Player);
 
-	// P1: per-stage split + personal-best tracking on the 10-stage Sinai rally.
+	// P1: per-stage split + personal-best tracking on every multi-stage Sinai event (4 / 8 / 10 stages).
 		float SplitTime = -1.f, SplitDelta = 0.f;
-		bool bSinaiRally = (Def.GateControls.Num() == FuelConst::SinaiStageCount && Save);
+		bool bSinaiRally = (Def.bOpen && Def.GateControls.Num() >= 2 && Save);
 		if (bSinaiRally && bIsPlayer && V->RaceSeq >= 1 && V->RaceSeq <= Def.GateControls.Num())
 		{
 			FFuelGraphics::EnsureValid(Save);
@@ -1722,7 +1724,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			{
 				FActorSpawnParameters SP;
 				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				OverviewCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FVector(FuelConst::SinaiOriginXCm - 600000.f, -400000.f, 110000.f), FRotator(-20.f, 45.f, 0.f), SP);
+				OverviewCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FVector(FuelConst::SinaiOriginXCm - 1200000.f, -1200000.f, 650000.f), FRotator(-18.f, 45.f, 0.f), SP);
 				if (OverviewCam)
 				{
 					OPC->SetViewTarget(OverviewCam);
@@ -1743,7 +1745,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			AutoStageTime += Dt;
 			if (AutoStageTime >= 0.7f)
 			{
-				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm, 0.f, 210000.f), FRotator(-25.f, 45.f, 0.f));
+				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 200000.f, -500000.f, 880000.f), FRotator(-17.f, 28.f, 0.f));
 				AutoStage = 4; AutoStageTime = 0.f;
 			}
 			return;
@@ -1759,7 +1761,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			AutoStageTime += Dt;
 			if (AutoStageTime >= 0.7f)
 			{
-				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 200000.f, 0.f, 100000.f), FRotator(-58.f, -100.f, 0.f));
+				OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 80000.f, -180000.f, 300000.f), FRotator(-40.f, 12.f, 0.f));
 				AutoStage = 6; AutoStageTime = 0.f;
 			}
 			return;
@@ -1770,7 +1772,43 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			if (AutoStageTime >= 1.6f) { TakeShot(TEXT("Overview_RouteFootprint_40km")); AutoStage = 7; AutoStageTime = 0.f; }
 			return;
 		}
-		if (AutoStage == 7)
+		if (AutoStage == 7 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 0.7f && World)
+			{
+				FVector P, D;
+				P = World->SinaiStagePointCm(1, 0.45f, &D);
+				OverviewCam->SetActorLocationAndRotation(P - D * 90000.f + FVector(0.f, 0.f, 80000.f), FRotator(-24.f, D.Rotation().Yaw, 0.f));
+				AutoStage = 8; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 8 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.6f) { TakeShot(TEXT("DuneRidge_SS02_Air")); AutoStage = 9; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 9 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 0.7f && World)
+			{
+				FVector P, D;
+				P = World->SinaiStagePointCm(7, 0.50f, &D);
+				OverviewCam->SetActorLocationAndRotation(P - D * 90000.f + FVector(0.f, 0.f, 75000.f), FRotator(-24.f, D.Rotation().Yaw, 0.f));
+				AutoStage = 10; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 10 && OverviewCam)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.6f) { TakeShot(TEXT("DuneRidge_SS08_Air")); AutoStage = 11; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 11)
 		{
 			AutoStageTime += Dt;
 			if (AutoStageTime >= 0.9f) ExitAutoDemo();

@@ -12,13 +12,15 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UTextRenderComponent;
 
-/** Samples the Sinai rally ribbon (Event 0, open route) by stage and metres travelled into that stage. */
+/** Samples one Sinai event's rally ribbon (open route) by stage and metres travelled into that stage. */
 struct FUELRACE_API FFuelSinaiRouteSampler
 {
 	const FTrackData* T = nullptr;
+	int32 EventIdx = 0;
+	int32 NumStages = FuelConst::SinaiStageCount;
 	int32 GateSample[FuelConst::SinaiStageCount + 1]; // sample index of the stage start / finish boundaries
 
-	void Init();
+	void Init(int32 InEventIdx = -1);
 	float StageStartDist(int32 Stage) const;
 	float StageLen(int32 Stage) const;
 	// World cm on the centreline (or LateralM to the right) at AtM metres into Stage; snaps Z to the carved terrain.
@@ -52,6 +54,8 @@ public:
 
 	/** Road ribbon visibility (route view: Event 0 or the free-roam / menu backdrop show it). Also clears tyre tracks when hidden. */
 	void SetRoadVisible(bool bVisible);
+	void BuildRoadForEvent(int32 EvIdx);
+	void BuildCorridorMeshForEvent(int32 EvIdx);
 	/** Dev-only QA grid matrix (100 m cells A1..S20) visibility toggle; no-op in Shipping builds. */
 	void SetDevGridVisible(bool bVisible);
 	bool IsDevGridVisible() const { return bDevGridVisible; }
@@ -60,6 +64,9 @@ protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> TerrainChunks;
+	// <=2.5 m detail mesh within +-100 m of every stage (2.5 m along the route, 2.5 m lateral near the road,
+	// coarser out to 100 m). Rides the exact height field; hides the 19.5 m base terrain triangles near play.
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CorridorChunks;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> SeaMesh;
 	// Non-playable low-detail desert skirt from the 40 km edge out to the horizon (hides the square map boundary).
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> HorizonLandMesh;
@@ -79,6 +86,7 @@ protected:
 	UPROPERTY() TObjectPtr<AFuelWorld> Host;
 
 	void BuildTerrain();
+	void BuildCorridorMesh();
 	void BuildHorizonLand();
 	void BuildSea();
 	void BuildRoad();

@@ -133,13 +133,13 @@ namespace FuelConst
 	constexpr int32 SinaiTerrainCells = 2048;     // 2049^2 verts (~19.5 m cells == Content/Data/SinaiHeight.bin nodes)
 	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
 	constexpr int32 SinaiStageCount = 10;
-	// Dev-only QA matrix laid over the Sinai route region: 100 m cells, columns A..S (local lx -300..1600 m),
-	// rows 1..20 (row 1 = north, local ly 600..700 m down to row 20 = ly -1300..-1200 m).
-	constexpr int32 SinaiGridCols = 19;
-	constexpr int32 SinaiGridRows = 20;
-	constexpr float SinaiGridCellCm = 10000.f;
-	constexpr float SinaiGridMinLxM = -300.f;
-	constexpr float SinaiGridMaxLyM = 700.f;
+	// Dev QA matrix on the 40 km Sinai map: 1 km cells, columns A..AN (local lx -20000..20000 m),
+	// rows 1..40 (row 1 = north, ly 19000..20000 m down to row 40 = ly -20000..-19000 m).
+	constexpr int32 SinaiGridCols = 40;
+	constexpr int32 SinaiGridRows = 40;
+	constexpr float SinaiGridCellCm = 100000.f;
+	constexpr float SinaiGridMinLxM = -20000.f;
+	constexpr float SinaiGridMaxLyM = 20000.f;
 }
 
 namespace FFuelTerrain
@@ -180,6 +180,10 @@ namespace FFuelTracks
 {
 	void EnsureInit();
 	const FTrackData& Get(int32 EventIdx);
+	// Event whose Sinai geometry drives stage samplers / terrain layer lookups (set by AFuelGameMode::StartEvent).
+	void SetActiveEvent(int32 EventIdx);
+	int32 GetActiveEvent();
+	bool IsSinaiEvent(int32 EventIdx);
 	int32 NearestSampleIndex(int32 EventIdx, const FVector& Pos);
 	FVector ControlPosCm(int32 EventIdx, int32 ControlIdx);
 	FVector ControlDir(int32 EventIdx, int32 ControlIdx);

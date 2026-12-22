@@ -1,0 +1,330 @@
+{
+  "grid": 4,
+  "core_px": 1024,
+  "overlap_px": 96,
+  "global_px": 4097,
+  "ground_m_per_px": 9.765625,
+  "garea_res": 1024,
+  "tiles": [
+    {
+      "id": "r0_c0",
+      "row": 0,
+      "col": 0,
+      "core_px": [
+        0,
+        0,
+        1120,
+        1120
+      ],
+      "crop_px_global": [
+        0,
+        0,
+        1120,
+        1120
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r0_c0.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r0_c1",
+      "row": 0,
+      "col": 1,
+      "core_px": [
+        1024,
+        0,
+        2048,
+        1120
+      ],
+      "crop_px_global": [
+        928,
+        0,
+        2144,
+        1120
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r0_c1.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r0_c2",
+      "row": 0,
+      "col": 2,
+      "core_px": [
+        2048,
+        0,
+        3072,
+        1120
+      ],
+      "crop_px_global": [
+        1952,
+        0,
+        3168,
+        1120
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r0_c2.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r0_c3",
+      "row": 0,
+      "col": 3,
+      "core_px": [
+        3072,
+        0,
+        4001,
+        1120
+      ],
+      "crop_px_global": [
+        2976,
+        0,
+        4097,
+        1120
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r0_c3.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r1_c0",
+      "row": 1,
+      "col": 0,
+      "core_px": [
+        0,
+        1024,
+        1120,
+        2048
+      ],
+      "crop_px_global": [
+        0,
+        928,
+        1120,
+        2144
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r1_c0.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r1_c1",
+      "row": 1,
+      "col": 1,
+      "core_px": [
+        1024,
+        1024,
+        2048,
+        2048
+      ],
+      "crop_px_global": [
+        928,
+        928,
+        2144,
+        2144
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r1_c1.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r1_c2",
+      "row": 1,
+      "col": 2,
+      "core_px": [
+        2048,
+        1024,
+        3072,
+        2048
+      ],
+      "crop_px_global": [
+        1952,
+        928,
+        3168,
+        2144
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r1_c2.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r1_c3",
+      "row": 1,
+      "col": 3,
+      "core_px": [
+        3072,
+        1024,
+        4001,
+        2048
+      ],
+      "crop_px_global": [
+        2976,
+        928,
+        4097,
+        2144
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r1_c3.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r2_c0",
+      "row": 2,
+      "col": 0,
+      "core_px": [
+        0,
+        2048,
+        1120,
+        3072
+      ],
+      "crop_px_global": [
+        0,
+        1952,
+        1120,
+        3168
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r2_c0.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r2_c1",
+      "row": 2,
+      "col": 1,
+      "core_px": [
+        1024,
+        2048,
+        2048,
+        3072
+      ],
+      "crop_px_global": [
+        928,
+        1952,
+        2144,
+        3168
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r2_c1.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r2_c2",
+      "row": 2,
+      "col": 2,
+      "core_px": [
+        2048,
+        2048,
+        3072,
+        3072
+      ],
+      "crop_px_global": [
+        1952,
+        1952,
+        3168,
+        3168
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r2_c2.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r2_c3",
+      "row": 2,
+      "col": 3,
+      "core_px": [
+        3072,
+        2048,
+        4001,
+        3072
+      ],
+      "crop_px_global": [
+        2976,
+        1952,
+        4097,
+        3168
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r2_c3.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r3_c0",
+      "row": 3,
+      "col": 0,
+      "core_px": [
+        0,
+        3072,
+        1120,
+        4001
+      ],
+      "crop_px_global": [
+        0,
+        2976,
+        1120,
+        4097
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r3_c0.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r3_c1",
+      "row": 3,
+      "col": 1,
+      "core_px": [
+        1024,
+        3072,
+        2048,
+        4001
+      ],
+      "crop_px_global": [
+        928,
+        2976,
+        2144,
+        4097
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r3_c1.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r3_c2",
+      "row": 3,
+      "col": 2,
+      "core_px": [
+        2048,
+        3072,
+        3072,
+        4001
+      ],
+      "crop_px_global": [
+        1952,
+        2976,
+        3168,
+        4097
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r3_c2.terrain",
+      "height_png16_max_m": 1200.0
+    },
+    {
+      "id": "r3_c3",
+      "row": 3,
+      "col": 3,
+      "core_px": [
+        3072,
+        3072,
+        4001,
+        4001
+      ],
+      "crop_px_global": [
+        2976,
+        2976,
+        4097,
+        4097
+      ],
+      "overlap_px": 96,
+      "terrain": "ArtSource/Gaea/tiles/SinaiTile_r3_c3.terrain",
+      "height_png16_max_m": 1200.0
+    }
+  ]
+}

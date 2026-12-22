@@ -46,31 +46,36 @@ namespace FuelSinaiLocal
 // =================================================================================================
 // FFuelSinaiRouteSampler
 // =================================================================================================
-void FFuelSinaiRouteSampler::Init()
+void FFuelSinaiRouteSampler::Init(int32 InEventIdx)
 {
-	T = &FFuelTracks::Get(0);
+	EventIdx = (InEventIdx < 0) ? FFuelTracks::GetActiveEvent() : InEventIdx;
+	if (!FFuelTracks::IsSinaiEvent(EventIdx)) EventIdx = 0;
+	T = &FFuelTracks::Get(EventIdx);
+	const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+	NumStages = FMath::Clamp(Def.GateControls.Num(), 1, FuelConst::SinaiStageCount);
+	for (int32 K = 0; K <= FuelConst::SinaiStageCount; ++K) GateSample[K] = 0;
 	GateSample[0] = T->ControlToSample.IsValidIndex(0) ? T->ControlToSample[0] : 0;
-	for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+	for (int32 K = 0; K < NumStages; ++K)
 	{
-		const int32 Ctrl = FFuelTracks::GateControl(0, K);
+		const int32 Ctrl = FFuelTracks::GateControl(EventIdx, K);
 		GateSample[K + 1] = T->ControlToSample.IsValidIndex(Ctrl) ? T->ControlToSample[Ctrl] : T->Samples.Num() - 1;
 	}
 }
 
 float FFuelSinaiRouteSampler::StageStartDist(int32 Stage) const
 {
-	return T->SampleDistances[GateSample[FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)]];
+	return T->SampleDistances[GateSample[FMath::Clamp(Stage, 0, FMath::Max(0, NumStages - 1))]];
 }
 
 float FFuelSinaiRouteSampler::StageLen(int32 Stage) const
 {
-	const int32 K = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
-	return T->SampleDistances[GateSample[K + 1]] - T->SampleDistances[GateSample[K]];
+	const int32 K = FMath::Clamp(Stage, 0, FMath::Max(0, NumStages - 1));
+	return FMath::Max(0.f, T->SampleDistances[GateSample[K + 1]] - T->SampleDistances[GateSample[K]]);
 }
 
 FVector FFuelSinaiRouteSampler::PosAt(int32 Stage, float AtM, FVector* OutDir, float LateralM) const
 {
-	const int32 K = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
+	const int32 K = FMath::Clamp(Stage, 0, FMath::Max(0, NumStages - 1));
 	const int32 S0 = GateSample[K], S1 = GateSample[K + 1];
 	const float D0 = T->SampleDistances[S0];
 	const float Target = FMath::Clamp(D0 + AtM, D0, T->SampleDistances[S1]);
@@ -141,6 +146,7 @@ void AFuelSinaiMap::Build(AFuelWorld* InHost)
 {
 	Host = InHost;
 	BuildTerrain();
+	BuildCorridorMesh();
 	BuildHorizonLand();
 	BuildSea();
 	BuildRoad();
@@ -162,16 +168,16 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 FVector AFuelSinaiMap::StagePointCm(int32 Stage, float Fraction, FVector* OutDir) const
 {
 	FFuelSinaiRouteSampler RS;
-	RS.Init();
-	const int32 K = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
+	RS.Init(FFuelTracks::GetActiveEvent());
+	const int32 K = FMath::Clamp(Stage, 0, FMath::Max(0, RS.NumStages - 1));
 	return RS.PosAt(K, RS.StageLen(K) * FMath::Clamp(Fraction, 0.f, 1.f), OutDir);
 }
 
 float AFuelSinaiMap::StageLengthM(int32 Stage) const
 {
 	FFuelSinaiRouteSampler RS;
-	RS.Init();
-	const int32 K = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
+	RS.Init(FFuelTracks::GetActiveEvent());
+	const int32 K = FMath::Clamp(Stage, 0, FMath::Max(0, RS.NumStages - 1));
 	return RS.StageLen(K);
 }
 
@@ -320,6 +326,105 @@ void AFuelSinaiMap::BuildTerrain()
 	(void)TerrainMat;
 }
 
+// -------------------------------------------------------------------------------------------------
+// Near-route detail mesh: 2.5 m along the ribbon, 2.5 m lateral within +-40 m and 5 m lateral out to 100 m.
+// It samples the exact 4097^2 height field (FFuelTerrain::SinaiMeshHeightCm), so the road ribbon and
+// ground strips still sit on the same surface, while the 19.5 m base mesh no longer shows triangles or
+// stair-step ridges at ground level. Outer column sinks 40 cm to bury the seam under the base terrain.
+// Height of the *rendered* 2049-vertex base terrain triangle at (X,Y): bilinear interpolation of the coarse grid
+// samples. Ribbons / detail meshes must clear this, not the finer analytic height, or the coarse mesh pokes through.
+static float SinaiCoarseMeshZCm(float X, float Y)
+{
+	const float Half = FuelConst::SinaiHalfCm;
+	const float OX = FuelConst::SinaiOriginXCm;
+	const float Step = (Half * 2.f) / static_cast<float>(FuelConst::SinaiTerrainCells);
+	const float FX = FMath::Clamp((X - (OX - Half)) / Step, 0.f, static_cast<float>(FuelConst::SinaiTerrainCells) - 0.001f);
+	const float FY = FMath::Clamp((Y + Half) / Step, 0.f, static_cast<float>(FuelConst::SinaiTerrainCells) - 0.001f);
+	const int32 IX = FMath::FloorToInt(FX), IY = FMath::FloorToInt(FY);
+	const float TX = FX - IX, TY = FY - IY;
+	const float X0 = OX - Half + IX * Step, X1 = X0 + Step;
+	const float Y0 = -Half + IY * Step, Y1 = Y0 + Step;
+	const float Z00 = FFuelTerrain::HeightCm(X0, Y0), Z10 = FFuelTerrain::HeightCm(X1, Y0);
+	const float Z01 = FFuelTerrain::HeightCm(X0, Y1), Z11 = FFuelTerrain::HeightCm(X1, Y1);
+	// Match BuildTerrain() exactly: diagonal B(IX+1,IY) -> C(IX,IY+1).
+	if (TX + TY <= 1.f) return Z00 + (Z10 - Z00) * TX + (Z01 - Z00) * TY;
+	return Z11 + (Z01 - Z11) * (1.f - TX) + (Z10 - Z11) * (1.f - TY);
+}
+
+void AFuelSinaiMap::BuildCorridorMesh()
+{
+	BuildCorridorMeshForEvent(FFuelTracks::GetActiveEvent());
+}
+
+void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
+{
+	using namespace FuelSinaiLocal;
+	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
+	for (UProceduralMeshComponent* C : CorridorChunks) { if (C) C->DestroyComponent(); }
+	CorridorChunks.Reset();
+	TArray<float> Offs;
+	for (float O = -100.f; O < -40.f - 0.1f; O += 5.f) Offs.Add(O);
+	for (float O = -40.f; O <= 40.f + 0.1f; O += 2.5f) Offs.Add(O);
+	for (float O = 45.f; O <= 100.f + 0.1f; O += 5.f) Offs.Add(O);
+	const int32 NC = Offs.Num();
+	// Detail strip for the active event only: 36 overlapping strips (all four events) z-fought into black bands from the air.
+	const int32 Ev = FFuelTracks::IsSinaiEvent(EvIdx) ? EvIdx : 0;
+	{
+	FFuelSinaiRouteSampler RS; RS.Init(Ev);
+	for (int32 Stage = 0; Stage < RS.NumStages; ++Stage)
+	{
+		const float Len = RS.StageLen(Stage);
+		const int32 Rows = FMath::Clamp(FMath::CeilToInt(Len / 2.5f) + 1, 2, 4000);
+		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
+		TArray<FVector2D> UVs, UV1, UV2, UV3; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+		Verts.Reserve(Rows * NC); Normals.Reserve(Rows * NC); UVs.Reserve(Rows * NC); Colors.Reserve(Rows * NC);
+		UV1.Reserve(Rows * NC); UV2.Reserve(Rows * NC); UV3.Reserve(Rows * NC); Tris.Reserve((Rows - 1) * (NC - 1) * 6);
+		for (int32 I = 0; I < Rows; ++I)
+		{
+			const float At = Len * static_cast<float>(I) / static_cast<float>(Rows - 1);
+			FVector D;
+			const FVector P = RS.PosAt(Stage, At, &D, 0.f);
+			const FVector R(-D.Y, D.X, 0.f);
+			for (int32 J = 0; J < NC; ++J)
+			{
+				const float Off = Offs[J];
+				const FVector Q = P + R * (Off * 100.f);
+				// Clear the rendered coarse base mesh (not just the analytic height) so the base terrain can never poke
+				// through the road / detail strip, independent of how rough the DEM is around the corridor.
+				float Z = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y) + 4.f, SinaiCoarseMeshZCm(Q.X, Q.Y) + 6.f);
+				if (FMath::Abs(Off) > 99.5f) Z -= 6.f;
+				Verts.Add(FVector(Q.X, Q.Y, Z));
+				Normals.Add(FFuelTerrain::NormalAt(Q.X, Q.Y));
+				UVs.Add(FVector2D(Q.X / 4200.f, Q.Y / 4200.f));
+				UV1.Add(FVector2D::ZeroVector); UV2.Add(FVector2D::ZeroVector); UV3.Add(FVector2D::ZeroVector);
+				Colors.Add(FLinearColor::White);
+				Tangents.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+			}
+		}
+		for (int32 I = 0; I < Rows - 1; ++I)
+		{
+			for (int32 J = 0; J < NC - 1; ++J)
+			{
+				const int32 A = I * NC + J, B = A + 1, C = (I + 1) * NC + J, Dd = C + 1;
+				Tris.Add(A); Tris.Add(C); Tris.Add(B);
+				Tris.Add(B); Tris.Add(C); Tris.Add(Dd);
+			}
+		}
+		UProceduralMeshComponent* Comp = NewObject<UProceduralMeshComponent>(this, NAME_None);
+		AddInstanceComponent(Comp);
+		Comp->SetupAttachment(SceneRoot);
+		Comp->RegisterComponent();
+		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Comp->SetMobility(EComponentMobility::Movable);
+		Comp->bUseAsyncCooking = false;
+		Comp->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, UV1, UV2, UV3, Colors, Tangents, false, false);
+		if (TerrainMat) Comp->SetMaterial(0, TerrainMat);
+		Comp->SetCastShadow(false); // 2 cm strip above the base mesh would otherwise self-shadow into black bands from altitude
+		CorridorChunks.Add(Comp);
+	}
+	}
+}
+
 void AFuelSinaiMap::BuildHorizonLand()
 {
 	using namespace FuelSinaiLocal;
@@ -356,15 +461,25 @@ void AFuelSinaiMap::BuildHorizonLand()
 		const float EdgeZ = FFuelTerrain::HeightCm(OX + CX * 100.f, CY * 100.f);
 		const float DOut = FMath::Max(FMath::Abs(LX), FMath::Abs(LY)) - HalfM;
 		if (DOut <= 0.f) return EdgeZ;
-		const float T = SS(0.f, 8500.f, DOut);
-		float Outer = 3300.f
-			+ 1100.f * FMath::Sin(LX * 0.00021f + 0.4f)
-			+ 800.f * FMath::Sin(LY * 0.00017f + 1.7f)
-			+ 600.f * FMath::Sin((LX + LY) * 0.00031f + 0.9f)
-			+ 450.f * FMath::Sin(LX * 0.00057f - LY * 0.00043f + 2.3f);
-		const float CoastD = (LX + LY) * 0.70710678f;
-		Outer = FMath::Lerp(-2500.f, Outer, SS(40.f, 1200.f, CoastD));
-		return FMath::Lerp(EdgeZ, Outer, T);
+		const float T = SS(0.f, 14000.f, DOut);
+		if (EdgeZ < -70.f)
+		{
+			// Sea continues out to the horizon with gently deepening bathymetry (no square shelf edge).
+			const float Dp = 2200.f * T + 900.f * T * (0.5f + 0.5f * FMath::Sin(LX * 0.00011f + LY * 0.00007f));
+			return FMath::Lerp(EdgeZ, FMath::Min(EdgeZ, -700.f) - Dp, T);
+		}
+		// Land: continue the real relief and grow dune chains / rocky massifs outward, so the 40 km edge
+		// never reads as a cut slab. 20-95 m undulation, stronger inland (+x / +y) than along the shore.
+		const float Inland = FMath::Clamp((LX * 0.55f + LY * 0.55f) / 14000.f + 0.35f, 0.f, 1.f);
+		float Roll = 0.f;
+		Roll += 900.f * FMath::Sin(LX * 0.00027f + LY * 0.00011f + 0.3f);
+		Roll += 650.f * FMath::Sin(LX * 0.00013f - LY * 0.00031f + 1.8f);
+		Roll += 420.f * FMath::Sin(LX * 0.00061f + LY * 0.00053f + 0.9f);
+		Roll += 240.f * FMath::Sin(LX * 0.00131f - LY * 0.00107f + 2.2f);
+		const float Ridge = FMath::Pow(FMath::Abs(FMath::Sin((LX * 0.00019f + LY * 0.00023f) + 0.6f * FMath::Sin(LY * 0.00008f))), 2.2f);
+		float Outer = 1600.f + 2300.f * Inland + Roll * (0.50f + 0.35f * Inland) + 7200.f * Ridge * Inland * Inland;
+		Outer = FMath::Max(Outer, 400.f);
+		return FMath::Lerp(EdgeZ, EdgeZ * 0.35f + Outer, T);
 	};
 
 	auto AddGrid = [&](float X0, float X1, float Y0, float Y1, int32 NX, int32 NY)
@@ -400,11 +515,12 @@ void AFuelSinaiMap::BuildHorizonLand()
 	};
 
 	const float Inn = HalfCm;
-	AddGrid(OX - OutCm, OX + OutCm, Inn, OutCm, 96, 36);      // north
-	AddGrid(OX - OutCm, OX + OutCm, -OutCm, -Inn, 96, 36);    // south
-	AddGrid(OX - OutCm, OX - Inn, -Inn, Inn, 36, 40);         // west
-	AddGrid(OX + Inn, OX + OutCm, -Inn, Inn, 36, 40);         // east
+	AddGrid(OX - OutCm, OX + OutCm, Inn, OutCm, 220, 76);       // north
+	AddGrid(OX - OutCm, OX + OutCm, -OutCm, -Inn, 220, 76);     // south
+	AddGrid(OX - OutCm, OX - Inn, -Inn, Inn, 76, 90);           // west
+	AddGrid(OX + Inn, OX + OutCm, -Inn, Inn, 76, 90);           // east
 	HorizonLandMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, UV1, UV2, UV3, Colors, Tangents, false, false);
+	HorizonLandMesh->SetCastShadow(false);
 	if (TerrainMat) HorizonLandMesh->SetMaterial(0, TerrainMat);
 }
 
@@ -417,20 +533,37 @@ void AFuelSinaiMap::BuildSea()
 	const float HalfM = FuelConst::SinaiHalfCm * 0.01f; // 20 km
 	const int32 Cells = 512;                            // 78 m cells: keeps the 40 km coastline / surf band readable
 	const float StepCm = (HalfM * 2.f * 100.f) / static_cast<float>(Cells);
-	const FLinearColor Deep(0.005f, 0.055f, 0.175f, 1.f);
-	const FLinearColor Shallow(0.020f, 0.46f, 0.48f, 1.f);
-	const FLinearColor Foam(0.92f, 0.96f, 0.95f, 1.f);
-	auto SeaColor = [&](float LXm, float LYm) -> FLinearColor
+	const FLinearColor Deep(0.004f, 0.040f, 0.130f, 1.f);
+	const FLinearColor Mid(0.010f, 0.130f, 0.260f, 1.f);
+	const FLinearColor Shelf(0.018f, 0.330f, 0.400f, 1.f);
+	const FLinearColor Aqua(0.060f, 0.560f, 0.520f, 1.f);
+	const FLinearColor Foam(0.94f, 0.97f, 0.96f, 1.f);
+	// Real coastline distance in metres: sample the height field along 8 rays for the first land hit.
+	auto ShoreDistM = [&](float LXM, float LYM) -> float
 	{
-		const float CoastD = (LXm + LYm) * 0.70710678f;
-		// 40 km Red Sea: a broad turquoise shelf (~9 km) before the deep blue; old 4 km map only had ~700 m.
-		// The shelf has to read from the 40 km overview cameras, where the visible sea starts 6-13 km offshore.
-		const float Shal = FMath::Clamp(1.f - SS(-9000.f, 0.f, CoastD), 0.f, 1.f);
-		FLinearColor C = FMath::Lerp(Deep, Shallow, FMath::Pow(Shal, 1.10f));
-		// P0: double surf line - a wide turquoise-white wash followed by a crisp breaker band right at the beach.
-		const float Wash = SS(-260.f, -50.f, CoastD) * (1.f - SS(-8.f, 70.f, CoastD));
-		const float Surf = SS(-150.f, -38.f, CoastD) * (1.f - SS(-20.f, 30.f, CoastD));
-		C = FMath::Lerp(C, Foam, FMath::Clamp(Wash * 0.40f + Surf * 0.68f, 0.f, 1.f) * 0.82f);
+		for (float D = 60.f; D < 15000.f; D *= 1.34f)
+		{
+			for (int32 A = 0; A < 8; ++A)
+			{
+				const float Rad = A * 0.78539816f;
+				const float PX = OX + (LXM + FMath::Cos(Rad) * D) * 100.f;
+				const float PY = (LYM + FMath::Sin(Rad) * D) * 100.f;
+				if (FFuelTerrain::HeightCm(PX, PY) > 40.f) return D;
+			}
+		}
+		return 15000.f;
+	};
+	auto SeaColor = [&](float DistM) -> FLinearColor
+	{
+		const float Km = DistM * 0.001f;
+		FLinearColor C;
+		if (Km < 0.45f) C = FMath::Lerp(Aqua, Shelf, FMath::Clamp(Km / 0.45f, 0.f, 1.f));
+		else if (Km < 3.0f) C = FMath::Lerp(Shelf, Mid, FMath::Clamp((Km - 0.45f) / 2.55f, 0.f, 1.f));
+		else C = FMath::Lerp(Mid, Deep, FMath::Clamp((Km - 3.0f) / 8.0f, 0.f, 1.f));
+		// wide white shore wash right at the waterline; outer breaker lines come from M_Sea using VertexColor.A
+		const float Wash = FMath::Clamp(1.f - DistM / 55.f, 0.f, 1.f);
+		C = FMath::Lerp(C, Foam, Wash * 0.75f);
+		C.A = FMath::Clamp(DistM / 16000.f, 0.f, 1.f);
 		return C;
 	};
 	TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
@@ -467,7 +600,10 @@ void AFuelSinaiMap::BuildSea()
 		Verts.Add(FVector(OX + LXM * 100.f, LYM * 100.f, 0.f));
 		Normals.Add(FVector::UpVector);
 		UVs.Add(FVector2D(LXM / 120.f, LYM / 120.f));
-		Colors.Add(SeaColor(LXM, LYM));
+		const float SDist = ShoreDistM(LXM, LYM);
+		FLinearColor SC = SeaColor(SDist);
+		UVs[UVs.Num() - 1] = FVector2D(SDist * 0.001f, 0.f);   // km to shore for foam bands in M_Sea
+		Colors.Add(SC);
 		VM.Add(Key, Idx);
 		return Idx;
 	};
@@ -477,15 +613,15 @@ void AFuelSinaiMap::BuildSea()
 		{
 			const float LX0 = -HalfM + IX * StepCm * 0.01f, LY0 = -HalfM + IY * StepCm * 0.01f;
 			const float LX1 = LX0 + StepCm * 0.01f, LY1 = LY0 + StepCm * 0.01f;
-			const float MinCoast = (LX0 + LY0) * 0.70710678f; // smallest corner (south-west)
-			const float MaxCoast = (LX1 + LY1) * 0.70710678f;
-			// P0: cover every cell that touches the coast (3-cell surf band) or any depression dug below sea level.
-			if (MinCoast > 240.f)
+			// Emit any cell that is sea or within the low beach band (real DEM coastline, not a diagonal line).
+			float MinZ = 1e9f;
+			for (int32 K = 0; K < 4; ++K)
 			{
-				const float MX = OX + (LX0 + LX1) * 50.f;
-				const float MY = (LY0 + LY1) * 50.f;
-				if (FFuelTerrain::SinaiMeshHeightCm(MX, MY) > -130.f) continue; // fully inland and above sea level
+				const float QX = OX + (K & 1 ? LX1 : LX0) * 100.f;
+				const float QY = (K & 2 ? LY1 : LY0) * 100.f;
+				MinZ = FMath::Min(MinZ, FFuelTerrain::HeightCm(QX, QY));
 			}
+			if (MinZ > 160.f) continue;
 			const int32 A = VertIdx(IX, IY), B = VertIdx(IX + 1, IY), C = VertIdx(IX, IY + 1), D = VertIdx(IX + 1, IY + 1);
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
@@ -505,16 +641,24 @@ void AFuelSinaiMap::BuildSea()
 
 void AFuelSinaiMap::BuildRoad()
 {
+	BuildRoadForEvent(0);
+}
+
+void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
+{
 	using namespace FuelSinaiLocal;
 	UProceduralMeshComponent* M = RoadMesh;
 	if (!M) return;
 	if (!RoadMaster) RoadMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiRoad.M_SinaiRoad"));
-	const FTrackData& T = FFuelTracks::Get(0);
-	FFuelSinaiRouteSampler RS; RS.Init();
+	EvIdx = FFuelTracks::IsSinaiEvent(EvIdx) ? EvIdx : 0;
 	M->ClearAllMeshSections();
+	M->SetCastShadow(false); // road ribbon is 1-3 cm above terrain: casting shadows made dithered black bands in aerial shots
 	InitTireTrackMesh();
-	for (int32 Stage = 0; Stage < FuelConst::SinaiStageCount; ++Stage)
+	const FTrackData& T = FFuelTracks::Get(EvIdx);
+	FFuelSinaiRouteSampler RS; RS.Init(EvIdx);
+	for (int32 Stage = 0; Stage < RS.NumStages; ++Stage)
 	{
+		const int32 Section = Stage;
 		const int32 S0 = RS.GateSample[Stage], S1 = RS.GateSample[Stage + 1];
 		if (S1 <= S0) continue;
 		const float HalfW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage);
@@ -536,10 +680,10 @@ void AFuelSinaiMap::BuildRoad()
 				const FVector Q = P + R * Offs[J];
 				// Glue the ribbon to the *rendered* terrain triangles (not the analytic surface) and float it a few
 				// centimetres clear so the coarse 8.9 m terrain mesh can never poke through the road.
-				const float BaseZ = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y);
+				const float BaseZ = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y), SinaiCoarseMeshZCm(Q.X, Q.Y) + 9.f);
 				const bool bShoulder = (J == 0 || J == Cols - 1);
-				// Road keeps a slight crown; the 1.9 m shoulder columns tuck down to the ground and blend to local sand.
-				const float Z = BaseZ + (bShoulder ? 0.4f : 1.2f + (J == 2 ? 1.8f : 0.f));
+				// Road crown +11/13 cm above the coarse mesh and +4 cm above the corridor detail strip (no z-fight).
+				const float Z = BaseZ + (bShoulder ? 2.f : 3.f + (J == 2 ? 2.f : 0.f));
 				Verts.Add(FVector(Q.X, Q.Y, Z));
 				Normals.Add(J == 2 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
 				UVs.Add(FVector2D(U, VCoord[J]));
@@ -555,11 +699,12 @@ void AFuelSinaiMap::BuildRoad()
 				Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
 			}
 		}
-		M->CreateMeshSection_LinearColor(Stage, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
+		M->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 		if (RoadMaster)
 		{
 			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(RoadMaster, this);
-			const FString TexName = FString::Printf(TEXT("T_Sinai_RoadSS%d"), Stage + 1);
+			const int32 TexStage = Stage % 10 + 1;
+			const FString TexName = FString::Printf(TEXT("T_Sinai_RoadSS%d"), TexStage);
 			if (UTexture* Tex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName)))
 			{
 				MID->SetTextureParameterValue(TEXT("Tex"), Tex);
@@ -570,7 +715,7 @@ void AFuelSinaiMap::BuildRoad()
 			if (!Nrm) Nrm = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_Sinai_Flat_N.T_Sinai_Flat_N"));
 			if (Nrm) MID->SetTextureParameterValue(TEXT("NormalTex"), Nrm);
 			MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
-			M->SetMaterial(Stage, MID);
+			M->SetMaterial(Section, MID);
 			MapMIDs.Add(MID);
 		}
 	}
@@ -706,7 +851,7 @@ void AFuelSinaiMap::BuildOverlays()
 	if (!OverlayMesh) return;
 	if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
 	const FTrackData& T = FFuelTracks::Get(0);
-	FFuelSinaiRouteSampler RS; RS.Init();
+	FFuelSinaiRouteSampler RS; RS.Init(0);
 	OverlayMesh->ClearAllMeshSections();
 
 	int32 Section = 0;
@@ -775,7 +920,7 @@ void AFuelSinaiMap::BuildOverlays()
 				// The wind-rippled aerial sand photo is far paler/creamier than the Sinai vertex-coloured dunes;
 				// tint it down to the dune palette so the flanking sheet melts into the ground instead of reading as a pale mat.
 				if (FCString::Stricmp(TexName, TEXT("T_PH_DuneSand")) == 0)
-					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.80f, 0.68f, 0.52f));
+					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.96f, 0.95f, 0.93f));
 				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_SaltPan")) == 0)
 					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.94f, 0.94f, 0.92f));
 				OverlayMesh->SetMaterial(Section, MID);
@@ -973,7 +1118,12 @@ void AFuelSinaiMap::BuildDevGrid()
 	// UTextRender geometry lies in its local YZ plane (text right = +Y, text up = +Z, faces +X). Flat-on-the-ground
 	// text is unreadable from the chase camera, so every cell id is an upright sign rotated to face the oncoming
 	// driver: normal = -route tangent, up = world Z, right = cross(up, normal).
-	const TArray<FVector>& RSamples = FFuelTracks::Get(0).Samples;
+	TArray<FVector> AllSamples;
+	{
+		static const int32 GridEvents[4] = { 0, 3, 4, 5 };
+		for (int32 E = 0; E < 4; ++E) AllSamples.Append(FFuelTracks::Get(GridEvents[E]).Samples);
+	}
+	const TArray<FVector>& RSamples = AllSamples;
 	const int32 RSampleCount = RSamples.Num();
 	for (int32 R = 0; R < Rows; ++R)
 	{
@@ -999,7 +1149,10 @@ void AFuelSinaiMap::BuildDevGrid()
 			const FVector ZAxis(0.f, 0.f, 1.f);
 			const FVector YAxis = FVector::CrossProduct(ZAxis, XAxis);
 			const FRotator SignRot = FMatrix(XAxis, YAxis, ZAxis, FVector::ZeroVector).Rotator();
-			const FString Name = FString::Printf(TEXT("%c%d"), static_cast<TCHAR>(TEXT('A') + C), R + 1);
+			FString ColName;
+				if (C < 26) ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + C));
+				else { ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + (C / 26) - 1)); ColName.AppendChar(static_cast<TCHAR>(TEXT('A') + (C % 26))); }
+				const FString Name = FString::Printf(TEXT("%s%d"), *ColName, R + 1);
 			UTextRenderComponent* Tx = NewObject<UTextRenderComponent>(this);
 			AddInstanceComponent(Tx);
 			Tx->SetMobility(EComponentMobility::Movable);
@@ -1148,7 +1301,7 @@ void AFuelSinaiMap::BuildProps()
 	using namespace FuelSinaiLocal;
 	auto Path = [](const TCHAR* Name) { return FString::Printf(TEXT("/Game/FuelRace/Meshes/%s.%s"), Name, Name); };
 	FFuelSinaiRouteSampler RS;
-	RS.Init();
+	RS.Init(0);
 	auto YawOf = [](const FVector& D) { return FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)); };
 	const FLinearColor GateSteel(0.30f, 0.29f, 0.28f, 1.f);
 	const FLinearColor StandRock(0.42f, 0.39f, 0.35f, 1.f);
@@ -1906,5 +2059,43 @@ void AFuelSinaiMap::BuildProps()
 		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_PH_Boulder3"), XPHB3, TEXT("T_PH_Boulder3_diff"))) Host->RegisterISMColliders(M, XPHB3, true, 0.f, 0.72f);
 		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_PH_Boulder4"), XPHB4, TEXT("T_PH_Boulder4_diff"))) Host->RegisterISMColliders(M, XPHB4, true, 0.f, 0.72f);
 		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_PH_Boulder5"), XPHB5, TEXT("T_PH_Boulder5_diff"))) Host->RegisterISMColliders(M, XPHB5, true, 0.f, 0.72f);
+
+		// ---- Multi-event start / finish dressing: Endurance (3), Sprint Cup (4), Khamsin Rush (5) --------------------
+		// Event 0's full 10-stage dressing above is unchanged; the other three Sinai events get their own start
+		// gantry, finish arch and flag chute at the first / last control of their independent routes.
+		{
+			static const int32 ExtraEvents[3] = { 3, 4, 5 };
+			TArray<FTransform> XEvFlag;
+			for (int32 Ei = 0; Ei < 3; ++Ei)
+			{
+				const int32 Ev = ExtraEvents[Ei];
+				const int32 LastCtrl = FFuelEvents::Get(Ev).ControlMeters.Num() - 1;
+				const FVector PS = FFuelTracks::ControlPosCm(Ev, 0);
+				const FVector DS = FFuelTracks::ControlDir(Ev, 0);
+				const FVector PSg(PS.X, PS.Y, FFuelTerrain::SinaiMeshHeightCm(PS.X, PS.Y) - 12.f);
+				if (UStaticMeshComponent* G = AddProp(TEXT("SM_Sinai_Gantry"), PSg, YawOf(DS), 1.0f, GateSteel, 0))
+					Host->RegisterGantryLegs(G, 8.5f, 0.98f, 1.35f, 4.2f);
+				const FVector PF = FFuelTracks::ControlPosCm(Ev, LastCtrl);
+				const FVector DF = FFuelTracks::ControlDir(Ev, LastCtrl);
+				const FVector PFg(PF.X, PF.Y, FFuelTerrain::SinaiMeshHeightCm(PF.X, PF.Y) - 12.f);
+				AddProp(TEXT("SM_Sinai_FinishGate"), PFg, YawOf(DF), 1.0f, GateSteel, 0);
+				for (int32 Fi = 0; Fi < 10; ++Fi)
+				{
+					const float AtM = 12.f + Fi * 14.f;
+					const FVector R(-DS.Y, DS.X, 0.f);
+					for (int32 Side = -1; Side <= 1; Side += 2)
+					{
+						const FVector Q = PS + DS * (AtM * 100.f) + R * (Side * 950.f);
+						const float Z = FFuelTerrain::SinaiMeshHeightCm(Q.X, Q.Y);
+						XEvFlag.Add(FTransform(FRotator(0.f, YawOf(DS), 0.f), FVector(Q.X, Q.Y, Z), FVector(1.f)));
+					}
+				}
+			}
+			if (XEvFlag.Num() > 0)
+			{
+				if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_FlagPole"), XEvFlag, GateSteel))
+					Host->RegisterISMKnockables(M, XEvFlag, 38.f);
+			}
+		}
 	}
 }

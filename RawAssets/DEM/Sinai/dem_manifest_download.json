@@ -1,0 +1,49 @@
+{
+  "source": "Copernicus DEM GLO-30 Public (COG GeoTIFF, 30 m / 1 arcsec)",
+  "base_url": "https://copernicus-dem-30m.s3.amazonaws.com",
+  "license": "(c) DLR e.V. 2010-2018 / (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA.",
+  "download_date": "2026-12-22",
+  "window": {
+    "name": "sinai_gulf_of_suez_ras_sudr_40km",
+    "lon_min": 32.345,
+    "lon_max": 32.753,
+    "lat_min": 29.15,
+    "lat_max": 29.511,
+    "center_lon": 32.549,
+    "center_lat": 29.3305,
+    "width_km": 40.0,
+    "height_km": 40.0
+  },
+  "crs": "EPSG:4326 (WGS84 lon/lat)",
+  "tiles": [
+    {
+      "tile": "Copernicus_DSM_COG_10_N29_00_E032_00_DEM",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/Copernicus_DSM_COG_10_N29_00_E032_00_DEM.tif",
+      "file": "tiles/Copernicus_DSM_COG_10_N29_00_E032_00_DEM.tif",
+      "ok": true,
+      "aux": {
+        "EDM": {
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_EDM.tif",
+          "file": "tiles/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_EDM.tif",
+          "ok": false
+        },
+        "WBM": {
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_WBM.tif",
+          "file": "tiles/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_WBM.tif",
+          "ok": false
+        },
+        "FLM": {
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_FLM.tif",
+          "file": "tiles/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_FLM.tif",
+          "ok": false
+        },
+        "HEM": {
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_HEM.tif",
+          "file": "tiles/Copernicus_DSM_COG_10_N29_00_E032_00_DEM_HEM.tif",
+          "ok": false
+        }
+      }
+    }
+  ],
+  "downloaded_tiles": 1
+}

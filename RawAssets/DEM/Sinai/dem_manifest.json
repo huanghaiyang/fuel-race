@@ -1,0 +1,48 @@
+{
+  "source": "Copernicus DEM GLO-30 Public (COG GeoTIFF, 30 m / 1 arcsec)",
+  "provider": "Copernicus DEM via AWS Open Data (copernicus-dem-30m S3)",
+  "base_url": "https://copernicus-dem-30m.s3.amazonaws.com",
+  "license_attribution": "(c) DLR e.V. 2010-2018 / (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA.",
+  "download_date": "2026-12-22",
+  "tiles": [
+    {
+      "name": "Copernicus_DSM_COG_10_N29_00_E032_00_DEM",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N29_00_E032_00_DEM/Copernicus_DSM_COG_10_N29_00_E032_00_DEM.tif"
+    }
+  ],
+  "window_lonlat": {
+    "lon_min": 32.369,
+    "lon_max": 32.777,
+    "lat_min": 29.169,
+    "lat_max": 29.53
+  },
+  "window_name": "sinai_gulf_of_suez_ras_sudr_40km",
+  "rotate_180_for_game_orientation": true,
+  "orientation": "row 0 = south, col 0 = west; land NE, Gulf of Suez / Red Sea sea SW; origin = window centre",
+  "crs_source": "EPSG:4326 (WGS84)",
+  "crs_game": "local tangent plane, 1 unit = 1 m, +x east, +y north, origin at window centre (29.3605 N, 32.5850 E)",
+  "resolution_arcsec": 1.0,
+  "resolution_ground_m": 30.0,
+  "game_grid": {
+    "size": 4097,
+    "step_m": 9.765625,
+    "extent_km": 40.0
+  },
+  "elevation_m": {
+    "min": 0.0,
+    "max": 1274.172607421875,
+    "mean": 152.01318359375,
+    "sea_fraction": 0.5170354204654769,
+    "p1_p50_p99": [
+      1.401298464324817e-45,
+      1.401298464324817e-45,
+      1157.5229736328124
+    ]
+  },
+  "norm_png": {
+    "file": "SinaiDEM_norm_2049.png",
+    "dtype": "uint16",
+    "max_m": 1200.0
+  },
+  "note": "Sea cells are Copernicus 0 m ocean; bathymetry / turquoise shelf is synthesised from the real coastline in compose_sinai_height.py."
+}

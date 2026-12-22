@@ -325,8 +325,14 @@ void AFuelWorld::BuildLighting()
 void AFuelWorld::ShowRoute(int32 EventIdx)
 {
 	ActiveRouteView = EventIdx;
-	// Sinai rally road (Event 0): shown for the race itself and for the free-roam / menu backdrop (-1).
-	if (SinaiMap) SinaiMap->SetRoadVisible(EventIdx == -1 || EventIdx == 0);
+	// Sinai road network: shown for every Sinai event (Rally Raid / Endurance / Sprint Cup / Khamsin) and free-roam (-1).
+	if (SinaiMap)
+	{
+		SinaiMap->SetRoadVisible(EventIdx == -1 || FFuelTracks::IsSinaiEvent(EventIdx));
+		// Only the active event's ribbon is built: drawing all four routes at once made overlapping ribbons z-fight (black streaks).
+		SinaiMap->BuildRoadForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
+		SinaiMap->BuildCorridorMeshForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
+	}
 	// Prime Ridge / Storm / Whiteout ribbons lived in AFuelWorld before the map split; now owned by AFuelPrimeMap.
 	if (PrimeMap) PrimeMap->ShowRoute(EventIdx);
 }
@@ -1417,8 +1423,8 @@ void AFuelWorld::LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM
 {
 	using namespace FuelWorldLocal;
 	FFuelSinaiRouteSampler RS;
-	RS.Init();
-	const auto& T = FFuelTracks::Get(0);
+	RS.Init(FFuelTracks::GetActiveEvent());
+	const auto& T = FFuelTracks::Get(RS.EventIdx);
 	const int32 NS = T.Samples.Num();
 	if (NS < 2) return;
 	const float RoadCm = RoadHalfWidthM * 100.f;
@@ -1459,7 +1465,7 @@ void AFuelWorld::LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM
 		}
 		if (BestS < 0 || BestD >= LaneCm) continue;
 		int32 Stage = 0;
-		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+		for (int32 K = 0; K < RS.NumStages; ++K)
 		{
 			if (BestS >= RS.GateSample[K]) Stage = K;
 		}
