@@ -112,3 +112,22 @@
 ### 照片巡拍修复
 - `Tick` 在 `AutoMode 4/14` 时跳过 `UpdateRace`（此前 SS9 后完赛→Flow=Results 导致巡拍中断于 9 张）；每张 settle 3.2 s。12 张全部输出（SS01–SS10 + Finish/FinishLine）。
 - 已知遗留（不在本轮 6 项内）：SS06/SS08/SS09/SS10_City 四个控制点落在同一处沙丘坡（旧版即如此），SS04 近景 5 m 内仍有少量海岸砂贴图拉丝感（已用 4.5 m 淡出把中远景溶为沙色）。
+
+## P2 (2026-12-22) 14 项返工验证
+
+1. **太阳 / 月亮天体**：`FuelWorld::GetSunDirection/GetMoonDirection/GetCurrentSunColor`；`FuelPlayerController::DrawCelestial` 把太阳/月亮投影到屏幕画多层 HUD 圆盘（低角度变橙、沙暴/雷暴/暴雪按天气衰减，月亮带月牙遮挡；中心出画时整组跳过避免无核光晕）。后处理 Bloom 0.48 / Saturation 1.05 / Contrast 1.06 / Sharpen 1.18。
+2. **龙卷风随机化 + 放大**：`PickTornadoAnchor` 随机方位（初始 ±32°、重生 ±55°）、距离 7.5–10.5 km / 8.5–16 km、随机航向/寿命 70–115 s/速度 170–330 cm/s；`SetTornadoSize` 放大到 R0 2300 / Core 850 / 高 220 m；7 s 渐长、9 s 渐散、离相机 >270 km 重生。Storm QA（`Screenshots/QA_p6st`）实拍可见巨大沙尘漏斗且不跟车。
+3. **飞沙走石**：飞石换 `SM_Rock_01` 按半径 2.6–14 cm 非均匀缩放，220 颗；风沙条纹 1700 条更细短、暖色、低不透明。
+4. **开源流体/气动**：`Source/FuelRace/ThirdParty/StableFluids.h`（Jos Stam Stable Fluids 2D 移植 + Lamb-Oseen / Burgers-Rott / 空气密度 / 阻力公式），`StepWindField` 10 Hz 3 涡对注入 + 平流 + 投影 + 涡量约束，`SampleWindField` 双线性采样叠加到环境风。
+5. **远景田字格**：根因是 photo 巡拍 SS06/08/09/10 的旧控制点索引越界全部夹到最后一个控制点（A8E7 平地），另 `selBase` sin×sin 乘积已改 warped 单梯度 smoothstep；材质增加 2.37× 错位交叉淡入、farF 延后到 6–54 km。巡拍改为全部走 `SinaiStagePointCm` 采样，SS06/08/09/10 实拍均为真实赛段。
+6. **贴图发黑**：terrain 权重按像素归一化 (`cov = saturate(wSum/0.08)`)、baseTint (0.62,0.50,0.34)、暗层提亮（Canyon/Wadi/Gravel/Rubble/rock），verge FarColor/Gain 同步提亮。
+7. **布料旗帜**：`M_FlagCloth` + `BuildClothFlags/UpdateClothFlags`，96 面 9×6 顶点 Verlet + 3 次 Jakobsen 距离约束，向风速驱动，每帧上传。
+8. **画面表现力**：Bloom/饱和/对比/锐化上调；HUD 加速表加 boost 青色光环与内圈细环；HUD 顶部进度轨 + 检查点菱形点；左侧 accent 竖条。
+9. **车辙按地面**：`UpdateTireTracks` 按 stage 取宽度/颜色/alpha（沥青黑细 9.5 cm / 沙地 16–26 cm 暖色 / 泥暗湿 / 盐浅 / 砾石灰褐），`M_TireTrack` 改为 Translucent + PerPixel + VertexColor 驱动。
+10. **性能**：VeilISM 隔帧上传；StreakISM/StoneISM 的 BatchUpdate 合并到 Tick 一次上传；`DefaultEngine.ini` 增加 PSOPrecaching / Streaming TimeSliced Upload。
+11. **UI 重做**：菜单三级（Root → Locations → Events），Locations 两张地点卡 + 路线预览，Events 卡片按地点过滤（4 项紧凑卡 + 详情面板自动字号）；menutour QA `Screenshots/QA_p6m` M01–M07 实拍重叠/溢出已修。
+12. **先选地点再选赛道**：`EFuelPage::Locations`、`LocationOfEvent/LocationEventCount/LocationEventAt`，Sinai 4 赛 / Prime 2 赛，DX 切地区，确认 StartEvent。
+13. **装饰物**：`BuildDecor()` 沿 7 个 stage 两侧生成 2948 株植物（80% 灌木 + 20% 仙人掌）、36679 颗石子（6042 块大石），`SetCullDistances(0,16000)`。
+14. **赛道边缘算法过渡**：AddStrips 羽化改为噪声扭曲 smoothstep（两八度，边缘宽 34–48% 随路段呼吸）。
+
+**QA 实拍**：`Screenshots/QA_p6`（photo 12 连拍）、`QA_p6st`（沙暴 7 张，含龙卷风）、`QA_p6m`（新 UI 7 张）、`QA_p6dc`（24h 昼夜 8 张）。

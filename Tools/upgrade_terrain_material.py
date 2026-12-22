@@ -85,11 +85,11 @@ def add_custom(mat, code, in_names, conns, out_type, x, y):
 LAYERS = [
     ('Dune',   'T_PH_DuneSand',    'T_PH_SandRipples',    21.0, 12.0, (0.631, 0.468, 0.287), 1.00),
     ('Coast',  'T_PH_CoastSand',   'T_PH_FineSand',       18.0, 15.0, (0.665, 0.565, 0.392), 1.00),
-    ('Canyon', 'T_PH_CanyonFloor', 'T_PH_SandstoneStrata', 13.0, 17.0, (0.520, 0.380, 0.270), 1.25),
-    ('Wadi',   'T_Sinai_WadiMud',  'T_PH_CrackedMud',     11.0, 13.0, (0.560, 0.450, 0.310), 1.15),
+    ('Canyon', 'T_PH_CanyonFloor', 'T_PH_SandstoneStrata', 13.0, 17.0, (0.580, 0.440, 0.310), 1.48),
+    ('Wadi',   'T_Sinai_WadiMud',  'T_PH_CrackedMud',     11.0, 13.0, (0.610, 0.500, 0.355), 1.40),
     ('Salt',   'T_Sinai_SaltPan',  'T_PH_SaltCrust',      15.0, 11.0, (0.776, 0.745, 0.672), 1.00),
-    ('Gravel', 'T_Sinai_GravelField', 'T_PH_Gravel2',     10.0, 12.0, (0.520, 0.470, 0.380), 1.28),
-    ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.500, 0.440, 0.350), 1.55),
+    ('Gravel', 'T_Sinai_GravelField', 'T_PH_Gravel2',     10.0, 12.0, (0.575, 0.520, 0.425), 1.46),
+    ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.560, 0.495, 0.395), 1.72),
 ]
 
 ALBEDO_HEAD = r'''
@@ -124,15 +124,18 @@ wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
 wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 
-float farF = saturate((Depth - 5000.0) / 55000.0);
-float farA = 0.86 * farF;
+float farF = saturate((Depth - 6000.0) / 48000.0);
+float farA = 0.93 * farF;
+float farMix = saturate((Depth - 2500.0) / 12000.0);
 
 // macro colour drift (~2.8 km / 7.5 km) keeps the 40 km erg from looking like one flat colour
 float macro = 0.90 + 0.10 * sin(lx * 0.00071 + ly * 0.00043 + 0.5) + 0.06 * sin(lx * 0.00193 - ly * 0.00161 + 1.7);
 macro = lerp(macro, 1.0, farF * 0.5);
 
-// blend selector between primary and secondary photo layer (large organic patches, not per-pixel noise)
-float selBase = 0.5 + 0.5 * sin(lx * 0.0071 + ly * 0.0053 + 0.3) * sin(lx * 0.0037 - ly * 0.0061 + 1.9);
+// P2: blend selector between primary and secondary layer. Was a product of two sines, which forms a huge
+// checkerboard / "田" lattice of ripple-vs-smooth patches across the erg. Now one warped gradient (no lattice).
+float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
+selBase = smoothstep(0.30, 0.70, selBase);
 '''
 
 ALBEDO_BASE = r'''
@@ -151,7 +154,9 @@ float3 lc;
 '''
 
 ALBEDO_LAYER = r'''
-lc = lerp(Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt}).rgb, Texture2DSample({s}Obj, {s}ObjSampler, pm / {st}).rgb, selBase);
+float3 lcP = lerp(Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt}).rgb, Texture2DSample({p}Obj, {p}ObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)).rgb, farMix * 0.85);
+float3 lcS = lerp(Texture2DSample({s}Obj, {s}ObjSampler, pm / {st}).rgb, Texture2DSample({s}Obj, {s}ObjSampler, pm / ({st} * 2.37) + float2(0.61, 0.43)).rgb, farMix * 0.85);
+lc = lerp(lcP, lcS, selBase * (1.0 - 0.55 * farMix));
 lc = lerp(lc, float3({tr}, {tg}, {tb}), farA);
 lc *= macro * {g};
 albedo = albedo * (1.0 - {w}) + lc * {w};
@@ -165,7 +170,7 @@ float rSel = saturate(0.5 + 0.5 * sin(lx * 0.013 + ly * 0.009));
 float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
 float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
 rTex = lerp(rTex, rLum.xxx, 0.48);
-float3 rockCol = lerp(rTex, float3(0.540, 0.420, 0.300), farA * 0.80);
+float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340), farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
@@ -201,8 +206,10 @@ float shiftW = wWadi * 0.40 + wRubble * 0.45 + wGravel * 0.25;
 wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
 wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
-float farF = saturate((Depth - 5000.0) / 55000.0);
-float selBase = 0.5 + 0.5 * sin(lx * 0.0071 + ly * 0.0053 + 0.3) * sin(lx * 0.0037 - ly * 0.0061 + 1.9);
+float farF = saturate((Depth - 6000.0) / 48000.0);
+float farMix = saturate((Depth - 2500.0) / 12000.0);
+float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
+selBase = smoothstep(0.30, 0.70, selBase);
 float3 n = normalize(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).rgb * 2.0 - 1.0);
 float3 ln;
 '''
@@ -221,7 +228,7 @@ float3 nSide = normalize(Texture2DSample(RockNObj, RockNObjSampler, float2((lx +
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
-n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.96 * farF));
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.985 * farF));
 return n * 0.5 + 0.5;
 '''
 
@@ -262,7 +269,7 @@ def main():
     mat.set_editor_property('two_sided', True)
 
     p_boost = scalar_param(mat, 'Boost', 1.0, -2600, -760)
-    p_rboost = scalar_param(mat, 'RockBoost', 1.45, -2600, -660)
+    p_rboost = scalar_param(mat, 'RockBoost', 1.68, -2600, -660)
     p_rtile = scalar_param(mat, 'RockTile', 32.0, -2600, -560)
     p_rsharp = scalar_param(mat, 'RockSharp', 3.6, -2600, -460)
     p_rbias = scalar_param(mat, 'RockBias', 0.34, -2600, -360)
@@ -347,7 +354,7 @@ def main():
     except Exception as ex:
         log('recompile deferred: %s' % ex)
     EAL.save_loaded_asset(mat)
-    log('M_SinaiTerrain rebuilt P1: 7+7 layers, per-layer albedo gains, rebalanced dark weights, bright fade tints, sunlit rock')
+    log('M_SinaiTerrain rebuilt P2: no-lattice selector, multi-scale tile cross-fade, brighter dark layers')
 
 
 main()

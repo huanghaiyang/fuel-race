@@ -16,6 +16,7 @@ UENUM(BlueprintType)
 enum class EFuelPage : uint8
 {
 	Root,
+	Locations,
 	Events,
 	Garage,
 	Pause,
@@ -38,7 +39,17 @@ public:
 	EFuelFlow Flow = EFuelFlow::Menu;
 	EFuelPage Page = EFuelPage::Root;
 	int32 RootIndex = 0;
+	int32 LocationIndex = 0;
 	int32 EventIndex = 0;
+	// P2: two-step menu — pick the region (location) first, then the event inside it.
+	static int32 LocationOfEvent(int32 EvIdx) { return (EvIdx == 1 || EvIdx == 2) ? 1 : 0; }
+	static int32 LocationEventCount(int32 Loc) { return Loc == 1 ? 2 : 4; }
+	static int32 LocationEventAt(int32 Loc, int32 Slot)
+	{
+		if (Loc == 1) return Slot <= 0 ? 1 : 2;
+		static const int32 Map[4] = { 0, 3, 4, 5 };
+		return Map[((Slot % 4) + 4) % 4];
+	}
 	int32 GarageVehicle = 0;
 	int32 GarageColor = 0;
 	int32 PauseIndex = 0;

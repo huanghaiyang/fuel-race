@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "FuelTypes.h"
+#include "ProceduralMeshComponent.h"
 #include "FuelSinaiMap.generated.h"
 
 class AFuelWorld;
@@ -103,6 +104,24 @@ protected:
 	UMaterialInstanceDynamic* MakeSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f, const FLinearColor* Tint = nullptr);
 	UInstancedStaticMeshComponent* SpawnISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
 	UInstancedStaticMeshComponent* SpawnTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
+
+	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ClothMesh;
+	static constexpr int32 ClothNX = 9;
+	static constexpr int32 ClothNY = 6;
+	static constexpr int32 ClothVertsPerFlag = (ClothNX + 1) * (ClothNY + 1);
+	int32 ClothFlagCount = 0;
+	TArray<FVector> ClothPos;
+	TArray<FVector> ClothPrev;
+	TArray<float> ClothPhase;
+	TArray<FVector> ClothPinTop;
+	TArray<FVector> ClothNormals;
+	TArray<FVector2D> ClothUVs;
+	TArray<FLinearColor> ClothColors;
+	TArray<FProcMeshTangent> ClothTangents;
+	void BuildClothFlags(const TArray<FTransform>& PoleXf);
+	void UpdateClothFlags(float Dt);
+	void BuildDecor();
 
 	int32 TireTrackHead = 0;
 	bool bTireTrackReady = false;

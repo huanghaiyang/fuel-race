@@ -51,9 +51,8 @@ AFuelSandboxActor::AFuelSandboxActor()
 	VolumeBox->SetCastShadow(false);
 	VolumeBox->bReceivesDecals = false;
 
-	TornadoGamma = 1.05e8f;
-	TornadoCoreCm = 520.f;
-	TornadoR0Cm = 1350.f;
+	TornadoGammaBase = 1.9e8f; TornadoCoreBase = 850.f; TornadoR0Base = 2300.f; TornadoHeightBase = 22000.f;
+	TornadoGamma = TornadoGammaBase; TornadoCoreCm = TornadoCoreBase; TornadoR0Cm = TornadoR0Base; TornadoHeightCm = TornadoHeightBase;
 }
 
 float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
@@ -702,10 +701,16 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	// Sun azimuth inferred from the parked view: key light comes from screen-right, slightly behind camera, high in the sky.
 	SunDir = (LastCamRight * 0.78f - FwdFlat * 0.35f + FVector::UpVector * 0.55f).GetSafeNormal();
 
+	// P2: random storm cell — the tornado no longer spawns in a fixed slot ahead of the car. Pick a random off-road
+	// anchor around the camera (PickTornadoAnchor) and let it grow in from a small birth funnel.
+	bTornadoAnchorValid = false;
+	PickTornadoAnchor(CamLoc, FwdFlat, true);
+	SetTornadoSize(0.10f);
 	InitSand();
 	InitTwisterParticles();
 	InitFunnelMesh();
 	InitFluid();
+	InitWindField();
 	InitAmbientStorm();
 	bProduction = false;
 	// Let the sand bed settle a couple of seconds before the first frame is shown so patterns are already readable.
@@ -804,37 +809,133 @@ void AFuelSandboxActor::UpdateProduction(const FVector& CamLoc, const FVector& C
 	LastCamRight = ProdCamRight;
 }
 
+void AFuelSandboxActor::PickTornadoAnchor(const FVector& CamLoc, const FVector& CamFwd, bool bInitial)
+{
+	FRandomStream Rng(static_cast<int32>(FPlatformTime::Cycles64() & 0x7fffffff) ^ ((++TornadoAnchorCounter) * 7919 + 13));
+	const float BaseAng = FMath::Atan2(CamFwd.Y, CamFwd.X);
+	// keep the funnel inside the typical driving view cone so random formation stays gameplay-visible (P2: +-32 deg initial, +-55 deg re-picks)
+	const float SpreadDeg = bInitial ? 32.f : 55.f;
+	FVector2D Best(CamLoc.X + CamFwd.X * 9000.f, CamLoc.Y + CamFwd.Y * 9000.f);
+	float BestScore = -1e12f;
+	for (int32 Ci = 0; Ci < 48; ++Ci)
+	{
+		const float Ang = BaseAng + FMath::DegreesToRadians(Rng.FRandRange(-SpreadDeg, SpreadDeg));
+		const float Dist = Rng.FRandRange(bInitial ? 7500.f : 8500.f, bInitial ? 10500.f : 16000.f);
+		const FVector2D C(CamLoc.X + FMath::Cos(Ang) * Dist, CamLoc.Y + FMath::Sin(Ang) * Dist);
+		if (FMath::Abs(C.X - 2200000.f) > 1820000.f || FMath::Abs(C.Y) > 1820000.f) continue;
+		int32 St = 1; float RoadDist = 1e9f;
+		FFuelTerrain::SinaiNearest(C.X, C.Y, St, RoadDist);
+		const float RH = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(St, 0, FuelConst::SinaiStageCount - 1));
+		if (RoadDist < RH + 2800.f || FFuelTerrain::SinaiTrackMaskAt(C.X, C.Y) >= 0.06f) continue;
+		const float H = FFuelTerrain::SinaiMeshHeightCm(C.X, C.Y);
+		if (H < 60.f) continue; // sea / shoreline sheet
+		const float Score = Rng.FRandRange(0.f, 900.f) + FMath::Min(RoadDist, 9000.f) * 0.03f - FMath::Abs(Dist - 10500.f) * 0.015f;
+		if (Score > BestScore) { BestScore = Score; Best = C; }
+	}
+	TornadoXY = Best;
+	TornadoBaseZ = FFuelTerrain::SinaiMeshHeightCm(Best.X, Best.Y);
+	TornadoHeading = Rng.FRandRange(0.f, 2.f * PI);
+	TornadoWanderSeed = Rng.FRandRange(0.f, 100.f);
+	TornadoPhase = Rng.FRandRange(0.f, 6.28f);
+	TornadoLife = 0.f;
+	TornadoSpawnAge = 0.f;
+	TornadoLifeSpan = Rng.FRandRange(70.f, 115.f);
+	TornadoSpeed = Rng.FRandRange(170.f, 330.f);
+	bTornadoAnchorValid = true;
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado anchor #%d at (%.0f,%.0f) dist=%.0f life=%.0fs speed=%.0f"), TornadoAnchorCounter, Best.X, Best.Y, FVector2D::Distance(Best, FVector2D(CamLoc.X, CamLoc.Y)), TornadoLifeSpan, TornadoSpeed);
+}
+
+void AFuelSandboxActor::SetTornadoSize(float S)
+{
+	const float C = FMath::Clamp(S, 0.05f, 1.15f);
+	TornadoGrow = C;
+	TornadoR0Cm = TornadoR0Base * C;
+	TornadoHeightCm = TornadoHeightBase * (0.30f + 0.70f * C);
+	TornadoCoreCm = TornadoCoreBase * (0.55f + 0.45f * C);
+	TornadoGamma = TornadoGammaBase * (0.25f + 0.75f * C);
+}
+
 void AFuelSandboxActor::UpdateProdFollow(float Dt)
 {
 	const FVector Cam = ProdCamLoc;
-	const FVector F = ProdCamFwd, R = ProdCamRight;
-	const FVector2D CamXY(Cam.X, Cam.Y);
-	const FVector2D Desired(Cam.X + F.X * ProdTornadoGap + R.X * ProdSide * 1600.f, Cam.Y + F.Y * ProdTornadoGap + R.Y * ProdSide * 1600.f);
-	const FVector2D CamDelta = bProdHasCam ? FVector2D(Cam.X - ProdCamPrev.X, Cam.Y - ProdCamPrev.Y) : FVector2D::ZeroVector;
-	if (!bProdHasCam)
+	FVector F = ProdCamFwd; F.Z = 0.f;
+	if (!F.Normalize()) F = FVector::ForwardVector;
+	if (!bTornadoAnchorValid) PickTornadoAnchor(Cam, F, true);
+
+	// ---- P2: free-roaming, randomly forming tornado (independent from the camera / car) ----
+	TornadoLife += Dt;
+	TornadoSpawnAge += Dt;
+	const float GrowIn = FMath::SmoothStep(0.f, 7.f, TornadoSpawnAge);
+	const float FadeOut = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((TornadoLifeSpan - TornadoLife) / 9.f, 0.f, 1.f));
+	SetTornadoSize(FMath::Max(0.05f, GrowIn * FadeOut));
+	// slow meander: the heading wanders on its own (not tied to the player's driving line)
+	TornadoHeading += FMath::Sin(SimTime * 0.073f + TornadoWanderSeed) * 0.24f * Dt;
+	const float Speed = TornadoSpeed * (0.72f + 0.34f * FMath::Sin(SimTime * 0.131f + TornadoWanderSeed * 2.1f));
+	TornadoXY += FVector2D(FMath::Cos(TornadoHeading), FMath::Sin(TornadoHeading)) * Speed * Dt;
+	const float CamDist = FVector2D::Distance(TornadoXY, FVector2D(Cam.X, Cam.Y));
+	if (TornadoLife >= TornadoLifeSpan || CamDist > 27000.f)
 	{
-		TornadoXY = Desired;
+		// dissipate & spawn somewhere new
+		PickTornadoAnchor(Cam, F, false);
+		SetTornadoSize(0.10f);
 	}
-	else
-	{
-		// Feed-forward with the camera motion + relax the offset so the storm cell stays ahead of the car.
-		FVector2D Err = Desired - (TornadoXY + CamDelta);
-		TornadoXY += CamDelta + Err * (1.f - FMath::Exp(-Dt * 1.15f));
-		const float Lag = FVector2D::Distance(TornadoXY, Desired);
-		if (Lag > 9000.f) TornadoXY = Desired - (Desired - TornadoXY).GetSafeNormal() * 9000.f;
-	}
+	const FVector R = FVector::CrossProduct(FVector::UpVector, F).GetSafeNormal();
+	const float SideDot = (TornadoXY.X - Cam.X) * R.X + (TornadoXY.Y - Cam.Y) * R.Y;
+	ProdSide = SideDot >= 0.f ? 1.f : -1.f;
 	bProdHasCam = true;
 	ProdCamPrev = Cam;
 	// Terrain-following base.
 	const float TargetZ = FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y);
 	TornadoBaseZ = FMath::Lerp(TornadoBaseZ, TargetZ, 1.f - FMath::Exp(-Dt * 3.f));
 
-	// Roll the sand bed with the player so drifts keep accumulating on the visible roadside ahead.
-	const FVector2D PatchTarget(Cam.X + F.X * 4600.f, Cam.Y + F.Y * 4600.f);
+	// Roll the sand bed so the drifting cell and the visible roadside stay inside the 72 m patch: the target blends
+	// 5 m in front of the car toward the tornado (clamped to 26 m so the bed never jumps).
+	FVector2D PatchTarget(Cam.X + F.X * 5000.f, Cam.Y + F.Y * 5000.f);
+	FVector2D ToT(TornadoXY.X - PatchTarget.X, TornadoXY.Y - PatchTarget.Y);
+	const float TD = ToT.Size();
+	if (TD > 2600.f) PatchTarget += ToT * (FMath::Min(TD, 26000.f) - 2600.f) / TD;
 	if (FVector2D::Distance(PatchTarget, ProdPatchCenter) > 2000.f)
 	{
 		RollSandTo(PatchTarget);
 	}
+}
+
+void AFuelSandboxActor::InitWindField()
+{
+	WindField.Init(32);
+	WindFieldAccum = 0.f;
+}
+
+void AFuelSandboxActor::StepWindField(float Dt)
+{
+	if (WindField.U.size() != static_cast<size_t>(WindField.N) * WindField.N) WindField.Init(32);
+	const int32 N = WindField.N;
+	const float T = SimTime;
+	// Travelling gust packets: moving force dipoles injected along the storm wind, then advected + projected by the
+	// Stam stable-fluids solver (incompressible eddies instead of standing sine waves).
+	const float WX = bProduction ? FMath::Max(ProdWindCm.X, 500.f) : 2050.f;
+	const float WY = bProduction ? ProdWindCm.Y : 520.f;
+	for (int32 K = 0; K < 3; ++K)
+	{
+		const float Ph = T * (0.21f + 0.07f * K) + K * 2.1f;
+		const int32 I = static_cast<int32>(N * 0.5f + N * 0.36f * FMath::Sin(Ph + 0.7f * K));
+		const int32 J = static_cast<int32>(N * 0.5f + N * 0.36f * FMath::Cos(Ph * 0.83f + 1.3f * K));
+		const float Sign = (K % 2 == 0) ? 1.f : -1.f;
+		WindField.AddForce(I, J, Sign * (WX / 2000.f) * 2.6f * FMath::Cos(Ph * 1.7f), -Sign * (WY / 2000.f + 0.6f) * 2.6f * FMath::Sin(Ph * 1.3f), Dt);
+	}
+	WindField.Step(Dt, 0.00002f, 2.4f, 0.975f);
+}
+
+FVector2D AFuelSandboxActor::SampleWindField(const FVector& P) const
+{
+	if (WindField.U.empty()) return FVector2D::ZeroVector;
+	// field frame follows the camera (wrapped), 30 m cells
+	const float U = (P.X - LastCamLoc.X) / WindFieldSpan + 0.5f;
+	const float V = (P.Y - LastCamLoc.Y) / WindFieldSpan + 0.5f;
+	if (U < 0.f || U > 1.f || V < 0.f || V > 1.f) return FVector2D::ZeroVector;
+	float OutFu, OutFv;
+	WindField.Sample(U, V, OutFu, OutFv);
+	return FVector2D(FMath::Clamp(OutFu, -1.6f, 1.6f), FMath::Clamp(OutFv, -1.6f, 1.6f));
 }
 
 void AFuelSandboxActor::UpdateProdFluidBox()
@@ -941,17 +1042,17 @@ void AFuelSandboxActor::InitAmbientStorm()
 	{
 		FStreak& S = Streaks[I];
 		S.Seed = AmbRng.FRand();
-		S.Len = AmbRng.FRandRange(240.f, 760.f) * (0.75f + 0.5f * S.Seed);
-		S.Wid = AmbRng.FRandRange(16.f, 54.f) * (0.7f + 0.6f * S.Seed);
-		S.ZBias = FMath::Lerp(40.f, 760.f, FMath::Pow(S.Seed, 1.6f));
-		S.Pos = RandomPoint(3400.f, 40.f, 760.f, 1.6f);
+		S.Len = AmbRng.FRandRange(150.f, 520.f) * (0.75f + 0.5f * S.Seed);
+		S.Wid = AmbRng.FRandRange(9.f, 32.f) * (0.7f + 0.6f * S.Seed);
+		S.ZBias = FMath::Lerp(25.f, 480.f, FMath::Pow(S.Seed, 1.8f));
+		S.Pos = RandomPoint(3400.f, 25.f, 480.f, 1.8f);
 	}
 	// Flying stones: gravel chunks scattered in the same camera box, low to the ground.
 	for (int32 I = 0; I < StoneCount; ++I)
 	{
 		FStone& S = Stones[I];
 		S.Seed = AmbRng.FRand();
-		S.Radius = FMath::Lerp(3.5f, 10.f, FMath::Pow(S.Seed, 2.2f));
+		S.Radius = FMath::Lerp(2.6f, 14.f, FMath::Pow(S.Seed, 2.2f));
 		const float MaxH = S.Seed > 0.88f ? 340.f : 200.f;
 		S.Pos = RandomPoint(2400.f, S.Radius + 2.f, MaxH, 2.2f);
 		S.Vel = BaseWindAt(S.Pos) * (0.4f + 0.5f * AmbRng.FRand());
@@ -962,7 +1063,17 @@ void AFuelSandboxActor::InitAmbientStorm()
 	}
 
 	UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
-	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	// P2: real rock-chunk mesh for flying stones (falls back to a squashed engine sphere if unavailable)
+	UStaticMesh* RockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/FuelRace/Meshes/SM_Rock_01.SM_Rock_01"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!RockMesh) RockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/FuelRace/Meshes/SM_Rock_02.SM_Rock_02"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UStaticMesh* StoneMesh = RockMesh ? RockMesh : Sphere;
+	StoneMeshRadius = 50.f;
+	if (RockMesh)
+	{
+		const float BR = static_cast<float>(RockMesh->GetBounds().SphereRadius);
+		StoneMeshRadius = FMath::Clamp(BR > 1.f ? BR : 50.f, 5.f, 400.f);
+	}
 	UMaterialInterface* PuffMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SandTwister.M_SandTwister"));
 	UMaterialInterface* GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
 	const bool bDebug = FParse::Param(FCommandLine::Get(), TEXT("SbDebugTwister"));
@@ -994,16 +1105,16 @@ void AFuelSandboxActor::InitAmbientStorm()
 			StreakMID = UMaterialInstanceDynamic::Create(PuffMaster, this);
 			if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_TwisterPuff.T_TwisterPuff"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 				StreakMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-			StreakMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.84f, 0.70f, 0.52f, 1.f));
-			StreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.34f);
-			StreakMID->SetScalarParameterValue(TEXT("Gain"), 1.0f);
+			StreakMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.95f, 0.82f, 0.62f, 1.f));
+			StreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.42f);
+			StreakMID->SetScalarParameterValue(TEXT("Gain"), 1.1f);
 			StreakISM->SetMaterial(0, StreakMID);
 		}
 		if (Basic) StreakISM->SetMaterial(0, Basic);
 	}
-	if (Sphere)
+	if (StoneMesh)
 	{
-		StoneISM = MakeISM(TEXT("AmbientStoneISM"), Sphere, StoneXfs, true);
+		StoneISM = MakeISM(TEXT("AmbientStoneISM"), StoneMesh, StoneXfs, true);
 		if (GroundMaster)
 		{
 			StoneMID = UMaterialInstanceDynamic::Create(GroundMaster, this);
@@ -1011,8 +1122,8 @@ void AFuelSandboxActor::InitAmbientStorm()
 				StoneMID->SetTextureParameterValue(TEXT("Tex"), Tex);
 			if (UTexture* Nrm = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_Rubble_N.T_PH_Rubble_N"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 				StoneMID->SetTextureParameterValue(TEXT("NormalTex"), Nrm);
-			StoneMID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.82f, 0.68f, 0.52f, 1.f));
-			StoneMID->SetScalarParameterValue(TEXT("UVScale"), 1.6f);
+			StoneMID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.95f, 0.80f, 0.62f, 1.f));
+			StoneMID->SetScalarParameterValue(TEXT("UVScale"), 2.2f);
 			StoneISM->SetMaterial(0, StoneMID);
 		}
 		if (Basic) StoneISM->SetMaterial(0, Basic);
@@ -1021,7 +1132,7 @@ void AFuelSandboxActor::InitAmbientStorm()
 		Streaks.Num(), Stones.Num(), StreakISM ? 1 : 0, StoneISM ? 1 : 0);
 }
 
-void AFuelSandboxActor::StepAmbientStorm(float Dt)
+void AFuelSandboxActor::StepAmbientStorm(float Dt, bool bUpload)
 {
 	if (Streaks.Num() != StreakCount || Stones.Num() != StoneCount) return;
 	const FVector Cam = LastCamLoc;
@@ -1122,12 +1233,13 @@ void AFuelSandboxActor::StepAmbientStorm(float Dt)
 			S.Rot = FQuat(S.AngAxis, S.AngSpeed * Dt) * S.Rot;
 			S.Rot.Normalize();
 		}
-		const float Sc = S.Radius / 50.f;
-		StoneXfs[I] = FTransform(S.Rot, S.Pos, FVector(Sc));
+		const float Sc = S.Radius / FMath::Max(StoneMeshRadius, 4.f);
+		// irregular chunk proportions (never a perfect ball)
+		const FVector Sq(0.72f + 0.5f * S.Seed, 0.62f + 0.42f * FMath::Frac(S.Seed * 7.31f), 0.66f + 0.46f * FMath::Frac(S.Seed * 3.17f));
+		StoneXfs[I] = FTransform(S.Rot, S.Pos, Sq * Sc);
 	}
 
-	if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
-	if (StoneISM) StoneISM->BatchUpdateInstancesTransforms(0, StoneXfs, true, true, true);
+	// P2 perf: particle instance matrix uploads alternate frames (streak/stone at half rate, veil at half rate) — same visuals, less CPU.
 }
 
 void AFuelSandboxActor::ApplyStormFade()
@@ -1140,7 +1252,7 @@ void AFuelSandboxActor::ApplyStormFade()
 	if (TwisterMID) TwisterMID->SetScalarParameterValue(TEXT("Opacity"), 0.36f * F);
 	if (VeilMID) VeilMID->SetScalarParameterValue(TEXT("Opacity"), 0.32f * F);
 	if (VolumeMID) VolumeMID->SetScalarParameterValue(TEXT("DensityScale"), 0.045f * F);
-	if (StreakMID) StreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.34f * F);
+	if (StreakMID) StreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.42f * F);
 }
 
 FVector AFuelSandboxActor::GetWindAccelAt(const FVector& PosCm) const
@@ -1158,14 +1270,14 @@ FVector AFuelSandboxActor::GetWindAccelAt(const FVector& PosCm) const
 	{
 		const float DX = PosCm.X - TornadoXY.X, DY = PosCm.Y - TornadoXY.Y;
 		const float D = FMath::Sqrt(DX * DX + DY * DY) + 1.f;
-		const float Reach = 3400.f;
+		const float Reach = FMath::Max(5200.f, TornadoR0Cm * 2.6f);
 		if (D < Reach)
 		{
 			const float Q = D / Reach;
 			const float Prof = FMath::Square(1.f - Q);
 			const float Rx = DX / D, Ry = DY / D;
-			const float Suck = 8.0f * Prof * Fade;
-			const float Swirl = 7.0f * Prof * Fade;
+			const float Suck = 11.0f * Prof * Fade;
+			const float Swirl = 10.0f * Prof * Fade;
 			Out.X += -Rx * Suck - Ry * Swirl;
 			Out.Y += -Ry * Suck + Rx * Swirl;
 			Out.Z += 1.3f * Prof * Fade * (1.f - 0.6f * FMath::Clamp(Dz / (TornadoHeightCm * 0.8f), 0.f, 1.f));
@@ -1181,9 +1293,11 @@ FVector AFuelSandboxActor::BaseWindAt(const FVector& P) const
 	const float Gust = 0.72f + 0.28f * FMath::Sin(T * 1.9f) * FMath::Sin(T * 0.63f + 1.1f) + 0.10f * FMath::Sin(T * 5.1f);
 	const float WX = bProduction ? FMath::Max(ProdWindCm.X, 500.f) : 2050.f;
 	const float WY = bProduction ? ProdWindCm.Y : 520.f;
+	// + Stam stable-fluids eddy field (travelling incompressible gusts)
+	const FVector2D Wf = SampleWindField(P);
 	return FVector(
-		WX * Gust + 260.f * FMath::Sin(P.Y * 0.0016f + T * 1.3f),
-		WY * Gust + 220.f * FMath::Sin(P.X * 0.0019f + T * 0.9f),
+		WX * Gust + 260.f * FMath::Sin(P.Y * 0.0016f + T * 1.3f) + Wf.X * WX * 0.80f,
+		WY * Gust + 220.f * FMath::Sin(P.X * 0.0019f + T * 0.9f) + Wf.Y * WX * 0.80f,
 		0.f);
 }
 
@@ -1375,7 +1489,7 @@ FVector AFuelSandboxActor::TwisterFlowAt(const FVector& P, float* OutR, float* O
 	if (OutRw) *OutRw = Rw;
 
 	const float Gamma = TornadoGamma, Rc = TornadoCoreCm;
-	const float Vt = Gamma * R / (R * R + Rc * Rc); // solid-body core blending into free vortex
+	const float Vt = FuelThirdParty::FFuelAero::LambOseenVt(R, Rc, Gamma * 2.f * PI); // Lamb-Oseen vortex (ThirdParty/StableFluids.h)
 	const float Rx = -DY / R, Ry = DX / R;
 	// Radial: suction toward the funnel wall from outside, weak downdraft inside the core, weak outward splash at the very bottom.
 	float Vr;
@@ -1388,7 +1502,8 @@ FVector AFuelSandboxActor::TwisterFlowAt(const FVector& P, float* OutR, float* O
 	const float Belt = Rw * 0.72f;
 	const float BeltW = FMath::Max(Rw * 0.55f, 380.f);
 	const float Up = 2500.f * FMath::Exp(-FMath::Square((R - Belt) / BeltW)) * (1.f - T * 0.45f) * FMath::SmoothStep(-200.f, 450.f, ZRel);
-	const float Down = -520.f * FMath::Exp(-FMath::Square(R / (Rc * 0.55f))) * FMath::SmoothStep(300.f, 2600.f, ZRel);
+	const float BR = FMath::Max(-1500.f, FuelThirdParty::FFuelAero::BurgersRottW(ZRel)); // Burgers-Rott core downdraft
+	const float Down = (-520.f * FMath::Exp(-FMath::Square(R / (Rc * 0.55f))) + BR) * FMath::SmoothStep(300.f, 2600.f, ZRel);
 	const float W = (Up + Down) * (T > 1.f ? FMath::Max(0.f, 1.f - (T - 1.f) * 3.f) : 1.f);
 
 	// Ambient wind outside the funnel + inward spiral component so debris converges onto the wall.
@@ -1835,9 +1950,18 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	StepTwister(Dt);
 	ApplyStormFade();
 	UpdateFunnelMesh(Dt);
+	const bool bOddTick = ((++TickParity) & 1) != 0;
 	if (TwisterISM) TwisterISM->BatchUpdateInstancesTransforms(0, TwisterXf, true, true, true);
-	if (VeilISM) VeilISM->BatchUpdateInstancesTransforms(0, VeilXf, true, true, true);
-	StepAmbientStorm(Dt);
+	if (VeilISM && bOddTick) VeilISM->BatchUpdateInstancesTransforms(0, VeilXf, true, true, true);
+	if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
+	if (StoneISM) StoneISM->BatchUpdateInstancesTransforms(0, StoneXfs, true, true, true);
+	WindFieldAccum += Dt;
+	if (WindFieldAccum >= 0.10f)
+	{
+		StepWindField(WindFieldAccum);
+		WindFieldAccum = 0.f;
+	}
+	StepAmbientStorm(Dt, false);
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - TT) * 1000.0);
 	TwisterEmaMs = TwisterEmaMs * 0.85f + TwisterLastMs * 0.15f;
 

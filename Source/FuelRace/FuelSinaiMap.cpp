@@ -152,6 +152,7 @@ void AFuelSinaiMap::Build(AFuelWorld* InHost)
 	BuildRoad();
 	BuildOverlays();
 	BuildProps();
+	BuildDecor();
 	BuildDevGrid();
 }
 
@@ -162,6 +163,7 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);
+	UpdateClothFlags(Dt);
 	UpdateDevGridLabels();
 }
 
@@ -828,6 +830,9 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 	const int32 Cap = 512;
 	const int32 VertsPerSlot = 16;
 	bool bWrote = false;
+	// P2: surface-dependent ruts. Rubber on asphalt -> thin near-black marks; sand -> wide soft warm ruts; mud -> dark wet
+	// trenches; salt -> pale compressed crust; gravel/rock -> medium grey-brown scuffs. Off-road ruts are stamped too
+	// (within 12 m of the road edge) so rooster tails leave a trail across the verge.
 	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
 	{
 		AFuelVehicle* Veh = *It;
@@ -845,21 +850,42 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 			if (Len > 900.f) continue; // reset / teleport: break the ribbon instead of smearing across the map
 			int32 Sg; float Dcm;
 			FFuelTerrain::SinaiNearest(Cur.X, Cur.Y, Sg, Dcm);
-			const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1));
-			if (Dcm > Hw + 60.f) continue; // off the road ribbon (open sand): nothing to stamp
+			Sg = FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1);
+			const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(Sg);
+			const bool bOnRoad = Dcm <= Hw + 60.f;
+			if (!bOnRoad && Dcm > Hw + 1200.f) continue; // > 12 m off the road edge: skip
+			float HalfTrack = 11.0f;
+			FLinearColor TC(0.05f, 0.042f, 0.034f, 0.62f);
+			auto SetRut = [&](float Half, float R, float G, float B, float Al) { HalfTrack = Half; TC = FLinearColor(R, G, B, Al); };
+			switch (Sg)
+			{
+			case 0: SetRut(bOnRoad ? 9.5f : 24.f, bOnRoad ? 0.035f : 0.60f, bOnRoad ? 0.035f : 0.50f, bOnRoad ? 0.038f : 0.37f, bOnRoad ? 0.66f : 0.58f); break; // asphalt / coastal sand
+			case 1: SetRut(bOnRoad ? 16.f : 26.f, 0.50f, 0.40f, 0.28f, bOnRoad ? 0.62f : 0.56f); break; // dune sand
+			case 2: SetRut(bOnRoad ? 12.f : 18.f, 0.40f, 0.30f, 0.21f, 0.56f); break; // canyon gravel / sandstone
+			case 3: SetRut(bOnRoad ? 13.f : 20.f, 0.55f, 0.47f, 0.36f, 0.50f); break; // coastal / coral gravel
+			case 4: SetRut(bOnRoad ? 15.f : 22.f, 0.19f, 0.145f, 0.10f, 0.74f); break; // cracked mud: dark wet trench
+			case 5: SetRut(bOnRoad ? 12.f : 20.f, 0.66f, 0.64f, 0.58f, 0.46f); break; // salt pan: pale compressed crust
+			case 6: SetRut(bOnRoad ? 13.f : 16.f, 0.36f, 0.32f, 0.27f, 0.58f); break; // mountain gravel / rocky slope
+			case 7: SetRut(bOnRoad ? 17.f : 26.f, 0.52f, 0.41f, 0.28f, 0.60f); break; // maze sand
+			case 8: SetRut(bOnRoad ? 13.f : 18.f, 0.42f, 0.39f, 0.34f, 0.56f); break; // crushed gravel
+			default: SetRut(bOnRoad ? 9.5f : 14.f, 0.04f, 0.04f, 0.045f, bOnRoad ? 0.64f : 0.45f); break; // city asphalt / plaza
+			}
 			const FVector Dir = Delta / Len;
 			const FVector Perp(-Dir.Y, Dir.X, 0.f);
-			const float HalfTrack = 11.5f;
 			FVector V0 = A - Perp * HalfTrack, V1 = A + Perp * HalfTrack, V2 = Cur - Perp * HalfTrack, V3 = Cur + Perp * HalfTrack;
-			// P1: clear the ribbon crown (terrain + 4.6 cm edges .. +6.6 cm crown) so tracks stay visible across the carriageway.
-			V0.Z = FFuelTerrain::SinaiMeshHeightCm(V0.X, V0.Y) + 6.9f;
-			V1.Z = FFuelTerrain::SinaiMeshHeightCm(V1.X, V1.Y) + 6.9f;
-			V2.Z = FFuelTerrain::SinaiMeshHeightCm(V2.X, V2.Y) + 6.9f;
-			V3.Z = FFuelTerrain::SinaiMeshHeightCm(V3.X, V3.Y) + 6.9f;
+			// Hug the rendered mesh: on the ribbon clear the crown (+6.9 cm); off-road take the ridge-guard sheet height + 2.8 cm
+			const float ZLift = bOnRoad ? 6.9f : 2.8f;
+			auto ZAt = [&](const FVector& V) -> float
+			{
+				if (bOnRoad) return FFuelTerrain::SinaiMeshHeightCm(V.X, V.Y) + ZLift;
+				return SinaiSheetZCm(V.X, V.Y, Dir, Perp, 70.f, HalfTrack * 0.5f) + ZLift;
+			};
+			V0.Z = ZAt(V0); V1.Z = ZAt(V1); V2.Z = ZAt(V2); V3.Z = ZAt(V3);
 			const int32 Base = TireTrackHead * VertsPerSlot + W * 4;
 			TireTrackVerts[Base] = V0; TireTrackVerts[Base + 1] = V1; TireTrackVerts[Base + 2] = V2; TireTrackVerts[Base + 3] = V3;
 			TireTrackUVs[Base] = FVector2D(0.f, 0.f); TireTrackUVs[Base + 1] = FVector2D(1.f, 0.f);
 			TireTrackUVs[Base + 2] = FVector2D(0.f, 1.f); TireTrackUVs[Base + 3] = FVector2D(1.f, 1.f);
+			TireTrackColors[Base] = TC; TireTrackColors[Base + 1] = TC; TireTrackColors[Base + 2] = TC; TireTrackColors[Base + 3] = TC;
 			bWrote = true;
 		}
 		if (bWrote) TireTrackHead = (TireTrackHead + 1) % Cap;
@@ -955,8 +981,11 @@ void AFuelSinaiMap::BuildOverlays()
 					Normals.Add(FFuelTerrain::NormalAt(Q.X, Q.Y));
 					UVs.Add(FVector2D(ColU[J], Side * OffM / TileM));
 					Tangents.Add(FProcMeshTangent(D.X, D.Y, D.Z));
-					// Feather: fully opaque core, then smooth S-fade to 0 across the outer 45 % (last column exactly 0).
-					const float Fade = 1.f - FMath::SmoothStep(0.55f, 1.0f, Fr);
+					// P2 algorithmic edge dissolve: opaque core, then a noise-warped smoothstep feather (width breathes 34-48 %
+					// along the road, two octaves) so the sheet edge reads as a wind-blown organic boundary, never a straight rule.
+					const float N0 = 0.5f + 0.30f * FMath::Sin(AtM * 0.19f + Side * 1.7f) + 0.20f * FMath::Sin(AtM * 0.53f - Side * 2.9f + 0.8f);
+					const float Edge0 = 0.50f + 0.12f * N0;
+					const float Fade = 1.f - FMath::SmoothStep(Edge0, 1.0f, Fr);
 					Colors.Add(FLinearColor(1.f, 1.f, 1.f, Fade));
 				}
 			}
@@ -979,11 +1008,11 @@ void AFuelSinaiMap::BuildOverlays()
 				FLinearColor Far(0.55f, 0.44f, 0.30f);
 				if (FCString::Stricmp(TexName, TEXT("T_PH_DuneSand")) == 0) Far = FLinearColor(0.610f, 0.468f, 0.300f);
 				else if (FCString::Stricmp(TexName, TEXT("T_PH_CoastSand")) == 0) Far = FLinearColor(0.637f, 0.550f, 0.396f);
-				else if (FCString::Stricmp(TexName, TEXT("T_PH_CanyonFloor")) == 0) Far = FLinearColor(0.412f, 0.258f, 0.166f);
-				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_WadiMud")) == 0) Far = FLinearColor(0.402f, 0.305f, 0.196f);
+				else if (FCString::Stricmp(TexName, TEXT("T_PH_CanyonFloor")) == 0) Far = FLinearColor(0.580f, 0.440f, 0.310f);
+				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_WadiMud")) == 0) Far = FLinearColor(0.610f, 0.500f, 0.355f);
 				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_SaltPan")) == 0) Far = FLinearColor(0.726f, 0.701f, 0.641f);
-				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_GravelField")) == 0) Far = FLinearColor(0.298f, 0.279f, 0.248f);
-				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_CityPaving")) == 0) Far = FLinearColor(0.448f, 0.315f, 0.180f);
+				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_GravelField")) == 0) Far = FLinearColor(0.575f, 0.520f, 0.425f);
+				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_CityPaving")) == 0) Far = FLinearColor(0.560f, 0.450f, 0.330f);
 				MID->SetVectorParameterValue(TEXT("FarColor"), FLinearColor(Far.R * Gain, Far.G * Gain, Far.B * Gain, 1.f));
 				if (FCString::Stricmp(TexName, TEXT("T_PH_CoastSand")) == 0)
 				{
@@ -1065,13 +1094,13 @@ void AFuelSinaiMap::BuildOverlays()
 	// rendered terrain luminance so the opaque core never reads darker than the ground it melts into). Wadi mud keeps
 	// its cracked bed look; the mountain pass gets a sunlit gravel apron (it had none, its dark hills met the road hard).
 	AddStrips(1, 46.f, 46.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS2 dunes
-	AddStrips(2, 42.f, 14.f, TEXT("T_PH_CanyonFloor"), 1.25f);       // SS3 canyon floor
+	AddStrips(2, 42.f, 14.f, TEXT("T_PH_CanyonFloor"), 1.30f);       // SS3 canyon floor
 	AddStrips(3, 44.f, 30.f, TEXT("T_PH_CoastSand"), 1.00f);         // SS4 coast
-	AddStrips(4, 42.f, 16.f, TEXT("T_Sinai_WadiMud"), 1.15f);        // SS5 wadi cracked bed
+	AddStrips(4, 42.f, 16.f, TEXT("T_Sinai_WadiMud"), 1.22f);        // SS5 wadi cracked bed
 	AddStrips(5, 46.f, 12.f, TEXT("T_Sinai_SaltPan"), 1.00f);        // SS6 salt pan
-	AddStrips(6, 38.f, 14.f, TEXT("T_Sinai_GravelField"), 1.28f);    // SS7 mountain pass (was bare dark terrain)
+	AddStrips(6, 38.f, 14.f, TEXT("T_Sinai_GravelField"), 1.30f);    // SS7 mountain pass (was bare dark terrain)
 	AddStrips(7, 46.f, 46.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS8 maze dunes
-	AddStrips(8, 42.f, 14.f, TEXT("T_Sinai_GravelField"), 1.28f);    // SS9 gravel shelf
+	AddStrips(8, 42.f, 14.f, TEXT("T_Sinai_GravelField"), 1.30f);    // SS9 gravel shelf
 	AddStrips(9, 40.f, 6.f, TEXT("T_Sinai_CityPaving"), 1.00f);      // SS10 city paving
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
@@ -2103,6 +2132,7 @@ void AFuelSinaiMap::BuildProps()
 		// ---- Scene collision: every instanced prop type gets colliders (solid statics vs knockable small props) --------
 		// Knockable small props (launched flying on impact): water barriers, flag poles, dune markers, tire stacks.
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Barrier"), XBarrier, GateSteel)) Host->RegisterISMKnockables(M, XBarrier, 55.f);
+		BuildClothFlags(XFlag);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_FlagPole"), XFlag, GateSteel)) Host->RegisterISMKnockables(M, XFlag, 38.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_DuneMarker"), XMarker, GateSteel)) Host->RegisterISMKnockables(M, XMarker, 10.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_TireStack"), XTire, GateSteel)) Host->RegisterISMKnockables(M, XTire, 70.f);
@@ -2183,4 +2213,298 @@ void AFuelSinaiMap::BuildProps()
 			}
 		}
 	}
+}
+
+// =================================================================================================
+// P2: Verlet cloth flags (Jakobsen 2001) + roadside pebble / desert-plant dressing
+// =================================================================================================
+void AFuelSinaiMap::BuildClothFlags(const TArray<FTransform>& PoleXf)
+{
+	if (!Host || PoleXf.Num() == 0) return;
+	if (!ClothMesh)
+	{
+		ClothMesh = NewObject<UProceduralMeshComponent>(this, TEXT("ClothFlagMesh"));
+		AddInstanceComponent(ClothMesh);
+		ClothMesh->SetupAttachment(SceneRoot);
+		ClothMesh->RegisterComponent();
+		ClothMesh->SetMobility(EComponentMobility::Movable);
+		ClothMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ClothMesh->SetCastShadow(true);
+		ClothMesh->bUseAsyncCooking = false;
+		ClothMesh->SetBoundsScale(6.f);
+	}
+	float PoleH = 430.f;
+	if (UStaticMesh* PM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(TEXT("SM_Sinai_FlagPole"))))
+	{
+		const FBoxSphereBounds B = PM->GetBounds();
+		const float H = static_cast<float>(B.BoxExtent.Z) * 2.f;
+		if (H > 120.f && H < 2000.f) PoleH = H;
+	}
+	const int32 MaxFlags = FMath::Min(PoleXf.Num(), 96);
+	const float W = 150.f, Hf = 92.f;
+	const float SegW = W / ClothNX, SegH = Hf / ClothNY;
+	ClothFlagCount = MaxFlags;
+	const int32 Total = MaxFlags * ClothVertsPerFlag;
+	ClothPos.SetNumZeroed(Total);
+	ClothPrev.SetNumZeroed(Total);
+	ClothPhase.SetNumZeroed(MaxFlags);
+	ClothPinTop.SetNumZeroed(MaxFlags);
+	ClothNormals.Init(FVector::UpVector, Total);
+	ClothUVs.SetNumZeroed(Total);
+	ClothColors.Init(FLinearColor::White, Total);
+	ClothTangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), Total);
+	TArray<int32> Tris;
+	for (int32 F = 0; F < MaxFlags; ++F)
+	{
+		const FTransform& X = PoleXf[F];
+		const FVector Base = X.GetLocation();
+		const float Yaw = FMath::DegreesToRadians(X.GetRotation().Rotator().Yaw) + PI * 0.5f;
+		const FVector Right(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
+		const FVector Top(Base.X, Base.Y, Base.Z + PoleH - 16.f);
+		ClothPinTop[F] = Top;
+		ClothPhase[F] = FMath::Frac(F * 0.6180339f) * 6.28f;
+		for (int32 J = 0; J <= ClothNY; ++J)
+		{
+			for (int32 I = 0; I <= ClothNX; ++I)
+			{
+				const int32 K = F * ClothVertsPerFlag + J * (ClothNX + 1) + I;
+				ClothPos[K] = Top + Right * (I * SegW) + FVector(0.f, 0.f, -J * SegH);
+				ClothPrev[K] = ClothPos[K];
+				ClothUVs[K] = FVector2D(static_cast<float>(I) / ClothNX, static_cast<float>(J) / ClothNY);
+			}
+		}
+		const int32 B0 = F * ClothVertsPerFlag;
+		for (int32 J = 0; J < ClothNY; ++J)
+		{
+			for (int32 I = 0; I < ClothNX; ++I)
+			{
+				const int32 A = B0 + J * (ClothNX + 1) + I, B = A + 1, C = A + (ClothNX + 1), Dd = C + 1;
+				Tris.Add(A); Tris.Add(C); Tris.Add(B); Tris.Add(B); Tris.Add(C); Tris.Add(Dd);
+			}
+		}
+	}
+	ClothMesh->CreateMeshSection_LinearColor(0, ClothPos, Tris, ClothNormals, ClothUVs, ClothColors, ClothTangents, false, false);
+	if (UMaterialInterface* FlagMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FlagCloth.M_FlagCloth"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(FlagMat, this);
+		MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f, 0.97f, 0.93f, 1.f));
+		ClothMesh->SetMaterial(0, MID);
+		MapMIDs.Add(MID);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] M_FlagCloth missing — cloth flags use the default material"));
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-CLOTH] flags=%d poleH=%.0f"), MaxFlags, PoleH);
+}
+
+void AFuelSinaiMap::UpdateClothFlags(float Dt)
+{
+	if (!ClothMesh || ClothFlagCount <= 0 || Dt <= 0.f) return;
+	const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	FVector Wind = Host ? Host->GetWindVectorCm() : FVector::ZeroVector;
+	Wind.Z = 0.f;
+	const float StormSpeed = Wind.Size();
+	// ambient desert breeze when no storm front is active
+	const float BreezeAng = 0.7f + 0.30f * FMath::Sin(T * 0.11f);
+	const FVector WDir = StormSpeed > 80.f ? Wind / StormSpeed : FVector(FMath::Cos(BreezeAng), FMath::Sin(BreezeAng), 0.f);
+	const float WSpd = StormSpeed > 80.f ? FMath::Max(StormSpeed, 420.f) : (420.f + 180.f * FMath::Sin(T * 0.37f) + 110.f * FMath::Sin(T * 1.13f + 1.7f));
+	const float SegW = 150.f / ClothNX, SegH = 92.f / ClothNY;
+	const float Diag = FMath::Sqrt(SegW * SegW + SegH * SegH);
+	const float Step = FMath::Min(Dt, 0.033f);
+	const float Damp = 0.978f;
+	const float Gravity = 900.f;
+	const FVector WindVel = WDir * WSpd;
+	// 1) Verlet integration: drag toward the wind velocity + travelling flutter ripple (positive position-based physics)
+	const float Kdrag = 3.2f;
+	for (int32 F = 0; F < ClothFlagCount; ++F)
+	{
+		const int32 B0 = F * ClothVertsPerFlag;
+		const float Ph = ClothPhase[F];
+		for (int32 J = 0; J <= ClothNY; ++J)
+		{
+			for (int32 I = 0; I <= ClothNX; ++I)
+			{
+				const int32 K = B0 + J * (ClothNX + 1) + I;
+				FVector& P = ClothPos[K];
+				if (I == 0)
+				{
+					P = ClothPinTop[F] + FVector(0.f, 0.f, -J * SegH);
+					ClothPrev[K] = P;
+					continue;
+				}
+				const FVector Vel = (P - ClothPrev[K]) * Damp;
+				const float Rip = FMath::Sin(T * (7.5f + 0.045f * WSpd) - I * 0.85f - J * 0.35f + Ph) * (140.f + 0.35f * WSpd);
+				const float Tur = FMath::Sin(T * 5.3f + I * 1.9f + J * 1.3f + Ph * 1.7f) * 0.45f * WSpd;
+				const FVector Acc = (WindVel - Vel) * Kdrag + FVector(0.f, 0.f, Rip + Tur - Gravity);
+				const FVector NewP = P + Vel * Step + Acc * Step * Step;
+				ClothPrev[K] = P;
+				if ((I + J) % 4 == 0)
+				{
+					const float G = FFuelTerrain::SinaiMeshHeightCm(NewP.X, NewP.Y) + 6.f;
+					P = FVector(NewP.X, NewP.Y, FMath::Max(NewP.Z, G));
+				}
+				else
+				{
+					P = NewP;
+				}
+			}
+		}
+	}
+	// 2) Jakobsen constraint relaxation: structural + shear distances, 3 passes, hoist column re-pinned each pass
+	for (int32 It = 0; It < 3; ++It)
+	{
+		for (int32 F = 0; F < ClothFlagCount; ++F)
+		{
+			const int32 B0 = F * ClothVertsPerFlag;
+			auto Satisfy = [&](int32 A, int32 B, float Rest, float Stiff)
+			{
+				FVector& Pa = ClothPos[A];
+				FVector& Pb = ClothPos[B];
+				const FVector D = Pb - Pa;
+				const float L = D.Size();
+				if (L < 1e-4f) return;
+				const FVector Corr = D * ((L - Rest) / L * Stiff);
+				Pb -= Corr * 0.5f;
+				Pa += Corr * 0.5f;
+			};
+			for (int32 J = 0; J <= ClothNY; ++J)
+			{
+				for (int32 I = 0; I <= ClothNX; ++I)
+				{
+					const int32 A = B0 + J * (ClothNX + 1) + I;
+					if (I < ClothNX) Satisfy(A, A + 1, SegW, 1.f);
+					if (J < ClothNY) Satisfy(A, A + (ClothNX + 1), SegH, 1.f);
+					if (I < ClothNX && J < ClothNY) Satisfy(A, A + (ClothNX + 1) + 1, Diag, 0.8f);
+				}
+			}
+			for (int32 J = 0; J <= ClothNY; ++J)
+			{
+				const int32 K = B0 + J * (ClothNX + 1);
+				ClothPos[K] = ClothPinTop[F] + FVector(0.f, 0.f, -J * SegH);
+				ClothPrev[K] = ClothPos[K];
+			}
+		}
+	}
+	// 3) per-vertex normals / tangents + single mesh upload
+	for (int32 F = 0; F < ClothFlagCount; ++F)
+	{
+		const int32 B0 = F * ClothVertsPerFlag;
+		for (int32 J = 0; J <= ClothNY; ++J)
+		{
+			for (int32 I = 0; I <= ClothNX; ++I)
+			{
+				const int32 K = B0 + J * (ClothNX + 1) + I;
+				const int32 Ir = B0 + J * (ClothNX + 1) + FMath::Min(I + 1, ClothNX);
+				const int32 Il = B0 + J * (ClothNX + 1) + FMath::Max(I - 1, 0);
+				const int32 Ju = B0 + FMath::Min(J + 1, ClothNY) * (ClothNX + 1) + I;
+				const int32 Jd = B0 + FMath::Max(J - 1, 0) * (ClothNX + 1) + I;
+				const FVector Tx = ClothPos[Ir] - ClothPos[Il];
+				const FVector Ty = ClothPos[Ju] - ClothPos[Jd];
+				FVector N = FVector::CrossProduct(Ty, Tx).GetSafeNormal();
+				if (N.IsNearlyZero()) N = FVector::UpVector;
+				ClothNormals[K] = N;
+				ClothTangents[K] = FProcMeshTangent(Tx.GetSafeNormal(), false);
+			}
+		}
+	}
+	ClothMesh->UpdateMeshSection_LinearColor(0, ClothPos, ClothNormals, ClothUVs, ClothColors, ClothTangents, false);
+}
+
+void AFuelSinaiMap::BuildDecor()
+{
+	if (!Host) return;
+	using namespace FuelSinaiLocal;
+	FFuelSinaiRouteSampler RS; RS.Init(0);
+	FRandomStream Rng(77123);
+	TArray<FTransform> XPlant, XRockBig, XRockSmall;
+	for (int32 Stage = 0; Stage < FuelConst::SinaiStageCount; ++Stage)
+	{
+		const float Len = RS.StageLen(Stage);
+		if (Len < 10.f) continue;
+		const float HWm = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
+		// --- desert plants: scrub / cactus / dry brush on the sandy and rocky stages, sparse on salt & city ---
+		const bool bPlantStage = (Stage == 1 || Stage == 2 || Stage == 3 || Stage == 4 || Stage == 6 || Stage == 7 || Stage == 8);
+		if (bPlantStage)
+		{
+			const float Step = (Stage == 4) ? 30.f : 16.f;
+			for (float At = Rng.FRandRange(0.f, Step); At < Len - 4.f; At += Step * Rng.FRandRange(0.55f, 1.5f))
+			{
+				for (int32 Side = -1; Side <= 1; Side += 2)
+				{
+					if (Rng.FRand() < 0.30f) continue;
+					FVector D;
+					const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-4.f, 4.f), &D, Side * (HWm + Rng.FRandRange(3.2f, 16.f)));
+					const float Z = FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y);
+					if (Z < 35.f) continue; // sea
+					const float Sc = Rng.FRandRange(0.55f, 1.25f);
+					XPlant.Add(FTransform(FRotator(Rng.FRandRange(-4.f, 4.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-4.f, 4.f)), FVector(P.X, P.Y, Z - 2.f), FVector(Sc)));
+				}
+			}
+		}
+		// --- loose pebbles / gravel chunks along the shoulders: dense small grit (2.5x wider on gravel & rock stages) ---
+		const float PebbleStep = (Stage == 5 || Stage == 9) ? 3.4f : ((Stage == 2 || Stage == 3 || Stage == 6 || Stage == 8) ? 1.5f : 2.2f);
+		for (float At = 0.f; At < Len; At += PebbleStep * Rng.FRandRange(0.5f, 1.5f))
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (Rng.FRand() < 0.15f) continue;
+				FVector D;
+				const float OffM = HWm + 0.75f + FMath::Pow(Rng.FRand(), 1.7f) * 9.5f;
+				const FVector P = RS.PosAt(Stage, At, &D, Side * OffM);
+				const float Z = FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y);
+				if (Z < 25.f) continue;
+				const float R = Rng.FRandRange(0.030f, 0.115f); // radius 3 .. 11.5 cm (engine sphere is 100 cm diameter -> scale = 2R)
+				const FVector Sc(R * 2.f * Rng.FRandRange(0.85f, 1.2f), R * 2.f * Rng.FRandRange(0.7f, 1.1f), R * 2.f * Rng.FRandRange(0.5f, 0.8f));
+				const FTransform Xf(FRotator(Rng.FRandRange(-25.f, 25.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-25.f, 25.f)), FVector(P.X, P.Y, Z + Sc.Z * 22.f), Sc);
+				if (Rng.FRand() < 0.14f)
+				{
+					const float RB = Rng.FRandRange(0.16f, 0.40f); // 16 .. 40 cm rocks
+					const FVector Sb(RB * 2.f, RB * 1.7f * Rng.FRandRange(0.8f, 1.15f), RB * 1.25f * Rng.FRandRange(0.8f, 1.1f));
+					XRockBig.Add(FTransform(FRotator(Rng.FRandRange(-18.f, 18.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-18.f, 18.f)), FVector(P.X + Rng.FRandRange(-60.f, 60.f), P.Y + Rng.FRandRange(-60.f, 60.f), Z + Sb.Z * 18.f), Sb));
+				}
+				else
+				{
+					XRockSmall.Add(Xf);
+				}
+			}
+		}
+	}
+	// Plants: SM_Cactus on rocky/canyon/gravel stages; SM_DeadTree near the wadi; SM_Scrub everywhere as low tufts.
+	if (XPlant.Num() > 0)
+	{
+		TArray<FTransform> XCactus, XTuft;
+		for (int32 I = 0; I < XPlant.Num(); ++I) ((I % 5) == 0 ? XCactus : XTuft).Add(XPlant[I]);
+		if (XTuft.Num() > 0 && SpawnTexturedISM(TEXT("SM_Scrub"), XTuft, TEXT("T_Sinai_Cliff"), 1.6f)) {}
+		if (XCactus.Num() > 0) SpawnISM(TEXT("SM_Cactus"), XCactus, FLinearColor(0.30f, 0.36f, 0.20f));
+	}
+	// Pebbles / loose rocks: engine sphere + rubble photo material (M_SinaiGround) on a dedicated ISM (no collision, no shadow for grit).
+	if (XRockSmall.Num() > 0 || XRockBig.Num() > 0)
+	{
+		if (UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))
+		{
+			if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
+			UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(this, TEXT("SinaiPebbleISM"));
+			AddInstanceComponent(ISM);
+			ISM->SetupAttachment(SceneRoot);
+			ISM->RegisterComponent();
+			ISM->SetStaticMesh(Sphere);
+			ISM->SetMobility(EComponentMobility::Movable);
+			ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			ISM->SetGenerateOverlapEvents(false);
+			const int32 SmallCount = XRockSmall.Num();
+			TArray<FTransform> All; All.Reserve(XRockSmall.Num() + XRockBig.Num());
+			All.Append(XRockSmall); All.Append(XRockBig);
+			const FLinearColor Tint(0.95f, 0.82f, 0.64f, 1.f);
+			if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_PH_Rubble"), TEXT("decor|pebble"), 1.0f, &Tint))
+			{
+				for (int32 I = 0; I < ISM->GetNumMaterials(); ++I) ISM->SetMaterial(I, MID);
+			}
+			ISM->AddInstances(All, false, true, false);
+			ISM->SetCastShadow(true);
+			ISM->SetCullDistances(0, 16000);
+			SinaiISMs.Add(ISM);
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-DECOR] plants=%d pebbles=%d bigRocks=%d"), XPlant.Num(), XRockSmall.Num(), XRockBig.Num());
 }

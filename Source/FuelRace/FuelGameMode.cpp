@@ -71,6 +71,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("perf")) AutoMode = 12;
 		else if (ModeStr == TEXT("overview")) AutoMode = 13;
 		else if (ModeStr == TEXT("daycycle")) AutoMode = 14;
+		else if (ModeStr == TEXT("menutour")) AutoMode = 15;
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -319,7 +320,7 @@ void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 		World->SetCheckpointMarker(0, 0, false);
 		World->SetWeather(EFuelWeather::Clear, true);
 		World->SetCachesVisible(false);
-		World->ShowRoute(InPage == EFuelPage::Events ? EventIndex : -1);
+		World->ShowRoute((InPage == EFuelPage::Events || InPage == EFuelPage::Locations) ? EventIndex : -1);
 	}
 	if (InPage == EFuelPage::Garage)
 	{
@@ -327,9 +328,17 @@ void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 		GarageColor = Save ? FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1) : 0;
 		ConfigureShowroom(true);
 	}
-	else if (InPage == EFuelPage::Events)
+	else if (InPage == EFuelPage::Events || InPage == EFuelPage::Locations)
 	{
-		EventIndex = FMath::Clamp(SelectedEvent, 0, FFuelEvents::Count() - 1);
+		if (InPage == EFuelPage::Locations)
+		{
+			LocationIndex = LocationOfEvent(FMath::Clamp(EventIndex, 0, FFuelEvents::Count() - 1));
+			EventIndex = LocationEventAt(LocationIndex, 0);
+		}
+		else
+		{
+			EventIndex = FMath::Clamp(EventIndex, 0, FFuelEvents::Count() - 1);
+		}
 		ConfigureShowroom(false);
 	}
 	else
@@ -356,8 +365,10 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 			if (RootIndex == 0)
 			{
-				Page = EFuelPage::Events;
-				EventIndex = FMath::Clamp(SelectedEvent, 0, FFuelEvents::Count() - 1);
+				// P2: race entry now opens the location picker first (location -> track).
+				Page = EFuelPage::Locations;
+				LocationIndex = LocationOfEvent(FMath::Clamp(SelectedEvent, 0, FFuelEvents::Count() - 1));
+				EventIndex = LocationEventAt(LocationIndex, 0);
 				if (World) World->ShowRoute(EventIndex);
 				ConfigureShowroom(false);
 			}
@@ -384,12 +395,50 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		break;
 	}
-	case EFuelPage::Events:
+	case EFuelPage::Locations:
 	{
-		const int32 Count = FFuelEvents::Count();
 		if (DY != 0)
 		{
-			EventIndex = (EventIndex + DY + Count) % Count;
+			LocationIndex = (LocationIndex + DY + 2) % 2;
+			EventIndex = LocationEventAt(LocationIndex, 0);
+			if (World) World->ShowRoute(EventIndex);
+			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
+		}
+		if (bConfirm)
+		{
+			PlayUISound(TEXT("SFX_UIConfirm"), 0.75f);
+			const int32 Loc = LocationIndex;
+			const int32 Prev = EventIndex;
+			Page = EFuelPage::Events;
+			EventIndex = (LocationOfEvent(Prev) == Loc) ? Prev : LocationEventAt(Loc, 0);
+			if (World) World->ShowRoute(EventIndex);
+		}
+		else if (bBack)
+		{
+			PlayUISound(TEXT("SFX_UIBack"), 0.6f);
+			RootIndex = 0;
+			ReturnToMenu(EFuelPage::Root);
+		}
+		break;
+	}
+	case EFuelPage::Events:
+	{
+		// P2: events are filtered by the chosen location; left/right switches region, up/down picks the track.
+		const int32 Loc = LocationOfEvent(EventIndex);
+		const int32 Count = LocationEventCount(Loc);
+		if (DY != 0)
+		{
+			int32 Slot = 0;
+			for (int32 I = 0; I < Count; ++I) if (LocationEventAt(Loc, I) == EventIndex) Slot = I;
+			Slot = (Slot + DY + Count) % Count;
+			EventIndex = LocationEventAt(Loc, Slot);
+			if (World) World->ShowRoute(EventIndex);
+			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
+		}
+		else if (DX != 0)
+		{
+			LocationIndex = (Loc + 1) % 2;
+			EventIndex = LocationEventAt(LocationIndex, 0);
 			if (World) World->ShowRoute(EventIndex);
 			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		}
@@ -401,8 +450,8 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		else if (bBack)
 		{
 			PlayUISound(TEXT("SFX_UIBack"), 0.6f);
-			RootIndex = 0;
-			ReturnToMenu(EFuelPage::Root);
+			LocationIndex = LocationOfEvent(EventIndex);
+			ReturnToMenu(EFuelPage::Locations);
 		}
 		break;
 	}
@@ -1550,6 +1599,38 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 		return;
 	}
 
+	// P2: scripted location -> event menu walk (verifies the two-step flow + the new UI pages with real screenshots).
+	if (AutoMode == 15)
+	{
+		if (AutoStage == 0)
+		{
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			Page = EFuelPage::Root; RootIndex = 0; Flow = EFuelFlow::Menu; LocationIndex = 0; EventIndex = 0;
+			ConfigureShowroom(false);
+			return;
+		}
+		AutoStageTime += Dt;
+		switch (AutoShotIdx)
+		{
+		case 0: if (AutoStageTime >= 1.6f) { TakeShot(TEXT("M01_Root")); AutoShotIdx++; } break;
+		case 1: if (AutoStageTime >= 2.3f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		case 2: if (AutoStageTime >= 4.0f) { TakeShot(TEXT("M02_Locations_Sinai")); AutoShotIdx++; } break;
+		case 3: if (AutoStageTime >= 4.7f) { MenuInput(0, 1, false, false); AutoShotIdx++; } break;
+		case 4: if (AutoStageTime >= 6.3f) { TakeShot(TEXT("M03_Locations_Prime")); AutoShotIdx++; } break;
+		case 5: if (AutoStageTime >= 7.0f) { MenuInput(0, 1, false, false); MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		case 6: if (AutoStageTime >= 8.8f) { TakeShot(TEXT("M04_Events_Sinai")); AutoShotIdx++; } break;
+		case 7: if (AutoStageTime >= 9.5f) { MenuInput(0, 1, false, false); AutoShotIdx++; } break;
+		case 8: if (AutoStageTime >= 11.1f) { TakeShot(TEXT("M05_Events_Sinai_2")); AutoShotIdx++; } break;
+		case 9: if (AutoStageTime >= 11.8f) { MenuInput(1, 0, false, false); AutoShotIdx++; } break;
+		case 10: if (AutoStageTime >= 13.4f) { TakeShot(TEXT("M06_Events_Prime")); AutoShotIdx++; } break;
+		case 11: if (AutoStageTime >= 14.2f) { MenuInput(0, 0, false, true); AutoShotIdx++; } break;
+		case 12: if (AutoStageTime >= 15.9f) { TakeShot(TEXT("M07_Locations_Back")); AutoShotIdx++; } break;
+		case 13: if (AutoStageTime >= 17.5f) { ExitAutoDemo(); AutoShotIdx++; } break;
+		default: break;
+		}
+		return;
+	}
+
 	// UI + gamepad tour: options page driven by a synthetic XInput pad, then a gamepad-driven Free Ride.
 	if (AutoMode == 5)
 	{
@@ -2291,9 +2372,11 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 						// Shots that must sit exactly on the carved road ribbon use the world's route sampler; the rest
 						// park on a control point. SS4 faces diagonally across the coast, the finish shot rolls through the arch.
 						FVector P, D;
-						if (World && AutoShotIdx == 11) { P = World->SinaiStagePointCm(9, 0.86f, &D); }
-						else if (World && AutoShotIdx == 3) { P = World->SinaiStagePointCm(3, 0.92f, &D); D = FRotator(0.f, -46.f, 0.f).RotateVector(D); }
-						else if (World && AutoShotIdx == 6) { P = World->SinaiStagePointCm(6, 0.52f, &D); }
+						// P2: every shot rides the re-laid Sinai route via the stage sampler. The old control-point table
+						// (indices 39..64) was stale after the Gaea re-layout and clamped to the last control for four shots,
+						// which is why SS06 / SS08 / SS09 / SS10 all parked on the same off-route flat and showed a grid floor.
+						static const float ShotFrac[12] = { 0.012f, 0.12f, 0.30f, 0.92f, 0.35f, 0.45f, 0.52f, 0.40f, 0.42f, 0.56f, 0.90f, 0.86f };
+						if (World) { P = World->SinaiStagePointCm(ShotStage[AutoShotIdx], ShotFrac[AutoShotIdx], &D); if (AutoShotIdx == 3) D = FRotator(0.f, -46.f, 0.f).RotateVector(D); }
 						else { P = FFuelTracks::ControlPosCm(0, Ctrl); D = FFuelTracks::ControlDir(0, Ctrl); }
 
 						Player->PlaceOnGround(P.X, P.Y, D, true);

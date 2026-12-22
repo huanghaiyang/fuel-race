@@ -52,6 +52,8 @@ private:
 	void DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM);
+	void DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM);
+	void DrawCelestial(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM);

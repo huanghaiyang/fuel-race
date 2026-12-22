@@ -73,6 +73,9 @@ public:
 	void SetDynamicWeatherEnabled(bool bEnable) { bDynamicWeather = bEnable; }
 	bool IsDynamicWeatherEnabled() const { return bDynamicWeather; }
 	float GetSunElevationDeg() const { return SunElevationDeg; }
+	FVector GetSunDirection() const { return SunDir; }
+	FVector GetMoonDirection() const { return MoonDir; }
+	FLinearColor GetCurrentSunColor() const { return CurSunColor; }
 
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
@@ -284,6 +287,7 @@ private:
 	int32 WeatherSlotIndex = -1;       // 4-hour block currently loaded (0..5)
 	float SunElevationDeg = 0.f;       // current solar elevation (deg, negative at night)
 	FVector SunDir = FVector(0.f, 0.f, 1.f); // unit vector from ground toward the sun (world)
+	FVector MoonDir = FVector(0.3f, 0.2f, 0.9f); // unit vector toward the moon disc (opposite sun, clamped above horizon)
 	// Clock-derived look blended with the weather params every frame (see UpdateWeatherVisuals).
 	float CurDayFactor = 1.f;          // 0 night .. 1 full day
 	float CurNightFactor = 0.f;        // 1 - day

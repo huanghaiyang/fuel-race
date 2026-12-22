@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ProceduralMeshComponent.h"
+#include "ThirdParty/StableFluids.h"
 #include "FuelSandbox.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -101,10 +102,20 @@ private:
 
 	// ---- tornado (TwisterForge-like) ----
 	static constexpr int32 Filaments = 40;
-	static constexpr float TornadoHeightCm = 13000.f;
-	float TornadoGamma = 1.05e8f;  // circulation cm^2/s
-	float TornadoCoreCm = 520.f;   // vortex core radius
-	float TornadoR0Cm = 1350.f;    // funnel characteristic radius
+	float TornadoHeightCm = 22000.f; // funnel height (grows in / out with TornadoGrow)
+	float TornadoGamma = 1.9e8f;   // circulation cm^2/s (Lamb-Oseen)
+	float TornadoCoreCm = 850.f;   // vortex core radius
+	float TornadoR0Cm = 2300.f;    // funnel characteristic radius
+	// base (full-grown) sizes; P2: tornado is ~1.7x wider / 1.7x taller than P1 and forms at random places
+	float TornadoHeightBase = 22000.f, TornadoR0Base = 2300.f, TornadoCoreBase = 850.f, TornadoGammaBase = 1.9e8f;
+	bool bTornadoAnchorValid = false;
+	float TornadoLife = 0.f, TornadoLifeSpan = 90.f, TornadoSpawnAge = 0.f, TornadoGrow = 1.f;
+	float TornadoHeading = 0.f, TornadoWanderSeed = 0.f, TornadoSpeed = 240.f;
+	int32 TornadoAnchorCounter = 0;
+	// Stable-fluids gust field (Stam 1999, see ThirdParty/StableFluids.h): advected eddies sampled by BaseWindAt
+	FuelThirdParty::FFuelStableFluids2D WindField;
+	float WindFieldAccum = 0.f;
+	float WindFieldSpan = 30000.f;
 	FVector2D TornadoXY = FVector2D::ZeroVector;
 	float TornadoBaseZ = 0.f;
 	float TornadoPhase = 0.f;
@@ -142,8 +153,8 @@ private:
 	TArray<FTransform> VeilXf;    // veil instances [0, VeilCount)
 
 	// ---- ambient storm particles (blowing sand streaks + flying stones) ----
-	static constexpr int32 StreakCount = 1300;
-	static constexpr int32 StoneCount = 150;
+	static constexpr int32 StreakCount = 1700;
+	static constexpr int32 StoneCount = 220;
 	struct FStreak { FVector Pos = FVector::ZeroVector; float Len = 300.f; float Wid = 40.f; float Seed = 0.f; float ZBias = 0.f; };
 	struct FStone { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FQuat Rot = FQuat::Identity; FVector AngAxis = FVector::UpVector; float AngSpeed = 6.f; float Radius = 6.f; float Seed = 0.f; };
 	TArray<FStreak> Streaks;
@@ -221,9 +232,16 @@ private:
 	void InitTwisterParticles();
 	void StepTwister(float Dt);
 	void InitAmbientStorm();
-	void StepAmbientStorm(float Dt);
+	void StepAmbientStorm(float Dt, bool bUpload = true);
+	int32 TickParity = 0;
 	void ApplyStormFade();
 	void UpdateProdFollow(float Dt);
+	void PickTornadoAnchor(const FVector& CamLoc, const FVector& CamFwd, bool bInitial);
+	void SetTornadoSize(float S);
+	void InitWindField();
+	void StepWindField(float Dt);
+	FVector2D SampleWindField(const FVector& P) const;
+	float StoneMeshRadius = 50.f;
 	void UpdateProdFluidBox();
 	void InitFluid();
 	void StepFluid(float Dt);

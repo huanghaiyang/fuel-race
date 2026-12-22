@@ -364,18 +364,18 @@ void AFuelWorld::BuildLighting()
 {
 	FPostProcessSettings& S = PostProcess->Settings;
 	S.bOverride_AutoExposureBias = true; S.AutoExposureBias = 0.2f;
-	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.32f;
+	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.48f;
 	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.26f;
 	S.bOverride_FilmSlope = true; S.FilmSlope = 0.9f;
 	S.bOverride_FilmToe = true; S.FilmToe = 0.55f;
-	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(0.97, 0.97, 0.97, 1.0);
-	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.03, 1.03, 1.03, 1.0);
+	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(1.05, 1.05, 1.05, 1.0);
+	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
 	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.0f;
 	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.4f;
 	// P1 clarity pass: stronger tonemapper sharpen, no film grain (grain read as mush over the sand at 1440p) and very low
 	// chromatic fringe. FFuelGraphics::Apply() now runs TSR at its top history-update permutation + -0.4 mip bias at 4K.
 	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.02f;
-	S.bOverride_Sharpen = true; S.Sharpen = 1.05f;
+	S.bOverride_Sharpen = true; S.Sharpen = 1.18f;
 	S.bOverride_FilmGrainIntensity = true; S.FilmGrainIntensity = 0.0f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.0f;
@@ -1006,6 +1006,9 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		// Directional light travels along its +X axis: aim -X at the sun.
 		SunLight->SetWorldRotation(FRotationMatrix::MakeFromX(-SunDir).Rotator());
 	}
+	// Moon roughly opposite the sun in the sky; clamp its elevation so it stays above the horizon (also drives the HUD moon disc).
+	const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
+	MoonDir = MoonDirTo;
 	if (MoonLight)
 	{
 		float MoonI = 0.16f * NightF; // cool key light: low enough that headlights carve visible pools (was 0.65 = washed-out blue noon)
@@ -1013,8 +1016,6 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		else if (TargetWeather == EFuelWeather::Blizzard) MoonI *= 0.5f;
 		MoonLight->SetVisibility(MoonI > 0.01f);
 		MoonLight->SetIntensity(MoonI);
-		// Moon roughly opposite the sun in the sky; clamp its elevation so it stays above the horizon.
-		const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
 		MoonLight->SetWorldRotation(FRotationMatrix::MakeFromX(-MoonDirTo).Rotator());
 	}
 	if (SkyLight)
