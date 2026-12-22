@@ -1141,23 +1141,35 @@ void AFuelGameMode::UpdateRace(float Dt)
 			const FVector PA = A->GetChassisWorldPosM() * 100.f;
 			const FVector PB = B->GetChassisWorldPosM() * 100.f;
 			FVector D = PB - PA; D.Z = 0.f;
-			const float Dist = D.Size();
-			const float MinD = 235.f;
-			if (Dist >= MinD) continue;
-			const FVector Nrm = Dist > 1.f ? D / Dist : FVector(1.f, 0.f, 0.f);
-			const float Closing = FVector::DotProduct(A->GetVelocityM() - B->GetVelocityM(), Nrm); // >0: A drives into B
-			const float RelSpeed = FMath::Abs(Closing);
-			if (RelSpeed < 0.35f) continue;
-			const float AShare = FMath::Clamp(0.30f + 0.25f * (Closing > 0.f ? 1.f : -1.f), 0.05f, 0.7f);
-			A->ApplyExternalPush(-Nrm, -Closing * AShare, Closing * 0.06f);
-			B->ApplyExternalPush(Nrm, Closing * (0.95f - AShare), -Closing * 0.06f);
-			if (CarContactCooldown <= 0.f && RelSpeed > 1.2f)
-			{
-				CarContactCooldown = 0.35f;
-				if (World) World->SpawnBurst(FVector((PA.X + PB.X) * 0.5f, (PA.Y + PB.Y) * 0.5f, (PA.Z + PB.Z) * 0.5f + 55.f), 6, 0.7f);
-				if (Player && (A == Player || B == Player) && RelSpeed > 3.f) Player->AddDamage(FMath::Clamp(RelSpeed * 0.006f, 0.01f, 0.12f));
-				UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed);
-			}
+			// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
+	// penetration 50/50 between both cars before applying the velocity impulse. Player<->AI and AI<->AI alike.
+		const float Dist0 = D.Size();
+		const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter (no visual overlap)
+		if (Dist0 >= MinD) continue;
+		const FVector Nrm = Dist0 > 1.f ? D / Dist0 : FVector(1.f, 0.f, 0.f);
+		const float Pen = FMath::Min(MinD - Dist0, 45.f) * 0.5f;
+		A->ApplyContactSeparate(-Nrm * Pen * 0.01f);
+		B->ApplyContactSeparate(Nrm * Pen * 0.01f);
+		const float Closing = FVector::DotProduct(A->GetVelocityM() - B->GetVelocityM(), Nrm); // >0: A drives into B
+		const float RelSpeed = FMath::Abs(Closing);
+		if (Closing > 0.f)
+		{
+			A->ApplyExternalPush(-Nrm, -Closing * 0.45f, Closing * 0.05f);
+			B->ApplyExternalPush(Nrm, Closing * 0.55f, -Closing * 0.05f);
+		}
+		else
+		{
+			// resting overlap: push apart gently so cars cannot stick inside each other
+			A->ApplyExternalPush(-Nrm, 0.6f, 0.f);
+			B->ApplyExternalPush(Nrm, 0.6f, 0.f);
+		}
+		if (CarContactCooldown <= 0.f && RelSpeed > 1.2f)
+		{
+			CarContactCooldown = 0.35f;
+			if (World) World->SpawnBurst(FVector((PA.X + PB.X) * 0.5f, (PA.Y + PB.Y) * 0.5f, (PA.Z + PB.Z) * 0.5f + 55.f), 6, 0.7f);
+			if (Player && (A == Player || B == Player) && RelSpeed > 3.f) Player->AddDamage(FMath::Clamp(RelSpeed * 0.006f, 0.01f, 0.12f));
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s overlap=%.0fcm -> %.0fcm"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed, MinD - Dist0, FMath::Max(0.f, MinD - (Dist0 + 2.f * Pen)));
+		}
 		}
 	}
 

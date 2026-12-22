@@ -450,6 +450,12 @@ void AFuelVehicle::ApplyExternalPush(const FVector& DirXY, float SpeedMps, float
 	CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(FMath::Abs(SpeedMps) / 9.f, 0.15f, 0.35f));
 }
 
+void AFuelVehicle::ApplyContactSeparate(const FVector& OffsetM)
+{
+	PosM.X += OffsetM.X;
+	PosM.Y += OffsetM.Y;
+}
+
 void AFuelVehicle::ResetVehicleState()
 {
 	VelM = FVector::ZeroVector;

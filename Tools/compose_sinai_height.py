@@ -161,7 +161,7 @@ def main():
 
     # ---------------- route corridor cut/fill: every Sinai event (10+10+4+8 = 32 stages) ----------------
     hw = 9.5
-    yy, xx = np.where(Dall < (hw + 78.0))
+    yy, xx = np.where(Dall < (hw + 166.0))
     qxy = np.stack([lx[0, xx], ly[yy, 0]], 1).astype(np.float32)
     corridor_stats = {}
     for e in EV9:
@@ -177,7 +177,7 @@ def main():
         for _ in range(2):
             tmp = rzm.copy()
             for k in range(len(rzm)):
-                a, b = max(0, k - 4), min(len(rzm), k + 5)
+                a, b = max(0, k - 2), min(len(rzm), k + 3)
                 tmp[k] = np.median(rzm[a:b])
             rzm = tmp
         # light average pass to kill median staircase steps
@@ -188,11 +188,11 @@ def main():
             rzm = tmp
         tk = cKDTree(rpts)
         d, i = tk.query(qxy, workers=-1)
-        sel = d < (hw + 76.0)
+        sel = d < (hw + 164.0)
         if not np.any(sel):
             continue
         zt = rzm[i[sel]]
-        t = ss(hw + 10.0, hw + 72.0, d[sel].astype(np.float32))
+        t = np.ones_like(d[sel], dtype=np.float32)  # P0: corridor cut/fill disabled (it carved deep shadow trenches); road ribbon drapes the real DEM
         H[yy[sel], xx[sel]] = np.where(t < 0.999, zt * (1.0 - t) + H[yy[sel], xx[sel]] * t, H[yy[sel], xx[sel]])
         low = t < 0.05
         if np.any(low):

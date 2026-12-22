@@ -362,6 +362,13 @@ void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
 	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
 	for (UProceduralMeshComponent* C : CorridorChunks) { if (C) C->DestroyComponent(); }
 	CorridorChunks.Reset();
+	// P0 fix: the 200 m detail strip floated 4-6 cm above the coarse terrain and (a) was still shadow-casting in practice,
+	// painting a 200 m black band along every road from the air (with sand "holes" where base terrain poked through), and
+	// (b) its 2.5 m rows could not follow the 19.5 m coarse mesh chords. The road ribbon itself already samples
+	// max(HeightCm, CoarseMeshZ+9)+3..5 cm, i.e. it is strictly above the rendered base mesh, so the strip is retired.
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] Corridor strip retired (road ribbon clears coarse mesh directly) event=%d"), EvIdx);
+	return; // P0: corridor detail strip permanently retired (it covered ~100-200 m beside every road and rendered black)
+#if 0
 	TArray<float> Offs;
 	for (float O = -100.f; O < -40.f - 0.1f; O += 5.f) Offs.Add(O);
 	for (float O = -40.f; O <= 40.f + 0.1f; O += 2.5f) Offs.Add(O);
@@ -423,6 +430,7 @@ void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
 		CorridorChunks.Add(Comp);
 	}
 	}
+#endif
 }
 
 void AFuelSinaiMap::BuildHorizonLand()
@@ -667,14 +675,19 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 		const int32 Cols = 5;
 		const float Offs[5] = { -HalfW - ShoulderCm, -HalfW, 0.f, HalfW, HalfW + ShoulderCm };
 		const float VCoord[5] = { -0.17f, 0.f, 0.5f, 1.f, 1.17f };
-		const int32 Count = S1 - S0 + 1;
+		// P0: resample the stage every 2.5 m (T.Samples are ~84 m apart; chords between them dove metres under the
+		// 19.5 m terrain mesh, leaving only dashed fragments of ribbon visible on dunes).
+		const float StageLen = FMath::Max(1.f, RS.StageLen(Stage));
+		const int32 Count = FMath::Clamp(FMath::CeilToInt(StageLen / 2.5f) + 1, 2, 6000);
 		Verts.Reserve(Count * Cols); Normals.Reserve(Count * Cols); UVs.Reserve(Count * Cols); Colors.Reserve(Count * Cols);
-		for (int32 I = S0; I <= S1; ++I)
+		for (int32 I = 0; I < Count; ++I)
 		{
-			const FVector& P = T.Samples[I];
-			const FVector& D = T.SampleDirs[I];
+			const float AtM = StageLen * static_cast<float>(I) / static_cast<float>(Count - 1);
+			FVector D;
+			const FVector P = RS.PosAt(Stage, AtM, &D, 0.f);
+			D = FVector(D.X, D.Y, 0.f).GetSafeNormal();
 			const FVector R(-D.Y, D.X, 0.f);
-			const float U = T.SampleDistances[I] / 24.f;
+			const float U = (AtM * 100.f) / 24.f;
 			for (int32 J = 0; J < Cols; ++J)
 			{
 				const FVector Q = P + R * Offs[J];
@@ -687,6 +700,9 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 				Verts.Add(FVector(Q.X, Q.Y, Z));
 				Normals.Add(J == 2 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
 				UVs.Add(FVector2D(U, VCoord[J]));
+				// P0: explicit tangent along the ribbon (+U). With an empty tangent array the tangent basis was
+				// degenerate and the road normal map shaded the near ribbon black (far mips flattened it back to orange).
+				Tangents.Add(FProcMeshTangent(D.X, D.Y, D.Z));
 				Colors.Add(bShoulder ? FFuelTerrain::ColorAt(Q.X, Q.Y) : FLinearColor::White);
 			}
 		}
@@ -695,6 +711,9 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 			for (int32 J = 0; J < Cols - 1; ++J)
 			{
 				const int32 A = I * Cols + J, B = A + 1, C = (I + 1) * Cols + J, Dd = C + 1;
+				// UE front face is the reverse of the right-hand cross. Here R x D = -Z, so (A,B,C) is the real UP-facing
+				// front face (same convention as BuildTerrain's A,C,B with +Y/+X axes). The A,C,B swap here faced DOWN
+				// and two-sided lighting flipped the normal to -Z from above -> near ribbon rendered black.
 				Tris.Add(A); Tris.Add(B); Tris.Add(C);
 				Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
 			}
@@ -705,7 +724,9 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(RoadMaster, this);
 			const int32 TexStage = Stage % 10 + 1;
 			const FString TexName = FString::Printf(TEXT("T_Sinai_RoadSS%d"), TexStage);
-			if (UTexture* Tex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName)))
+			UTexture* Tex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName));
+			if (!Tex) UE_LOG(LogTemp, Warning, TEXT("[FuelRace] Road texture MISSING: %s (event %d stage %d)"), *TexName, EvIdx, Stage);
+			if (Tex)
 			{
 				MID->SetTextureParameterValue(TEXT("Tex"), Tex);
 			}
@@ -719,6 +740,7 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 			MapMIDs.Add(MID);
 		}
 	}
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Road ribbon rebuilt: event=%d stages=%d sections=%d roadMat=%d"), EvIdx, RS.NumStages, M->GetNumSections(), RoadMaster != nullptr);
 }
 
 // =================================================================================================
@@ -984,14 +1006,14 @@ void AFuelSinaiMap::BuildOverlays()
 	// v8 (2026-12-22): those 4K tiles read as busy micro-noise / obvious repeat grids at ground level, so the strip
 	// tiling distances were stretched ~2x (density halved): gravel / mud / salt / canyon floor / paving now span 6-12 m
 	// per tile instead of 4-6 m.
-	AddStrips(2, 15.f, 10.f, TEXT("T_PH_CanyonFloor"));
-	AddStrips(1, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(3, 52.f, 32.f, TEXT("T_PH_CoastSand"));
-	AddStrips(4, 34.f, 10.0f, TEXT("T_Sinai_WadiMud"));
-	AddStrips(5, 58.f, 12.0f, TEXT("T_Sinai_SaltPan"));
-	AddStrips(7, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(8, 44.f, 10.0f, TEXT("T_Sinai_GravelField"));
-	AddStrips(9, 40.f, 6.0f, TEXT("T_Sinai_CityPaving"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(2, 15.f, 10.f, TEXT("T_PH_CanyonFloor"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(1, 62.f, 46.f, TEXT("T_PH_DuneSand"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(3, 52.f, 32.f, TEXT("T_PH_CoastSand"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(4, 34.f, 10.0f, TEXT("T_Sinai_WadiMud"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(5, 58.f, 12.0f, TEXT("T_Sinai_SaltPan"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(7, 62.f, 46.f, TEXT("T_PH_DuneSand"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(8, 44.f, 10.0f, TEXT("T_Sinai_GravelField"));
+	// P0 retired: old flanking ground sheets z-fought/blackened 60-120 m beside the road (terrain splat owns it now): AddStrips(9, 40.f, 6.0f, TEXT("T_Sinai_CityPaving"));
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
 	{

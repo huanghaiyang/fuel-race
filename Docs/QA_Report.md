@@ -480,3 +480,12 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - **P1**：① 动态车辙 `M_TireTrack` + 8192 顶点环形缓冲（512 段），玩家车行驶时在路面留下双条 23 cm 半透明胎痕；② 维修营地改为只在 110 m 弦偏差 <1.3 m 的直道中段布点、帐篷位于路沿外 26–29.4 m、集装箱 31 m，实测 6 个营地 `tentOffRoute=28.8–33.8 m`（路宽 4.5–5.5 m），弯道冲出区不再有实体障碍；SS10 增加第二排 11 栋城市建筑、Mesa UV 6.0→2.2。
 - **P2**：地形 4×4 分块（16 个 257×257 顶点 `UProceduralMeshComponent`）供视锥/阴影剔除；新增开发模式 QA 网格矩阵与格子跳转工具（见 README「开发模式 QA 网格矩阵」）：`-AutoDemo -AutoMode=cell -Cell=Q10` 单格定点截图，控制台 `FuelCell` / `FuelGrid`。
 - **验证方式调整**：按要求停止整局反复跑图，改用单格瞬移逐点排查（`DevCell_q10` 验证 Q10 网格线/HUD 读数/标牌朝向；`DevCell_p11` 验证 SS9 营地与赛道间距）；完整 10 赛段回归与 Shipping 重打包留待最终验收时单实例执行一次。
+
+
+## P0 恶性缺陷修复 (2026-12-22)
+1) 赛道两侧 ~100-200 m 黑带/破洞：根因是旧 `BuildCorridorMeshForEvent` 的 200 m 细节条带 (经 2.5 m 行采样、浮在粗网格上方 4-6 cm) 仍被构建（早退条件写反），叠加 `BuildOverlays->AddStrips` 的 60-124 m 侧向地贴片；两者互叠/自阴影/被地形穿插，从空中和地面看都是黑色条带与沙色破洞。修复：永久退役走廊细节条带 (#if 0) 与 AddStrips 侧向贴片，地形完全由 7 层 splat 材质负责。
+2) 路带发黑：根因 (a) 路带三角形绕序 (A,C,B) 在本坐标系朝下，two-sided 照明把法线翻到 -Z，近处全黑、远处 mip 才回到橙色；恢复 (A,B,C)/(B,D,C) 朝上绕序，并补显式切线（沿 +U）避免法线贴图切线基退化。(b) 路带原每 ~84 m 才有一行顶点，弦线插入 19.5 m 粗地形之下只剩虚线；改为沿路线每 2.5 m 重采样，Z=max(HeightCm, CoarseMeshZ+9)+3/5 cm。
+3) S4 暗色矩形：随走廊/路带修复一并消失（SS1 地表恢复明亮沙色，dark<30 像素 2.0% 仅为车体阴影）。splat 贴图未损坏，已按最新 PNG 重导。
+4) 地形穿模：compose 关闭路线走廊硬开挖（t=1，保持真实 DEM；此前的 smoothing 会把路线两侧压成阴影沟/巨石坡）；路面直接贴合粗网格+安全余量，物理与渲染共用 HeightCm。
+5) 车-车硬分离：UpdateRace 每帧 2D 胶囊 50/50 位置分离 + 速度冲量（玩家<->AI 与 AI<->AI 同一循环），起跑格横向 4.7 m、纵向 7.2 m 不重叠。实测日志 (QA_p0_race)：`CAR CONTACT YOU vs K. VOLKOV rel=5.1 m/s overlap=22cm -> 0cm`、`rel=2.3 m/s overlap=11cm -> 0cm`，两车随后继续行驶。
+6) 验收证据：Screenshots/QA_p0_ovJ (Overview_Coast/Erg/RouteFootprint, DuneRidge_SS02_Air, DuneRidge_SS08_Air，全部 dark<30 = 0.0%)；Screenshots/QA_p0_S4_final/Cell_S4.png；Screenshots/QA_p0_Z6f/Cell_Z6.png；Screenshots/QA_p0_race 日志。空中新 SS2 路带连续橙色、无黑带/破洞/穿插。

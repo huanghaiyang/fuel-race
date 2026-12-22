@@ -46,6 +46,8 @@ public:
 	void SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv);
 	/** P1: vehicle-to-vehicle bump: push velocity along DirXY, kick yaw and shake the camera. */
 	void ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick = 0.f);
+	/** P0: hard positional separation from another car (metres, XY only). Keeps capsules from interpenetrating. */
+	void ApplyContactSeparate(const FVector& OffsetM);
 	/** P1: accumulate body damage 0..1 (penalises engine output, shown on the HUD). */
 	void AddDamage(float Amount) { Damage = FMath::Clamp(Damage + Amount, 0.f, 1.f); }
 	float GetDamage() const { return Damage; }
