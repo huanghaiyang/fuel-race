@@ -77,6 +77,27 @@ public:
 	TArray<int32> ResultVehicles;
 	TArray<int32> ResultIsPlayer;
 
+	// P1: splits (open rally), garage upgrades, free-ride sprint & difficulty
+	TArray<float> LastStageSplits;   // split time per Sinai stage of the current / last run (-1 = not reached)
+	TArray<float> LastStageDeltas;   // signed delta vs personal best per stage (+ slower)
+	int32 LastResultNewBests = 0;    // stage bests + overall best broken in the last run
+	int32 LastResultLocalRank = 0;   // 1-based rank of the last finish time in Save->TopTimes (0 = outside top 5)
+	bool bSprintActive = false;
+	float SprintTimeLeft = 0.f;
+	int32 SprintStartCaches = 0;
+	int32 GarageUpgradeSlot = 0;     // 0 engine, 1 tyres, 2 nitro
+	float StageStartRaceTime = 0.f;
+	float CarContactCooldown = 0.f;
+
+	float GetDifficultyScale() const;
+	int32 GetUpgradeLevel(int32 Vehicle, int32 Slot) const;
+	int32 GetUpgradeCost(int32 Level) const;
+	void CycleUpgradeSlot(int32 Dir);
+	/** Buy the next level of the selected upgrade for the garage vehicle (uses Credits). */
+	bool TryBuyUpgrade(int32 Slot = -1);
+	/** P1: start a 90 s free-ride sprint (most fuel caches collected wins, best saved to the profile). */
+	void StartFreeRideSprint();
+
 	// Core actors
 	UPROPERTY() TObjectPtr<AFuelWorld> World;
 	UPROPERTY() TObjectPtr<AFuelVehicle> Player;

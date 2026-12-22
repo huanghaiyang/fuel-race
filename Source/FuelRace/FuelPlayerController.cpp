@@ -502,6 +502,15 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	{
 		Pad.Poll(Dt);
 	}
+	// P1: live-apply the saved driving options (deadzone, FOV, sensitivity, assist) every frame.
+	if (GM->Save)
+	{
+		Pad.SetDeadzones(GM->Save->GamepadDeadzone, GM->Save->GamepadDeadzone);
+		if (GM->Player && GM->Flow != EFuelFlow::Menu && GM->Flow != EFuelFlow::Results)
+		{
+			GM->Player->SetPlayerTuning(GM->Save->FOV, GM->Save->SteerSensitivity, GM->Save->DriveAssist != 0);
+		}
+	}
 	const FFuelPadFrame& F = Pad.Get();
 
 	// ----- Keyboard edges (classic controls) -----
@@ -521,7 +530,7 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	static const FKey TrackedKeys[] = {
 		EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right,
 		EKeys::Enter, EKeys::SpaceBar, EKeys::Escape, EKeys::BackSpace, EKeys::LeftShift, EKeys::RightShift,
-		EKeys::P, EKeys::C, EKeys::R, EKeys::V, EKeys::F2
+		EKeys::P, EKeys::C, EKeys::R, EKeys::V, EKeys::F2, EKeys::T, EKeys::U, EKeys::Q, EKeys::E
 	};
 	bool bKeyDown = false;
 	for (const FKey& K : TrackedKeys)
@@ -559,6 +568,12 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
 		Pad.StopRumble();
 		RumbleLow = RumbleHigh = RumbleImpulseLow = RumbleImpulseHigh = 0.f;
+		if (GM->Page == EFuelPage::Garage && GM->Flow == EFuelFlow::Menu)
+		{
+			if (WasInputKeyJustPressed(EKeys::Q) || F.bLB) GM->CycleUpgradeSlot(-1);
+			if (WasInputKeyJustPressed(EKeys::E) || F.bRB) GM->CycleUpgradeSlot(1);
+			if (WasInputKeyJustPressed(EKeys::U) || F.bX) GM->TryBuyUpgrade(-1);
+		}
 		if (DX != 0 || DY != 0 || bConfirm || bBack) GM->MenuInput(DX, DY, bConfirm, bBack);
 		return;
 	}
@@ -593,6 +608,7 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		if ((WasInputKeyJustPressed(EKeys::C) || F.bY || F.bLB) && GM->Player) GM->Player->CycleCamera();
 		if (WasInputKeyJustPressed(EKeys::R) || F.bB) GM->ResetPlayerToTrack();
 		if (WasInputKeyJustPressed(EKeys::V) || F.bBack || F.bRB) GM->CycleFreeRideWeather();
+		if (WasInputKeyJustPressed(EKeys::T) || F.bX) GM->StartFreeRideSprint();
 	}
 	else if (GM->Flow == EFuelFlow::Countdown)
 	{
@@ -631,6 +647,8 @@ void AFuelPlayerController::UpdatePadFeedback(float Dt)
 		if (Drop > 4.5f)
 		{
 			RumbleImpulseLow = FMath::Max(RumbleImpulseLow, FMath::Clamp(Drop / 13.f, 0.25f, 1.f));
+			// P1: hard impacts add body damage (penalises engine output, drawn on the HUD).
+			Pl->AddDamage(FMath::Clamp((Drop - 4.5f) / 34.f, 0.004f, 0.10f));
 		}
 		// Checkpoint confirmation
 		if (Pl->CheckpointFlash > LastCheckpointFlash + 0.2f)
@@ -655,7 +673,8 @@ void AFuelPlayerController::UpdatePadFeedback(float Dt)
 	const float A = FMath::Clamp(Dt * 14.f, 0.f, 1.f);
 	RumbleLow = FMath::Lerp(RumbleLow, L, A);
 	RumbleHigh = FMath::Lerp(RumbleHigh, H, A);
-	Pad.SetRumble(RumbleLow, RumbleHigh);
+	const float RInt = (GM && GM->Save) ? FMath::Clamp(GM->Save->RumbleIntensity, 0.f, 1.f) : 1.f;
+	Pad.SetRumble(RumbleLow * RInt, RumbleHigh * RInt);
 }
 
 void AFuelHUD::DrawHUD()
@@ -968,7 +987,25 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Stats panel (right)
+	// P1: upgrade strip (engine / tyres / nitro) above the stats panel - Q/E (pad LB/RB) select part, U (pad X) buy.
 	const float RX = P.DW - 560.f, RY = 592.f, RW = 500.f, RH = 400.f;
+	{
+		const float UY = RY - 72.f, UH = 62.f;
+		P.Panel(RX, UY, RW, UH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.4f, 0.f);
+		static const TCHAR* PartNames[3] = { TEXT("ENGINE"), TEXT("TYRES"), TEXT("NITRO") };
+		for (int32 S = 0; S < 3; ++S)
+		{
+			const int32 Lv = GM->GetUpgradeLevel(GI, S);
+			const bool bSel = (GM->GarageUpgradeSlot == S);
+			const float X = RX + 14.f + S * 162.f;
+			P.Tile(X, UY + 8.f, 154.f, UH - 16.f, bSel ? WithA(HC::Orange, 0.22f) : WithA(HC::Paper, 0.05f));
+			if (bSel) P.Tile(X, UY + 8.f, 154.f, 2.5f, HC::Orange);
+			P.Text(FFuelLoc::T(PartNames[S]), X + 10.f, UY + 13.f, 13.f, bSel ? HC::Orange : HC::Dim, 6);
+			for (int32 K = 0; K < 3; ++K) P.Tile(X + 10.f + K * 22.f, UY + 34.f, 18.f, 9.f, K < Lv ? HC::Gold : WithA(HC::Paper, 0.16f));
+			const FString Cost = Lv >= 3 ? FFuelLoc::T(TEXT("MAX")) : FString::Printf(TEXT("%d"), GM->GetUpgradeCost(Lv));
+			P.Text(Cost, X + 146.f, UY + 29.f, 14.f, Lv >= 3 ? HC::Green : HC::Paper, 2, 2);
+		}
+	}
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, HC::Orange);
 	P.Text(FFuelLoc::T(Sp.Name), RX + 26.f, RY + 22.f, 34.f, HC::Paper, 4);
@@ -998,11 +1035,11 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float BY = P.DH - 66.f;
 	if (bUsingGamepad)
 	{
-		DrawLegend(P, 96.f, BY, { { TEXT("D-PAD"), TEXT("VEHICLE / PAINT") }, { TEXT("A"), TEXT("SAVE & BACK") }, { TEXT("B"), TEXT("SAVE & BACK") } }, true);
+		DrawLegend(P, 96.f, BY, { { TEXT("D-PAD"), TEXT("VEHICLE / PAINT") }, { TEXT("LB/RB"), TEXT("PART") }, { TEXT("X"), TEXT("UPGRADE") }, { TEXT("A"), TEXT("SAVE & BACK") }, { TEXT("B"), TEXT("SAVE & BACK") } }, true);
 	}
 	else
 	{
-		DrawLegend(P, 96.f, BY, { { TEXT("W"), TEXT("VEHICLE") }, { TEXT("S"), TEXT("VEHICLE") }, { TEXT("A"), TEXT("PAINT") }, { TEXT("D"), TEXT("PAINT") }, { TEXT("ENTER"), TEXT("SAVE & BACK") } }, true);
+		DrawLegend(P, 96.f, BY, { { TEXT("W/S"), TEXT("VEHICLE") }, { TEXT("A/D"), TEXT("PAINT") }, { TEXT("Q/E"), TEXT("PART") }, { TEXT("U"), TEXT("UPGRADE") }, { TEXT("ENTER"), TEXT("SAVE & BACK") } }, true);
 	}
 	P.Text(FFuelLoc::T(TEXT("LIVE SHOWROOM  //  ROTATING PREVIEW")), P.DW - 96.f, BY + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
 }
@@ -1405,6 +1442,21 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Tile(BX + 1.f, BY + 1.f, (BW - 2.f) * BF, BH - 2.f, BF > 0.25f ? HC::Cyan : HC::Red);
 	P.Text(FFuelLoc::T(TEXT("NITRO")), BX, BY + 18.f, 13.f, HC::Dim, 6, 0, 0.f);
 	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(BF * 100.f)), BX + BW, BY + 18.f, 13.f, HC::Paper, 6, 2, 0.f);
+
+	// P1: optional live FPS / frame-time readout + body-damage bar.
+	const bool bShowFps = GM->Save && GM->Save->ShowFPS;
+	if (bShowFps)
+	{
+		P.Text(FString::Printf(TEXT("%.0f FPS   %.1f MS"), SmoothedFPS, SmoothedFrameMs), BX, BY + 40.f, 13.f, WithA(HC::Paper, 0.60f), 6, 0, 0.f);
+	}
+	const float Dmg = Pl->GetDamage();
+	if (Dmg > 0.01f)
+	{
+		const float DYb = BY + (bShowFps ? 62.f : 40.f);
+		P.Tile(BX, DYb, BW, 9.f, WithA(HC::Ink, 0.75f));
+		P.Tile(BX + 1.f, DYb + 1.f, (BW - 2.f) * Dmg, 7.f, Dmg > 0.6f ? HC::Red : HC::Orange);
+		P.Text(FFuelLoc::Tf(TEXT("DAMAGE %d%%"), FMath::RoundToInt(Dmg * 100.f)), BX + BW, DYb + 12.f, 12.f, WithA(HC::Paper, 0.65f), 6, 2, 0.f);
+	}
 }
 
 void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -1591,6 +1643,18 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 		P.Text(FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE")), CX + 20.f, CY + 80.f, 15.f, HC::Green, 6);
 	}
 
+	// P1: 90 s free-ride sprint panel (T / pad X starts it, best count is saved in the profile).
+	if (GM->bSprintActive)
+	{
+		const float SY = CY + CH + 12.f;
+		P.Panel(CX, SY, CW, 56.f, WithA(HC::Ink, 0.80f), HC::Orange, 1.6f, 4.f, HC::Orange);
+		P.Text(FFuelLoc::T(TEXT("90s SPRINT")), CX + 18.f, SY + 9.f, 13.f, HC::Orange, 6);
+		P.Text(FFuelLoc::Tf(TEXT("%.0f s   //   %d CACHES   //   BEST %d"), FMath::Max(0.f, GM->SprintTimeLeft), FMath::Max(0, GM->FreeRideCaches - GM->SprintStartCaches), GM->Save ? GM->Save->FreeRideSprintBest : 0), CX + 18.f, SY + 28.f, 17.f, HC::Paper, 2);
+	}
+	else
+	{
+		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("X  START 90s SPRINT") : TEXT("T  START 90s SPRINT")), CX + 20.f, CY + CH + 10.f, 14.f, WithA(HC::Paper, 0.62f), 6);
+	}
 	DrawWeatherChip(P, GM, P.DW - 330.f, 32.f, 280.f, 66.f, Accent, FFuelLoc::T(bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER")));
 
 	DrawMinimap(P, GM, 48.f, P.DH - 320.f, 272.f, true);

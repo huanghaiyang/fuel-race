@@ -35,6 +35,14 @@ namespace FFuelGraphics
 		RowReflections,
 		RowVirtualShadows,
 		RowAntiAliasing,
+		// P1 driving / gameplay rows (stored in the same profile, applied live while driving).
+		RowFOV,
+		RowSteerSens,
+		RowDeadzone,
+		RowRumble,
+		RowAssist,
+		RowShowFPS,
+		RowDifficulty,
 		RowReset,
 		RowCount
 	};

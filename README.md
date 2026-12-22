@@ -175,3 +175,9 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
   - `Source/FuelRace/FuelPrimeMap.h/.cpp` — `AFuelPrimeMap`：Prime Ridge 嘉年华枢纽与 Storm / Whiteout 程序化赛道地图。地形网格、赛道条带、节庆道具/地标（起点龙门、广告牌、补给站、风电机、无线电塔、天文台、拱门等）、检查点火焰塔、燃油缓存、生物群系散布（岩石/仙人掌/松树/枯树/灌木）。
   - `Source/FuelRace/FuelWorld.h/.cpp` — `AFuelWorld`：共享服务（光照/天空/雾/后处理、天气与粒子/烟团池、沙暴引擎、道具材质工厂 `SpawnProp/SpawnPropAt/ApplyPalette`、解析式场景碰撞注册表与可撞飞小件）。`BuildWorld()` 只负责生成两个地图 Actor 并调用其 `Build(this)`，对外保留原有门面 API（`SinaiStagePointCm / SinaiStageLengthM / SetDevGridVisible / ShowRoute / SetCheckpointMarker / CollectCache / …`）并转发给对应地图。
 - 验证：编译 `Result: Succeeded`；单格实拍 `-AutoMode=cell -Cell=Q10` 通过，日志与拆分前一致（`World built: 300 terrain cells, 123 props, 25 scatter comps, 12 caches, 3230 colliders (689 knockable props)`，6 个营地格号 K7/G11/P4/Q3/P12/R14 完全相同，DevGrid 19×20/380 标牌），渲染截图无差异。
+
+## 2026-12-22 — P0/P1/P2 同步实施（统一编译 + 单实例回归）
+- P0：沙尘软粒子近相机淡出、覆盖层 5 列羽化裙边、红海双浪花线 + 动画闪烁材质 `M_Sea`、峡谷补光、城市路缘/人行道、营地里移、7 处赛段地标、地形色带噪声、`-AutoMode=perf` 基线（26.64 ms / 37.5 fps @1080p 编辑器 -game）。
+- P1：Options 新增 FOV / 转向灵敏度 / 手柄死区 / 震动强度 / 驾驶辅助 / 显示帧率 / AI 难度；车-车碰撞；分段计时与个人最佳；Top5 本地榜；AI 完赛预估（取消 ON TRACK）；车库三部件升级（Q/E 选、U 买，手柄 LB/RB + X）；损伤系统与 HUD；自由骑 90 秒冲刺；中文本地化补齐。
+- P2：`Tools/run_qa.ps1` 单实例互斥 QA 启动器、`Tools/check_loc.py` 本地化覆盖检查、文档回填。
+- 证据：`Screenshots/QA_p0c|p0g|p0l|p0r|p0storm|p1perf/`。

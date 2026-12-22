@@ -66,6 +66,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("storm")) AutoMode = 9;
 		else if (ModeStr == TEXT("sandbox")) AutoMode = 10;
 		else if (ModeStr == TEXT("cell")) AutoMode = 11;
+		else if (ModeStr == TEXT("perf")) AutoMode = 12;
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -607,6 +608,19 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
 	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent);
+	if (Save)
+	{
+		FFuelGraphics::EnsureValid(Save);
+		Player->SetUpgrades(Save->Upgrades[GarageVehicle * 3 + 0], Save->Upgrades[GarageVehicle * 3 + 1], Save->Upgrades[GarageVehicle * 3 + 2]);
+		Player->SetPlayerTuning(Save->FOV, Save->SteerSensitivity, Save->DriveAssist != 0);
+	}
+	LastStageSplits.Init(-1.f, FuelConst::SinaiStageCount);
+	LastStageDeltas.Init(0.f, FuelConst::SinaiStageCount);
+	LastResultNewBests = 0;
+	LastResultLocalRank = 0;
+	StageStartRaceTime = 0.f;
+	CarContactCooldown = 0.f;
+	bSprintActive = false;
 	const FVector PStart = GridPos(2);
 	Player->PlaceOnGround(PStart.X, PStart.Y, D0, true);
 	Player->RaceLap = 0; Player->RaceSeq = 0; Player->bRaceFinished = false; Player->FinishTime = -1.f;
@@ -617,6 +631,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetControlsEnabled(false);
 
 	// AI opponents
+	const float DiffSkill = GetDifficultyScale();
 	const int32 AISlots[3] = { 0, 1, 3 };
 	for (int32 i = 0; i < AIVehicles.Num() && i < 3; ++i)
 	{
@@ -628,7 +643,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		AI->SetAutoPilot(false);
 		AI->SetAIControlled(true);
 		AI->SetFrozen(false);
-		AI->ConfigureVehicle(GDriverVehicles[i], (i + SelectedEvent) % 3, true, GDriverNames[i], GDriverSkill[i], SelectedEvent);
+		AI->ConfigureVehicle(GDriverVehicles[i], (i + SelectedEvent) % 3, true, GDriverNames[i], GDriverSkill[i] * DiffSkill, SelectedEvent);
 		const FVector AStart = GridPos(AISlots[i]);
 		AI->PlaceOnGround(AStart.X, AStart.Y, D0, true);
 		AI->RaceLap = 0; AI->RaceSeq = 0; AI->bRaceFinished = false; AI->FinishTime = -1.f;
@@ -689,6 +704,12 @@ void AFuelGameMode::StartFreeRide()
 	Player->SetFrozen(false);
 	Player->SetShowroomMode(false);
 	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, 0);
+	if (Save)
+	{
+		FFuelGraphics::EnsureValid(Save);
+		Player->SetUpgrades(Save->Upgrades[GarageVehicle * 3 + 0], Save->Upgrades[GarageVehicle * 3 + 1], Save->Upgrades[GarageVehicle * 3 + 2]);
+		Player->SetPlayerTuning(Save->FOV, Save->SteerSensitivity, Save->DriveAssist != 0);
+	}
 	Player->RaceLap = 0; Player->RaceSeq = 0; Player->bRaceFinished = false; Player->FinishTime = -1.f;
 	Player->RaceProgress = 0.f; Player->CheckpointCount = 0; Player->Resets = 0;
 	Player->bWrongWay = false; Player->WrongWayTimer = 0.f; Player->StuckTimer = 0.f; Player->FlipTimer = 0.f;
@@ -883,24 +904,55 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	V->CheckpointFlash = 1.f;
 	const bool bIsPlayer = (V == Player);
 
-	// Open point-to-point rally: every gate advances one stage, the final gate is the finish line.
-	if (bOpen)
-	{
-		V->RaceSeq++;
-		const int32 GateN = Def.GateControls.Num();
-		if (V->RaceSeq >= GateN)
+	// P1: per-stage split + personal-best tracking on the 10-stage Sinai rally.
+		float SplitTime = -1.f, SplitDelta = 0.f;
+		bool bSinaiRally = (Def.GateControls.Num() == FuelConst::SinaiStageCount && Save);
+		if (bSinaiRally && bIsPlayer && V->RaceSeq >= 1 && V->RaceSeq <= Def.GateControls.Num())
 		{
-			V->RaceSeq = GateN;
-			if (bIsPlayer) FinishRaceForPlayer();
-			else FinishRacer(V);
-			return;
+			FFuelGraphics::EnsureValid(Save);
+			const int32 StageIdx = V->RaceSeq - 1;
+			SplitTime = RaceTime - StageStartRaceTime;
+			StageStartRaceTime = RaceTime;
+			if (LastStageSplits.Num() != FuelConst::SinaiStageCount) LastStageSplits.Init(-1.f, FuelConst::SinaiStageCount);
+			if (LastStageDeltas.Num() != FuelConst::SinaiStageCount) LastStageDeltas.Init(0.f, FuelConst::SinaiStageCount);
+			LastStageSplits[StageIdx] = SplitTime;
+			const float Best = Save->StageBests.IsValidIndex(StageIdx) ? Save->StageBests[StageIdx] : -1.f;
+			SplitDelta = (Best > 0.f) ? (SplitTime - Best) : 0.f;
+			LastStageDeltas[StageIdx] = SplitDelta;
+			if (Best <= 0.f || SplitTime < Best)
+			{
+				Save->StageBests[StageIdx] = SplitTime;
+				++LastResultNewBests;
+				SplitDelta = 0.f;
+				LastStageDeltas[StageIdx] = 0.f;
+			}
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPLIT SS%d %.2fs delta %+.2fs (best %.2fs)"), StageIdx + 1, SplitTime, SplitDelta, Save->StageBests[StageIdx]);
 		}
-		if (bIsPlayer)
+		// Open point-to-point rally: every gate advances one stage, the final gate is the finish line.
+		if (bOpen)
 		{
-			ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN), FFuelText::StageName(V->RaceSeq), 1.5f, Def.Accent);
-			PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
-			World->SpawnBurst(CP, 16, 1.15f);
-		}
+			V->RaceSeq++;
+			const int32 GateN2 = Def.GateControls.Num();
+			if (V->RaceSeq >= GateN2)
+			{
+				V->RaceSeq = GateN2;
+				if (bIsPlayer) FinishRaceForPlayer();
+				else FinishRacer(V);
+				return;
+			}
+			if (bIsPlayer)
+			{
+				FString Sub = FFuelText::StageName(V->RaceSeq);
+				if (SplitTime >= 0.f)
+				{
+					Sub = (SplitDelta <= -0.005f || SplitDelta == 0.f)
+						? FFuelLoc::Tf(TEXT("%s  //  SPLIT %s"), *Sub, *FFuelText::FormatTime(SplitTime))
+						: FFuelLoc::Tf(TEXT("%s  //  SPLIT %s  (+%.2fs)"), *Sub, *FFuelText::FormatTime(SplitTime), SplitDelta);
+				}
+				ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN2), Sub, 1.7f, Def.Accent);
+				PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
+				World->SpawnBurst(CP, 16, 1.15f);
+			}
 		const int32 NextCtrl = GetNextControlForSeq(V->RaceSeq);
 		V->SetTargetControl(NextCtrl);
 		if (bIsPlayer)
@@ -972,12 +1024,31 @@ void AFuelGameMode::FinishRaceForPlayer()
 	{
 		if (!AI) continue;
 		AI->SetControlsEnabled(false);
-		// Keep AIs coasting to a stop, frozen in place after a short natural deceleration is fine.
+		// P1: no more "ON TRACK" rows - unfinished AIs get a projected finish time from their progress ratio.
+		if (!AI->bRaceFinished)
+		{
+			const float Ratio = (Def.bOpen && Def.GateControls.Num() > 0)
+				? FMath::Clamp(AI->RaceProgress / (float)Def.GateControls.Num(), 0.08f, 0.99f)
+				: (Def.Laps > 0 ? FMath::Clamp(AI->RaceProgress / (float)(Def.Laps * FMath::Max(1, Def.ControlMeters.Num() - 1)), 0.08f, 0.99f) : 0.5f);
+			AI->FinishTime = RaceTime / Ratio;
+			AI->bRaceFinished = true;
+		}
 	}
 	World->SetCheckpointMarker(SelectedEvent, 0, false);
 	World->SetFlarePositions({});
 
 	LastResultTime = RaceTime;
+	// P1/P2: local leaderboard (top 5 finish times per save profile, ascending) + rank of this run.
+	if (Save)
+	{
+		FFuelGraphics::EnsureValid(Save);
+		Save->TopTimes.Add(RaceTime);
+		Save->TopTimes.Sort();
+		LastResultLocalRank = Save->TopTimes.Find(RaceTime) + 1;
+		if (Save->TopTimes.Num() > 5) Save->TopTimes.SetNum(5);
+		if (LastResultLocalRank > 5) LastResultLocalRank = 0;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] TOP TIMES: %s | this run rank=%d"), *FString::JoinBy(Save->TopTimes, TEXT(", "), [](float T) { return FString::Printf(TEXT("%.2f"), T); }), LastResultLocalRank);
+	}
 	const float PrevBest = Save->BestTimes.IsValidIndex(SelectedEvent) ? Save->BestTimes[SelectedEvent] : -1.f;
 	LastResultPrevBest = PrevBest;
 	bLastNewBest = (PrevBest < 0.f) || (RaceTime < PrevBest);
@@ -1050,6 +1121,40 @@ void AFuelGameMode::UpdateRace(float Dt)
 		if (Flow != EFuelFlow::Racing) return; // player just finished
 	}
 
+	// P1: vehicle-to-vehicle contact. Two 2D capsules (2.35 m) push apart with momentum transfer, sparks, camera
+	// shake and a little body damage for the player; AI keep racing normally.
+	CarContactCooldown = FMath::Max(0.f, CarContactCooldown - Dt);
+	for (int32 I = 0; I < Racers.Num(); ++I)
+	{
+		AFuelVehicle* A = Racers[I];
+		if (!A) continue;
+		for (int32 J = I + 1; J < Racers.Num(); ++J)
+		{
+			AFuelVehicle* B = Racers[J];
+			if (!B) continue;
+			const FVector PA = A->GetChassisWorldPosM() * 100.f;
+			const FVector PB = B->GetChassisWorldPosM() * 100.f;
+			FVector D = PB - PA; D.Z = 0.f;
+			const float Dist = D.Size();
+			const float MinD = 235.f;
+			if (Dist >= MinD) continue;
+			const FVector Nrm = Dist > 1.f ? D / Dist : FVector(1.f, 0.f, 0.f);
+			const float Closing = FVector::DotProduct(A->GetVelocityM() - B->GetVelocityM(), Nrm); // >0: A drives into B
+			const float RelSpeed = FMath::Abs(Closing);
+			if (RelSpeed < 0.35f) continue;
+			const float AShare = FMath::Clamp(0.30f + 0.25f * (Closing > 0.f ? 1.f : -1.f), 0.05f, 0.7f);
+			A->ApplyExternalPush(-Nrm, -Closing * AShare, Closing * 0.06f);
+			B->ApplyExternalPush(Nrm, Closing * (0.95f - AShare), -Closing * 0.06f);
+			if (CarContactCooldown <= 0.f && RelSpeed > 1.2f)
+			{
+				CarContactCooldown = 0.35f;
+				if (World) World->SpawnBurst(FVector((PA.X + PB.X) * 0.5f, (PA.Y + PB.Y) * 0.5f, (PA.Z + PB.Z) * 0.5f + 55.f), 6, 0.7f);
+				if (Player && (A == Player || B == Player) && RelSpeed > 3.f) Player->AddDamage(FMath::Clamp(RelSpeed * 0.006f, 0.01f, 0.12f));
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed);
+			}
+		}
+	}
+
 	// Track wrong-way timer (used for HUD flash severity)
 	if (Player)
 	{
@@ -1060,6 +1165,23 @@ void AFuelGameMode::UpdateRace(float Dt)
 void AFuelGameMode::UpdateFreeRide(float Dt)
 {
 	if (!World || !Player || !Save) return;
+	// P1: 90 s free-ride sprint timer (most caches secured before the clock hits zero).
+	if (bSprintActive)
+	{
+		SprintTimeLeft -= Dt;
+		if (SprintTimeLeft <= 0.f)
+		{
+			bSprintActive = false;
+			SprintTimeLeft = 0.f;
+			const int32 Gained = FMath::Max(0, CountSetBits(Save->CollectedMask) - SprintStartCaches);
+			const bool bNewBest = Gained > Save->FreeRideSprintBest;
+			if (bNewBest) Save->FreeRideSprintBest = Gained;
+			SaveProfile();
+			ShowBanner(FFuelLoc::T(TEXT("SPRINT COMPLETE")), FFuelLoc::Tf(TEXT("%d CACHES  //  BEST %d%s"), Gained, Save->FreeRideSprintBest, bNewBest ? TEXT("  //  NEW BEST") : TEXT("")), 2.8f, FLinearColor(1.f, 0.45f, 0.08f));
+			PlayUISound(TEXT("SFX_Finish"), 0.85f);
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPRINT finished: %d caches (best %d)"), Gained, Save->FreeRideSprintBest);
+		}
+	}
 	World->SetCacheCollectedMask(Save->CollectedMask);
 	const TArray<FVector>& Caches = World->GetCachePositions();
 	const FVector PP = Player->GetActorLocation();
@@ -1252,6 +1374,45 @@ namespace
 
 void AFuelGameMode::TickAutoDemo(float Dt)
 {
+	// P1: fixed-vantage performance audit (`-AutoDemo -AutoMode=perf [-AutoRaceTime=12]`): drives the SS2 hero
+// straight on autopilot for N seconds, logs average frame time / FPS and exits.
+	if (AutoMode == 12)
+	{
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			AutoStage = 1; AutoShotIdx = 0;
+			AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f;
+			return;
+		}
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		if (AutoStage == 1)
+		{
+			FVector Dir;
+			const FVector P = World->SinaiStagePointCm(1, 0.16f, &Dir);
+			Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+			Player->SetFrozen(false);
+			Player->SetAutoPilot(true);
+			Player->SetControlsEnabled(true);
+			Player->PlaceOnGround(P.X, P.Y, Dir, true);
+			Player->RaceSeq = 1;
+			Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+			AutoStage = 2; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		AutoStageTime += Dt;
+		AutoStatA += Dt * 1000.f;
+		AutoStatB += 1.f;
+		if (AutoStageTime >= FMath::Max(5.f, AutoRaceCaptureTime))
+		{
+			const float AvgMs = AutoStatA / FMath::Max(1.f, AutoStatB);
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF avg=%.2f ms (%.1f fps) frames=%.0f window=%.1fs mode=perf"), AvgMs, 1000.f / FMath::Max(0.001f, AvgMs), AutoStatB, AutoStageTime);
+			ExitAutoDemo();
+		}
+		return;
+	}
+
 	// QA: static collider clearance audit against the Sinai racing line (logs BLOCK / TIGHT entries, then exits).
 	if (AutoMode == 8)
 	{
@@ -2097,4 +2258,82 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	default:
 		break;
 	}
+}
+// ---------------------------------------------------------------------------------------------
+// P1: difficulty, garage upgrades, free-ride sprint
+// ---------------------------------------------------------------------------------------------
+
+float AFuelGameMode::GetDifficultyScale() const
+{
+	switch (Save ? FMath::Clamp(Save->Difficulty, 0, 2) : 1)
+	{
+	case 0: return 0.94f;
+	case 2: return 1.045f;
+	default: return 1.0f;
+	}
+}
+
+int32 AFuelGameMode::GetUpgradeLevel(int32 Vehicle, int32 Slot) const
+{
+	if (!Save || !Save->Upgrades.IsValidIndex(Vehicle * 3 + Slot)) return 0;
+	return FMath::Clamp(Save->Upgrades[Vehicle * 3 + Slot], 0, 3);
+}
+
+int32 AFuelGameMode::GetUpgradeCost(int32 Level) const
+{
+	static const int32 Costs[3] = { 900, 1800, 3200 };
+	return Costs[FMath::Clamp(Level, 0, 2)];
+}
+
+void AFuelGameMode::CycleUpgradeSlot(int32 Dir)
+{
+	GarageUpgradeSlot = ((GarageUpgradeSlot + Dir) % 3 + 3) % 3;
+	PlayUISound(TEXT("SFX_UIMove"), 0.7f);
+}
+
+bool AFuelGameMode::TryBuyUpgrade(int32 Slot)
+{
+	if (!Save) return false;
+	FFuelGraphics::EnsureValid(Save);
+	const int32 V = FMath::Clamp(GarageVehicle, 0, FFuelVehicles::Count() - 1);
+	const int32 S = FMath::Clamp(Slot >= 0 ? Slot : GarageUpgradeSlot, 0, 2);
+	const int32 Idx = V * 3 + S;
+	const int32 Lv = Save->Upgrades[Idx];
+	static const FLinearColor Gold(1.f, 0.72f, 0.12f);
+	const TCHAR* PartName = S == 0 ? TEXT("ENGINE") : (S == 1 ? TEXT("TYRES") : TEXT("NITRO"));
+	if (Lv >= 3)
+	{
+		ShowBanner(FFuelLoc::T(TEXT("UPGRADE MAXED")), FFuelLoc::Tf(TEXT("%s ALREADY LEVEL 3 / 3"), PartName), 1.6f, Gold);
+		PlayUISound(TEXT("SFX_UIBack"), 0.7f);
+		return false;
+	}
+	const int32 Cost = GetUpgradeCost(Lv);
+	if (Save->Credits < Cost)
+	{
+		ShowBanner(FFuelLoc::T(TEXT("NOT ENOUGH CREDITS")), FFuelLoc::Tf(TEXT("NEED %d  //  HAVE %d"), Cost, Save->Credits), 1.8f, FLinearColor(1.f, 0.3f, 0.1f));
+		PlayUISound(TEXT("SFX_UIBack"), 0.8f);
+		return false;
+	}
+	Save->Credits -= Cost;
+	Save->Upgrades[Idx] = Lv + 1;
+	SaveProfile();
+	if (Player)
+	{
+		Player->SetUpgrades(Save->Upgrades[V * 3 + 0], Save->Upgrades[V * 3 + 1], Save->Upgrades[V * 3 + 2]);
+	}
+	ShowBanner(FFuelLoc::Tf(TEXT("%s UPGRADED"), PartName), FFuelLoc::Tf(TEXT("LEVEL %d / 3  //  -%d CREDITS"), Lv + 1, Cost), 2.0f, Gold);
+	PlayUISound(TEXT("SFX_UIConfirm"), 0.85f);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] UPGRADE vehicle=%d slot=%s -> Lv%d cost=%d credits=%d"), V, PartName, Lv + 1, Cost, Save->Credits);
+	return true;
+}
+
+void AFuelGameMode::StartFreeRideSprint()
+{
+	if (!Save || Flow != EFuelFlow::FreeRide || bSprintActive) return;
+	bSprintActive = true;
+	SprintTimeLeft = 90.f;
+	SprintStartCaches = CountSetBits(Save->CollectedMask);
+	ShowBanner(FFuelLoc::T(TEXT("90 SECOND SPRINT")), FFuelLoc::Tf(TEXT("SECURE AS MANY CACHES AS POSSIBLE  //  BEST %d"), Save->FreeRideSprintBest), 2.6f, FLinearColor(1.f, 0.45f, 0.08f));
+	PlayUISound(TEXT("SFX_UIConfirm"), 0.8f);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPRINT start caches=%d best=%d"), SprintStartCaches, Save->FreeRideSprintBest);
 }

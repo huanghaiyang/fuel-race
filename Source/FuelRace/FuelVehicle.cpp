@@ -422,12 +422,32 @@ void AFuelVehicle::ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, boo
 	bAIControlled = bInAI;
 	DriverName = InDriverName;
 	Skill = FMath::Clamp(InSkill, 0.75f, 1.08f);
+	Damage = 0.f;
 	EventIdx = FMath::Clamp(InEventIdx, 0, FFuelEvents::Count() - 1);
-	MaxBoost = GetSpec().BoostCapacity;
+	MaxBoost = GetSpec().BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = MaxBoost;
 	ResetVehicleState();
 	ApplyAppearance();
 	UpdateHeadlights();
+}
+
+void AFuelVehicle::SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv)
+{
+	UpgEngine = FMath::Clamp(EngineLv, 0, 3);
+	UpgTires = FMath::Clamp(TiresLv, 0, 3);
+	UpgNitro = FMath::Clamp(NitroLv, 0, 3);
+	MaxBoost = GetSpec().BoostCapacity * (1.f + 0.12f * UpgNitro);
+	BoostMeter = FMath::Min(BoostMeter, MaxBoost);
+}
+
+void AFuelVehicle::ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick)
+{
+	FVector D(DirXY.X, DirXY.Y, 0.f);
+	if (!D.Normalize()) return;
+	VelM += D * SpeedMps;
+	VelM.Z += FMath::Abs(SpeedMps) * 0.08f;
+	OmegaW.Z += YawKick;
+	CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(FMath::Abs(SpeedMps) / 9.f, 0.15f, 0.35f));
 }
 
 void AFuelVehicle::ResetVehicleState()
@@ -447,7 +467,7 @@ void AFuelVehicle::ResetVehicleState()
 	SlipAmount = 0.f;
 	bHasCamState = false;
 	const FVehicleSpec& Spec = GetSpec();
-	MaxBoost = Spec.BoostCapacity;
+	MaxBoost = Spec.BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = MaxBoost;
 	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; }
 }
@@ -727,7 +747,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 	{
 		const float Ratio = FMath::Clamp(SpeedAlong / FMath::Max(TopSpeed, 1.f), 0.f, 1.35f);
 		const float Envelope = 1.f - Ratio * Ratio;
-		const float Eng = Spec.EngineAccel * (bAIControlled ? FMath::Lerp(0.86f, 1.0f, Skill) : 1.f) + (bBoosting ? Spec.BoostAccel : 0.f);
+		InSteer = FMath::Clamp(InSteer * TunedSens, -1.f, 1.f);
+		// Drive assist: gently tames full-lock steering at speed for keyboard players (off = raw steering).
+		if (bAssist && InThrottle > 0.1f)
+		{
+			const float Sp = FMath::Clamp(VelM.Size() / 50.f, 0.f, 1.f);
+			InSteer *= FMath::Lerp(1.f, 0.78f, Sp);
+		}
+		const float Eng = Spec.EngineAccel * (bAIControlled ? FMath::Lerp(0.86f, 1.0f, Skill) : (1.f + 0.06f * UpgEngine) * (1.f - 0.22f * Damage)) + (bBoosting ? Spec.BoostAccel * (bAIControlled ? 1.f : 1.f + 0.14f * UpgNitro) : 0.f);
 		DriveAccel = Eng * Envelope * DriveCmd;
 	}
 	else if (DriveCmd < 0.f)
@@ -738,7 +765,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 
 	const float PosXcm = PosM.X * 100.f;
 	const float PosYcm = PosM.Y * 100.f;
-	const float TerrainGrip = FFuelTerrain::GripAt(PosXcm, PosYcm) * Spec.Grip;
+	const float TerrainGrip = FFuelTerrain::GripAt(PosXcm, PosYcm) * Spec.Grip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f));
 	float WeatherGrip = 1.f;
 	if (AFuelGameMode* GM = GetWorld()->GetAuthGameMode<AFuelGameMode>())
 	{
@@ -1332,7 +1359,7 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		const FVector Up = RotQ.GetUpVector();
 		CamPos = CarPosCm + Fwd * (SpecFrontSafe() + 10.f) + Up * 55.f;
 		CamTarget = CamPos + Fwd * 1200.f - Up * 35.f;
-		FOV = 82.f + (bBoosting ? 6.f : 0.f);
+		FOV = (TunedFOV + 4.f) + (bBoosting ? 6.f : 0.f);
 		SmoothedCamPos = CamPos;
 		SmoothedCamTarget = CamTarget;
 	}
@@ -1344,7 +1371,8 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		float Height = CameraMode == 0 ? 305.f : 480.f;
 		float Ahead = CameraMode == 0 ? 440.f : 220.f;
 		Dist += SpeedFrac * 95.f;
-		FOV = (CameraMode == 0 ? 76.f : 67.f) + SpeedFrac * 5.f + (bBoosting ? 9.f : 0.f);
+		// P1: player-tunable FOV (default 82 reproduces the original 76 / 67 chase framing exactly).
+		FOV = (CameraMode == 0 ? TunedFOV - 6.f : TunedFOV - 15.f) + SpeedFrac * 5.f + (bBoosting ? 9.f : 0.f);
 
 		FVector Heading = GetForward2D();
 		if (Speed > 5.f && ForwardSpeed > 0.f)

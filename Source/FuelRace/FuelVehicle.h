@@ -40,6 +40,16 @@ public:
 	void ResetVehicleState();
 	void SetTargetControl(int32 InControlIdx);
 	void OnBoostPickup(float Amount);
+	/** P1: player camera / steering tuning + drive assist (applied live from the saved profile). */
+	void SetPlayerTuning(float InFOV, float InSteerSens, bool bInAssist) { TunedFOV = FMath::Clamp(InFOV, 60.f, 110.f); TunedSens = FMath::Clamp(InSteerSens, 0.4f, 1.6f); bAssist = bInAssist; }
+	/** P1: garage upgrades (0..3 each) -> engine / tyres / nitro multipliers. */
+	void SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv);
+	/** P1: vehicle-to-vehicle bump: push velocity along DirXY, kick yaw and shake the camera. */
+	void ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick = 0.f);
+	/** P1: accumulate body damage 0..1 (penalises engine output, shown on the HUD). */
+	void AddDamage(float Amount) { Damage = FMath::Clamp(Damage + Amount, 0.f, 1.f); }
+	float GetDamage() const { return Damage; }
+	void SetDifficultySkill(float InSkill) { Skill = FMath::Clamp(InSkill, 0.75f, 1.12f); }
 	/** QA scripted driving (AutoMode 6 / 7): overrides the player input while active (AI is unaffected). */
 	void SetScriptedInput(float InTh, float InBr, float InSt, bool bInHb, bool bInBst);
 	void ClearScriptedInput() { bScriptedDrive = false; }
@@ -59,6 +69,7 @@ public:
 
 	FVector GetForward2D() const;
 	FVector GetRight2D() const;
+	FVector GetVelocityM() const { return VelM; }
 	float GetSpeedKmh() const { return SpeedKmh; }
 	float GetForwardSpeed() const { return ForwardSpeed; }
 	float GetBoostFraction() const { return MaxBoost > 0.f ? FMath::Clamp(BoostMeter / MaxBoost, 0.f, 1.f) : 0.f; }
@@ -196,6 +207,14 @@ private:
 	float BoostIdle = 0.f;
 	float SteerAngleRad = 0.f;
 	float CameraShakeTime = 0.f;
+	// P1 tuning / progression / damage state
+	float TunedFOV = 82.f;
+	float TunedSens = 1.f;
+	bool bAssist = true;
+	int32 UpgEngine = 0;
+	int32 UpgTires = 0;
+	int32 UpgNitro = 0;
+	float Damage = 0.f;
 	float ShowroomTime = 0.f;
 	FVector SmoothedCamPos = FVector::ZeroVector;
 	FVector SmoothedCamTarget = FVector::ZeroVector;

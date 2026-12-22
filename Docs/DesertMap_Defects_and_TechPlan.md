@@ -506,3 +506,65 @@
 ---
 
 *本文档为只读调研产物，未修改任何游戏代码；实施时建议按 §8 排期逐项推进，并在每项完成后用 §7 的固定机位/单格截图与日志指标回填验收结果。*
+---
+
+## 10. 实施进展 — P0 / P1 / P2 同步落地（2026-12-22）
+
+> 对应本轮指令「p0~p2同时开始，完成后统一测试」。一次性改完 → 统一编译（`Result: Succeeded`）→ 单实例逐项截图/日志回归。
+
+### 10.1 P0 视觉与场景（Sinai 地图）
+
+| 编号 | 改动 | 代码 / 资产落点 | 验证 |
+|---|---|---|---|
+| P0-1 沙尘软粒子 | 尘/焰雾团改用 `M_SoftSprite` + `T_SoftPuff`（径向 alpha 淡出）；尺寸 ×0.78；新增 **近相机 7.5 m 淡出/缩小**，彻底消除罩屏多边形 | `FuelWorld.cpp` BuildPuffPools / UpdatePuffPool | `Screenshots/QA_p0storm/Storm_04.png`：烟尘无硬边、无罩屏块 |
+| P0-2 覆盖层硬边 | `AddStrips` 3 列 → **5 列羽化裙边**（+6 / +2.5 / −5 / −38 / −170 cm），外两列沉入地形，边界变为不规则地形交线；宽度收窄（SS2/8 62 m、SS4 52 m、SS5 58 m、SS9 40 m）；SS5 盐壳 Tint 提亮 | `FuelSinaiMap.cpp` BuildOverlays | `QA_p0g/Cell_G10.png`、`QA_p0l/Cell_L1.png` |
+| P0-3 红海重做 | 海面网格覆盖判定：海岸 60 m 带 **或** 任意低于海平面 30 cm 的洼地（不再漏格）；双道浪花线（宽冲淡带 + 碎浪带）+ 提亮浅水青绿；`M_Sea` 重建：三组交叉涌浪 + 风纹碎波的**流动日光闪烁**（Emissive Glint，程序化 HLSL，无贴图依赖），UV 120 m 平铺 | `FuelSinaiMap.cpp` BuildSea / `Tools/build_sea_material.py` → `M_Sea.uasset` | `QA_p0c/Cell_G9.png`、`QA_p0g/Cell_G10.png`：浅滩青绿→深蓝、双浪花线清晰可见 |
+| P0-4 峡谷光照 | Clear 天气：Sun 7.6→8.0、Sky 1.2→**1.42**、ExposureBias 0.2→0.30、雾密度微降 | `FuelWorld.cpp` MakeWeatherParams | `QA_p0l/Cell_L1.png`：SS3 岩壁暗部有层次、不再死黑 |
+| P0-5 终点城市细节 | 新增 `AddSidewalk`（**路缘立面 + 抬高 9 cm 人行道 4.2 m + 埋入裙边**）：SS10 两侧全程 + SS1 起点右侧；起点/终点大棚内移近（SS1 26.5/27.8 m，SS10 −23.5/−24.8 m） | `FuelSinaiMap.cpp` BuildOverlays / BuildProps | `QA_p0r/Cell_R16.png`：林荫大道 + 人行道 + 水马 + 清真寺天际线 |
+| P0-6 营地内移 | 中段服务营地：帐篷 lat CHW+15.5（原 +26）、轮胎堆 +10.4、集装箱 +21.5、棕榈 +12.5，对应 `CampOk` 净空同步收紧 | `FuelSinaiMap.cpp` BuildProps | `QA_p0g/Cell_G10.png`：海岸营地贴近路肩，可辨识帐篷/集装箱 |
+| P0-7 赛段地标 | `AddLandmark`（含 `RouteClear` 净空守卫 + 碰撞体）：SS3 `SM_Arch_01` 岩门、SS4 `SM_Observatory`×2 红海观测站、SS6 `SM_WindTurbine`×2、SS7 `SM_RadioTower`、SS8 `SM_Container`×2、SS9 `SM_Refuel` | `FuelSinaiMap.cpp` BuildProps | 世界日志 `129 props`（原 123）、`3236 colliders`；`Cell_G10` 可见观测站 |
+| P0-8 色彩边界噪声 | `SinaiColorM`：所有赛段色带距离叠加共享低频抖动 ±20 m（34·N1 + 15·N2 + 5·N3），盐滩/河床/碎石/铺装边缘由完美圆弧变为自然过渡 | `FuelTypes.cpp` SinaiColorM | `QA_p0n/Cell_N7.png`（SS5 河床色带） |
+| P0-9 性能基准 | 新增 `-AutoMode=perf`：SS2 直线固定视角自动驾驶 N 秒，输出平均帧时/FPS | `FuelGameMode.cpp` TickAutoDemo (AutoMode=12) | `PERF avg=26.64 ms (37.5 fps) frames=338 window=9.0s`（1920×1080，编辑器 -game） |
+
+### 10.2 P1 系统与玩法（全部写入存档 `GraphicsVersion=5`，Options 12 行滚动窗口自动纳入新行）
+
+| 项 | 实现 |
+|---|---|
+| 驾驶选项（Options 新增 7 行，手柄/键盘/即时生效） | **FOV** 70–100°（默认 82 精确还原原 76/67 构图）；**转向灵敏度** 0.60–1.40；**手柄死区** 0.08–0.28（`FFuelGamepad::SetDeadzones` 替换硬编码）；**震动强度** 关/35%/70%/100%；**驾驶辅助** ON/OFF（随速转向收敛 + 5% 抓地）；**显示帧率** ON/OFF（速度表下方 FPS/ms）；**AI 难度** 简单 0.94× / 普通 1.00× / 困难 1.045× |
+| 车辆 API | `SetPlayerTuning / SetUpgrades / ApplyExternalPush / AddDamage / GetVelocityM / SetDifficultySkill`；引擎/轮胎/氮气升级分别 +6% 加速、+5% 抓地、+12% 氮气容量与 +14% 氮气推力；损伤每 1% 扣 0.22% 引擎出力 |
+| 车-车碰撞 | `UpdateRace`：2D 2.35 m 胶囊两两检测，动量交换推离 + 镜头抖动 + 火花（`SpawnBurst`，0.35 s 节流）+ 玩家伤害 + 日志 `CAR CONTACT` |
+| 分段计时 + 个人最佳 | 10 赛段每门记录 Split；写入 `Save->StageBests[10]`；过门横幅显示 `SPLIT 时间 (+delta)`；日志 `SPLIT SSn` |
+| 本地排行榜 | `Save->TopTimes` 前 5 名（升序），结算计算 `LastResultLocalRank`，日志 `TOP TIMES` |
+| 取消 `ON TRACK` | 玩家完赛时未完赛 AI 按进度比推算完赛时间（`RaceTime / clamp(progress,8%,99%)`），结算全部显示成绩 |
+| 车库升级 | `TryBuyUpgrade`（900 / 1800 / 3200 信用点，3 级），Garage 新增升级条：`Q/E`（手柄 LB/RB）选部件、`U`（手柄 X）购买，即时刷新车辆参数与余额 |
+| 损伤显示 | 速度表下方损伤条（>60% 变红），HUD `DAMAGE n%` |
+| 自由骑 90 s 冲刺 | `T`（手柄 X）开始，90 s 内收集燃料缓存数计分，最佳写入 `Save->FreeRideSprintBest`，左上面板显示倒计时/本局/最佳 |
+| 中文本地化 | `FuelLoc.cpp` 新增 50+ 条目（驱动选项 7 行标题/提示/取值、升级、冲刺、损伤、分段、FPS 格式串） |
+
+### 10.3 P2 长期项与工程治理
+
+- `Tools/run_qa.ps1`：统一 QA 启动器，**命名互斥量 `Global\FuelRaceQA_SingleInstance`** 强制全局单实例（第二个实例直接 `SKIP` 退出），支持 `-Mode cell|perf|storm|... -Cell -Extra -Tag`。
+- `Tools/check_loc.py`：扫描全部 `FFuelLoc::T/Tf` 字面量键并与 `FuelLoc.cpp` 表比对（当前 354 条目 / 253 键 / 缺失仅剩 6 个正则误报，无未翻译/无新增重复）。
+- `Tools/run_cell.ps1` 保留，新测试统一走 `run_qa.ps1`。
+- `Docs/DesertMap_Defects_and_TechPlan.md` 回填本节；测试证据在 `Screenshots/QA_p0c|p0g|p0l|p0r|p0storm|p1perf`。
+
+### 10.4 本轮统一测试记录（单实例，1920×1080）
+
+| 测试 | 方式 | 结果 |
+|---|---|---|
+| 编译 | `Build.bat FuelRaceEditor Win64 Development` | `Result: Succeeded` |
+| 材质 | `-run=pythonscript Tools/build_sea_material.py` | `M_Sea` 重建保存（13 755 B） |
+| G9（SS4 海岸） | `-AutoMode=cell -Cell=G9` | `offRoute=22.2m`；红海 + 双浪花线可见 |
+| L1（SS3 峡谷） | `-Cell=L1` | `offRoute=5.1m`；岩壁受光、路面/车辙/沙肩过渡自然 |
+| G10（海岸营地） | `-Cell=G10` | `offRoute=8.6m`；观测站地标 + 内移营地 + 棕榈列 |
+| R16（SS10 终点大道） | `-Cell=R16` | `offRoute=6.6m`；人行道/路缘/水马/清真寺完整 |
+| N7（SS5 河床） | `-Cell=N7` | 色带与覆盖层过渡已软化 |
+| Q17（城市外场） | `-Cell=Q17` | 街区建筑 + 清真寺 + 棕榈（离路 73 m，仅作城市覆盖抽查） |
+| 沙暴 | `-AutoMode=storm -AutoRaceTime=14` | 7 张截图；软粒子无罩屏 |
+| 性能基线 | `-AutoMode=perf -AutoRaceTime=9` | avg 26.64 ms / 37.5 fps |
+| 本地化 | `python Tools/check_loc.py` | 0 未翻译，新增键全部命中 |
+
+### 10.5 未在本轮范围（留待后续）
+
+- 新增音乐/撞击音效资产（需新 WAV 生成与导入管线，未改动 `Audio/`）。
+- Shipping 重打包与发布（按「如非必要不整局跑」的约定，本轮只做编辑器 -game 的单格/定点自动化回归，未跑整局与 200 s 打包）。

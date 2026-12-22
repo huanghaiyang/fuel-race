@@ -157,8 +157,8 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->VSync = 1;
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
-	// Language is a preference, not a graphics setting: a defaults reset leaves it untouched.
-	S->GraphicsVersion = 4;
+	// Language and P1 driving options are preferences, not graphics: a defaults reset leaves them untouched.
+	S->GraphicsVersion = 5;
 }
 
 bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
@@ -196,6 +196,40 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->GraphicsVersion = 4;
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 5)
+	{
+		// P1: driving options / progression arrays introduced with profile version 5.
+		S->FOV = 82.f;
+		S->SteerSensitivity = 1.0f;
+		S->GamepadDeadzone = 0.16f;
+		S->RumbleIntensity = 1.0f;
+		S->DriveAssist = 1;
+		S->ShowFPS = 1;
+		S->Difficulty = 1;
+		S->GraphicsVersion = 5;
+		bUpgraded = true;
+	}
+	S->FOV = FMath::Clamp(S->FOV, 70.f, 100.f);
+	S->SteerSensitivity = FMath::Clamp(S->SteerSensitivity, 0.6f, 1.4f);
+	S->GamepadDeadzone = FMath::Clamp(S->GamepadDeadzone, 0.08f, 0.28f);
+	S->RumbleIntensity = FMath::Clamp(S->RumbleIntensity, 0.f, 1.f);
+	S->DriveAssist = S->DriveAssist ? 1 : 0;
+	S->ShowFPS = S->ShowFPS ? 1 : 0;
+	S->Difficulty = FMath::Clamp(S->Difficulty, 0, 2);
+	S->MusicVolume = FMath::Clamp(S->MusicVolume, 0.f, 1.f);
+	if (S->StageBests.Num() != 10)
+	{
+		const int32 OldN = S->StageBests.Num();
+		S->StageBests.SetNum(10);
+		for (int32 I = OldN; I < 10; ++I) S->StageBests[I] = -1.f;
+	}
+	if (S->Upgrades.Num() != 9)
+	{
+		S->Upgrades.SetNumZeroed(9);
+	}
+	for (int32& U : S->Upgrades) U = FMath::Clamp(U, 0, 3);
+	if (S->TopTimes.Num() > 5) S->TopTimes.SetNum(5);
+	S->FreeRideSprintBest = FMath::Max(0, S->FreeRideSprintBest);
 	S->TextureClarity = FMath::Clamp(S->TextureClarity, 0, 2);
 	S->GIQuality = ClampLevel(S->GIQuality);
 	S->ReflectionQuality = ClampLevel(S->ReflectionQuality);
@@ -484,6 +518,50 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		SyncPresetFromRows(S);
 		return S->AntiAliasingQuality != Old;
 	}
+	case RowFOV:
+	{
+		const float Old = S->FOV;
+		S->FOV = FMath::Clamp(S->FOV + (DX > 0 ? 2.f : -2.f), 70.f, 100.f);
+		return !FMath::IsNearlyEqual(S->FOV, Old);
+	}
+	case RowSteerSens:
+	{
+		const float Old = S->SteerSensitivity;
+		S->SteerSensitivity = FMath::Clamp(FMath::RoundToFloat((S->SteerSensitivity + (DX > 0 ? 0.05f : -0.05f)) * 20.f) / 20.f, 0.6f, 1.4f);
+		return !FMath::IsNearlyEqual(S->SteerSensitivity, Old);
+	}
+	case RowDeadzone:
+	{
+		static const float Dz[] = { 0.08f, 0.12f, 0.16f, 0.20f, 0.24f, 0.28f };
+		int32 Best = 0, BestD = MAX_int32;
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Dz); ++I) { const int32 D = FMath::Abs(FMath::RoundToInt(Dz[I] * 100.f) - FMath::RoundToInt(S->GamepadDeadzone * 100.f)); if (D < BestD) { BestD = D; Best = I; } }
+		const int32 Next = FMath::Clamp(Best + (DX > 0 ? 1 : -1), 0, (int32)UE_ARRAY_COUNT(Dz) - 1);
+		const float Old = S->GamepadDeadzone;
+		S->GamepadDeadzone = Dz[Next];
+		return !FMath::IsNearlyEqual(S->GamepadDeadzone, Old);
+	}
+	case RowRumble:
+	{
+		static const float Rm[] = { 0.f, 0.35f, 0.7f, 1.f };
+		int32 Best = 0, BestD = MAX_int32;
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Rm); ++I) { const int32 D = FMath::Abs(FMath::RoundToInt(Rm[I] * 100.f) - FMath::RoundToInt(S->RumbleIntensity * 100.f)); if (D < BestD) { BestD = D; Best = I; } }
+		const int32 Next = FMath::Clamp(Best + (DX > 0 ? 1 : -1), 0, (int32)UE_ARRAY_COUNT(Rm) - 1);
+		const float Old = S->RumbleIntensity;
+		S->RumbleIntensity = Rm[Next];
+		return !FMath::IsNearlyEqual(S->RumbleIntensity, Old);
+	}
+	case RowAssist:
+		S->DriveAssist = S->DriveAssist ? 0 : 1;
+		return true;
+	case RowShowFPS:
+		S->ShowFPS = S->ShowFPS ? 0 : 1;
+		return true;
+	case RowDifficulty:
+	{
+		const int32 Old = S->Difficulty;
+		S->Difficulty = ((S->Difficulty + (DX > 0 ? 1 : -1)) % 3 + 3) % 3;
+		return S->Difficulty != Old;
+	}
 	default:
 		return false;
 	}
@@ -492,13 +570,15 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
-		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing || Row == RowReset;
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
 	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
-		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing;
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
+		|| Row == RowAssist || Row == RowShowFPS;
 }
 
 FString FFuelGraphics::PresetName(int32 P)
@@ -586,6 +666,13 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowReflections: return FFuelLoc::T(TEXT("LUMEN REFLECTIONS"));
 	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS"));
 	case RowAntiAliasing: return FFuelLoc::T(TEXT("ANTI-ALIASING (TSR)"));
+	case RowFOV: return FFuelLoc::T(TEXT("CAMERA FIELD OF VIEW"));
+	case RowSteerSens: return FFuelLoc::T(TEXT("STEERING SENSITIVITY"));
+	case RowDeadzone: return FFuelLoc::T(TEXT("GAMEPAD DEADZONE"));
+	case RowRumble: return FFuelLoc::T(TEXT("GAMEPAD VIBRATION"));
+	case RowAssist: return FFuelLoc::T(TEXT("DRIVE ASSIST"));
+	case RowShowFPS: return FFuelLoc::T(TEXT("SHOW FPS COUNTER"));
+	case RowDifficulty: return FFuelLoc::T(TEXT("AI DIFFICULTY"));
 	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
 	default: return FFuelLoc::T(TEXT(""));
 	}
@@ -612,6 +699,13 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowReflections: return FFuelLoc::T(TEXT("LUMEN + SCREEN-SPACE REFLECTIONS  //  OFF = NO REFLECTIONS"));
 	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS  //  OFF = CASCADED SHADOW MAPS"));
 	case RowAntiAliasing: return FFuelLoc::T(TEXT("TEMPORAL SUPER-RESOLUTION (TSR)  //  OFF = NO ANTI-ALIASING"));
+	case RowFOV: return FFuelLoc::T(TEXT("CHASE / HOOD CAMERA FIELD OF VIEW  //  70 - 100 DEGREES  //  APPLIES LIVE"));
+	case RowSteerSens: return FFuelLoc::T(TEXT("STEERING RESPONSE MULTIPLIER FOR PAD AND KEYBOARD  //  0.60 - 1.40"));
+	case RowDeadzone: return FFuelLoc::T(TEXT("LEFT STICK DEAD-ZONE  //  RAISE IF THE CAR CREEPS ON ITS OWN"));
+	case RowRumble: return FFuelLoc::T(TEXT("CONTROLLER VIBRATION STRENGTH  //  OFF · LOW · MEDIUM · FULL"));
+	case RowAssist: return FFuelLoc::T(TEXT("SPEED-SENSITIVE STEERING STABILISER + EXTRA GRIP TUCK  //  OFF = RAW"));
+	case RowShowFPS: return FFuelLoc::T(TEXT("DRAW A LIVE FRAME-RATE COUNTER IN THE HUD"));
+	case RowDifficulty: return FFuelLoc::T(TEXT("AI OPPONENT PACE AND RUBBER-BAND FACTOR  //  EASY · NORMAL · HARD"));
 	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 4K TEXTURE CLARITY, 100% SCALE, NATIVE BORDERLESS, VSYNC ON, FULL GI + REFLECTIONS + VSM + TSR"));
 	}
 }
@@ -638,6 +732,21 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	case RowReflections: return AdvLevelName(S->ReflectionQuality);
 	case RowVirtualShadows: return OnOffName(S->VirtualShadows);
 	case RowAntiAliasing: return AdvLevelName(S->AntiAliasingQuality);
+	case RowFOV: return FString::Printf(TEXT("%.0f DEG"), S->FOV);
+	case RowSteerSens: return FString::Printf(TEXT("%.2fx"), S->SteerSensitivity);
+	case RowDeadzone: return FString::Printf(TEXT("%.2f"), S->GamepadDeadzone);
+	case RowRumble: return FString::Printf(TEXT("%.0f%%"), S->RumbleIntensity * 100.f);
+	case RowAssist: return OnOffName(S->DriveAssist);
+	case RowShowFPS: return OnOffName(S->ShowFPS);
+	case RowDifficulty:
+	{
+		switch (S->Difficulty)
+		{
+		case 0: return FFuelLoc::T(TEXT("EASY"));
+		case 1: return FFuelLoc::T(TEXT("NORMAL"));
+		default: return FFuelLoc::T(TEXT("HARD"));
+		}
+	}
 	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
@@ -665,6 +774,13 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowAntiAliasing: return (ClampLevel(S->AntiAliasingQuality) + 1) / 4.f;
 	case RowResolution: return (S->ResolutionIndex + 1.f) / (float)Resolutions().Num();
 	case RowFrameRateLimit: return (IndexOfFrameLimit(S->FrameRateLimit) + 1.f) / (float)GNumFrameLimits;
+	case RowFOV: return FMath::Clamp((S->FOV - 66.f) / 38.f, 0.f, 1.f);
+	case RowSteerSens: return FMath::Clamp((S->SteerSensitivity - 0.5f) / 1.0f, 0.f, 1.f);
+	case RowDeadzone: return FMath::Clamp((S->GamepadDeadzone - 0.04f) / 0.28f, 0.f, 1.f);
+	case RowRumble: return FMath::Clamp(S->RumbleIntensity * 0.75f + 0.25f, 0.25f, 1.f);
+	case RowAssist: return S->DriveAssist ? 1.f : 0.25f;
+	case RowShowFPS: return S->ShowFPS ? 1.f : 0.25f;
+	case RowDifficulty: return (FMath::Clamp(S->Difficulty, 0, 2) + 1) / 3.f;
 	default: return -1.f;
 	}
 }
@@ -695,6 +811,13 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	case RowReflections: return FString::Printf(TEXT("sg.ReflectionQuality %d   r.Lumen.Reflections.Allow %d"), S->ReflectionQuality, S->ReflectionQuality >= 2 ? 1 : 0);
 	case RowVirtualShadows: return FString::Printf(TEXT("r.Shadow.Virtual.Enable %d"), S->VirtualShadows);
 	case RowAntiAliasing: return FString::Printf(TEXT("sg.AntiAliasingQuality %d   r.AntiAliasingMethod %d"), S->AntiAliasingQuality, S->AntiAliasingQuality > 0 ? 4 : 0);
+	case RowFOV: return FString::Printf(TEXT("CameraComponent::SetFieldOfView %.0f"), S->FOV);
+	case RowSteerSens: return FString::Printf(TEXT("steer * %.2f"), S->SteerSensitivity);
+	case RowDeadzone: return FString::Printf(TEXT("XInput deadzone %.2f"), S->GamepadDeadzone);
+	case RowRumble: return FString::Printf(TEXT("XInputSetState %.0f%%"), S->RumbleIntensity * 100.f);
+	case RowAssist: return S->DriveAssist ? TEXT("assist ON") : TEXT("assist OFF");
+	case RowShowFPS: return S->ShowFPS ? TEXT("HUD FPS ON") : TEXT("HUD FPS OFF");
+	case RowDifficulty: return FString::Printf(TEXT("AI speed x%.2f"), S->Difficulty == 0 ? 0.94f : (S->Difficulty == 1 ? 1.0f : 1.045f));
 	default: return TEXT("");
 	}
 }

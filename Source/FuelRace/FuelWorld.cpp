@@ -613,13 +613,28 @@ void AFuelWorld::BuildWeatherFX()
 void AFuelWorld::BuildPuffPools()
 {
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	// P0: pooled dust / flare puffs use the soft radial sprite material (T_SoftPuff, alpha = texture.R * opacity) so they
+	// fade out at the edges instead of reading as hard translucent spheres; falls back to the old flat particle master.
+	UMaterialInterface* SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftSprite.M_SoftSprite"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UTexture* SoftTex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_SoftPuff.T_SoftPuff"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!ParticleMaster) ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
-	auto MakeMID = [this](const FLinearColor& C, float Op)
+	UMaterialInterface* PuffMaster = SoftMaster ? SoftMaster : ParticleMaster.Get();
+	auto MakeMID = [this, SoftTex, PuffMaster](const FLinearColor& C, float Op)
 	{
-		if (!ParticleMaster) return static_cast<UMaterialInstanceDynamic*>(nullptr);
-		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(ParticleMaster, this);
-		M->SetVectorParameterValue(TEXT("BaseColor"), C);
-		M->SetScalarParameterValue(TEXT("Opacity"), Op);
+		if (!PuffMaster) return static_cast<UMaterialInstanceDynamic*>(nullptr);
+		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(PuffMaster, this);
+		if (SoftTex)
+		{
+			M->SetTextureParameterValue(TEXT("Tex"), SoftTex);
+			// Soft sprite colour is driven through Emissive; slightly lift the sand hue so sun-lit dust stays warm.
+			M->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(C.R * 1.08f, C.G * 1.04f, C.B * 1.0f, 1.f));
+			M->SetScalarParameterValue(TEXT("Opacity"), Op);
+		}
+		else
+		{
+			M->SetVectorParameterValue(TEXT("BaseColor"), C);
+			M->SetScalarParameterValue(TEXT("Opacity"), Op);
+		}
 		ParticleMIDs.Add(M);
 		return M;
 	};
@@ -644,8 +659,9 @@ void AFuelWorld::BuildPuffPools()
 	};
 
 	const int32 DustCount = 128, FlareCount = 144;
-	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), MakeMID(FLinearColor(0.58f, 0.43f, 0.29f), 0.27f), DustCount);
-	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), MakeMID(FLinearColor(0.78f, 0.60f, 0.42f), 0.30f), FlareCount);
+	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
+	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), MakeMID(FLinearColor(0.62f, 0.46f, 0.30f), 0.30f), DustCount);
+	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
 	for (int32 I = 0; I < DustCount; ++I) DustPoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
@@ -658,10 +674,11 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 	switch (W)
 	{
 	case EFuelWeather::Clear:
-		P.SunIntensity = 7.6f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
-		P.SkyIntensity = 1.2f; P.SkyColor = FLinearColor(0.80f, 0.88f, 1.f);
-		P.FogDensity = 0.0024f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f;
-		P.MieScale = 0.5f; P.RayleighScale = 1.35f; P.ExposureBias = 0.2f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
+		// P0 canyon lighting: brighter sky fill + slightly lifted exposure so shadowed slot walls (SS3) stop crushing to black.
+		P.SunIntensity = 8.0f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
+		P.SkyIntensity = 1.42f; P.SkyColor = FLinearColor(0.82f, 0.89f, 1.f);
+		P.FogDensity = 0.0022f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f;
+		P.MieScale = 0.5f; P.RayleighScale = 1.35f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
 		P.WindX = 80.f; P.WindY = 40.f;
 		break;
 	case EFuelWeather::Sandstorm:
@@ -898,7 +915,10 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		P.Vel *= FMath::Exp(-1.15f * Dt);
 		P.Vel.Z += 40.f * Dt;
 		const float T = P.Age / P.Life;
-		const float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T));
+		float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T)) * 0.78f;
+		// P0: near-camera fade - a puff that drifts inside ~6 m of the lens shrinks away instead of blanketing the screen.
+		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
+		if (CamDist < 750.f) Size *= FMath::Clamp((CamDist - 180.f) / 570.f, 0.f, 1.f);
 		const float Fade = (T > 0.72f) ? FMath::Max(0.02f, 1.f - (T - 0.72f) / 0.28f) : 1.f;
 		const float S = (Size / 100.f) * Fade;
 		Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));

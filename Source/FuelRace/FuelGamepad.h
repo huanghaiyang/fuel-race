@@ -68,6 +68,9 @@ public:
 	bool IsXInputLoaded() const { return GetStateFn != nullptr; }
 	bool IsVirtual() const { return bVirtual; }
 	void SetVirtual(bool bIn);
+	/** P1: player-tunable stick / trigger dead-zones (0..0.4). */
+	void SetDeadzones(float InAxis02, float InTrig02) { AxisDead02 = FMath::Clamp(InAxis02, 0.f, 0.4f); TrigDead02 = FMath::Clamp(InTrig02, 0.f, 0.4f); }
+	float GetAxisDeadzone() const { return AxisDead02; }
 
 private:
 	using FGetStateFn = uint32 (*)(uint32, void*);
@@ -88,4 +91,6 @@ private:
 	bool bVirtual = false;
 	float LastRumbleLow = -1.f;
 	float LastRumbleHigh = -1.f;
+	float AxisDead02 = 0.16f;
+	float TrigDead02 = 0.16f;
 };

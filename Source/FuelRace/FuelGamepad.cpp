@@ -121,19 +121,22 @@ void FFuelGamepad::ProcessRaw(const FFuelPadRaw& Raw, float Dt)
 		if (A <= Dz) return 0.f;
 		return FMath::Sign(V) * (A - Dz) / (1.f - Dz);
 	};
-	const float LX = DeadZone(Raw.ThumbLX / 32767.f, 0.14f);
-	const float LY = DeadZone(Raw.ThumbLY / 32767.f, 0.16f);
-	const float RX = DeadZone(Raw.ThumbRX / 32767.f, 0.18f);
-	const float RY = DeadZone(Raw.ThumbRY / 32767.f, 0.18f);
+	// P1: dead-zones come from the saved profile (stick: AxisDead02, triggers: TrigDead02); defaults match the old fixed values.
+	const float LX = DeadZone(Raw.ThumbLX / 32767.f, FMath::Clamp(AxisDead02 - 0.02f, 0.f, 0.38f));
+	const float LY = DeadZone(Raw.ThumbLY / 32767.f, AxisDead02);
+	const float RX = DeadZone(Raw.ThumbRX / 32767.f, FMath::Max(0.18f, AxisDead02));
+	const float RY = DeadZone(Raw.ThumbRY / 32767.f, FMath::Max(0.18f, AxisDead02));
 
 	// Fine control near the centre, full lock at the rim.
 	Frame.Steer = FMath::Sign(LX) * FMath::Pow(FMath::Abs(LX), 1.35f);
 	Frame.RightX = RX;
 	Frame.RightY = RY;
 
-	auto Trig = [](uint8 V) -> float { return V > 40 ? FMath::Clamp((V - 40) / 215.f, 0.f, 1.f) : 0.f; };
+	const float T0 = FMath::Clamp(TrigDead02, 0.f, 0.38f);
+	auto Trig = [T0](uint8 V) -> float { return V > 40 ? FMath::Clamp((V - 40) / 215.f, 0.f, 1.f) : 0.f; };
 	Frame.Throttle = Trig(Raw.RightTrigger);
 	Frame.Brake = Trig(Raw.LeftTrigger);
+	(void)T0;
 	Frame.bDriftHeld = (B & 0x1000u) != 0;                          // A
 	Frame.bBoostHeld = (B & 0x4000u) != 0 || (B & 0x0200u) != 0;    // X or RB
 

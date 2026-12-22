@@ -47,4 +47,19 @@ public:
 	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)
 	// UI language (see FuelLoc.h): -1 = follow the system locale, 0 = English, 1 = Simplified Chinese
 	UPROPERTY() int32 Language = -1;
+
+	// ----- P1: driving / gameplay options (also edited from the Options screen) -----
+	UPROPERTY() float FOV = 82.f;              // camera field of view, 70..100
+	UPROPERTY() float SteerSensitivity = 1.0f; // 0.6..1.4
+	UPROPERTY() float GamepadDeadzone = 0.16f; // stick dead-zone 0.08..0.28
+	UPROPERTY() float RumbleIntensity = 1.0f;  // 0..1
+	UPROPERTY() int32 DriveAssist = 1;         // 0 OFF, 1 ON
+	UPROPERTY() int32 ShowFPS = 1;             // 0 OFF, 1 ON
+	UPROPERTY() int32 Difficulty = 1;          // 0 EASY, 1 NORMAL, 2 HARD
+	// ----- P1/P2: progression, splits & local leaderboards -----
+	UPROPERTY() TArray<float> StageBests;      // best split (s) for each Sinai stage SS1..SS10, -1 = unset
+	UPROPERTY() TArray<float> TopTimes;        // local top-5 finish times on the Sinai rally, ascending
+	UPROPERTY() TArray<int32> Upgrades;        // 3 vehicles x 3 parts (engine / tyres / nitro), level 0..3
+	UPROPERTY() int32 FreeRideSprintBest = 0;  // most caches secured in a single 90 s free-ride sprint
+	UPROPERTY() float MusicVolume = 0.8f;
 };

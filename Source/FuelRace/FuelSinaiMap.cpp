@@ -310,16 +310,19 @@ void AFuelSinaiMap::BuildSea()
 	const float HalfM = FuelConst::SinaiHalfCm * 0.01f;
 	const int32 Cells = 64;
 	const float StepCm = (HalfM * 2.f * 100.f) / static_cast<float>(Cells);
-	const FLinearColor Deep(0.012f, 0.11f, 0.26f, 1.f);
-	const FLinearColor Shallow(0.045f, 0.60f, 0.56f, 1.f);
-	const FLinearColor Foam(0.82f, 0.90f, 0.90f, 1.f);
+	const FLinearColor Deep(0.008f, 0.085f, 0.235f, 1.f);
+	const FLinearColor Shallow(0.035f, 0.58f, 0.58f, 1.f);
+	const FLinearColor Foam(0.90f, 0.95f, 0.94f, 1.f);
 	auto SeaColor = [&](float LXm, float LYm) -> FLinearColor
 	{
 		const float CoastD = (LXm + LYm) * 0.70710678f;
-		const float Shal = FMath::Clamp(1.f - SS(-640.f, 0.f, CoastD), 0.f, 1.f);
-		FLinearColor C = FMath::Lerp(Deep, Shallow, FMath::Pow(Shal, 1.5f));
-		const float F = SS(-30.f, -5.f, CoastD) * (1.f - SS(5.f, 30.f, CoastD));
-		return FMath::Lerp(C, Foam, F * 0.72f);
+		const float Shal = FMath::Clamp(1.f - SS(-720.f, 0.f, CoastD), 0.f, 1.f);
+		FLinearColor C = FMath::Lerp(Deep, Shallow, FMath::Pow(Shal, 1.35f));
+		// P0: double surf line - a wide turquoise-white wash followed by a crisp breaker band right at the beach.
+		const float Wash = SS(-70.f, -20.f, CoastD) * (1.f - SS(-4.f, 26.f, CoastD));
+		const float Surf = SS(-42.f, -14.f, CoastD) * (1.f - SS(-8.f, 8.f, CoastD));
+		C = FMath::Lerp(C, Foam, FMath::Clamp(Wash * 0.42f + Surf * 0.72f, 0.f, 1.f) * 0.85f);
+		return C;
 	};
 	TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 	// Inner grid over the playable square: only cells touching the sea side are emitted.
@@ -333,7 +336,7 @@ void AFuelSinaiMap::BuildSea()
 		const int32 Idx = Verts.Num();
 		Verts.Add(FVector(OX + LXM * 100.f, LYM * 100.f, 0.f));
 		Normals.Add(FVector::UpVector);
-		UVs.Add(FVector2D(LXM / 500.f, LYM / 500.f));
+		UVs.Add(FVector2D(LXM / 120.f, LYM / 120.f));
 		Colors.Add(SeaColor(LXM, LYM));
 		VM.Add(Key, Idx);
 		return Idx;
@@ -346,7 +349,13 @@ void AFuelSinaiMap::BuildSea()
 			const float LX1 = LX0 + StepCm * 0.01f, LY1 = LY0 + StepCm * 0.01f;
 			const float MinCoast = (LX0 + LY0) * 0.70710678f; // smallest corner (south-west)
 			const float MaxCoast = (LX1 + LY1) * 0.70710678f;
-			if (MinCoast > 35.f) continue;  // fully inland cell
+			// P0: cover every cell that touches the coast (60 m band) or any depression dug below sea level.
+			if (MinCoast > 60.f)
+			{
+				const float MX = OX + (LX0 + LX1) * 50.f;
+				const float MY = (LY0 + LY1) * 50.f;
+				if (FFuelTerrain::SinaiMeshHeightCm(MX, MY) > -30.f) continue; // fully inland and above sea level
+			}
 			const int32 A = VertIdx(IX, IY), B = VertIdx(IX + 1, IY), C = VertIdx(IX, IY + 1), D = VertIdx(IX + 1, IY + 1);
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
@@ -599,21 +608,25 @@ void AFuelSinaiMap::BuildOverlays()
 		const float RoadHalfM = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
 		const float InnerM = RoadHalfM + 0.25f;
 		if (HalfWidthM <= InnerM + 6.f) return;
+		// P0: 5-column feathered skirt. inner (6 cm above terrain) -> mid (2.5 cm) -> 72% (-5 cm) -> 90% (-38 cm) ->
+		// 100% (-170 cm). The outer two columns dive under the rendered terrain, so the sheet boundary becomes an
+		// irregular terrain-intersection line instead of a ruler-straight 36-74 m wide hard edge.
 		const float D0 = T.SampleDistances[S0];
-		const float Cols[3] = { InnerM, FMath::Lerp(InnerM, HalfWidthM, 0.45f), HalfWidthM };
-		const float ZOff[3] = { 6.f, 2.5f, -55.f };
+		const float Cols[5] = { InnerM, FMath::Lerp(InnerM, HalfWidthM, 0.38f), FMath::Lerp(InnerM, HalfWidthM, 0.72f), FMath::Lerp(InnerM, HalfWidthM, 0.90f), HalfWidthM };
+		const float ZOff[5] = { 6.f, 2.5f, -5.f, -38.f, -170.f };
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 			const int32 Count = S1 - S0 + 1;
-			Verts.Reserve(Count * 3); Normals.Reserve(Count * 3); UVs.Reserve(Count * 3); Colors.Reserve(Count * 3);
+			const int32 NC = 5;
+			Verts.Reserve(Count * NC); Normals.Reserve(Count * NC); UVs.Reserve(Count * NC); Colors.Reserve(Count * NC);
 			for (int32 I = S0; I <= S1; ++I)
 			{
 				const FVector& P = T.Samples[I];
 				const FVector& D = T.SampleDirs[I];
 				const FVector R(-D.Y, D.X, 0.f);
 				const float U = (T.SampleDistances[I] - D0) / TileM;
-				for (int32 J = 0; J < 3; ++J)
+				for (int32 J = 0; J < NC; ++J)
 				{
 					const float OffM = Side * Cols[J];
 					const FVector Q = P + R * (OffM * 100.f);
@@ -628,9 +641,9 @@ void AFuelSinaiMap::BuildOverlays()
 			}
 			for (int32 I = 0; I < Count - 1; ++I)
 			{
-				for (int32 J = 0; J < 2; ++J)
+				for (int32 J = 0; J < NC - 1; ++J)
 				{
-					const int32 A = I * 3 + J, B = A + 1, C = (I + 1) * 3 + J, Dd = C + 1;
+					const int32 A = I * NC + J, B = A + 1, C = (I + 1) * NC + J, Dd = C + 1;
 					if (Side > 0)
 					{
 						Tris.Add(A); Tris.Add(B); Tris.Add(C);
@@ -651,6 +664,56 @@ void AFuelSinaiMap::BuildOverlays()
 				// tint it down to the dune palette so the flanking sheet melts into the ground instead of reading as a pale mat.
 				if (FCString::Stricmp(TexName, TEXT("T_PH_DuneSand")) == 0)
 					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.80f, 0.68f, 0.52f));
+				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_SaltPan")) == 0)
+					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.94f, 0.94f, 0.92f));
+				OverlayMesh->SetMaterial(Section, MID);
+			}
+			++Section;
+		}
+	};
+
+	// P0: raised city sidewalk strips (curb face + 4.2 m paving walk + buried outer skirt) along SS10 and the SS1 start apron.
+	auto AddSidewalk = [&](int32 Stage, float AtA, float AtB, float InnerM, float WidthM, float TileM)
+	{
+		const float D0 = RS.StageStartDist(Stage);
+		const float StepM = 4.f;
+		const float ZTop = 9.f;
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris; TArray<FVector> Normals; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+			const int32 N = FMath::Max(2, FMath::CeilToInt((AtB - AtA) / StepM) + 1);
+			const float ColOff[5] = { InnerM, InnerM, InnerM + 0.35f, InnerM + WidthM * 0.55f, InnerM + WidthM };
+			const float ColZ[5] = { -22.f, ZTop, ZTop, ZTop - 1.5f, -120.f };
+			for (int32 I = 0; I < N; ++I)
+			{
+				const float At = FMath::Lerp(AtA, AtB, static_cast<float>(I) / static_cast<float>(N - 1));
+				FVector D;
+				const FVector P = RS.PosAt(Stage, At, &D, 0.f);
+				const FVector R(-D.Y, D.X, 0.f);
+				const float U = (D0 + At) / TileM;
+				for (int32 J = 0; J < 5; ++J)
+				{
+					const float OffCm = Side * ColOff[J] * 100.f;
+					const FVector Q = P + R * OffCm;
+					Verts.Add(FVector(Q.X, Q.Y, P.Z + ColZ[J]));
+					Normals.Add(J == 0 ? R * Side : FVector::UpVector);
+					UVs.Add(FVector2D(U, (ColOff[J] - InnerM) / TileM));
+					Colors.Add(FLinearColor::White);
+				}
+			}
+			for (int32 I = 0; I < N - 1; ++I)
+			{
+				for (int32 J = 0; J < 4; ++J)
+				{
+					const int32 A = I * 5 + J, B = A + 1, C = (I + 1) * 5 + J, Dd = C + 1;
+					if (Side > 0) { Tris.Add(A); Tris.Add(B); Tris.Add(C); Tris.Add(B); Tris.Add(Dd); Tris.Add(C); }
+					else { Tris.Add(A); Tris.Add(C); Tris.Add(B); Tris.Add(B); Tris.Add(C); Tris.Add(Dd); }
+				}
+			}
+			OverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
+			if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_Sinai_CityPaving"), TEXT("ovr|sidewalk")))
+			{
+				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.86f, 0.84f, 0.80f));
 				OverlayMesh->SetMaterial(Section, MID);
 			}
 			++Section;
@@ -662,13 +725,13 @@ void AFuelSinaiMap::BuildOverlays()
 	// SS3 canyon floor, SS2 dune highway, SS4 shoreline, SS5 wadi mud, SS6 salt pan, SS8 maze dunes, SS9 gravel, SS10 paving.
 	// v6 (4K textures): every photo layer is 4096^2 now, so the tiling distances were pulled in to ~170-1100 px/m.
 	AddStrips(2, 15.f, 4.6f, TEXT("T_PH_CanyonFloor"));
-	AddStrips(1, 74.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(3, 70.f, 24.f, TEXT("T_PH_CoastSand"));
-	AddStrips(4, 36.f, 5.0f, TEXT("T_Sinai_WadiMud"));
-	AddStrips(5, 74.f, 6.0f, TEXT("T_Sinai_SaltPan"));
-	AddStrips(7, 74.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(8, 62.f, 5.0f, TEXT("T_Sinai_GravelField"));
-	AddStrips(9, 46.f, 4.0f, TEXT("T_Sinai_CityPaving"));
+	AddStrips(1, 62.f, 46.f, TEXT("T_PH_DuneSand"));
+	AddStrips(3, 52.f, 24.f, TEXT("T_PH_CoastSand"));
+	AddStrips(4, 34.f, 5.0f, TEXT("T_Sinai_WadiMud"));
+	AddStrips(5, 58.f, 6.0f, TEXT("T_Sinai_SaltPan"));
+	AddStrips(7, 62.f, 46.f, TEXT("T_PH_DuneSand"));
+	AddStrips(8, 44.f, 5.0f, TEXT("T_Sinai_GravelField"));
+	AddStrips(9, 40.f, 4.0f, TEXT("T_Sinai_CityPaving"));
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
 	{
@@ -708,6 +771,13 @@ void AFuelSinaiMap::BuildOverlays()
 		OverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 		if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_Sinai_CityPaving"), TEXT("ovr|startpad"))) OverlayMesh->SetMaterial(Section, MID);
 		++Section;
+	}
+	// P0: raised kerb + paved sidewalk along the SS10 finish boulevard (both sides) and the SS1 start straight (right side).
+	{
+		const float L10 = RS.StageLen(9);
+		const float HW10 = FFuelTerrain::SinaiRoadHalfWidthCm(9) * 0.01f;
+		AddSidewalk(9, 4.f, L10 - 4.f, HW10 + 2.6f, 4.2f, 4.0f);
+		AddSidewalk(0, 6.f, 62.f, FFuelTerrain::SinaiRoadHalfWidthCm(0) * 0.01f + 2.4f, 3.6f, 4.0f);
 	}
 }
 
@@ -1208,11 +1278,12 @@ void AFuelSinaiMap::BuildProps()
 	// Tents, tire stacks, palms.
 	{
 		FVector D;
-		FVector P = RS.PosAt(0, 34.f, &D, 35.f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) - 90.f, 1.0f));
-		P = RS.PosAt(0, 58.f, &D, 36.f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) - 90.f, 1.0f));
+		FVector // P0: paddock tents moved in from ~30-36 m to sit just behind the grandstand / barrier line (~22-28 m).
+		P = RS.PosAt(0, 34.f, &D, 26.5f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) - 90.f, 1.0f));
+		P = RS.PosAt(0, 58.f, &D, 27.8f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) - 90.f, 1.0f));
 		const float L10 = RS.StageLen(9);
-		P = RS.PosAt(9, L10 - 62.f, &D, -30.f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) + 90.f, 1.0f));
-		P = RS.PosAt(9, L10 - 98.f, &D, -31.f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) + 90.f, 1.0f));
+		P = RS.PosAt(9, L10 - 62.f, &D, -23.5f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) + 90.f, 1.0f));
+		P = RS.PosAt(9, L10 - 98.f, &D, -24.8f); XTent.Add(Xf(FVector(P.X, P.Y, P.Z - 8.f), YawOf(D) + 90.f, 1.0f));
 		P = RS.PosAt(0, 24.f, &D, 29.f); XTire.Add(Xf(P, YawOf(D), 1.0f));
 		P = RS.PosAt(0, 68.f, &D, 29.5f); XTire.Add(Xf(P, YawOf(D), 1.0f));
 		P = RS.PosAt(9, L10 - 3.f, &D, 13.6f); XTire.Add(Xf(P, YawOf(D), 1.0f));
@@ -1311,15 +1382,15 @@ void AFuelSinaiMap::BuildProps()
 					// two tents, slightly staggered along the road, set well back from the run-off zone
 					for (int32 T = 0; T < 2; ++T)
 					{
-						const FVector PT = RS.PosAt(Stage, At + T * 9.f, &DCamp, Side * (CHW + 26.0f + T * 3.4f));
-						if (!CampOk(PT, CHW + 19.0f)) continue;
+						const FVector PT = RS.PosAt(Stage, At + T * 9.f, &DCamp, Side * (CHW + 15.5f + T * 3.2f));
+						if (!CampOk(PT, CHW + 11.5f)) continue;
 						XTent.Add(Xf(FVector(PT.X, PT.Y, PT.Z - 8.f), YawOf(DCamp) + (Side > 0 ? -90.f : 90.f), Rng.FRandRange(0.95f, 1.1f)));
 					}
 					// tyre stack + a pair of flag poles framing the camp entrance
 					{
 						FVector Dt;
-						const FVector PTire = RS.PosAt(Stage, At - 6.f, &Dt, Side * (CHW + 13.0f));
-						if (CampOk(PTire, CHW + 9.0f)) XTire.Add(Xf(FVector(PTire.X, PTire.Y, PTire.Z), YawOf(Dt), 1.0f));
+						const FVector PTire = RS.PosAt(Stage, At - 6.f, &Dt, Side * (CHW + 10.4f));
+						if (CampOk(PTire, CHW + 6.8f)) XTire.Add(Xf(FVector(PTire.X, PTire.Y, PTire.Z), YawOf(Dt), 1.0f));
 					}
 					for (int32 F = 0; F < 2; ++F)
 					{
@@ -1331,8 +1402,8 @@ void AFuelSinaiMap::BuildProps()
 					// sea container shelter (solid oriented-box collider), furthest out of all camp furniture
 					{
 						FVector Dc;
-						const FVector PCont = RS.PosAt(Stage, At + 20.f, &Dc, Side * (CHW + 31.0f));
-						if (CampOk(PCont, CHW + 24.0f))
+						const FVector PCont = RS.PosAt(Stage, At + 20.f, &Dc, Side * (CHW + 21.5f));
+						if (CampOk(PCont, CHW + 15.5f))
 						{
 							if (UStaticMeshComponent* C = AddProp(TEXT("SM_Container"), FVector(PCont.X, PCont.Y, PCont.Z - 10.f),
 								YawOf(Dc) + (Side > 0 ? -90.f : 90.f) + Rng.FRandRange(-14.f, 14.f), 1.0f, GateSteel, 0))
@@ -1344,8 +1415,8 @@ void AFuelSinaiMap::BuildProps()
 					// a single palm to finish the vignette
 					{
 						FVector Dp;
-						const FVector PPalm = RS.PosAt(Stage, At + 4.f, &Dp, Side * (CHW + 18.0f));
-						if (CampOk(PPalm, CHW + 13.0f)) XPalm.Add(Xf(FVector(PPalm.X, PPalm.Y, PPalm.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.85f, 1.15f)));
+						const FVector PPalm = RS.PosAt(Stage, At + 4.f, &Dp, Side * (CHW + 12.5f));
+						if (CampOk(PPalm, CHW + 9.0f)) XPalm.Add(Xf(FVector(PPalm.X, PPalm.Y, PPalm.Z - 10.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.85f, 1.15f)));
 					}
 				}
 			}
@@ -1532,6 +1603,29 @@ void AFuelSinaiMap::BuildProps()
 			Backdrop(8, 4, 6, 110.f, 210.f);   // SS9 gravel attack
 			Backdrop(1, 2, 2, 230.f, 330.f);   // SS2 dune highway far horizon, clear of the crests
 		}
+	}
+	// ---------------------------------------------------------------- P0: stage landmarks (one signature structure per stage)
+	{
+		auto AddLandmark = [&](const TCHAR* Mesh, int32 Stage, float Frac, float Side, float RadiusM, float Scale, float YawOff, int32 Var)
+		{
+			const float Len = RS.StageLen(Stage);
+			const float HW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
+			FVector D;
+			const FVector P = RS.PosAt(Stage, Len * Frac, &D, Side * (HW + RadiusM * 0.55f + 6.f));
+			if (!RouteClear(P, RadiusM * 0.55f + 5.f)) return;
+			const float Yaw = YawOf(D) + (Side > 0 ? -90.f : 90.f) + YawOff;
+			if (UStaticMeshComponent* C = AddProp(Mesh, FVector(P.X, P.Y, P.Z - 14.f), Yaw, Scale, CityRock, Var))
+				Host->RegisterPropCollider(C);
+		};
+		AddLandmark(TEXT("SM_Arch_01"), 2, 0.52f, 1.f, 9.f, 1.15f, 0.f, 0);         // SS3 canyon gate arch
+		AddLandmark(TEXT("SM_Observatory"), 3, 0.74f, -1.f, 12.f, 1.0f, 0.f, 0);    // SS4 Red Sea observatory on the seaward shelf
+		AddLandmark(TEXT("SM_WindTurbine"), 5, 0.58f, 1.f, 8.f, 1.05f, 0.f, 0);     // SS6 salt-flat turbine
+		AddLandmark(TEXT("SM_WindTurbine"), 5, 0.74f, -1.f, 8.f, 1.05f, 0.f, 0);
+		AddLandmark(TEXT("SM_RadioTower"), 6, 0.50f, 1.f, 10.f, 1.0f, 0.f, 0);      // SS7 summit relay mast
+		AddLandmark(TEXT("SM_Container"), 7, 0.42f, 1.f, 6.f, 1.0f, 12.f, 0);      // SS8 dune-maze service container
+		AddLandmark(TEXT("SM_Container"), 7, 0.44f, -1.f, 6.f, 1.0f, -15.f, 0);
+		AddLandmark(TEXT("SM_Refuel"), 8, 0.30f, 1.f, 10.f, 1.0f, 0.f, 0);         // SS9 gravel service point
+		AddLandmark(TEXT("SM_Observatory"), 3, 0.80f, 1.f, 12.f, 0.9f, 25.f, 0);   // SS4 inland hill outpost
 	}
 	// ---------------------------------------------------------------- Poly Haven CC0 scanned cliffs & boulders
 	// Photogrammetry meshes from polyhaven.com (namaqualand collection): real 2K PBR albedo/normal, 60k-194k tris,

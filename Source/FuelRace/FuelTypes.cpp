@@ -354,6 +354,12 @@ namespace
 		const float N1 = 0.5f + 0.5f * Fbm(LX * 0.006f + 1.3f, LY * 0.006f + 4.7f, 3, 301);
 		const float N2 = 0.5f + 0.5f * Fbm(LX * 0.017f + 6.1f, LY * 0.017f + 2.9f, 2, 307);
 		const float N3 = 0.5f + 0.5f * Fbm(LX * 0.045f + 3.7f, LY * 0.045f + 8.3f, 2, 311);
+		// P0: organic stage-colour boundaries. A shared low-frequency jitter (+-20 m) breaks the perfect circles /
+		// hard rings around the salt pan, wadi, gravel shelf and paving zones so vertex colours melt into each other.
+		{
+			const float J = 34.f * (N1 - 0.5f) + 15.f * (N2 - 0.5f) + 5.f * (N3 - 0.5f);
+			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = FMath::Max(0.f, D[K] + J);
+		}
 
 		// Warm Sinai desert sand base.
 		FLinearColor Col(0.69f + 0.11f * N1, 0.46f + 0.08f * N1 + 0.015f * N3, 0.235f + 0.035f * N2, 1.f);
