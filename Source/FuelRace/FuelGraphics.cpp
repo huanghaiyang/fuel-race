@@ -28,7 +28,17 @@ namespace
 		default: return TEXT("4K");
 		}
 	}
-	int32 ClarityMipBias(int32 C) { return 2 - FMath::Clamp(C, 0, 2); }
+	/** P1 clarity: 4K tier keeps bias 0 (full 4096 px set); 2K / 1K tiers drop 1 / 2 mip levels. A negative bias was tried
+	 *  and reverted: on the 6 GB card it pushed the streaming pool over budget and textures fell back to blurry low mips. */
+	float ClarityMipBias(int32 C)
+	{
+		switch (FMath::Clamp(C, 0, 2))
+		{
+		case 0: return 2.0f;
+		case 1: return 1.0f;
+		default: return 0.0f;   // 4K: full mip chain (a negative bias over-commits the 6 GB VRAM budget and the streamer drops mips instead)
+		}
+	}
 
 	/** Streamer pool budget for the chosen texture clarity; 4K needs headroom, 1K stays light on 6 GB cards. */
 	int32 ClarityPoolMB(int32 Base, int32 C)
@@ -152,13 +162,14 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->VirtualShadows = 1;
 	S->AntiAliasingQuality = 2;
 	S->ResolutionScale = 100;
-	S->MotionBlur = 1;
+	// P1 clarity: motion blur defaults OFF (it smeared the 4K ground detail while driving); can be re-enabled in Options.
+	S->MotionBlur = 0;
 	S->WindowMode = 1; // borderless at desktop resolution
 	S->VSync = 1;
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
 	// Language and P1 driving options are preferences, not graphics: a defaults reset leaves them untouched.
-	S->GraphicsVersion = 5;
+	S->GraphicsVersion = 6;
 }
 
 bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
@@ -207,6 +218,13 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->ShowFPS = 1;
 		S->Difficulty = 1;
 		S->GraphicsVersion = 5;
+		bUpgraded = true;
+	}
+	if (S->GraphicsVersion < 6)
+	{
+		// P1 clarity pass: profiles written with motion blur on inherit the new OFF default (re-enable in Options).
+		S->MotionBlur = 0;
+		S->GraphicsVersion = 6;
 		bUpgraded = true;
 	}
 	S->FOV = FMath::Clamp(S->FOV, 70.f, 100.f);
@@ -320,13 +338,21 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	}
 	// UE 5.9 dropped the legacy r.PostProcessAAQuality cvar; the TSR quality ladder is driven by the
 	// r.TSR.History.UpdateQuality / r.TSR.RejectionAntiAliasingQuality pair (0 = off ... 3 = max).
+	// P1 clarity: the engine default for UpdateQuality is 3; the old ladder mapped HIGH (AA=2) to 2, i.e. below the
+	// default, which visibly softened the 4K ground / gravel through TSR. HIGH and EPIC now run the top permutation.
 	if (IConsoleVariable* TSRQ = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.History.UpdateQuality")))
 	{
-		TSRQ->Set(AA, ECVF_SetByGameSetting);
+		TSRQ->Set(AA == 0 ? 0 : (AA == 1 ? 2 : 3), ECVF_SetByGameSetting);
 	}
 	if (IConsoleVariable* TSRRej = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.RejectionAntiAliasingQuality")))
 	{
-		TSRRej->Set(AA == 0 ? 0 : (AA >= 3 ? 2 : 1), ECVF_SetByGameSetting);
+		TSRRej->Set(AA == 0 ? 0 : (AA == 1 ? 1 : 2), ECVF_SetByGameSetting);
+	}
+	// Sharpness guard against TSR temporal softening: clamp velocity weight so fast strafing / camera whip leaves a
+	// crisper current-frame contribution instead of smearing history (engine default weight clamp count is 4).
+	if (IConsoleVariable* TSRClamp = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.Velocity.WeightClampingSampleCount")))
+	{
+		TSRClamp->Set(AA >= 2 ? 2.0f : 4.0f, ECVF_SetByGameSetting);
 	}
 	// v6 sharpness pass (4K textures): full anisotropic filtering on the ground / road / rock photo textures (the
 	// road ribbon and desert floor are viewed at very grazing angles, where trilinear filtering smeared them), and a
@@ -346,11 +372,11 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// r.Streaming.MipBias stays at 0 (it is ignored in editor builds and would double-blur cooked builds); the streamer pool
 	// budget is sized per tier so 1K / 2K also free VRAM instead of keeping every 4K mip resident.
 	const int32 Clarity = FMath::Clamp(S->TextureClarity, 0, 2);
-	const int32 MipBias = ClarityMipBias(Clarity);
+	const float MipBias = ClarityMipBias(Clarity);
 	const int32 PoolMB = ClarityPoolMB(Base, Clarity);
 	if (IConsoleVariable* GlobalBias = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MipMapLODBias")))
 	{
-		GlobalBias->Set((float)MipBias, ECVF_SetByGameSetting);
+		GlobalBias->Set(MipBias, ECVF_SetByGameSetting);
 	}
 	if (IConsoleVariable* Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
 	{
@@ -378,7 +404,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetInt() : -1;
 	};
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%d pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d"),
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d"),
 		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, S->MotionBlur,
 		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
 		TSRHistoryPercent(AA),
@@ -800,7 +826,7 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	{
 		const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : ClampLevel(S->BaseQuality);
 		const int32 C = FMath::Clamp(S->TextureClarity, 0, 2);
-		return FString::Printf(TEXT("r.MipMapLODBias %d   r.Streaming.PoolSize %d"), ClarityMipBias(C), ClarityPoolMB(Base, C));
+		return FString::Printf(TEXT("r.MipMapLODBias %.2f   r.Streaming.PoolSize %d"), ClarityMipBias(C), ClarityPoolMB(Base, C));
 	}
 	case RowMotionBlur: return FString::Printf(TEXT("r.MotionBlurQuality %d"), S->MotionBlur ? 3 : 0);
 	case RowResolution: return TEXT("UGameUserSettings::SetScreenResolution");

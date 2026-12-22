@@ -80,6 +80,8 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> SinaiISMs;
 	UPROPERTY() TObjectPtr<UMaterialInterface> RoadMaster;
 	UPROPERTY() TObjectPtr<UMaterialInterface> GroundMaster;
+	// Vertex-alpha feathered variant of M_SinaiGround (translucent, surface-per-pixel lit); strips dissolve into the terrain edge.
+	UPROPERTY() TObjectPtr<UMaterialInterface> GroundBlendMaster;
 	UPROPERTY() TObjectPtr<UMaterialInterface> SeaMaster;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> MapMIDs;
 	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
@@ -98,7 +100,7 @@ protected:
 	void BuildDevGrid();
 	void UpdateDevGridLabels();
 
-	UMaterialInstanceDynamic* MakeSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f);
+	UMaterialInstanceDynamic* MakeSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f, const FLinearColor* Tint = nullptr);
 	UInstancedStaticMeshComponent* SpawnISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
 	UInstancedStaticMeshComponent* SpawnTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
 

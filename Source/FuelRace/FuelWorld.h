@@ -61,6 +61,19 @@ public:
 	float GetFogDensityNow() const { return CurFogDensity; }
 	int32 GetActiveRouteView() const { return ActiveRouteView; }
 
+	// ---- Dynamic 24h day/night cycle + weather timetable (reference design: UE Day Sequence + Simple Day/Night Cycle:
+	// a 24h clock drives an astronomical sun/moon trajectory; sun elevation picks the look (night / twilight / golden /
+	// day) and a deterministic 4-hour weather schedule blends clear / sandstorm / thunder through the existing weather rig).
+	float GetTimeOfDayHours() const { return TimeOfDayHours; }
+	FString GetTimeString() const;
+	/** Jump the 24h clock (hours in [0,24)); re-syncs the 4-hour weather slot so manual/event weather is kept to its boundary. */
+	void SetTimeOfDayHours(float Hours);
+	/** Real minutes for a full 24h cycle (default 24 → 1 real second = 1 game minute; QA: -DayMinutes=). */
+	void SetDayMinutes(float InMinutes) { DayMinutes = FMath::Clamp(InMinutes, 0.5f, 600.f); }
+	void SetDynamicWeatherEnabled(bool bEnable) { bDynamicWeather = bEnable; }
+	bool IsDynamicWeatherEnabled() const { return bDynamicWeather; }
+	float GetSunElevationDeg() const { return SunElevationDeg; }
+
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
@@ -118,6 +131,8 @@ protected:
 	// Shared prop material factory (used by both maps through SpawnPropAt / ApplyPalette).
 	UPROPERTY() TObjectPtr<UMaterialInterface> SignMaster;
 	UPROPERTY() TObjectPtr<UDirectionalLightComponent> SunLight;
+	// Soft bluish night fill light (opposite the sun; no atmosphere light). Fades in when the sun drops below the horizon.
+	UPROPERTY() TObjectPtr<UDirectionalLightComponent> MoonLight;
 	UPROPERTY() TObjectPtr<USkyLightComponent> SkyLight;
 	UPROPERTY() TObjectPtr<USkyAtmosphereComponent> SkyAtmosphere;
 	UPROPERTY() TObjectPtr<UExponentialHeightFogComponent> HeightFog;
@@ -245,6 +260,7 @@ private:
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
 	void UpdateWeatherVisuals(float Dt);
+	void UpdateDayCycle(float Dt);
 	FWeatherParams MakeWeatherParams(EFuelWeather W) const;
 
 	UStaticMeshComponent* SpawnProp(const FString& AssetPath, const FVector& PosCm, float YawDeg, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor = FLinearColor(1.f, 0.24f, 0.025f), bool bOnGround = true, float ExtraYaw = 0.f, bool bSnowCap = false, int32 SignVariant = -1);
@@ -260,6 +276,27 @@ private:
 	float FlareSideAccum = 0.f;
 
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
+	// ---- 24h clock + weather schedule state ----
+	float TimeOfDayHours = 8.5f;       // game hours [0,24)
+	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)
+	bool bDynamicWeather = true;       // 4-hour auto weather schedule (Clear / Sandstorm / Thunder)
+	int32 DayIndex = 0;                // days elapsed since world build (seeds the schedule)
+	int32 WeatherSlotIndex = -1;       // 4-hour block currently loaded (0..5)
+	float SunElevationDeg = 0.f;       // current solar elevation (deg, negative at night)
+	FVector SunDir = FVector(0.f, 0.f, 1.f); // unit vector from ground toward the sun (world)
+	// Clock-derived look blended with the weather params every frame (see UpdateWeatherVisuals).
+	float CurDayFactor = 1.f;          // 0 night .. 1 full day
+	float CurNightFactor = 0.f;        // 1 - day
+	float CurHeadlightNight = 0.f;     // night/twilight headlight floor
+	float CurSunIntensity = 8.f;
+	FLinearColor CurSunColor = FLinearColor(1.f, 0.92f, 0.82f);
+	float CurSkyIntensity = 1.42f;
+	FLinearColor CurSkyColor = FLinearColor(0.82f, 0.89f, 1.f);
+	float CurFogDensityFinal = 0.0022f;
+	FLinearColor CurFogColorFinal = FLinearColor(0.66f, 0.73f, 0.84f);
+	float CurExposureFinal = 0.3f;
+	float CurRayleighFinal = 1.35f;
+	float CurMieFinal = 0.5f;
 	FWeatherParams CurParams;
 	FWeatherParams TgtParams;
 	float CurGrip = 1.f;

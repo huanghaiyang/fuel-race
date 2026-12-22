@@ -70,6 +70,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("cell")) AutoMode = 11;
 		else if (ModeStr == TEXT("perf")) AutoMode = 12;
 		else if (ModeStr == TEXT("overview")) AutoMode = 13;
+		else if (ModeStr == TEXT("daycycle")) AutoMode = 14;
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -587,8 +588,23 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	ResultVehicles.Reset();
 	ResultIsPlayer.Reset();
 
-	// Weather, route visuals, caches
-	World->SetWeather(Def.Weather, false);
+	// Weather, route visuals, caches. Sinai events start at their signature 24h hour; the clock keeps running during the race.
+	{
+		float StartHour = World->GetTimeOfDayHours();
+		if (FFuelTracks::IsSinaiEvent(SelectedEvent))
+		{
+			switch (SelectedEvent)
+			{
+			case 0: StartHour = 8.4f; break;    // Sinai Rally Raid: clear desert morning
+			case 3: StartHour = 6.15f; break;   // Sinai Endurance: sunrise
+			case 4: StartHour = 12.3f; break;   // Sinai Sprint Cup: high noon
+			case 5: StartHour = 16.6f; break;   // Khamsin Rush: golden-hour sandstorm
+			default: break;
+			}
+		}
+		World->SetTimeOfDayHours(StartHour);
+		World->SetWeather(Def.Weather, false);
+	}
 	World->ShowRoute(SelectedEvent);
 	World->SetCachesVisible(false);
 	World->ResetKnockables();
@@ -1257,11 +1273,30 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	}
 	else if (Flow == EFuelFlow::Racing)
 	{
-		UpdateRace(Dt);
+		// Deterministic photo tours teleport the player across the whole route; running the race logic then fired the finish
+		// (SS9 -> RESULT -> Results flow) and froze the tour at shot 9. The tour keeps its own pacing, so skip race updates.
+		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14))) UpdateRace(Dt);
 	}
 	else if (Flow == EFuelFlow::FreeRide)
 	{
 		UpdateFreeRide(Dt);
+	}
+
+	// Auto weather shifts from the 24h timetable: announce with a front-arrival banner (photo tours stay clean).
+	if (World)
+	{
+		const EFuelWeather WNow = World->GetWeather();
+		if (WNow != LastAnnouncedWeather)
+		{
+			LastAnnouncedWeather = WNow;
+			if (!bAutoDemo && (Flow == EFuelFlow::FreeRide || Flow == EFuelFlow::Racing))
+			{
+				static const TCHAR* ShiftDesc[4] = { TEXT("CLEAR SKIES  //  OPEN DESERT"), TEXT("SANDSTORM FRONT  //  GRIP -8%"), TEXT("THUNDERCELLS  //  VISIBILITY LOW"), TEXT("BLIZZARD  //  GRIP -28%") };
+				const FLinearColor ShiftCol[4] = { FLinearColor(1.f, 0.42f, 0.08f), FLinearColor(1.f, 0.62f, 0.2f), FLinearColor(0.45f, 0.55f, 1.f), FLinearColor(0.7f, 0.92f, 1.f) };
+				const int32 WI = FMath::Clamp(static_cast<int32>(WNow), 0, 3);
+				ShowBanner(FFuelText::WeatherName(WNow), FFuelLoc::T(ShiftDesc[WI]), 2.4f, ShiftCol[WI]);
+			}
+		}
 	}
 
 	if (bAutoDemo)
@@ -2165,6 +2200,61 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 		return;
 	}
 
+	// 24h day/night + dynamic weather tour: one parked camera per clock hour (sunrise → noon → golden hour → night).
+	if (AutoMode == 14)
+	{
+		static const float DcHour[8] = { 6.05f, 8.5f, 12.4f, 15.4f, 17.05f, 18.25f, 21.0f, 0.4f };
+		static const int32 DcStage[8] = { 1, 2, 4, 3, 1, 8, 1, 9 };
+		static const float DcT[8] = { 0.5f, 0.5f, 0.5f, 0.92f, 0.62f, 0.5f, 0.5f, 0.35f };
+		static const TCHAR* DcName[8] = {
+			TEXT("Day_0605_Sunrise"), TEXT("Day_0830_Morning"), TEXT("Day_1230_Noon"), TEXT("Day_1530_Afternoon"),
+			TEXT("Day_1705_Golden"), TEXT("Day_1825_Dusk"), TEXT("Day_2100_Night"), TEXT("Day_0030_MidnightCity")
+		};
+		const int32 N = 8;
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (World) { World->SetDayMinutes(720.f); World->SetDynamicWeatherEnabled(false); World->SetWeather(EFuelWeather::Clear, true); }
+			if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		if (AutoStage == 1)
+		{
+			if (Flow == EFuelFlow::Racing && Player)
+			{
+				if (AutoShotIdx < N)
+				{
+					if (AutoStageTime <= 0.f)
+					{
+						FVector P, D;
+						if (World) P = World->SinaiStagePointCm(DcStage[AutoShotIdx], DcT[AutoShotIdx], &D);
+						else { P = FFuelTracks::ControlPosCm(0, 5); D = FFuelTracks::ControlDir(0, 5); }
+						Player->PlaceOnGround(P.X, P.Y, D, true);
+						Player->RaceSeq = DcStage[AutoShotIdx];
+						if (World) World->SetTimeOfDayHours(DcHour[AutoShotIdx]);
+						AutoStageTime = 3.2f;
+					}
+					AutoStageTime -= Dt;
+					if (AutoStageTime <= 0.f)
+					{
+						TakeShot(DcName[AutoShotIdx]);
+						AutoShotIdx++;
+						AutoStageTime = 0.f;
+					}
+				}
+				else { AutoStage = 9; AutoStageTime = 0.f; }
+			}
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.2f) ExitAutoDemo();
+		}
+		return;
+	}
+
 	// Sinai deterministic photo tour: park the player at each stage's signature point and capture it.
 	if (AutoMode == 4)
 	{
@@ -2209,7 +2299,9 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 						Player->PlaceOnGround(P.X, P.Y, D, true);
 						// Keep the HUD stage strip in sync with the stage the shot belongs to.
 						Player->RaceSeq = ShotStage[AutoShotIdx];
-						AutoStageTime = 1.6f;
+						// P1: 3.2 s settle so freshly revealed 4K ground / road textures finish streaming before the capture
+						// (1.6 s caught low mips on teleports to a brand-new stage: SS03 / SS05 came out blurry).
+						AutoStageTime = 3.2f;
 					}
 					AutoStageTime -= Dt;
 					if (AutoStageTime <= 0.f)

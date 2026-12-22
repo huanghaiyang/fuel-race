@@ -325,6 +325,7 @@ static void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X
 	EFuelWeather Wx = GM->World->GetWeather();
 	P.Panel(X, Y, W, H, WithA(HC::Ink, 0.72f), WithA(HC::Paper, 0.16f), 1.4f, 4.f, Accent);
 	P.Text(FFuelLoc::T(TEXT("WEATHER  //  LIVE")), X + 20.f, Y + 11.f, 12.f, HC::Dim, 6);
+	P.Text(GM->World->GetTimeString(), X + W - 16.f, Y + 11.f, 12.f, HC::Dim, 6, 2);
 	P.Text(FFuelText::WeatherName(Wx), X + 20.f, Y + 29.f, 22.f, HC::Paper, 3);
 	const int32 GripPct = FMath::RoundToInt((GM->World ? GM->World->GetWeatherGrip() : 1.f) * 100.f);
 	P.Text(FFuelLoc::Tf(TEXT("GRIP %d%%"), GripPct), X + W - 16.f, Y + 31.f, 15.f, Accent, 6, 2);

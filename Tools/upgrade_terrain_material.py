@@ -79,14 +79,17 @@ def add_custom(mat, code, in_names, conns, out_type, x, y):
 
 
 # layer order: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble
+# P1: each layer carries (tint for distance fade, albedo gain). Gains lift the dark photo layers (canyon / wadi /
+# gravel / rubble were 0.22-0.32 linear luminance vs 0.49-0.70 for the sands) to the same sunlit luminance, so no
+# terrain region reads as a black-brown slab next to the dunes; the distance-fade tints were brightened alike.
 LAYERS = [
-    ('Dune',   'T_PH_DuneSand',    'T_PH_SandRipples',    21.0, 12.0, (0.631, 0.468, 0.287)),
-    ('Coast',  'T_PH_CoastSand',   'T_PH_FineSand',       18.0, 15.0, (0.665, 0.565, 0.392)),
-    ('Canyon', 'T_PH_CanyonFloor', 'T_PH_SandstoneStrata', 13.0, 17.0, (0.413, 0.246, 0.150)),
-    ('Wadi',   'T_Sinai_WadiMud',  'T_PH_CrackedMud',     11.0, 13.0, (0.402, 0.295, 0.181)),
-    ('Salt',   'T_Sinai_SaltPan',  'T_PH_SaltCrust',      15.0, 11.0, (0.776, 0.745, 0.672)),
-    ('Gravel', 'T_Sinai_GravelField', 'T_PH_Gravel2',     10.0, 12.0, (0.270, 0.250, 0.216)),
-    ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.230, 0.195, 0.155)),
+    ('Dune',   'T_PH_DuneSand',    'T_PH_SandRipples',    21.0, 12.0, (0.631, 0.468, 0.287), 1.00),
+    ('Coast',  'T_PH_CoastSand',   'T_PH_FineSand',       18.0, 15.0, (0.665, 0.565, 0.392), 1.00),
+    ('Canyon', 'T_PH_CanyonFloor', 'T_PH_SandstoneStrata', 13.0, 17.0, (0.520, 0.380, 0.270), 1.25),
+    ('Wadi',   'T_Sinai_WadiMud',  'T_PH_CrackedMud',     11.0, 13.0, (0.560, 0.450, 0.310), 1.15),
+    ('Salt',   'T_Sinai_SaltPan',  'T_PH_SaltCrust',      15.0, 11.0, (0.776, 0.745, 0.672), 1.00),
+    ('Gravel', 'T_Sinai_GravelField', 'T_PH_Gravel2',     10.0, 12.0, (0.520, 0.470, 0.380), 1.28),
+    ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.500, 0.440, 0.350), 1.55),
 ]
 
 ALBEDO_HEAD = r'''
@@ -98,8 +101,8 @@ float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
 
 // world-space splat UV (2049^2 masks cover the 40 km square) + organic multi-scale wobble (10-30 m)
 float2 sUV = float2(0.5 + (P.x - 2200000.0) / 4000000.0, 0.5 + P.y / 4000000.0);
-float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1);
-float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4);
+float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1) + 0.16 * sin(lx * 0.53 + ly * 0.47 + 2.7);
+float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4) + 0.16 * sin(lx * 0.49 - ly * 0.51 + 1.1);
 float2 sUVw = sUV + float2(wobX, wobY) * (36.0 / 40000.0);
 float4 sA = Texture2DSample(SplatATex, SplatATexSampler, sUVw);
 float4 sB = Texture2DSample(SplatBTex, SplatBTexSampler, sUVw);
@@ -114,10 +117,15 @@ float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
 float cov = saturate(wSum / 0.08);
 float wNorm = cov / max(wSum, 0.001);
 wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+// P1: palette rebalance - wadi / rubble / gravel masks blanketed whole slopes in dark brown next to pale dunes.
+// Shift most of that coverage into dune / coast / salt sand so the terrain stays in one sunlit desert family.
+float shiftW = wWadi * 0.40 + wRubble * 0.45 + wGravel * 0.25;
+wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
+wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 
 float farF = saturate((Depth - 5000.0) / 55000.0);
-float farA = 0.92 * farF;
+float farA = 0.86 * farF;
 
 // macro colour drift (~2.8 km / 7.5 km) keeps the 40 km erg from looking like one flat colour
 float macro = 0.90 + 0.10 * sin(lx * 0.00071 + ly * 0.00043 + 0.5) + 0.06 * sin(lx * 0.00193 - ly * 0.00161 + 1.7);
@@ -145,19 +153,19 @@ float3 lc;
 ALBEDO_LAYER = r'''
 lc = lerp(Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt}).rgb, Texture2DSample({s}Obj, {s}ObjSampler, pm / {st}).rgb, selBase);
 lc = lerp(lc, float3({tr}, {tg}, {tb}), farA);
-lc *= macro;
+lc *= macro * {g};
 albedo = albedo * (1.0 - {w}) + lc * {w};
 '''
 
 ALBEDO_ROCK = r'''
-// ---- slope rock: pale ochre sandstone, dual projection (XY + side), calm palette
+// ---- slope rock: sunlit ochre sandstone, dual projection (XY + side), lifted from dark chocolate to desert tan
 float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pm / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
 float rSel = saturate(0.5 + 0.5 * sin(lx * 0.013 + ly * 0.009));
 float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
 float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
-rTex = lerp(rTex, rLum.xxx, 0.42);
-float3 rockCol = lerp(rTex, float3(0.371, 0.265, 0.175), farA * 0.90);
+rTex = lerp(rTex, rLum.xxx, 0.48);
+float3 rockCol = lerp(rTex, float3(0.540, 0.420, 0.300), farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
@@ -172,8 +180,8 @@ float lx = (P.x - 2200000.0) * 0.01;
 float ly = P.y * 0.01;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
 float2 sUV = float2(0.5 + (P.x - 2200000.0) / 4000000.0, 0.5 + P.y / 4000000.0);
-float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1);
-float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4);
+float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1) + 0.16 * sin(lx * 0.53 + ly * 0.47 + 2.7);
+float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4) + 0.16 * sin(lx * 0.49 - ly * 0.51 + 1.1);
 float2 sUVw = sUV + float2(wobX, wobY) * (36.0 / 40000.0);
 float4 sA = Texture2DSample(SplatATex, SplatATexSampler, sUVw);
 float4 sB = Texture2DSample(SplatBTex, SplatBTexSampler, sUVw);
@@ -188,6 +196,10 @@ float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
 float cov = saturate(wSum / 0.08);
 float wNorm = cov / max(wSum, 0.001);
 wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+// P1: must mirror the albedo rebalance exactly so normal layers follow the same weights.
+float shiftW = wWadi * 0.40 + wRubble * 0.45 + wGravel * 0.25;
+wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
+wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 float farF = saturate((Depth - 5000.0) / 55000.0);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0071 + ly * 0.0053 + 0.3) * sin(lx * 0.0037 - ly * 0.0061 + 1.9);
@@ -233,13 +245,13 @@ def main():
 
     # ---- build custom code + parameter lists ----
     alb_code = ALBEDO_HEAD + ALBEDO_BASE
-    for i, (nm, tp, ts, pt, st, tint) in enumerate(LAYERS):
+    for i, (nm, tp, ts, pt, st, tint, gain) in enumerate(LAYERS):
         alb_code += ALBEDO_LAYER.format(
-            p=tp, s=ts, pt='%.2f' % pt, st='%.2f' % st, w='w' + nm,
+            p=tp, s=ts, pt='%.2f' % pt, st='%.2f' % st, w='w' + nm, g='%.2f' % gain,
             tr='%.3f' % tint[0], tg='%.3f' % tint[1], tb='%.3f' % tint[2])
     alb_code += ALBEDO_ROCK
     nrm_code = NORMAL_HEAD
-    for i, (nm, tp, ts, pt, st, tint) in enumerate(LAYERS):
+    for i, (nm, tp, ts, pt, st, tint, gain) in enumerate(LAYERS):
         nrm_code += NORMAL_LAYER.format(p=tp, pt='%.2f' % pt, w='w' + nm)
     nrm_code += NORMAL_ROCK
 
@@ -250,7 +262,7 @@ def main():
     mat.set_editor_property('two_sided', True)
 
     p_boost = scalar_param(mat, 'Boost', 1.0, -2600, -760)
-    p_rboost = scalar_param(mat, 'RockBoost', 1.0, -2600, -660)
+    p_rboost = scalar_param(mat, 'RockBoost', 1.45, -2600, -660)
     p_rtile = scalar_param(mat, 'RockTile', 32.0, -2600, -560)
     p_rsharp = scalar_param(mat, 'RockSharp', 3.6, -2600, -460)
     p_rbias = scalar_param(mat, 'RockBias', 0.34, -2600, -360)
@@ -276,13 +288,13 @@ def main():
                  ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
                  ('GrainTexObj', grain_node), ('RockTexObj', rock_node)]
     y = 1040
-    for nm, tp, ts, pt, st, tint in LAYERS:
+    for nm, tp, ts, pt, st, tint, gain in LAYERS:
         for base_nm, suf in ((tp, ''), (ts, '')):
             # parameter names per layer are needed inside code as <texname>Obj -> add both albedo & normal params below
             pass
     # albedo texture object params (name = <tex>Obj for both primary and secondary)
     seen_p = set()
-    for nm, tp, ts, pt, st, tint in LAYERS:
+    for nm, tp, ts, pt, st, tint, gain in LAYERS:
         for tn in (tp, ts):
             if tn in seen_p:
                 continue
@@ -307,7 +319,7 @@ def main():
                  ('GrainNObj', tex_obj_param(mat, 'GrainNObj', texs['T_Sinai_Grain_N'], NORM, -1500, 1120)),
                  ('RockNObj', tex_obj_param(mat, 'RockNObj', texs['T_PH_RockFace_N'], NORM, -1500, 1180))]
     y = 1040
-    for nm, tp, ts, pt, st, tint in LAYERS:
+    for nm, tp, ts, pt, st, tint, gain in LAYERS:
         pn = tp + 'NObj'
         nrm_inputs.append(pn)
         nrm_conns.append((pn, tex_obj_param(mat, pn, texs[tp + '_N'], NORM, -1500, y)))
@@ -335,7 +347,7 @@ def main():
     except Exception as ex:
         log('recompile deferred: %s' % ex)
     EAL.save_loaded_asset(mat)
-    log('M_SinaiTerrain rebuilt: splat-driven 7 primary + 7 secondary layers, pale palette, far fade, sandstone rock')
+    log('M_SinaiTerrain rebuilt P1: 7+7 layers, per-layer albedo gains, rebalanced dark weights, bright fade tints, sunlit rock')
 
 
 main()

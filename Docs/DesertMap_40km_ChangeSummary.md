@@ -82,3 +82,33 @@
 - 路旁近景地贴：重做 `AddStrips` 为 2.5 m 行距的 dense verge sheet，贴在 `max(HeightCm, CoarseMeshZCm+9)` 基准上（+2.5 cm 内缘、外缘 feather 入地），正确朝上绕序 + 显式切线 + `SetCastShadow(false)`，宽度每侧约 40–46 m，沿用 CanyonFloor/DuneSand/CoastSand/WadiMud/SaltPan/GravelField/CityPaving 贴图。
 - M_SinaiTerrain：baseTint 0.47/0.36/0.235 → 0.62/0.50/0.34；7 层 splat 权重按像素归一化（平均权重和仅 0.36，原来 64% 落到无层 grain 底色），不再出现暗棕噪点底色。
 - 验收：Screenshots/QA_cur_photo2/SS01..SS09（9 段全部重拍，路带纹理清晰、路旁有地表细节、无黑带/破洞）；Screenshots/QA_p0_ovK（5 张俯瞰，dark<25 = 0.0%）。
+
+
+---
+
+## P1 v2 返工（2026-12-22，单 Agent 直接实施）
+
+用户 6 项：动态 24h 天气 / 地边贴图发黑 / 贴图过渡 / 弯道拉伸 / 穿模 / 画面模糊。全部落地并实拍验收（`Screenshots/QA_p5`（12 张），`Screenshots/QA_dc2`（8 个时刻，含 `_ContactSheet.jpg`））。
+
+### 1. 动态 24 小时天气（自研 C++，无第三方插件依赖）
+- `FuelWorld`：24h 时钟（默认 24 实分钟/天，`-DayMinutes= -StartHour= -NoDynamicWeather`），天文太阳方向（29.5°N、δ=-21°），`SunElevationDeg` 驱动 白昼/黄金/蓝调/黑夜 四段 look 混合；`MoonLight` 夜间补光；`UpdateWeatherVisuals` 统一太阳/月亮/天光/雾/曝光/车灯；HUD 天气芯片右侧显示 `HH:MM`。
+- 夜间参数经实拍调校：天光 0.055、月光 0.16、夜间曝光 -2.1 EV（dc1 首轮夜晚被自动曝光拉成"蓝白天"，dc2 修正为深蓝夜色 + 车灯光池）。
+- 自动天气 4 小时一槽（`PickAutoWeather`），变化时横幅播报；各赛段起始时刻不同（SS1 08:24、SS4 06:09、SS5 12:18、SS6 16:36）。
+- `AutoMode=daycycle`：8 个时刻巡拍（06:05 Sunrise / 08:30 Morning / 12:30 Noon / 15:30 Afternoon / 17:05 Golden / 18:25 Dusk / 21:00 Night / 00:30 MidnightCity）。
+
+### 2. 地边贴图发黑 + 3. 贴图过渡 + 5. 穿模贴地
+- 新增半透明羽化地贴材质 `M_SinaiGroundBlend`（`Tools/build_ground_blend_material.py`）：`TLM_SURFACE_PER_PIXEL_LIGHTING`、Opacity = 顶点色 A、`UVScale/Tint/NormalTex/Roughness/FarColor/FadeStartCm/FadeSpanCm`；距离细节淡出（默认 11→35 m 溶入贴图线性均值色 + 平法线），SS4 海岸砂砾 4.5→17.5 m。
+- `FuelSinaiMap::BuildOverlays` 重写 `AddStrips`：9 段路两侧各 1 条 2.5 m 网格羽化地贴（内缘塞入路肩下 15 cm，外缘 45% 宽平滑羽化到 0）；绝不向下沉列，Z 取 `SinaiSheetZCm`（渲染粗网格 2049² 三角面同基准 + 9 点脊线保护 max）+2.2 cm；路带每列独立弧长累 U、路肩 +4.0 / 行车道 +4.6 / 冠 +6.6 cm；人行道、起点 apron 同基准重做。
+- 地形材质 `M_SinaiTerrain`（`Tools/upgrade_terrain_material.py`）：7 层权重归一化 + 暗层(Wadi/Rubble/Gravel)再平衡向沙/海岸/盐转移 + 提亮 baseTint 0.62/0.50/0.34 + 岩石增益 1.45 + 两套 Custom 加入低频 wobble 与一致的权重修正。
+- 物理/道具/粒子/地贴/路带统一采样 `SinaiMeshHeightCm = SinaiCoarseGridCmImpl`（4097² 偶数节点→BuildTerrain 同对角线插值），消除"细高度 vs 粗网格"1 cm~1.5 m 偏差造成的穿模。
+
+### 4. 弯道拉伸（关键根因）
+- 路带/地贴 U 改为逐列真实弧长累计；本轮发现并修正单位错误：`FVector::Dist2D` 返回 **cm**，首版误除 `24.f`/`TileM` 导致 U 每 24 cm 重复一次（100× 过密）——远处由于 mip 糊成平滑渐变（SS03/SS05 发糊）、近处产生摩尔纹"木板条纹"（SS04）。修正为 `/2400.f`（路带 24 m/tile）与 `/(TileM*100.f)`（地贴）后人行道 `RowU` 同步修正。SS03 裂泥/SS02 沙纹/SS07 砾石 1:1 全部锐利、各向同性。
+
+### 6. 画面清晰度
+- `FFuelGraphics`：4K 档 `MipBias=0`（试验 -0.4 反而超出 6 GB 显存预算导致流送降 mip，已回退）；TSR `History.UpdateQuality`：AA0→0 / AA1→2 / 否则 3；`RejectionAntiAliasingQuality`：0/1/2；`Velocity.WeightClampingSampleCount` AA≥2→2.0；默认 MotionBlur=0（存档版本 6 迁移旧档）；`DefaultEngine.ini` 去掉 `[SystemSettings] r.ScreenPercentage=100`；后处理 Sharpen 1.05 / SceneFringe 0.02 / FilmGrain 0。
+- 实拍日志：`preset=ULTRA aa=3 clarity=4K mipBias=0.00 pool=3200 scale=100% tsrHist=200 tsrpct=200 tsrq=3 aniso=16 mb=0`。
+
+### 照片巡拍修复
+- `Tick` 在 `AutoMode 4/14` 时跳过 `UpdateRace`（此前 SS9 后完赛→Flow=Results 导致巡拍中断于 9 张）；每张 settle 3.2 s。12 张全部输出（SS01–SS10 + Finish/FinishLine）。
+- 已知遗留（不在本轮 6 项内）：SS06/SS08/SS09/SS10_City 四个控制点落在同一处沙丘坡（旧版即如此），SS04 近景 5 m 内仍有少量海岸砂贴图拉丝感（已用 4.5 m 淡出把中远景溶为沙色）。

@@ -52,6 +52,43 @@ namespace FuelWorldLocal
 		return *Stored;
 	}
 
+	namespace
+	{
+		// Astronomical sun position for a 24h clock (low-precision NOAA/meeus-style formula used by Simple Day/Night Cycle):
+		// hour angle H = (Hour - 12) * 15 deg; sin(elev) = sin(lat) sin(dec) + cos(lat) cos(dec) cos(H);
+		// azimuth from north, clockwise (+X east, +Y north, +Z up).  OutDirToSun points from the ground toward the sun.
+		void SunDirectionFromHour(float Hour, float LatitudeDeg, float DeclDeg, FVector& OutDirToSun, float& OutElevDeg)
+		{
+			const float H = FMath::DegreesToRadians((Hour - 12.f) * 15.f);
+			const float Lat = FMath::DegreesToRadians(LatitudeDeg);
+			const float Dec = FMath::DegreesToRadians(DeclDeg);
+			const float SinElev = FMath::Clamp(FMath::Sin(Lat) * FMath::Sin(Dec) + FMath::Cos(Lat) * FMath::Cos(Dec) * FMath::Cos(H), -1.f, 1.f);
+			const float Elev = FMath::Asin(SinElev);
+			const float CosAz = FMath::Clamp((FMath::Sin(Dec) - SinElev * FMath::Sin(Lat)) / FMath::Max(1e-4f, FMath::Cos(Elev) * FMath::Cos(Lat)), -1.f, 1.f);
+			float Az = FMath::Acos(CosAz);
+			if (H > 0.f) Az = 2.f * PI - Az; // afternoon -> western sky
+			OutDirToSun = FVector(FMath::Cos(Elev) * FMath::Sin(Az), FMath::Cos(Elev) * FMath::Cos(Az), FMath::Sin(Elev));
+			OutElevDeg = FMath::RadiansToDegrees(Elev);
+		}
+
+		// Deterministic per-day, per-4h-slot weather pick (Sinai: Clear / Sandstorm / Thunder; no blizzard in the desert).
+		EFuelWeather PickAutoWeather(int32 SlotStartHour, int32 InDayIndex)
+		{
+			uint32 Hash = ::GetTypeHash(InDayIndex * 2654435761u + SlotStartHour * 40503u + 0x5bd1e995u);
+			Hash ^= Hash >> 13; Hash *= 0x85ebca6bu; Hash ^= Hash >> 16;
+			const float R = static_cast<float>(Hash & 0xffffu) / 65535.f;
+			switch (SlotStartHour)
+			{
+			case 0: return EFuelWeather::Clear;                                              // 00-04 clear desert night
+			case 4: return R < 0.10f ? EFuelWeather::Sandstorm : EFuelWeather::Clear;        // 04-08 dawn haze
+			case 8: return R < 0.78f ? EFuelWeather::Clear : (R < 0.93f ? EFuelWeather::Sandstorm : EFuelWeather::Thunder);   // 08-12
+			case 12: return R < 0.52f ? EFuelWeather::Clear : (R < 0.82f ? EFuelWeather::Sandstorm : EFuelWeather::Thunder);  // 12-16 afternoon khamsin
+			case 16: return R < 0.50f ? EFuelWeather::Clear : (R < 0.72f ? EFuelWeather::Sandstorm : EFuelWeather::Thunder);  // 16-20
+			default: return R < 0.72f ? EFuelWeather::Clear : EFuelWeather::Thunder;         // 20-24 evening storms
+			}
+		}
+	}
+
 	// A single plan-view collision circle derived from a rock mesh's terrain-clipped vertex footprint (mesh-local cm).
 	struct FFootCircle { float X = 0.f; float Y = 0.f; float R = 0.f; };
 
@@ -189,6 +226,17 @@ AFuelWorld::AFuelWorld()
 	SunLight->SetAtmosphereSunLight(true);
 	SunLight->SetCastShadows(true);
 
+	// Night fill / moon: opposite the sun, no atmosphere coupling, fades in as the sun drops below the horizon.
+	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));
+	MoonLight->SetupAttachment(SceneRoot);
+	MoonLight->SetMobility(EComponentMobility::Movable);
+	MoonLight->SetRelativeRotation(FRotator(-48.f, 118.f, 0.f));
+	MoonLight->SetIntensity(0.f);
+	MoonLight->SetLightColor(FLinearColor(0.52f, 0.67f, 1.f));
+	MoonLight->SetAtmosphereSunLight(false);
+	MoonLight->SetCastShadows(true);
+	MoonLight->SetVisibility(false);
+
 	SkyAtmosphere = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("SkyAtmosphere"));
 	SkyAtmosphere->SetupAttachment(SceneRoot);
 
@@ -261,6 +309,16 @@ void AFuelWorld::BuildWorld()
 	AddInstanceComponent(Sandstorm);
 	Sandstorm->RegisterComponent();
 	Sandstorm->Build(this);
+	// Dynamic 24h day/night + weather schedule: QA / tuning hooks (-DayMinutes=24 real minutes per day, -StartHour=8.5, -NoDynamicWeather).
+	{
+		const TCHAR* CmdTxt = FCommandLine::Get();
+		FParse::Value(CmdTxt, TEXT("DayMinutes="), DayMinutes);
+		DayMinutes = FMath::Clamp(DayMinutes, 0.5f, 600.f);
+		FParse::Value(CmdTxt, TEXT("StartHour="), TimeOfDayHours);
+		TimeOfDayHours = FMath::Fmod(FMath::Max(0.f, TimeOfDayHours), 24.f);
+		if (FParse::Param(CmdTxt, TEXT("NoDynamicWeather"))) bDynamicWeather = false;
+		WeatherSlotIndex = FMath::FloorToInt(TimeOfDayHours / 4.f);
+	}
 	SetWeather(EFuelWeather::Clear, true);
 	ShowRoute(-1);
 	SetCachesVisible(false);
@@ -312,12 +370,13 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_FilmToe = true; S.FilmToe = 0.55f;
 	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(0.97, 0.97, 0.97, 1.0);
 	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.03, 1.03, 1.03, 1.0);
-	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.05f;
-	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.8f;
-	// v6 sharpness pass: the 0.3 chromatic fringe + 0.4 bloom + TSR were reading as "out of focus" over the 4K ground.
-	// A tuned tonemapper sharpen (post-process Sharpen) restores crisp aggregate / gravel edges without haloing.
-	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.06f;
-	S.bOverride_Sharpen = true; S.Sharpen = 0.5f;
+	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.0f;
+	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.4f;
+	// P1 clarity pass: stronger tonemapper sharpen, no film grain (grain read as mush over the sand at 1440p) and very low
+	// chromatic fringe. FFuelGraphics::Apply() now runs TSR at its top history-update permutation + -0.4 mip bias at 4K.
+	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.02f;
+	S.bOverride_Sharpen = true; S.Sharpen = 1.05f;
+	S.bOverride_FilmGrainIntensity = true; S.FilmGrainIntensity = 0.0f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.0f;
 }
@@ -799,6 +858,8 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 {
 	TargetWeather = InWeather;
 	TgtParams = MakeWeatherParams(InWeather);
+	// Manual / event weather holds until the next 4-hour schedule boundary, then the 24h timetable takes over again.
+	WeatherSlotIndex = FMath::Clamp(FMath::FloorToInt(TimeOfDayHours / 4.f), 0, 5);
 	if (bInstant)
 	{
 		CurParams = TgtParams;
@@ -818,9 +879,46 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 	UpdateWeatherVisuals(0.f);
 }
 
+void AFuelWorld::SetTimeOfDayHours(float Hours)
+{
+	TimeOfDayHours = FMath::Fmod(FMath::Max(0.f, Hours), 24.f);
+	WeatherSlotIndex = FMath::Clamp(FMath::FloorToInt(TimeOfDayHours / 4.f), 0, 5);
+	UpdateWeatherVisuals(0.f);
+}
+
+FString AFuelWorld::GetTimeString() const
+{
+	const int32 TotalMin = FMath::FloorToInt(FMath::Fmod(FMath::Max(0.f, TimeOfDayHours), 24.f) * 60.f);
+	return FString::Printf(TEXT("%02d:%02d"), (TotalMin / 60) % 24, TotalMin % 60);
+}
+
+void AFuelWorld::UpdateDayCycle(float Dt)
+{
+	if (Dt <= 0.f) return;
+	// 24h clock: default 24 real minutes per day -> 1 real second = 1 game minute.
+	TimeOfDayHours += Dt * (24.f / FMath::Max(0.25f, DayMinutes * 60.f));
+	while (TimeOfDayHours >= 24.f) { TimeOfDayHours -= 24.f; ++DayIndex; }
+	if (bDynamicWeather)
+	{
+		// 4-hour weather blocks (00 / 04 / 08 / 12 / 16 / 20); PickAutoWeather is deterministic per day + slot.
+		const int32 Slot = FMath::Clamp(FMath::FloorToInt(TimeOfDayHours / 4.f), 0, 5);
+		if (Slot != WeatherSlotIndex)
+		{
+			WeatherSlotIndex = Slot;
+			const EFuelWeather Next = FuelWorldLocal::PickAutoWeather(Slot * 4, DayIndex);
+			if (Next != TargetWeather)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] Auto weather -> %d at %s (day %d slot %d)"), static_cast<int32>(Next), *GetTimeString(), DayIndex, Slot);
+				SetWeather(Next, false);
+			}
+		}
+	}
+}
+
 void AFuelWorld::UpdateWeatherVisuals(float Dt)
 {
-	const float A = Dt > 0.f ? 1.f - FMath::Exp(-2.4f * Dt) : 1.f;
+	// Weather look cross-fade (slow enough that a weather-slot change reads as a front rolling in: ~3-4 s).
+	const float A = Dt > 0.f ? 1.f - FMath::Exp(-0.85f * Dt) : 1.f;
 	CurParams.SunIntensity = FMath::Lerp(CurParams.SunIntensity, TgtParams.SunIntensity, A);
 	CurParams.SunColor = FMath::Lerp(CurParams.SunColor, TgtParams.SunColor, A);
 	CurParams.SunPitch = FMath::Lerp(CurParams.SunPitch, TgtParams.SunPitch, A);
@@ -838,8 +936,44 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurParams.WindX = FMath::Lerp(CurParams.WindX, TgtParams.WindX, A);
 	CurParams.WindY = FMath::Lerp(CurParams.WindY, TgtParams.WindY, A);
 
-	CurFogDensity = CurParams.FogDensity;
-	CurHeadlightFactor = CurParams.HeadlightFactor;
+	// ---- 24h solar geometry: Sinai 29.5N, December declination -21 deg (sunrise ~06:45, sunset ~17:00 local) ----
+	FVector SD;
+	float ElevDeg = 0.f;
+	FuelWorldLocal::SunDirectionFromHour(TimeOfDayHours, 29.5f, -21.f, SD, ElevDeg);
+	SunDir = SD.GetSafeNormal();
+	SunElevationDeg = ElevDeg;
+
+	// Sun-elevation driven look factors (reference: Day Sequence's time-slot looks / Simple Day/Night Cycle):
+	//   Elev < -6 deg : night  (moon fill, blue fog, raised exposure, headlights on)
+	//   -6..+6 deg    : blue-hour / sunrise-sunset blend
+	//   +4..+24 deg   : golden hour (warm low sun + amber haze) fading to neutral daylight
+	const float DayF = FMath::SmoothStep(-6.f, 6.f, ElevDeg);
+	const float NightF = 1.f - DayF;
+	const float SunUpF = FMath::SmoothStep(-2.f, 12.f, ElevDeg);
+	const float GoldF = (1.f - FMath::SmoothStep(4.f, 24.f, ElevDeg)) * DayF;
+	const float HeadlightNight = 1.f - FMath::SmoothStep(-1.f, 7.f, ElevDeg);
+	CurDayFactor = DayF;
+	CurNightFactor = NightF;
+	CurHeadlightNight = HeadlightNight;
+
+	const FLinearColor GoldenSun(1.f, 0.48f, 0.22f, 1.f);
+	const FLinearColor NightSkyColor(0.28f, 0.38f, 0.72f, 1.f);
+	const FLinearColor GoldenFog(0.86f, 0.52f, 0.32f, 1.f);
+	const FLinearColor NightFog(0.026f, 0.038f, 0.078f, 1.f);
+
+	CurSunColor = FMath::Lerp(CurParams.SunColor, GoldenSun, GoldF * 0.85f);
+	CurSunIntensity = CurParams.SunIntensity * SunUpF;
+	CurSkyColor = FMath::Lerp(CurParams.SkyColor, NightSkyColor, NightF * 0.85f);
+	CurSkyIntensity = FMath::Lerp(0.055f, CurParams.SkyIntensity, DayF); // night sky fill must stay dim: 0.50 washed the night out to pale blue daylight
+	const FLinearColor FogCol = FMath::Lerp(CurParams.FogColor, GoldenFog, GoldF * 0.5f);
+	CurFogColorFinal = FMath::Lerp(FogCol, NightFog, NightF);
+	CurFogDensityFinal = CurParams.FogDensity * FMath::Lerp(1.25f, 1.f, DayF) + NightF * 0.0012f;
+	CurExposureFinal = CurParams.ExposureBias - NightF * 2.1f; // night: stop down ~2 EV so auto-exposure keeps night dark instead of lifting it to daylight
+	CurRayleighFinal = CurParams.RayleighScale * FMath::Lerp(0.85f, 1.f, DayF);
+	CurMieFinal = CurParams.MieScale * (1.f + GoldF * 0.35f + NightF * 0.25f);
+
+	CurFogDensity = CurFogDensityFinal;
+	CurHeadlightFactor = FMath::Max(CurParams.HeadlightFactor, HeadlightNight);
 	CurGrip = CurParams.Grip;
 	CurWindX = CurParams.WindX;
 	CurWindY = CurParams.WindY;
@@ -864,33 +998,48 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 
 	if (SunLight)
 	{
-		SunLight->SetIntensity(CurParams.SunIntensity + Flash);
-		SunLight->SetLightColor(FMath::Lerp(CurParams.SunColor, FLinearColor(0.78f, 0.86f, 1.0f), FMath::Clamp(Flash / 24.f, 0.f, 0.8f)), false);
-		SunLight->SetWorldRotation(FRotator(CurParams.SunPitch, CurParams.SunYaw, 0.f));
+		// At night the direct sun is off, but a faint residual feeds SkyAtmosphere so the sky stays deep blue instead of pure black
+		// (it shines from below the horizon, so it contributes no visible diffuse/specular to upward-facing surfaces).
+		const float SunLightI = FMath::Max(CurSunIntensity + Flash, 0.18f * NightF);
+		SunLight->SetIntensity(SunLightI);
+		SunLight->SetLightColor(FMath::Lerp(CurSunColor, FLinearColor(0.78f, 0.86f, 1.0f), FMath::Clamp(Flash / 24.f, 0.f, 0.8f)), false);
+		// Directional light travels along its +X axis: aim -X at the sun.
+		SunLight->SetWorldRotation(FRotationMatrix::MakeFromX(-SunDir).Rotator());
+	}
+	if (MoonLight)
+	{
+		float MoonI = 0.16f * NightF; // cool key light: low enough that headlights carve visible pools (was 0.65 = washed-out blue noon)
+		if (TargetWeather == EFuelWeather::Thunder) MoonI *= 0.35f;
+		else if (TargetWeather == EFuelWeather::Blizzard) MoonI *= 0.5f;
+		MoonLight->SetVisibility(MoonI > 0.01f);
+		MoonLight->SetIntensity(MoonI);
+		// Moon roughly opposite the sun in the sky; clamp its elevation so it stays above the horizon.
+		const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
+		MoonLight->SetWorldRotation(FRotationMatrix::MakeFromX(-MoonDirTo).Rotator());
 	}
 	if (SkyLight)
 	{
-		SkyLight->SetIntensity(CurParams.SkyIntensity + Flash * 0.06f);
-		SkyLight->SetLightColor(CurParams.SkyColor);
+		SkyLight->SetIntensity(CurSkyIntensity + Flash * 0.06f);
+		SkyLight->SetLightColor(CurSkyColor);
 	}
 	if (SkyAtmosphere)
 	{
 		// Weather scales are multipliers over Earth defaults (Rayleigh 0.0331 / Mie 0.003996). Feeding the raw multipliers
 		// straight in (as an earlier build did) produced a 40-125x over-thick atmosphere: an orange monochrome haze.
-		SkyAtmosphere->SetMieScatteringScale(0.003996f * CurParams.MieScale);
-		SkyAtmosphere->SetRayleighScatteringScale(0.0331f * CurParams.RayleighScale);
+		SkyAtmosphere->SetMieScatteringScale(0.003996f * CurMieFinal);
+		SkyAtmosphere->SetRayleighScatteringScale(0.0331f * CurRayleighFinal);
 	}
 	if (HeightFog)
 	{
-		HeightFog->SetFogDensity(CurParams.FogDensity);
+		HeightFog->SetFogDensity(CurFogDensityFinal);
 		HeightFog->SetFogHeightFalloff(CurParams.FogFalloff);
-		HeightFog->SetFogInscatteringColor(FMath::Lerp(CurParams.FogColor, FLinearColor(0.62f, 0.7f, 0.84f), FMath::Clamp(Flash / 30.f, 0.f, 0.7f)));
-		HeightFog->SetVolumetricFogExtinctionScale(FMath::Clamp(0.8f + CurParams.FogDensity * 8.f, 0.8f, 2.4f));
+		HeightFog->SetFogInscatteringColor(FMath::Lerp(CurFogColorFinal, FLinearColor(0.62f, 0.7f, 0.84f), FMath::Clamp(Flash / 30.f, 0.f, 0.7f)));
+		HeightFog->SetVolumetricFogExtinctionScale(FMath::Clamp(0.8f + CurFogDensityFinal * 8.f, 0.8f, 2.4f));
 	}
 	if (PostProcess)
 	{
 		FPostProcessSettings& S = PostProcess->Settings;
-		S.AutoExposureBias = CurParams.ExposureBias;
+		S.AutoExposureBias = CurExposureFinal;
 		S.VignetteIntensity = (TargetWeather == EFuelWeather::Clear) ? 0.26f : 0.34f;
 	}
 }
@@ -1066,6 +1215,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!bWeatherBuilt) return;
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
+	UpdateDayCycle(Dt);
 	UpdateWeatherVisuals(Dt);
 	UpdateParticles(Dt);
 

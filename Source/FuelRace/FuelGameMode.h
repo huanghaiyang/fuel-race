@@ -56,6 +56,8 @@ public:
 	float WrongWayTime = 0.f;
 	int32 FreeRideCaches = 0;
 	int32 FreeRideWeatherIdx = 0;
+	// Last weather the HUD/banner announced (auto weather shifts from the 24h timetable show a front-arrival banner).
+	EFuelWeather LastAnnouncedWeather = EFuelWeather::Clear;
 
 	// Banner
 	float BannerTime = 0.f;

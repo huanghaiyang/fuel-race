@@ -734,11 +734,44 @@ namespace
 		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
 		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
 	}
+
+	// Height of the *rendered* Sinai terrain triangles (BuildTerrain rasterises a 2049^2 vertex grid = every 2nd node of
+	// the 4097^2 height field, 19.5 m cells, diagonal B(IX+1,IY) -> C(IX,IY+1)). Every ground-hugging element — vehicle
+	// physics, road ribbon, verge strips, aprons, sidewalks, props and particles — samples THIS so nothing sinks into
+	// or floats above the visible triangles (the fine bilinear field differs from the triangles by up to +-45 cm / 1.5 m).
+	float SinaiCoarseGridCmImpl(float X, float Y)
+	{
+		FSinaiHeightField& F = SinaiField();
+		F.Ensure();
+		if (F.Num < 4) return 0.f;
+		const int32 FineCells = F.Num - 1;
+		const int32 CoarseCells = FuelConst::SinaiTerrainCells;
+		if (FineCells != CoarseCells * 2) return SinaiGridCmImpl(X, Y);
+		const float Half = FuelConst::SinaiHalfCm;
+		const float Step = (Half * 2.f) / static_cast<float>(CoarseCells);
+		float FX = (X - (FuelConst::SinaiOriginXCm - Half)) / Step;
+		float FY = (Y + Half) / Step;
+		FX = FMath::Clamp(FX, 0.f, static_cast<float>(CoarseCells) - 1e-3f);
+		FY = FMath::Clamp(FY, 0.f, static_cast<float>(CoarseCells) - 1e-3f);
+		const int32 IX = FMath::FloorToInt(FX);
+		const int32 IY = FMath::FloorToInt(FY);
+		const float U = FX - IX;
+		const float V = FY - IY;
+		const int32* G = F.H.GetData();
+		const int32 S = F.Num;
+		const int32 X0 = IX * 2, Y0 = IY * 2;
+		const float ZA = static_cast<float>(G[Y0 * S + X0]);
+		const float ZB = static_cast<float>(G[Y0 * S + X0 + 2]);
+		const float ZC = static_cast<float>(G[(Y0 + 2) * S + X0]);
+		const float ZD = static_cast<float>(G[(Y0 + 2) * S + X0 + 2]);
+		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
+		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+	}
 }
 
 float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
 {
-	return SinaiGridCmImpl(X, Y);
+	return SinaiCoarseGridCmImpl(X, Y);
 }
 
 float FFuelTerrain::RawHeightCm(float X, float Y)
@@ -789,10 +822,11 @@ float FFuelTerrain::HeightCm(float X, float Y)
 	FTrackStore& S = Store();
 	// The Sinai rally map lives far east of Prime Ridge. Its drivable corridor is already graded into the
 	// baked Gaea height field (Tools/gaea/compose_sinai_height.py), so HeightCm == SinaiMeshHeightCm here:
-	// physics, road ribbon, props and the rendered terrain triangles all sample the same 1025-node grid.
+	// physics, road ribbon, props and the rendered terrain triangles all sample the same surface (the
+	// 2049-vertex coarse triangle mesh that BuildTerrain actually draws, not the finer bilinear field).
 	if (IsSinaiX(X))
 	{
-		return SinaiGridCmImpl(X, Y);
+		return SinaiCoarseGridCmImpl(X, Y);
 	}
 	float H = RawHeightCm(X, Y);
 	float BestD2 = TrackShoulder * TrackShoulder;
