@@ -223,7 +223,7 @@ void AFuelSinaiMap::BuildTerrain()
 			const float Z = FFuelTerrain::HeightCm(X, Y);
 			Zs[IY * V + IX] = Z;
 			Verts.Add(FVector(X, Y, Z));
-			UVs.Add(FVector2D(X / 2200.f, Y / 2200.f)); // world-planar 22 m seamless grain tiles (4K T_Sinai_Grain -> 186 px/m); larger tile + periodic texture hides repetition
+			UVs.Add(FVector2D(X / 4200.f, Y / 4200.f)); // world-planar 42 m seamless grain tiles (4K T_Sinai_Grain -> 98 px/m, must match the sand uv in M_SinaiTerrain); large tile hides repetition
 			Colors.Add(FFuelTerrain::ColorAt(X, Y));
 		}
 	}
@@ -724,14 +724,17 @@ void AFuelSinaiMap::BuildOverlays()
 	// gravelly beach, red canyon floor) tile in real-world metres (see Tools/build_ph_textures.py for the coverage).
 	// SS3 canyon floor, SS2 dune highway, SS4 shoreline, SS5 wadi mud, SS6 salt pan, SS8 maze dunes, SS9 gravel, SS10 paving.
 	// v6 (4K textures): every photo layer is 4096^2 now, so the tiling distances were pulled in to ~170-1100 px/m.
-	AddStrips(2, 15.f, 4.6f, TEXT("T_PH_CanyonFloor"));
+	// v8 (2026-12-22): those 4K tiles read as busy micro-noise / obvious repeat grids at ground level, so the strip
+	// tiling distances were stretched ~2x (density halved): gravel / mud / salt / canyon floor / paving now span 6-12 m
+	// per tile instead of 4-6 m.
+	AddStrips(2, 15.f, 10.f, TEXT("T_PH_CanyonFloor"));
 	AddStrips(1, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(3, 52.f, 24.f, TEXT("T_PH_CoastSand"));
-	AddStrips(4, 34.f, 5.0f, TEXT("T_Sinai_WadiMud"));
-	AddStrips(5, 58.f, 6.0f, TEXT("T_Sinai_SaltPan"));
+	AddStrips(3, 52.f, 32.f, TEXT("T_PH_CoastSand"));
+	AddStrips(4, 34.f, 10.0f, TEXT("T_Sinai_WadiMud"));
+	AddStrips(5, 58.f, 12.0f, TEXT("T_Sinai_SaltPan"));
 	AddStrips(7, 62.f, 46.f, TEXT("T_PH_DuneSand"));
-	AddStrips(8, 44.f, 5.0f, TEXT("T_Sinai_GravelField"));
-	AddStrips(9, 40.f, 4.0f, TEXT("T_Sinai_CityPaving"));
+	AddStrips(8, 44.f, 10.0f, TEXT("T_Sinai_GravelField"));
+	AddStrips(9, 40.f, 6.0f, TEXT("T_Sinai_CityPaving"));
 
 	// SS1 start apron: a paved grid pad under the start grid so the highway prologue launches from asphalt.
 	{
@@ -739,7 +742,7 @@ void AFuelSinaiMap::BuildOverlays()
 		FVector D = FVector::ForwardVector;
 		RS.PosAt(0, 46.f, &D);
 		const FVector R(-D.Y, D.X, 0.f);
-		const float HL = 64.f, HW = 24.f, TileM = 4.0f; // 4K brick pavers tiled every 4 m (~1024 px/m) so the apron reads as real paving
+		const float HL = 64.f, HW = 24.f, TileM = 5.5f; // 4K brick pavers tiled every 5.5 m (~745 px/m) so the apron reads as real paving
 		const int32 NX = 8, NY = 4;
 		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 		for (int32 IY = 0; IY <= NY; ++IY)
@@ -776,8 +779,8 @@ void AFuelSinaiMap::BuildOverlays()
 	{
 		const float L10 = RS.StageLen(9);
 		const float HW10 = FFuelTerrain::SinaiRoadHalfWidthCm(9) * 0.01f;
-		AddSidewalk(9, 4.f, L10 - 4.f, HW10 + 2.6f, 4.2f, 4.0f);
-		AddSidewalk(0, 6.f, 62.f, FFuelTerrain::SinaiRoadHalfWidthCm(0) * 0.01f + 2.4f, 3.6f, 4.0f);
+		AddSidewalk(9, 4.f, L10 - 4.f, HW10 + 2.6f, 4.2f, 5.0f);
+		AddSidewalk(0, 6.f, 62.f, FFuelTerrain::SinaiRoadHalfWidthCm(0) * 0.01f + 2.4f, 3.6f, 5.0f);
 	}
 }
 
@@ -1762,9 +1765,13 @@ void AFuelSinaiMap::BuildProps()
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_C"), XBldC, CityRock)) Host->RegisterISMColliders(M, XBldC, false, 0.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_D"), XBldD, CityRock)) Host->RegisterISMColliders(M, XBldD, false, 0.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Mosque"), XMosque, CityRock)) Host->RegisterISMColliders(M, XMosque, false, 0.f, 1.f);
-		// UVScale densifies the Poly Haven cliff_side photo texture (1.83 m real coverage) over the box-mapped rocks.
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Boulder_A"), XRock1, TEXT("T_Sinai_Cliff"), 1.2f)) Host->RegisterISMColliders(M, XRock1, true, 0.f, 0.76f);
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Boulder_B"), XRock2, TEXT("T_Sinai_Cliff"), 1.2f)) Host->RegisterISMColliders(M, XRock2, true, 0.f, 0.76f);
+		// UVScale converts the box UV baked into each mesh (Cliff 13 m / Mesa 18 m / Spire 12 m / Boulder 3 m) to the
+		// world tile of T_Sinai_Cliff. The CLIFF_SIDE source photo covers only 1.83 m per repeat, so the old 4.5x on the
+		// cliffs (2.9 m/tile) and 4.0x on the spires (3.0 m/tile) printed ~20 strata repeats down every 36 m wall and
+		// read as dense noise. v8 (2026-12-22): 1.25x cliffs (10.4 m/tile), 1.2x mesa (15 m/tile), 1.2x spire (10 m/tile),
+		// 0.9x boulders (3.3 m/tile) - strata now read as massive sandstone bands.
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Boulder_A"), XRock1, TEXT("T_Sinai_Cliff"), 0.9f)) Host->RegisterISMColliders(M, XRock1, true, 0.f, 0.76f);
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Boulder_B"), XRock2, TEXT("T_Sinai_Cliff"), 0.9f)) Host->RegisterISMColliders(M, XRock2, true, 0.f, 0.76f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Rock_04"), XRock4, RedRockS)) Host->RegisterISMColliders(M, XRock4, true, 0.f, 0.76f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Rock_05"), XRock5, RedRockS)) Host->RegisterISMColliders(M, XRock5, true, 0.f, 0.76f);
 		// Slot-wall slabs must never cut across a hairpin apex: nudge any slab whose (terrain-clipped, car-height) footprint
@@ -1775,10 +1782,10 @@ void AFuelSinaiMap::BuildProps()
 		Host->NudgeRocksClearOfRoute(XSpire, TEXT("SM_Sinai_Spire"), 3, 880.f);
 		Host->NudgeRocksClearOfRoute(XPHCliff01, TEXT("SM_PH_Cliff01"), 4, 880.f);
 		Host->NudgeRocksClearOfRoute(XPHCliff02, TEXT("SM_PH_Cliff02"), 4, 880.f);
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 4.5f)) Host->RegisterRockISM(M, XCliffA, 4);
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 4.5f)) Host->RegisterRockISM(M, XCliffB, 4);
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 2.2f)) Host->RegisterRockISM(M, XMesa, 6);
-		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 4.0f)) Host->RegisterRockISM(M, XSpire, 3);
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Cliff_A"), XCliffA, TEXT("T_Sinai_Cliff"), 1.25f)) Host->RegisterRockISM(M, XCliffA, 4);
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Cliff_B"), XCliffB, TEXT("T_Sinai_Cliff"), 1.25f)) Host->RegisterRockISM(M, XCliffB, 4);
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Mesa"), XMesa, TEXT("T_Sinai_Cliff"), 1.2f)) Host->RegisterRockISM(M, XMesa, 6);
+		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_Sinai_Spire"), XSpire, TEXT("T_Sinai_Cliff"), 1.2f)) Host->RegisterRockISM(M, XSpire, 3);
 		// Poly Haven scanned models (own UVs + 2K photo textures, UVScale 1).
 		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_PH_Cliff01"), XPHCliff01, TEXT("T_PH_Cliff01_diff"))) Host->RegisterRockISM(M, XPHCliff01, 4);
 		if (UInstancedStaticMeshComponent* M = SpawnTexturedISM(TEXT("SM_PH_Cliff02"), XPHCliff02, TEXT("T_PH_Cliff02_diff"))) Host->RegisterRockISM(M, XPHCliff02, 4);

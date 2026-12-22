@@ -1,6 +1,6 @@
 """Upgrade M_SinaiTerrain into a layered terrain material:
-  sand layer  = VertexColor * T_Sinai_Grain (22 m world tiles) * Boost * macro (0.27x) * wind-ripple bands
-  rock layer  = T_PH_RockFace photo rock (dual projection: top XY + curtain (X+Y, Z)) * VertexColor * RockBoost * macro
+  sand layer  = VertexColor * T_Sinai_Grain (42 m world tiles, macro 138.6 m) * Boost * macro (0.27x) * wind-ripple bands
+  rock layer  = T_PH_RockFace photo rock (dual projection: top XY + curtain (X+Y, Z), 36 m tiles) * VertexColor * RockBoost * macro
   slope mask  = saturate((1 - Nz) * RockSharp - RockBias)  -> steep canyon/mountain flanks turn to rock, dunes stay sand
   normal/roughness blend between grain normal and rock normal by the same slope mask.
 Standard nodes + one HLSL Custom colour node (same pattern as M_SandVolume, compiles on PCD3D_SM6).
@@ -106,7 +106,7 @@ def main():
     # ---------------- params ----------------
     p_boost = scalar_param(mat, 'Boost', 1.25, -2100, -560)
     p_rboost = scalar_param(mat, 'RockBoost', 2.55, -2100, -460)
-    p_rtile = scalar_param(mat, 'RockTile', 1400.0, -2100, -360)
+    p_rtile = scalar_param(mat, 'RockTile', 3600.0, -2100, -360)
     p_rsharp = scalar_param(mat, 'RockSharp', 5.5, -2100, -260)
     p_rbias = scalar_param(mat, 'RockBias', 0.82, -2100, -160)
     p_ripple = scalar_param(mat, 'RippleStrength', 0.075, -2100, -60)
@@ -128,12 +128,12 @@ def main():
     code = r'''
 float3 P = WorldPos;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
-float2 uv = P.xy / 2200.0;
-float2 uvMacro = P.xy / (2200.0 * 3.7);
+float2 uv = P.xy / 4200.0;
+float2 uvMacro = P.xy / (4200.0 * 3.3);
 float4 g = Texture2DSample(TexObj, TexObjSampler, uv);
 float4 mk = Texture2DSample(TexObj, TexObjSampler, uvMacro);
 float macro = saturate(mk.r * 0.42 + 0.58);
-// distance detail fade: thins out high-contrast 22 m grain tiling far from the camera so distant hills read as
+// distance detail fade: thins out high-contrast 42 m grain tiling far from the camera so distant hills read as
 // macro colour bands instead of repeating stripes (moiré).
 float farF = saturate((Depth - 5000.0) / 45000.0);
 float detail = 1.0 - 0.72 * farF;

@@ -195,3 +195,7 @@ AutoSDK/ .toolchain/       本地 MSVC 工具链（仅本机构建用，D 盘）
 - 从 Poly Haven 下载 5 套 2K 墙面 PBR（`beige_wall_002 / red_plaster_weathered / plastered_wall / large_sandstone_blocks / concrete_wall_004`，见 `Tools/fetch_building_textures.py` 与 `RawAssets/PolyHaven/building_manifest.json`），由 `Tools/build_building_pbr.py` 导入 20 张贴图并重建 `M_BuildingPBR`（BaseColor×Tint×AO、RoughTex、NormalTex）。
 - `AFuelWorld::GetBuildingPBRMID` 按槽位 `bldplaster/bldterracotta/bldwhite/bldsandstone/bldconcrete` 分派 PBR MID，Tint 按贴图实测均值提亮；SS10 城市布点前立面线 21.5 m / 第二排 48.5 m、棕榈列 68 棵。
 - 验证：`Result: Succeeded`；单实例 R16/Q17（`Screenshots/QA_bld16c`、`QA_bld17c`）。细节见 `Docs/DesertMap_Defects_and_TechPlan.md` 第 11 节。
+
+## 2026-12-22 — 地面 / 岩石 / 山体贴图密度回调
+- 4K 贴图升级后 tile 过密导致地面与山体出现细碎噪点/重复条纹，本轮统一放宽世界 tile：地形沙粒 22→42 m、地形岩层 `RockTile` 14→36 m、崖壁/平顶山/石柱/巨石 `UVScale`（10.4 / 15 / 10 / 3.3 m per tile，原 2.9 / 8.2 / 3.0 / 2.5 m）、地面条带（峡谷地面 4.6→10、河床泥裂 5→10、盐碱地 6→12、碎石场 5→10、城市铺装 4→6、海岸砂石 24→32 m）、人行道/起点铺装 4→5/5.5 m。
+- 改动：`Tools/upgrade_terrain_material.py`（重建 `M_SinaiTerrain`）+ `Source/FuelRace/FuelSinaiMap.cpp`；验证单实例格 `Screenshots/QA_dL1b`、`QA_dS1b`、`QA_dG9`、`QA_dN7`、`QA_dR16`、`QA_dQ17`，详见 `Docs/DesertMap_Defects_and_TechPlan.md` 第 12 节。

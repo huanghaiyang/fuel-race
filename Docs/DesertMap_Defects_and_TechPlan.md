@@ -604,3 +604,44 @@
 - `beige_wall_002` 的 Poly Haven 原图本身是 2048×512 条带，采用纵向 4 次平铺而非拉伸，保留颗粒尺度；`nor_gl → nor_dx` 绿通道翻转在离线脚本完成，避免运行时多一次采样。
 - 建筑仍为 ISM + 世界盒 UV（每栋按同一投影），未来若需要窗台/门洞等「非盒面」可改为每栋独立 StaticMesh 或加第二套 UV；贴图目前 2K，后续可按现有画质档位接入 4K 版本（`T_Sinai_Wall*` 命名已预留）。
 - 本轮截图：`Screenshots/QA_bld16c/Cell_R16.png`、`Screenshots/QA_bld17c/Cell_Q17.png`。
+
+## 12. 地面 / 岩石 / 山体贴图密度回调（2026-12-22）
+
+### 12.1 问题
+反馈「地面、岩石、山体的贴图密度过高」。核对后确认 4K 贴图升级后各层的世界 tile 过密：
+
+| 层 | 位置 | 调整前 | 调整后 | 倍数 |
+|---|---|---|---|---|
+| 地形沙粒层（T_Sinai_Grain，4K） | `Tools/upgrade_terrain_material.py` HLSL `uv = P.xy / 2200`，macro `2200*3.7`；`FuelSinaiMap.cpp` 地形顶点 UV `X / 2200` | 22 m/tile（186 px/m），macro 81.4 m | **42 m/tile（98 px/m）**，macro 138.6 m | 1.9× |
+| 地形岩层（T_PH_RockFace，4K） | 材质参数 `RockTile`（dual projection: XY 顶视 + (X+Y,Z) 立面） | 1400 cm = 14 m/tile | **3600 cm = 36 m/tile** | 2.6× |
+| 崖壁 SM_Sinai_Cliff_A/B（盒 UV 13 m） | `SpawnTexturedISM(..., T_Sinai_Cliff, UVScale)` | 4.5× → 2.9 m/tile（cliff_side 原图仅 1.83 m/重复） | **1.25× → 10.4 m/tile** | 3.6× |
+| 平顶山 SM_Sinai_Mesa（盒 UV 18 m） | 同上 | 2.2× → 8.2 m/tile | **1.2× → 15 m/tile** | 1.8× |
+| 石柱 SM_Sinai_Spire（盒 UV 12 m） | 同上 | 4.0× → 3.0 m/tile | **1.2× → 10 m/tile** | 3.3× |
+| 巨石 SM_Sinai_Boulder_A/B（盒 UV 3 m） | 同上 | 1.2× → 2.5 m/tile | **0.9× → 3.3 m/tile** | 1.3× |
+| SS3 峡谷地面 T_PH_CanyonFloor | `AddStrips` TileM | 4.6 m | **10 m** | 2.2× |
+| SS4 海岸砂石 T_PH_CoastSand | 同上 | 24 m | **32 m** | 1.3× |
+| SS5 河床泥裂 T_Sinai_WadiMud | 同上 | 5.0 m | **10 m** | 2× |
+| SS6 盐碱地 T_Sinai_SaltPan | 同上 | 6.0 m | **12 m** | 2× |
+| SS9 碎石场 T_Sinai_GravelField | 同上 | 5.0 m | **10 m** | 2× |
+| SS10 城市铺装 T_Sinai_CityPaving | 同上 | 4.0 m | **6 m** | 1.5× |
+| 人行道 / 起点铺装（concrete_pavers_02） | `AddSidewalk` TileM / start apron TileM | 4.0 m | **5.0 m / 5.5 m** | 1.25–1.4× |
+| SS2/SS8 沙丘高速 T_PH_DuneSand | `AddStrips` | 46 m | 46 m（未动，本就为超大面积低密度） | — |
+
+### 12.2 改动文件
+- `Tools/upgrade_terrain_material.py`：沙粒 `uv = P.xy / 4200`、`uvMacro = P.xy / (4200*3.3)`、`RockTile` 默认 3600；已通过 `UnrealEditor-Cmd -run=pythonscript` 重建 `M_SinaiTerrain`（`[FR-TERRAIN-MAT] M_SinaiTerrain upgraded`，`exit=0`）。
+- `Source/FuelRace/FuelSinaiMap.cpp`：地形顶点 UV 由 `/2200` 改 `/4200`（与材质沙粒法线 UV 对齐）；`AddStrips` 各层 TileM；`AddSidewalk`/起点 apron TileM；五类砂岩网格 `SpawnTexturedISM` 的 UVScale。
+- `Content/FuelRace/Materials/M_SinaiTerrain.uasset`：重建后的材质资产。
+- 未改动贴图文件、未重导网格（UVScale 为运行时 MID 参数，按 `cliff|<tex>|<uvscale>` 缓存键重建）。
+
+### 12.3 验证（单实例 QA，1920×1080，编译 `Result: Succeeded`）
+| 测试格 | 位置 | 结果 |
+|---|---|---|
+| L1（SS3 岩石峡谷） | offRoute 5.1 m | 对比 `QA_p0l`：崖壁由细密噪声条带变为 10 m 级砂岩层理大块面（`Screenshots/QA_dL1`、`QA_dL1b`） |
+| S1（SS7 山地攀爬） | offRoute 53.8 m（山腰） | 山体岩层 tile 14→36 m；`Screenshots/QA_dS1`（28 m）与 `QA_dS1b`（36 m） |
+| G9（SS4 红海海岸） | offRoute 22.2 m | 海岸砂石 pebble 尺度由 24 m→32 m tile，颗粒明显变疏（对比 `QA_p0c`） |
+| N7（SS5 干河床） | offRoute 50.0 m | 河床泥裂 5→10 m，远景沙丘 22→42 m；`Screenshots/QA_dN7` |
+| R16（SS10 终点大道） | offRoute 6.6 m | 人行道铺装 4→5 m、城市铺装 4→6 m，砖缝更大更清晰；`Screenshots/QA_dR16` |
+| Q17（城市外场沙地） | offRoute 73.5 m | 对比 `QA_bld17c` 同机位：沙地细碎噪点明显减少；`Screenshots/QA_dQ17` |
+
+### 12.4 后续
+- 若仍需更粗/更细，可只调参数：地形层 `RockTile`（材质参数）与 `4200`（材质 + `FuelSinaiMap.cpp` 顶点 UV 需同步）；岩壁 `UVScale`（`FuelSinaiMap.cpp` 4 行）；地面条带 `AddStrips` TileM；无需重导资产。
