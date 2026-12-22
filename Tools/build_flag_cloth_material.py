@@ -29,7 +29,12 @@ def main():
     mat = AT.create_asset('M_FlagCloth', BASE + '/Materials', unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property('two_sided', True)
     mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
-    mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    # P3: two-sided foliage shading model gives sun-through-cloth backlighting (subsurface transmission) so backlit flags glow like fabric, not plastic cards.
+    try:
+        mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    except Exception as ex:
+        log('foliage model unavailable, falling back to default lit: %s' % ex)
+        mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
 
     t = expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, -820, -220)
     t.set_editor_property('parameter_name', 'Tex')
@@ -44,19 +49,41 @@ def main():
     MEL.connect_material_expressions(tint, '', mul, 'B')
     MEL.connect_material_property(mul, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
-    rough = expr(mat, unreal.MaterialExpressionConstant, -480, 80)
-    rough.set_editor_property('r', 0.82)
-    MEL.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    spec = expr(mat, unreal.MaterialExpressionConstant, -480, 180)
-    spec.set_editor_property('r', 0.18)
+    # cloth weave: break up specular with a fine procedural ripple (high-frequency sine), roughness 0.74
+    rip = expr(mat, unreal.MaterialExpressionSine, -820, 260)
+    ripm = expr(mat, unreal.MaterialExpressionMultiply, -960, 260)
+    ripm.set_editor_property('const_b', 260.0)
+    MEL.connect_material_expressions(t, 'R', ripm, 'A')
+    MEL.connect_material_expressions(ripm, '', rip, '')
+    rip2 = expr(mat, unreal.MaterialExpressionAdd, -700, 260)
+    r2 = expr(mat, unreal.MaterialExpressionConstant, -860, 340)
+    r2.set_editor_property('r', 0.76)
+    r3 = expr(mat, unreal.MaterialExpressionMultiply, -620, 260)
+    r3.set_editor_property('const_b', 0.06)
+    MEL.connect_material_expressions(rip, '', r3, 'A')
+    MEL.connect_material_expressions(r3, '', rip2, 'A')
+    MEL.connect_material_expressions(r2, '', rip2, 'B')
+    MEL.connect_material_property(rip2, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    spec = expr(mat, unreal.MaterialExpressionConstant, -480, 380)
+    spec.set_editor_property('r', 0.30)
     MEL.connect_material_property(spec, '', unreal.MaterialProperty.MP_SPECULAR)
+    # subsurface transmission colour = BaseColor * 0.6 (fabric lets ~60% of light through the weave)
+    ssc = expr(mat, unreal.MaterialExpressionConstant, -480, 470)
+    ssc.set_editor_property('r', 0.62)
+    ssm = expr(mat, unreal.MaterialExpressionMultiply, -300, 420)
+    MEL.connect_material_expressions(mul, '', ssm, 'A')
+    MEL.connect_material_expressions(ssc, '', ssm, 'B')
+    try:
+        MEL.connect_material_property(ssm, '', unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+    except Exception as ex:
+        log('subsurface colour connect failed: %s' % ex)
 
     try:
         MEL.recompile_material(mat)
     except Exception as ex:
         log('recompile deferred: %s' % ex)
     EAL.save_loaded_asset(mat)
-    log('M_FlagCloth built (two-sided, Tex * Tint)')
+    log('M_FlagCloth built (two-sided foliage cloth: Tex * Tint, backlight transmission, weave roughness)')
 
 
 main()

@@ -108,8 +108,10 @@ def main():
     # linear colour (FarColor) and a flat up normal. Grazing far ground can not resolve 4K texels anyway (aniso 16
     # caps out) so the sheet reads as smooth sand that matches the terrain instead of striped smear.
     depth = expr(mat, unreal.MaterialExpressionPixelDepth, -1120, 540)
-    fstart = scalar_param(mat, 'FadeStartCm', 1100.0, -1120, 640)
-    fspan = scalar_param(mat, 'FadeSpanCm', 2400.0, -1120, 740)
+    # P3: photo detail now holds to ~42 m and dissolves into FarColor over 42-112 m (was 11-35 m), so mid-distance
+    # ground keeps real texture instead of turning into a flat colour patch.
+    fstart = scalar_param(mat, 'FadeStartCm', 4200.0, -1120, 640)
+    fspan = scalar_param(mat, 'FadeSpanCm', 7000.0, -1120, 740)
     fsub = expr(mat, unreal.MaterialExpressionSubtract, -900, 560)
     MEL.connect_material_expressions(depth, '', fsub, 'A')
     MEL.connect_material_expressions(fstart, '', fsub, 'B')
@@ -137,9 +139,26 @@ def main():
     MEL.connect_material_property(grg, '', unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(const(mat, 0.2, -420, 250), '', unreal.MaterialProperty.MP_SPECULAR)
 
-    # opacity = vertex alpha (feather ramp written by BuildOverlays)
-    vc = expr(mat, unreal.MaterialExpressionVertexColor, -760, 700)
-    MEL.connect_material_property(vc, 'A', unreal.MaterialProperty.MP_OPACITY)
+    # opacity = vertex alpha (feather ramp written by BuildOverlays) x distance dissolve (P3): past AlphaStartCm the sheet
+    # itself fades out over AlphaSpanCm so the layered terrain material (procedural ripples + photo layers) takes over
+    # instead of leaving a flat FarColor slab painted over the desert.
+    vc = expr(mat, unreal.MaterialExpressionVertexColor, -1120, 700)
+    astart = scalar_param(mat, 'AlphaStartCm', 5200.0, -1120, 840)
+    aspan = scalar_param(mat, 'AlphaSpanCm', 7600.0, -1120, 940)
+    asub = expr(mat, unreal.MaterialExpressionSubtract, -900, 860)
+    MEL.connect_material_expressions(depth, '', asub, 'A')
+    MEL.connect_material_expressions(astart, '', asub, 'B')
+    adiv = expr(mat, unreal.MaterialExpressionDivide, -760, 860)
+    MEL.connect_material_expressions(asub, '', adiv, 'A')
+    MEL.connect_material_expressions(aspan, '', adiv, 'B')
+    asat = expr(mat, unreal.MaterialExpressionSaturate, -620, 860)
+    MEL.connect_material_expressions(adiv, '', asat, '')
+    aone = expr(mat, unreal.MaterialExpressionOneMinus, -480, 860)
+    MEL.connect_material_expressions(asat, '', aone, '')
+    opmul = expr(mat, unreal.MaterialExpressionMultiply, -320, 760)
+    MEL.connect_material_expressions(vc, 'A', opmul, 'A')
+    MEL.connect_material_expressions(aone, '', opmul, 'B')
+    MEL.connect_material_property(opmul, '', unreal.MaterialProperty.MP_OPACITY)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):
         try:

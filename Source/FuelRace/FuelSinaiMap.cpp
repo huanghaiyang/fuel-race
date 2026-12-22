@@ -362,13 +362,18 @@ static float SinaiCoarseMeshZCm(float X, float Y)
 static float SinaiSheetZCm(float X, float Y, const FVector& D, const FVector& R, float AH, float AW)
 {
 	float Z = FFuelTerrain::SinaiMeshHeightCm(X, Y);
-	for (int32 ID = -1; ID <= 1; ++ID)
+	// P3: adaptive stencil (<= 1.25 m spacing) covering the whole +-AH / +-AW footprint. The old fixed 3x3 only sampled
+	// +-125 cm along and +-AW across, so on hillsides the 19.5 m terrain triangles kinked between samples and poked
+	// through the sheets; now every footprint up to +-5 m is max-queried on a dense grid.
+	const int32 ND = FMath::Clamp(FMath::CeilToInt(AH / 125.f), 1, 4);
+	const int32 NR = FMath::Clamp(FMath::CeilToInt(AW / 125.f), 1, 4);
+	for (int32 ID = -ND; ID <= ND; ++ID)
 	{
-		for (int32 IR = -1; IR <= 1; ++IR)
+		for (int32 IR = -NR; IR <= NR; ++IR)
 		{
 			if (ID == 0 && IR == 0) continue;
-			const float PX = X + D.X * (AH * ID) + R.X * (AW * IR);
-			const float PY = Y + D.Y * (AH * ID) + R.Y * (AW * IR);
+			const float PX = X + D.X * (AH * ID / ND) + R.X * (AW * IR / NR);
+			const float PY = Y + D.Y * (AH * ID / ND) + R.Y * (AW * IR / NR);
 			Z = FMath::Max(Z, FFuelTerrain::SinaiMeshHeightCm(PX, PY));
 		}
 	}
@@ -696,9 +701,11 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 		const float HalfW = FFuelTerrain::SinaiRoadHalfWidthCm(Stage);
 		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 		const float ShoulderCm = 190.f;
-		const int32 Cols = 5;
-		const float Offs[5] = { -HalfW - ShoulderCm, -HalfW, 0.f, HalfW, HalfW + ShoulderCm };
-		const float VCoord[5] = { -0.17f, 0.f, 0.5f, 1.f, 1.17f };
+		// P3: 7 columns (was 5). The carriageway used to span a single 2-triangle quad per side, so a hillside bulge
+		// between the crown and the road edge rose straight through the ribbon; mid-lane columns follow the crest.
+		const int32 Cols = 7;
+		const float Offs[7] = { -HalfW - ShoulderCm, -HalfW, -HalfW * 0.5f, 0.f, HalfW * 0.5f, HalfW, HalfW + ShoulderCm };
+		const float VCoord[7] = { -0.17f, 0.f, 0.25f, 0.5f, 0.75f, 1.f, 1.17f };
 		// P1: resample the stage every 2.5 m (T.Samples are ~84 m apart; chords between them dove metres under the
 		// 19.5 m terrain mesh, leaving only dashed fragments of ribbon visible on dunes).
 		const float StageLen = FMath::Max(1.f, RS.StageLen(Stage));
@@ -706,8 +713,8 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 		Verts.Reserve(Count * Cols); Normals.Reserve(Count * Cols); UVs.Reserve(Count * Cols); Colors.Reserve(Count * Cols);
 		// P1: U is accumulated per column along the real arc length of that column. Previously every column shared the
 		// centreline distance, so in bends the outer edge got progressively stretched (and the inner edge squeezed).
-		float ColU[5] = { 0.f, 0.f, 0.f, 0.f, 0.f };
-		FVector PrevQ[5];
+		float ColU[7] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+		FVector PrevQ[7];
 		for (int32 I = 0; I < Count; ++I)
 		{
 			const float AtM = StageLen * static_cast<float>(I) / static_cast<float>(Count - 1);
@@ -721,14 +728,17 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 				if (I > 0) ColU[J] += static_cast<float>(FVector::Dist2D(Q, PrevQ[J])) / 2400.f; // 24 m = 2400 cm per tile along each column (Dist2D is in cm!)
 				PrevQ[J] = Q;
 				const bool bShoulder = (J == 0 || J == Cols - 1);
-				// Lateral cell half-size: half the distance to the neighbouring column (0.95 m for the shoulder columns).
-				const float JW = FMath::Min(FMath::Abs(Offs[J] - Offs[J > 0 ? J - 1 : J + 1]), FMath::Abs(Offs[J < Cols - 1 ? J + 1 : J - 1] - Offs[J])) * 0.5f;
-				// Glue the ribbon to the *rendered* terrain triangles with the ridge guard: +2.2 cm generic clearance,
-				// shoulder +4.0 cm, carriageway +4.6 cm, crown +6.6 cm. No vertex sinks below the terrain any more.
+				// P3: footprint half-extent across = half of the WIDER neighbouring quad (the old Min picked the 0.95 m shoulder
+				// gap for the road-edge columns and left the whole 5 m lane quad unsampled -> hillside poke-through).
+				const float PvF = J > 0 ? FMath::Abs(Offs[J] - Offs[J - 1]) : 0.f;
+				const float NxF = J < Cols - 1 ? FMath::Abs(Offs[J + 1] - Offs[J]) : 0.f;
+				const float JW = FMath::Max(PvF, NxF) * 0.5f;
+				// Glue the ribbon to the *rendered* terrain triangles with the ridge guard: +4.0 cm shoulder, +4.6 cm lane,
+				// +6.6 cm crown (the dense stencil already carries the max terrain rise over the footprint).
 				const float BaseZ = SinaiSheetZCm(Q.X, Q.Y, D, R, 125.f, JW);
-				const float Z = BaseZ + (bShoulder ? 4.0f : 4.6f + (J == 2 ? 2.0f : 0.f));
+				const float Z = BaseZ + (bShoulder ? 4.0f : 4.6f + (J == 3 ? 2.0f : 0.f));
 				Verts.Add(FVector(Q.X, Q.Y, Z));
-				Normals.Add(J == 2 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
+				Normals.Add(J == 3 ? FVector::UpVector : FFuelTerrain::NormalAt(Q.X, Q.Y));
 				UVs.Add(FVector2D(ColU[J], VCoord[J]));
 				// Explicit tangent along the ribbon (+U). With an empty tangent array the tangent basis was degenerate
 				// and the road normal map shaded the near ribbon black (far mips flattened it back to orange).
@@ -1014,13 +1024,8 @@ void AFuelSinaiMap::BuildOverlays()
 				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_GravelField")) == 0) Far = FLinearColor(0.575f, 0.520f, 0.425f);
 				else if (FCString::Stricmp(TexName, TEXT("T_Sinai_CityPaving")) == 0) Far = FLinearColor(0.560f, 0.450f, 0.330f);
 				MID->SetVectorParameterValue(TEXT("FarColor"), FLinearColor(Far.R * Gain, Far.G * Gain, Far.B * Gain, 1.f));
-				if (FCString::Stricmp(TexName, TEXT("T_PH_CoastSand")) == 0)
-				{
-					// SS4's coastal gravel sheet starts smearing into brushed planks inside the un-faded ring: dissolve it
-					// into its mean colour much sooner (4.5 m -> 17.5 m) so the near sheet melts straight into the dune.
-					MID->SetScalarParameterValue(TEXT("FadeStartCm"), 450.f);
-					MID->SetScalarParameterValue(TEXT("FadeSpanCm"), 1300.f);
-				}
+				// P3: the old 4.5-17.5 m early fade is gone - the coastal sheet now keeps its photo detail like the other
+				// stages and dissolves by distance-driven opacity dissolve (AlphaStartCm / AlphaSpanCm) instead of a flat fill.
 				if (FCString::Stricmp(TexName, TEXT("T_Sinai_CityPaving")) == 0)
 					MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.96f * Gain, 0.94f * Gain, 0.90f * Gain, 1.f));
 				OverlayMesh->SetMaterial(Section, MID);
@@ -1093,13 +1098,13 @@ void AFuelSinaiMap::BuildOverlays()
 	// P1: verge texture per stage now follows the terrain palette and brightness (Gain balances each texture to the
 	// rendered terrain luminance so the opaque core never reads darker than the ground it melts into). Wadi mud keeps
 	// its cracked bed look; the mountain pass gets a sunlit gravel apron (it had none, its dark hills met the road hard).
-	AddStrips(1, 46.f, 46.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS2 dunes
+	AddStrips(1, 46.f, 14.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS2 dunes (P3: 14 m tile so ripples stay crisp near the car)
 	AddStrips(2, 42.f, 14.f, TEXT("T_PH_CanyonFloor"), 1.30f);       // SS3 canyon floor
 	AddStrips(3, 44.f, 30.f, TEXT("T_PH_CoastSand"), 1.00f);         // SS4 coast
 	AddStrips(4, 42.f, 16.f, TEXT("T_Sinai_WadiMud"), 1.22f);        // SS5 wadi cracked bed
 	AddStrips(5, 46.f, 12.f, TEXT("T_Sinai_SaltPan"), 1.00f);        // SS6 salt pan
 	AddStrips(6, 38.f, 14.f, TEXT("T_Sinai_GravelField"), 1.30f);    // SS7 mountain pass (was bare dark terrain)
-	AddStrips(7, 46.f, 46.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS8 maze dunes
+	AddStrips(7, 46.f, 14.f, TEXT("T_PH_DuneSand"), 1.00f);          // SS8 maze dunes (P3: 14 m tile)
 	AddStrips(8, 42.f, 14.f, TEXT("T_Sinai_GravelField"), 1.30f);    // SS9 gravel shelf
 	AddStrips(9, 40.f, 6.f, TEXT("T_Sinai_CityPaving"), 1.00f);      // SS10 city paving
 
@@ -1142,7 +1147,12 @@ void AFuelSinaiMap::BuildOverlays()
 			}
 		}
 		OverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
-		if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_Sinai_CityPaving"), TEXT("ovr|startpad"))) OverlayMesh->SetMaterial(Section, MID);
+		// P3: desert prologue is a packed sand/gravel pad now, not city paving (no asphalt / brick pavers in the desert).
+		if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_Sinai_GravelField"), TEXT("ovr|startpad"), 1.f, nullptr))
+		{
+			MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.30f, 1.28f, 1.24f, 1.f));
+			OverlayMesh->SetMaterial(Section, MID);
+		}
 		++Section;
 	}
 	// P0: raised kerb + paved sidewalk along the SS10 finish boulevard (both sides) and the SS1 start straight (right side).
@@ -1150,7 +1160,7 @@ void AFuelSinaiMap::BuildOverlays()
 		const float L10 = RS.StageLen(9);
 		const float HW10 = FFuelTerrain::SinaiRoadHalfWidthCm(9) * 0.01f;
 		AddSidewalk(9, 4.f, L10 - 4.f, HW10 + 2.6f, 4.2f, 5.0f);
-		AddSidewalk(0, 6.f, 62.f, FFuelTerrain::SinaiRoadHalfWidthCm(0) * 0.01f + 2.4f, 3.6f, 5.0f);
+		// P3: SS1 is a desert stage now - its paved kerb walk is removed (paving stays on the SS10 city boulevard only).
 	}
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Overlays rebuilt P1: %d sections, feathered blend master=%d"), Section, (GroundBlendMaster && GroundBlendMaster != GroundMaster) ? 1 : 0);
 }
@@ -2249,6 +2259,9 @@ void AFuelSinaiMap::BuildClothFlags(const TArray<FTransform>& PoleXf)
 	ClothPrev.SetNumZeroed(Total);
 	ClothPhase.SetNumZeroed(MaxFlags);
 	ClothPinTop.SetNumZeroed(MaxFlags);
+	ClothPoleXY.SetNumZeroed(MaxFlags);
+	ClothWindDir.Init(FVector(0.848f, 0.530f, 0.f), MaxFlags);
+	ClothSimTime = 0.f;
 	ClothNormals.Init(FVector::UpVector, Total);
 	ClothUVs.SetNumZeroed(Total);
 	ClothColors.Init(FLinearColor::White, Total);
@@ -2258,19 +2271,24 @@ void AFuelSinaiMap::BuildClothFlags(const TArray<FTransform>& PoleXf)
 	{
 		const FTransform& X = PoleXf[F];
 		const FVector Base = X.GetLocation();
-		const float Yaw = FMath::DegreesToRadians(X.GetRotation().Rotator().Yaw) + PI * 0.5f;
-		const FVector Right(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
+		ClothPoleXY[F] = FVector2D(Base.X, Base.Y);
 		const FVector Top(Base.X, Base.Y, Base.Z + PoleH - 16.f);
 		ClothPinTop[F] = Top;
 		ClothPhase[F] = FMath::Frac(F * 0.6180339f) * 6.28f;
+		// P3: start unfurled down a per-flag mean wind so the very first frames already carry travelling folds
+		const float A0 = 0.9f + 0.35f * FMath::Sin(F * 1.71f);
+		const FVector D0(FMath::Cos(A0), FMath::Sin(A0), 0.f);
+		const FVector Side0(-D0.Y, D0.X, 0.f);
+		ClothWindDir[F] = D0;
 		for (int32 J = 0; J <= ClothNY; ++J)
 		{
 			for (int32 I = 0; I <= ClothNX; ++I)
 			{
 				const int32 K = F * ClothVertsPerFlag + J * (ClothNX + 1) + I;
-				ClothPos[K] = Top + Right * (I * SegW) + FVector(0.f, 0.f, -J * SegH);
+				const float S = static_cast<float>(I) / ClothNX;
+				ClothPos[K] = Top + D0 * (S * W * 0.94f) + Side0 * (FMath::Sin(S * 6.0f + F * 1.3f) * 5.0f * S) + FVector(0.f, 0.f, -J * SegH);
 				ClothPrev[K] = ClothPos[K];
-				ClothUVs[K] = FVector2D(static_cast<float>(I) / ClothNX, static_cast<float>(J) / ClothNY);
+				ClothUVs[K] = FVector2D(S, static_cast<float>(J) / ClothNY);
 			}
 		}
 		const int32 B0 = F * ClothVertsPerFlag;
@@ -2295,98 +2313,153 @@ void AFuelSinaiMap::BuildClothFlags(const TArray<FTransform>& PoleXf)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] M_FlagCloth missing — cloth flags use the default material"));
 	}
-	UE_LOG(LogTemp, Display, TEXT("[FR-CLOTH] flags=%d poleH=%.0f"), MaxFlags, PoleH);
+	UE_LOG(LogTemp, Display, TEXT("[FR-CLOTH] flags=%d grid=%dx%d poleH=%.0f (P3: aero-elastic, 6-iter bend/shear constraints)"), MaxFlags, ClothNX, ClothNY, PoleH);
 }
 
 void AFuelSinaiMap::UpdateClothFlags(float Dt)
 {
 	if (!ClothMesh || ClothFlagCount <= 0 || Dt <= 0.f) return;
 	const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	ClothSimTime += Dt;
 	FVector Wind = Host ? Host->GetWindVectorCm() : FVector::ZeroVector;
 	Wind.Z = 0.f;
-	const float StormSpeed = Wind.Size();
-	// ambient desert breeze when no storm front is active
-	const float BreezeAng = 0.7f + 0.30f * FMath::Sin(T * 0.11f);
-	const FVector WDir = StormSpeed > 80.f ? Wind / StormSpeed : FVector(FMath::Cos(BreezeAng), FMath::Sin(BreezeAng), 0.f);
-	const float WSpd = StormSpeed > 80.f ? FMath::Max(StormSpeed, 420.f) : (420.f + 180.f * FMath::Sin(T * 0.37f) + 110.f * FMath::Sin(T * 1.13f + 1.7f));
-	const float SegW = 150.f / ClothNX, SegH = 92.f / ClothNY;
+	float WSpd = Wind.Size();
+	// ambient desert breeze with travelling gusts when no storm front is active
+	const float Gust = 1.f + 0.35f * FMath::Sin(T * 0.63f) + 0.22f * FMath::Sin(T * 1.71f + 1.7f);
+	const float BreezeAng = 0.9f + 0.22f * FMath::Sin(T * 0.13f);
+	const FVector BreezeDir(FMath::Cos(BreezeAng), FMath::Sin(BreezeAng), 0.f);
+	const FVector WindBase = WSpd > 80.f ? FVector(Wind.X, Wind.Y, 0.f) : BreezeDir * (430.f * Gust);
+	WSpd = WindBase.Size();
+	const float W = 150.f, Hf = 92.f;
+	const float SegW = W / ClothNX, SegH = Hf / ClothNY;
 	const float Diag = FMath::Sqrt(SegW * SegW + SegH * SegH);
-	const float Step = FMath::Min(Dt, 0.033f);
-	const float Damp = 0.978f;
-	const float Gravity = 900.f;
-	const FVector WindVel = WDir * WSpd;
-	// 1) Verlet integration: drag toward the wind velocity + travelling flutter ripple (positive position-based physics)
-	const float Kdrag = 3.2f;
+	// P3 cloth: fixed ~1/120 s substeps (max 4) so the explicit integrator is stable at any frame rate
+	const int32 Sub = FMath::Clamp(FMath::CeilToInt(Dt / 0.0085f), 1, 4);
+	const float H = FMath::Min(Dt, 0.034f) / static_cast<float>(Sub);
+	const float H2 = H * H;
+	const float Damp = FMath::Clamp(1.f - 0.30f * H, 0.93f, 0.999f);
+	// quadratic face-normal drag (0.5*rho*Cd folded in) + tangential skin friction; a 5 m/s gust gives ~550 cm/s^2.
+	const float KA = 2.2e-3f;
+	const float KT = 0.0045f;
+	const float Gravity = 980.f;
+	const float PoleR = 6.0f;
+	const float AMax = 3200.f;
+	const FVector Up(0.f, 0.f, 1.f);
+	const int32 RowV = ClothNX + 1;
+
 	for (int32 F = 0; F < ClothFlagCount; ++F)
 	{
 		const int32 B0 = F * ClothVertsPerFlag;
 		const float Ph = ClothPhase[F];
-		for (int32 J = 0; J <= ClothNY; ++J)
+		const FVector PinTop = ClothPinTop[F];
+		const FVector2D Pole = ClothPoleXY[F];
+		// smoothed per-flag mean wind direction: flags swing toward a shift in wind instead of snapping
+		ClothWindDir[F] = FMath::Lerp(ClothWindDir[F], WindBase.GetSafeNormal(), FMath::Clamp(Dt * 1.8f, 0.f, 1.f)).GetSafeNormal();
+		const float PoleZLo = PinTop.Z - Hf - 8.f, PoleZHi = PinTop.Z + 8.f;
+
+		for (int32 S = 0; S < Sub; ++S)
 		{
-			for (int32 I = 0; I <= ClothNX; ++I)
+			const float Ts = T - Dt + (S + 1) * H;
+			// NOTE: AccBuf is indexed per-flag (0..ClothVertsPerFlag-1); ClothPos/ClothPrev use the global offset K = B0 + local.
+			FVector AccBuf[ClothVertsPerFlag];
+			for (int32 K = 0; K < ClothVertsPerFlag; ++K) AccBuf[K] = FVector(0.f, 0.f, -Gravity);
+			// ---- per-quad aerodynamic force from the face normal and the local relative wind ----
+			for (int32 J = 0; J < ClothNY; ++J)
 			{
-				const int32 K = B0 + J * (ClothNX + 1) + I;
-				FVector& P = ClothPos[K];
-				if (I == 0)
+				for (int32 I = 0; I < ClothNX; ++I)
 				{
-					P = ClothPinTop[F] + FVector(0.f, 0.f, -J * SegH);
-					ClothPrev[K] = P;
-					continue;
-				}
-				const FVector Vel = (P - ClothPrev[K]) * Damp;
-				const float Rip = FMath::Sin(T * (7.5f + 0.045f * WSpd) - I * 0.85f - J * 0.35f + Ph) * (140.f + 0.35f * WSpd);
-				const float Tur = FMath::Sin(T * 5.3f + I * 1.9f + J * 1.3f + Ph * 1.7f) * 0.45f * WSpd;
-				const FVector Acc = (WindVel - Vel) * Kdrag + FVector(0.f, 0.f, Rip + Tur - Gravity);
-				const FVector NewP = P + Vel * Step + Acc * Step * Step;
-				ClothPrev[K] = P;
-				if ((I + J) % 4 == 0)
-				{
-					const float G = FFuelTerrain::SinaiMeshHeightCm(NewP.X, NewP.Y) + 6.f;
-					P = FVector(NewP.X, NewP.Y, FMath::Max(NewP.Z, G));
-				}
-				else
-				{
-					P = NewP;
+					const int32 A = B0 + J * RowV + I, B = A + 1, Cc = A + RowV, Dd = Cc + 1;
+					const FVector& PA = ClothPos[A]; const FVector& PB = ClothPos[B];
+					const FVector& PC = ClothPos[Cc]; const FVector& PD = ClothPos[Dd];
+					FVector Nrm = FVector::CrossProduct(PC - PA, PB - PA);
+					const float A2 = Nrm.Size();
+					if (A2 < 1e-3f) continue;
+					Nrm /= A2;
+					const FVector Cen = (PA + PB + PC + PD) * 0.25f;
+					const FVector Vel = ((PA - ClothPrev[A]) + (PB - ClothPrev[B]) + (PC - ClothPrev[Cc]) + (PD - ClothPrev[Dd])) * (0.25f / H);
+					// spatial gust noise + vertical turbulence (seeds travelling folds on an otherwise flat sheet)
+					const float G1 = 0.24f * FMath::Sin(Cen.X * 0.0021f + Cen.Y * 0.0017f + Ts * 2.3f + Ph) + 0.13f * FMath::Sin(Cen.Y * 0.0057f - Cen.X * 0.0043f - Ts * 5.1f + Ph * 2.3f);
+					const float G2 = 0.11f * FMath::Sin(Cen.X * 0.0037f + Cen.Z * 0.0049f + Ts * 3.9f + Ph * 1.7f);
+					const FVector WLocal = WindBase * (1.f + G1) + Up * (WSpd * G2);
+					const FVector VRel = WLocal - Vel;
+					const float Vn = FVector::DotProduct(VRel, Nrm);
+					FVector Aero = Nrm * (KA * FMath::Abs(Vn) * Vn) + (VRel - Nrm * Vn) * KT;
+					if (Aero.SizeSquared() > AMax * AMax) Aero = Aero.GetSafeNormal() * AMax;
+					AccBuf[A - B0] += Aero; AccBuf[B - B0] += Aero; AccBuf[Cc - B0] += Aero; AccBuf[Dd - B0] += Aero;
 				}
 			}
-		}
-	}
-	// 2) Jakobsen constraint relaxation: structural + shear distances, 3 passes, hoist column re-pinned each pass
-	for (int32 It = 0; It < 3; ++It)
-	{
-		for (int32 F = 0; F < ClothFlagCount; ++F)
-		{
-			const int32 B0 = F * ClothVertsPerFlag;
-			auto Satisfy = [&](int32 A, int32 B, float Rest, float Stiff)
-			{
-				FVector& Pa = ClothPos[A];
-				FVector& Pb = ClothPos[B];
-				const FVector D = Pb - Pa;
-				const float L = D.Size();
-				if (L < 1e-4f) return;
-				const FVector Corr = D * ((L - Rest) / L * Stiff);
-				Pb -= Corr * 0.5f;
-				Pa += Corr * 0.5f;
-			};
+			// ---- Verlet integration (hoist column stays pinned) ----
 			for (int32 J = 0; J <= ClothNY; ++J)
 			{
 				for (int32 I = 0; I <= ClothNX; ++I)
 				{
-					const int32 A = B0 + J * (ClothNX + 1) + I;
-					if (I < ClothNX) Satisfy(A, A + 1, SegW, 1.f);
-					if (J < ClothNY) Satisfy(A, A + (ClothNX + 1), SegH, 1.f);
-					if (I < ClothNX && J < ClothNY) Satisfy(A, A + (ClothNX + 1) + 1, Diag, 0.8f);
+					const int32 K = B0 + J * RowV + I;
+					if (I == 0) continue;
+					FVector& P = ClothPos[K];
+					const FVector Vel = (P - ClothPrev[K]) * Damp;
+					const FVector NewP = P + Vel + AccBuf[K - B0] * H2;
+					ClothPrev[K] = P;
+					P = NewP;
+				}
+			}
+			// ---- constraint relaxation: structural + shear (both diagonals) + bend (2-step), pinned hoist, pole cylinder ----
+			for (int32 It = 0; It < 6; ++It)
+			{
+				auto Satisfy = [&](int32 A, int32 B, float Rest, float Stiff)
+				{
+					const bool PA0 = ((A - B0) % RowV) == 0;
+					const bool PB0 = ((B - B0) % RowV) == 0;
+					if (PA0 && PB0) return;
+					FVector& Va = ClothPos[A]; FVector& Vb = ClothPos[B];
+					const FVector D = Vb - Va;
+					const float L = D.Size();
+					if (L < 1e-4f) return;
+					const FVector Corr = D * ((L - Rest) / L * Stiff);
+					if (PA0) { Vb -= Corr; }
+					else if (PB0) { Va += Corr; }
+					else { Vb -= Corr * 0.5f; Va += Corr * 0.5f; }
+				};
+				for (int32 J = 0; J <= ClothNY; ++J)
+				{
+					for (int32 I = 0; I <= ClothNX; ++I)
+					{
+						const int32 A = B0 + J * RowV + I;
+						if (I < ClothNX) Satisfy(A, A + 1, SegW, 1.0f);
+						if (J < ClothNY) Satisfy(A, A + RowV, SegH, 1.0f);
+						if (I < ClothNX && J < ClothNY) { Satisfy(A, A + RowV + 1, Diag, 0.85f); Satisfy(A + 1, A + RowV, Diag, 0.85f); }
+						if (I + 2 <= ClothNX) Satisfy(A, A + 2, SegW * 2.f, 0.22f);
+						if (J + 2 <= ClothNY) Satisfy(A, A + 2 * RowV, SegH * 2.f, 0.22f);
+					}
+				}
+				// pinned hoist column (straight vertical line on the pole) + pole cylinder collision for the rest
+				for (int32 J = 0; J <= ClothNY; ++J)
+				{
+					const int32 K = B0 + J * RowV;
+					ClothPos[K] = PinTop + FVector(0.f, 0.f, -J * SegH);
+				}
+				for (int32 K = B0; K < B0 + ClothVertsPerFlag; ++K)
+				{
+					if (((K - B0) % RowV) == 0) continue;
+					FVector& P = ClothPos[K];
+					if (P.Z < PoleZLo || P.Z > PoleZHi) continue;
+					const float DX = P.X - Pole.X, DY = P.Y - Pole.Y;
+					const float D2 = DX * DX + DY * DY;
+					if (D2 < PoleR * PoleR)
+					{
+						const float DL = FMath::Sqrt(FMath::Max(D2, 0.01f));
+						const float Push = (PoleR - DL) / DL;
+						P.X += DX * Push; P.Y += DY * Push;
+					}
 				}
 			}
 			for (int32 J = 0; J <= ClothNY; ++J)
 			{
-				const int32 K = B0 + J * (ClothNX + 1);
-				ClothPos[K] = ClothPinTop[F] + FVector(0.f, 0.f, -J * SegH);
+				const int32 K = B0 + J * RowV;
 				ClothPrev[K] = ClothPos[K];
 			}
 		}
 	}
-	// 3) per-vertex normals / tangents + single mesh upload
+	// ---- per-vertex normals / tangents + single mesh upload ----
 	for (int32 F = 0; F < ClothFlagCount; ++F)
 	{
 		const int32 B0 = F * ClothVertsPerFlag;
@@ -2394,11 +2467,11 @@ void AFuelSinaiMap::UpdateClothFlags(float Dt)
 		{
 			for (int32 I = 0; I <= ClothNX; ++I)
 			{
-				const int32 K = B0 + J * (ClothNX + 1) + I;
-				const int32 Ir = B0 + J * (ClothNX + 1) + FMath::Min(I + 1, ClothNX);
-				const int32 Il = B0 + J * (ClothNX + 1) + FMath::Max(I - 1, 0);
-				const int32 Ju = B0 + FMath::Min(J + 1, ClothNY) * (ClothNX + 1) + I;
-				const int32 Jd = B0 + FMath::Max(J - 1, 0) * (ClothNX + 1) + I;
+				const int32 K = B0 + J * RowV + I;
+				const int32 Ir = B0 + J * RowV + FMath::Min(I + 1, ClothNX);
+				const int32 Il = B0 + J * RowV + FMath::Max(I - 1, 0);
+				const int32 Ju = B0 + FMath::Min(J + 1, ClothNY) * RowV + I;
+				const int32 Jd = B0 + FMath::Max(J - 1, 0) * RowV + I;
 				const FVector Tx = ClothPos[Ir] - ClothPos[Il];
 				const FVector Ty = ClothPos[Ju] - ClothPos[Jd];
 				FVector N = FVector::CrossProduct(Ty, Tx).GetSafeNormal();

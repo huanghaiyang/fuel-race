@@ -387,6 +387,41 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		Bias->Set(0, ECVF_SetByGameSetting);
 	}
 
+	// ---- P3 3A cinematic quality pass (quality-gated, live, ECVF_SetByGameSetting) -------------------------------
+	// Lumen: screen traces + denser radiance cache for GI and reflections; VSM: 8-ray directional SMRT soft shadows;
+	// volumetric fog: 8 px / 128-slice froxel grid (headlight beams and sandstorm read as shafts, not blobs);
+	// SkyAtmosphere: full-resolution sky LUT for accurate golden-hour / night gradients; full tonemapper + bloom chain.
+	struct FQCVar { const TCHAR* Name; float Lo; float Hi; };
+	static const FQCVar QCVars[] = {
+		{ TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 1.f, 1.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 16.f, 12.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), 16.f, 32.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 8.f, 16.f },
+		{ TEXT("r.Lumen.Reflections.ScreenTraces"), 1.f, 1.f },
+		{ TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.4f, 0.55f },
+		{ TEXT("r.Lumen.Reflections.DownsampleFactor"), 2.f, 1.f },
+		{ TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), 4.f, 8.f },
+		{ TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), 2.f, 4.f },
+		{ TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), 0.f, -0.5f },
+		{ TEXT("r.VolumetricFog.GridPixelSize"), 16.f, 8.f },
+		{ TEXT("r.VolumetricFog.GridSizeZ"), 64.f, 128.f },
+		{ TEXT("r.SkyAtmosphere.FastSkyLUT"), 1.f, 0.f },
+		{ TEXT("r.SkyAtmosphere.FastSkyLUT.Width"), 128.f, 256.f },
+		{ TEXT("r.Tonemapper.Quality"), 3.f, 5.f },
+		{ TEXT("r.BloomQuality"), 3.f, 5.f },
+		{ TEXT("r.SceneColorFringeQuality"), 0.f, 1.f },
+		{ TEXT("r.ContactShadows"), 0.f, 1.f },
+		{ TEXT("r.DepthOfFieldQuality"), 1.f, 2.f },
+	};
+	const bool bHi3A = Base >= 2;
+	for (const FQCVar& Q : QCVars)
+	{
+		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Q.Name))
+		{
+			V->Set(bHi3A ? Q.Hi : Q.Lo, ECVF_SetByGameSetting);
+		}
+	}
+
 	const TArray<FIntPoint>& R = Resolutions();
 	const FIntPoint Res = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
 	if (bApplyDisplay)
@@ -412,6 +447,10 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.TSR.History.UpdateQuality")),
 		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MaxAnisotropy")), CVal(TEXT("r.Streaming.PoolSize")),
 		CVal(TEXT("r.MotionBlurQuality")));
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] 3A pass (%s): lumenProbeRes=%d lumenDownsample=%d smrtRays=%d fogGrid=%d fogZ=%d fastSkyLUT=%d tonemapQ=%d bloomQ=%d"), bHi3A ? TEXT("HIGH") : TEXT("LOW"),
+		CVal(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution")), CVal(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor")),
+		CVal(TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional")), CVal(TEXT("r.VolumetricFog.GridPixelSize")), CVal(TEXT("r.VolumetricFog.GridSizeZ")),
+		CVal(TEXT("r.SkyAtmosphere.FastSkyLUT")), CVal(TEXT("r.Tonemapper.Quality")), CVal(TEXT("r.BloomQuality")));
 }
 
 void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)

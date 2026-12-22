@@ -107,14 +107,18 @@ protected:
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ClothMesh;
-	static constexpr int32 ClothNX = 9;
-	static constexpr int32 ClothNY = 6;
+	static constexpr int32 ClothNX = 12;
+	static constexpr int32 ClothNY = 8;
 	static constexpr int32 ClothVertsPerFlag = (ClothNX + 1) * (ClothNY + 1);
 	int32 ClothFlagCount = 0;
 	TArray<FVector> ClothPos;
 	TArray<FVector> ClothPrev;
 	TArray<float> ClothPhase;
 	TArray<FVector> ClothPinTop;
+	// P3 cloth solver state: pole axis XY per flag + smoothed per-flag mean wind direction
+	TArray<FVector2D> ClothPoleXY;
+	TArray<FVector> ClothWindDir;
+	float ClothSimTime = 0.f;
 	TArray<FVector> ClothNormals;
 	TArray<FVector2D> ClothUVs;
 	TArray<FLinearColor> ClothColors;

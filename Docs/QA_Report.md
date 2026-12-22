@@ -545,3 +545,16 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 14. **赛道边缘算法过渡**：AddStrips 羽化改为噪声扭曲 smoothstep（两八度，边缘宽 34–48% 随路段呼吸）。
 
 **QA 实拍**：`Screenshots/QA_p6`（photo 12 连拍）、`QA_p6st`（沙暴 7 张，含龙卷风）、`QA_p6m`（新 UI 7 张）、`QA_p6dc`（24h 昼夜 8 张）。
+
+## P3 (2026-12-22) 6 项返工 + 实时调试/热更链路
+
+1. **崎岖路面/山坡穿模**：`FuelSinaiMap.cpp` 的 `SinaiSheetZCm` 改为自适应加密采样，近景地贴高度逐点贴合粗网地形；路带从 5 列加到 7 列，JW 取邻列最大半跨；`AddStrips` 高度取 `max(HeightCm, CoarseMeshZCm)+9` 再压 2.5 cm，外缘 feather 入地、正确朝上绕序、显式切线、不投影阴影。SS01–SS10 实拍无黑带/破洞/穿插。
+2. **沙漠波纹/贴图丢失**：`Tools/upgrade_terrain_material.py` 给 `M_SinaiTerrain` 加三尺度程序化风纹（albedo+normal，主风轴 32°），并把 `ALBEDO_LAYER` 模板的 `lcP/lcS` 用 `{{ ... }}` 块作用域包住，修掉 7 层重复定义导致的 shader 编译失败（Material 退回默认导致贴图丢失）。SS2/SS8 地贴 `TileM` 46→14，波纹在 SS02/SS08/SS05/SS09 实拍清晰可见。
+3. **龙卷风单次生命周期**：`FuelSandbox.h/.cpp` 新增 `TornadoState`（0 Approach / 1 Hold / 2 Recede / 3 Done）状态机；基础尺寸放大到 R0 3400 / Height 30000 / Core 1100 / Gamma 2.6e8；`InitTornadoSchedule` 随机 side ±1、起始角 12–21°、Hold 角 19–28°，出生距离 32–36 km；`UpdateProdFollow` 重写为相机相对弹簧跟随：12.5 s 由 33 km 渐近到 11.5 km 并渐强 C 0.26→1.0，Hold 15–19 s 在侧前方 ~115 m 保持，Recede 12 s 退场并衰减，Done 后移到 (9e6,9e6) 本局不再重生（日志 `tornado gone at t=42s — single-shot, no respawn this session`）。
+4. **3A 画质**：`FuelGraphics.cpp::Apply` 增加画质分档 cvar 表（Lumen ScreenTraces/Downsample 12/ProbeRes 32/TracingOctahedron 16、Reflections MaxRoughness 0.55/Downsample 1、VSM SMRT 8 射线 4 采样/ResolutionLodBias -0.5、VolumetricFog GridPixelSize 8/GridSizeZ 128、FastSkyLUT 256、Tonemapper 5/Bloom 5/ContactShadows/DoF 2）；`FuelWorld.cpp::BuildLighting` 后处理加 LensFlare/Bloom 0.58/SizeScale 1.6/ToneCurve 1/ExpandGamut 0.85/BlueCorrection 0.7/FilmShoulder 0.34/ColorGain 分阴影与高光/AutoExposure 0.86–1.15/锐化/AO 0.68/Lumen 场景与反射质量提升。
+5. **布料解算重写**：`FuelSinaiMap.h/.cpp` 网格 ClothNX 12 × ClothNY 8（117 顶点/旗、96 面）；`UpdateClothFlags` 固定子步 ~1/120 s（最多 4 步）、逐四边形二次法向气动阻力 KA=2.2e-3 + 切向摩擦 KT=0.0045 + 空间阵风/竖向湍流、重力 980、Verlet 阻尼 0.30/s、6 次迭代（结构 + 双对角剪切 + 2 步弯曲）约束、旗杆 6 cm 圆柱碰撞、初始顺风展开、单次上传（修掉初版 `AccBuf[A]` 含 B0 全局索引的栈越界崩溃，改为 `AccBuf[A-B0]`）。`Tools/build_flag_cloth_material.py`：`M_FlagCloth` 用 MSM_TWO_SIDED_FOLIAGE + 织物粗糙度 0.76±0.06 + Specular 0.30 + SubsurfaceColor。
+6. **沙漠赛段去柏油**：`Tools/build_ph_textures.py` 的 SS1 spec 改为沙土车辙路（aerial_sand cov 15、W 12、暖沙色、ruts 0.30/0.70、无标线），`PH_ROADS=1` 选择性重建 `T_Sinai_RoadSS1/_N` 并用新 `Tools/reimport_ss1_road.py` 重导（mean=(187,142,91)）；SS1 apron 换 GravelField、删除人行道条。SS01 实拍为沙土路面（无黑色沥青），SS10 城市段保留铺装。
+
+**常驻编辑器实时调试 / 热更链路**：`Config/DefaultEngine.ini` 追加 `[/Script/LiveCoding.LiveCodingSettings] bEnableLiveCoding/bEnableAutoCompile/bPreloadProjectModules` 与 `[/Script/PythonScriptPlugin.PythonScriptPluginSettings] bRemoteExecution=True`；`.tmp/patch/ue_remote.py` 用引擎 `remote_execution.py` 向运行中的编辑器发 Python（`-c` / `-f`）。启动编辑器前必须 `. Tools\Env.ps1`（`UE_SDKS_ROOT=D:\sgames\fuel-race\AutoSDK`），否则 Live Coding 子进程 UBT 会报 "Visual Studio ... missing a valid C++ toolchain" 而失败。实测：编辑器启动 → `LiveCoding.Compile` 19 s 成功（仅改 1 个 cpp）→ PIE 中热更一次耗时 ~100 s 且 `[FR-CLOTH] hot-reload #2 applied into running PIE (clothTime=37.68s)` 说明补丁直接灌进运行中的对局，无需重启。远程执行 `LevelEditorSubsystem.editor_request_begin_play()` 可直接起 PIE；`.tmp/patch/wincap.ps1` 可截取独立的 "FuelRace - Live Coding" 窗口读编译输出。
+
+**QA 实拍**：`Screenshots/QA_p7`（photo 12 连拍）、`Screenshots/QA_p7st`（storm 7 张，可见漏斗由远及近变大、t=42 s 退场后不再出现）。

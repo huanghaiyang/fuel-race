@@ -102,16 +102,23 @@ private:
 
 	// ---- tornado (TwisterForge-like) ----
 	static constexpr int32 Filaments = 40;
-	float TornadoHeightCm = 22000.f; // funnel height (grows in / out with TornadoGrow)
-	float TornadoGamma = 1.9e8f;   // circulation cm^2/s (Lamb-Oseen)
-	float TornadoCoreCm = 850.f;   // vortex core radius
-	float TornadoR0Cm = 2300.f;    // funnel characteristic radius
+	float TornadoHeightCm = 30000.f; // funnel height (grows in / out with TornadoGrow)
+	float TornadoGamma = 2.6e8f;   // circulation cm^2/s (Lamb-Oseen)
+	float TornadoCoreCm = 1100.f;  // vortex core radius
+	float TornadoR0Cm = 3400.f;    // funnel characteristic radius
 	// base (full-grown) sizes; P2: tornado is ~1.7x wider / 1.7x taller than P1 and forms at random places
-	float TornadoHeightBase = 22000.f, TornadoR0Base = 2300.f, TornadoCoreBase = 850.f, TornadoGammaBase = 1.9e8f;
+	float TornadoHeightBase = 30000.f, TornadoR0Base = 3400.f, TornadoCoreBase = 1100.f, TornadoGammaBase = 2.6e8f;
 	bool bTornadoAnchorValid = false;
 	float TornadoLife = 0.f, TornadoLifeSpan = 90.f, TornadoSpawnAge = 0.f, TornadoGrow = 1.f;
 	float TornadoHeading = 0.f, TornadoWanderSeed = 0.f, TornadoSpeed = 240.f;
 	int32 TornadoAnchorCounter = 0;
+// P3 single-shot tornado lifecycle: 0=Approach (far -> near, growing), 1=Hold (full size beside the car), 2=Recede (drifts off & dissolves), 3=Done (never respawns this session)
+int32 TornadoState = 0;
+float TornadoStateT = 0.f;
+float TornadoAngStart = 0.3f, TornadoAngHold = 0.45f;
+float TornadoSpawnDist = 33000.f, TornadoHoldDist = 11500.f;
+float TornadoApproachDur = 12.5f, TornadoHoldDur = 17.f, TornadoRecedeDur = 12.f;
+bool bTornadoDone = false;
 	// Stable-fluids gust field (Stam 1999, see ThirdParty/StableFluids.h): advected eddies sampled by BaseWindAt
 	FuelThirdParty::FFuelStableFluids2D WindField;
 	float WindFieldAccum = 0.f;
@@ -236,7 +243,7 @@ private:
 	int32 TickParity = 0;
 	void ApplyStormFade();
 	void UpdateProdFollow(float Dt);
-	void PickTornadoAnchor(const FVector& CamLoc, const FVector& CamFwd, bool bInitial);
+	void InitTornadoSchedule(const FVector& CamLoc, const FVector& FwdFlat);
 	void SetTornadoSize(float S);
 	void InitWindField();
 	void StepWindField(float Dt);

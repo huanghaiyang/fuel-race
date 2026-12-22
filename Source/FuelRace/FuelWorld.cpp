@@ -378,7 +378,32 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_Sharpen = true; S.Sharpen = 1.18f;
 	S.bOverride_FilmGrainIntensity = true; S.FilmGrainIntensity = 0.0f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
-	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.0f;
+	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.12f;
+	// ---- P3 3A cinematic grade: filmic tonemap with split-toned shadows (cool) / highlights (warm), optical sun flare,
+	// tight exposure window so day / storm / sunset keep consistent contrast, SSAO contact grounding, Lumen quality.
+	S.bOverride_LensFlareBokehSize = true; S.LensFlareBokehSize = 4.5f;
+	S.bOverride_LensFlareThreshold = true; S.LensFlareThreshold = 8.0f;
+	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.58f;
+	S.bOverride_BloomSizeScale = true; S.BloomSizeScale = 1.6f;
+	S.bOverride_ToneCurveAmount = true; S.ToneCurveAmount = 1.0f;
+	S.bOverride_ExpandGamut = true; S.ExpandGamut = 0.85f;
+	S.bOverride_BlueCorrection = true; S.BlueCorrection = 0.7f;
+	S.bOverride_FilmShoulder = true; S.FilmShoulder = 0.34f;
+	S.bOverride_ColorGainShadows = true; S.ColorGainShadows = FVector4(0.94, 0.99, 1.07, 1.0);
+	S.bOverride_ColorGainHighlights = true; S.ColorGainHighlights = FVector4(1.05, 1.0, 0.94, 1.0);
+	S.bOverride_ColorSaturationShadows = true; S.ColorSaturationShadows = FVector4(0.94, 0.94, 0.98, 1.0);
+	S.bOverride_AutoExposureMinBrightness = true; S.AutoExposureMinBrightness = 0.86f;
+	S.bOverride_AutoExposureMaxBrightness = true; S.AutoExposureMaxBrightness = 1.15f;
+	S.bOverride_AutoExposureSpeedUp = true; S.AutoExposureSpeedUp = 2.4f;
+	S.bOverride_AutoExposureSpeedDown = true; S.AutoExposureSpeedDown = 1.6f;
+	S.bOverride_AmbientOcclusionIntensity = true; S.AmbientOcclusionIntensity = 0.68f;
+	S.bOverride_AmbientOcclusionRadius = true; S.AmbientOcclusionRadius = 120.f;
+	S.bOverride_AmbientOcclusionQuality = true; S.AmbientOcclusionQuality = 100.f;
+	S.bOverride_LumenSceneDetail = true; S.LumenSceneDetail = 2.0f;
+	S.bOverride_LumenSceneLightingQuality = true; S.LumenSceneLightingQuality = 1.5f;
+	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 32000.f;
+	S.bOverride_LumenFinalGatherQuality = true; S.LumenFinalGatherQuality = 2.0f;
+	S.bOverride_LumenReflectionQuality = true; S.LumenReflectionQuality = 1.5f;
 }
 
 void AFuelWorld::ShowRoute(int32 EventIdx)

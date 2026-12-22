@@ -51,7 +51,7 @@ AFuelSandboxActor::AFuelSandboxActor()
 	VolumeBox->SetCastShadow(false);
 	VolumeBox->bReceivesDecals = false;
 
-	TornadoGammaBase = 1.9e8f; TornadoCoreBase = 850.f; TornadoR0Base = 2300.f; TornadoHeightBase = 22000.f;
+	TornadoGammaBase = 2.6e8f; TornadoCoreBase = 1100.f; TornadoR0Base = 3400.f; TornadoHeightBase = 30000.f;
 	TornadoGamma = TornadoGammaBase; TornadoCoreCm = TornadoCoreBase; TornadoR0Cm = TornadoR0Base; TornadoHeightCm = TornadoHeightBase;
 }
 
@@ -653,59 +653,14 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	if (!FwdFlat.Normalize()) FwdFlat = FVector::ForwardVector;
 	LastCamRight = FVector::CrossProduct(FVector::UpVector, FwdFlat).GetSafeNormal();
 
-	// Pick the tornado anchor automatically: scan a fan of directions around the view axis at 72-94 m and keep the
-	// candidate whose base is actually visible from the camera (no dune ridge in the line of sight), outside the
-	// road corridor, preferring centred & nearer spots.
-	FVector2D BestCand(CamLoc.X + FwdFlat.X * 10500.f + LastCamRight.X * 1000.f, CamLoc.Y + FwdFlat.Y * 10500.f + LastCamRight.Y * 1000.f);
-	float BestScore = -1e12f;
-	const float CamZ = CamLoc.Z;
-	for (int32 Ai = 0; Ai < 9; ++Ai)
-	{
-		const float Ang = FMath::DegreesToRadians((Ai - 4) * 7.5f); // -30..+30 deg around view axis
-		const float CS = FMath::Cos(Ang), SN = FMath::Sin(Ang);
-		const FVector2D Dir(FwdFlat.X * CS - FwdFlat.Y * SN, FwdFlat.X * SN + FwdFlat.Y * CS);
-		for (int32 Di = 0; Di < 3; ++Di)
-		{
-			const float Dist = 7200.f + Di * 1100.f;
-			const FVector2D C(CamLoc.X + Dir.X * Dist, CamLoc.Y + Dir.Y * Dist);
-			int32 St = 1; float RoadDist = 1e9f;
-			FFuelTerrain::SinaiNearest(C.X, C.Y, St, RoadDist);
-			const float RH = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(St, 0, FuelConst::SinaiStageCount - 1));
-			if (RoadDist < RH + 1800.f || FFuelTerrain::SinaiTrackMaskAt(C.X, C.Y) >= 0.05f) continue;
-			const float BaseZ = FFuelTerrain::SinaiMeshHeightCm(C.X, C.Y);
-			float ClearBase = 1e9f, ClearMid = 1e9f;
-			for (int32 Ti = 0; Ti < 2; ++Ti)
-			{
-				const float TgtZ = BaseZ + (Ti == 0 ? 90.f : 480.f);
-				for (int32 Si = 1; Si <= 26; ++Si)
-				{
-					const float F = Si / 27.f;
-					const float SX = CamLoc.X + (C.X - CamLoc.X) * F;
-					const float SY = CamLoc.Y + (C.Y - CamLoc.Y) * F;
-					const float Sight = (CamZ + (TgtZ - CamZ) * F) - FFuelTerrain::SinaiMeshHeightCm(SX, SY);
-					if (Ti == 0) ClearBase = FMath::Min(ClearBase, Sight); else ClearMid = FMath::Min(ClearMid, Sight);
-				}
-			}
-			// Base visibility dominates: the funnel foot must stand clear of dune ridges.
-			const float Clear = FMath::Min(ClearBase * 2.4f, ClearMid);
-			const float Score = Clear - 55.f * FMath::Abs(Ai - 4) - 0.006f * Dist;
-			if (Score > BestScore) { BestScore = Score; BestCand = C; }
-		}
-	}
-	TornadoXY = BestCand;
-	TornadoBaseZ = FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y);
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] anchor pick score=%.0f dist=%.0f baseZ=%.0f camZ=%.0f"),
-		BestScore, FVector2D::Distance(TornadoXY, FVector2D(CamLoc.X, CamLoc.Y)), TornadoBaseZ, CamZ);
+	// P3: single-shot storm cell — born far out on the horizon and driven in by the scheduled approach (InitTornadoSchedule),
+	// never popping into existence right next to the vehicle.
+	InitTornadoSchedule(CamLoc, FwdFlat);
 	SandOrigin = TornadoXY - FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 
 	// Sun azimuth inferred from the parked view: key light comes from screen-right, slightly behind camera, high in the sky.
 	SunDir = (LastCamRight * 0.78f - FwdFlat * 0.35f + FVector::UpVector * 0.55f).GetSafeNormal();
 
-	// P2: random storm cell — the tornado no longer spawns in a fixed slot ahead of the car. Pick a random off-road
-	// anchor around the camera (PickTornadoAnchor) and let it grow in from a small birth funnel.
-	bTornadoAnchorValid = false;
-	PickTornadoAnchor(CamLoc, FwdFlat, true);
-	SetTornadoSize(0.10f);
 	InitSand();
 	InitTwisterParticles();
 	InitFunnelMesh();
@@ -733,47 +688,9 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	LastCamLoc = CamLoc;
 	LastCamRight = FVector::CrossProduct(FVector::UpVector, FwdFlat).GetSafeNormal();
 
-	// Storm-cell anchor ahead of the camera: fan -35..+35 deg at 54..80 m, off-road corridor, line of sight clear.
-	FVector2D BestCand(CamLoc.X + FwdFlat.X * 6800.f, CamLoc.Y + FwdFlat.Y * 6800.f);
-	float BestScore = -1e12f;
-	const float CamZ = CamLoc.Z;
-	for (int32 Ai = 0; Ai < 9; ++Ai)
-	{
-		const float Ang = FMath::DegreesToRadians((Ai - 4) * 8.5f);
-		const float CS = FMath::Cos(Ang), SN = FMath::Sin(Ang);
-		const FVector2D Dir(FwdFlat.X * CS - FwdFlat.Y * SN, FwdFlat.X * SN + FwdFlat.Y * CS);
-		for (int32 Di = 0; Di < 2; ++Di)
-		{
-			const float Dist = 5600.f + Di * 1500.f;
-			const FVector2D C(CamLoc.X + Dir.X * Dist, CamLoc.Y + Dir.Y * Dist);
-			int32 St = 1; float RoadDist = 1e9f;
-			FFuelTerrain::SinaiNearest(C.X, C.Y, St, RoadDist);
-			const float RH = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(St, 0, FuelConst::SinaiStageCount - 1));
-			if (RoadDist < RH + 1300.f || FFuelTerrain::SinaiTrackMaskAt(C.X, C.Y) >= 0.10f) continue;
-			const float BaseZ = FFuelTerrain::SinaiMeshHeightCm(C.X, C.Y);
-			float Clear = 1e9f;
-			for (int32 Ti = 0; Ti < 2; ++Ti)
-			{
-				const float TgtZ = BaseZ + (Ti == 0 ? 80.f : 420.f);
-				for (int32 Si = 1; Si <= 12; ++Si)
-				{
-					const float F = Si / 13.f;
-					const float SX = CamLoc.X + (C.X - CamLoc.X) * F;
-					const float SY = CamLoc.Y + (C.Y - CamLoc.Y) * F;
-					const float SightZ = CamZ + (TgtZ - CamZ) * F;
-					Clear = FMath::Min(Clear, SightZ - FFuelTerrain::SinaiMeshHeightCm(SX, SY));
-				}
-			}
-			// Prefer strongly lateral anchors so the funnel stands beside the racing line, never on it.
-			const float Lat = FMath::Abs(static_cast<float>(Ai - 4)) / 4.f;
-			const float Score = Clear + 140.f * Lat - 0.008f * Dist;
-			if (Score > BestScore) { BestScore = Score; BestCand = C; }
-		}
-	}
-	TornadoXY = BestCand;
-	const float SideDot = (TornadoXY.X - CamLoc.X) * LastCamRight.X + (TornadoXY.Y - CamLoc.Y) * LastCamRight.Y;
-	ProdSide = SideDot >= 0.f ? 1.f : -1.f;
-	TornadoBaseZ = FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y);
+	// P3 storm cell: single-shot lifecycle scheduled in camera space — spawns 320-360 m out, closes in to ~115 m while growing,
+	// holds at full size beside the racing line, then recedes and dissolves for good.
+	InitTornadoSchedule(CamLoc, FwdFlat);
 	SunDir = (LastCamRight * 0.70f - FwdFlat * 0.30f + FVector::UpVector * 0.65f).GetSafeNormal();
 	// Sand bed centred ~46 m ahead of the camera: roadside drifts stay visible while the funnel stands inside the patch.
 	ProdPatchCenter = FVector2D(CamLoc.X + FwdFlat.X * 4600.f, CamLoc.Y + FwdFlat.Y * 4600.f);
@@ -791,8 +708,8 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	ProdCamPrev = CamLoc;
 	UpdateProdFluidBox();
 	ApplyStormFade();
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] prod_init anchor=(%.0f,%.0f) side=%.0f score=%.0f baseZ=%.0f wind=(%.0f,%.0f)"),
-		TornadoXY.X, TornadoXY.Y, ProdSide, BestScore, TornadoBaseZ, ProdWindCm.X, ProdWindCm.Y);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] prod_init anchor=(%.0f,%.0f) side=%.0f baseZ=%.0f wind=(%.0f,%.0f)"),
+		TornadoXY.X, TornadoXY.Y, ProdSide, TornadoBaseZ, ProdWindCm.X, ProdWindCm.Y);
 	LogDiag(TEXT("prod_init"));
 }
 
@@ -809,40 +726,30 @@ void AFuelSandboxActor::UpdateProduction(const FVector& CamLoc, const FVector& C
 	LastCamRight = ProdCamRight;
 }
 
-void AFuelSandboxActor::PickTornadoAnchor(const FVector& CamLoc, const FVector& CamFwd, bool bInitial)
+void AFuelSandboxActor::InitTornadoSchedule(const FVector& CamLoc, const FVector& FwdFlat)
 {
 	FRandomStream Rng(static_cast<int32>(FPlatformTime::Cycles64() & 0x7fffffff) ^ ((++TornadoAnchorCounter) * 7919 + 13));
-	const float BaseAng = FMath::Atan2(CamFwd.Y, CamFwd.X);
-	// keep the funnel inside the typical driving view cone so random formation stays gameplay-visible (P2: +-32 deg initial, +-55 deg re-picks)
-	const float SpreadDeg = bInitial ? 32.f : 55.f;
-	FVector2D Best(CamLoc.X + CamFwd.X * 9000.f, CamLoc.Y + CamFwd.Y * 9000.f);
-	float BestScore = -1e12f;
-	for (int32 Ci = 0; Ci < 48; ++Ci)
-	{
-		const float Ang = BaseAng + FMath::DegreesToRadians(Rng.FRandRange(-SpreadDeg, SpreadDeg));
-		const float Dist = Rng.FRandRange(bInitial ? 7500.f : 8500.f, bInitial ? 10500.f : 16000.f);
-		const FVector2D C(CamLoc.X + FMath::Cos(Ang) * Dist, CamLoc.Y + FMath::Sin(Ang) * Dist);
-		if (FMath::Abs(C.X - 2200000.f) > 1820000.f || FMath::Abs(C.Y) > 1820000.f) continue;
-		int32 St = 1; float RoadDist = 1e9f;
-		FFuelTerrain::SinaiNearest(C.X, C.Y, St, RoadDist);
-		const float RH = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(St, 0, FuelConst::SinaiStageCount - 1));
-		if (RoadDist < RH + 2800.f || FFuelTerrain::SinaiTrackMaskAt(C.X, C.Y) >= 0.06f) continue;
-		const float H = FFuelTerrain::SinaiMeshHeightCm(C.X, C.Y);
-		if (H < 60.f) continue; // sea / shoreline sheet
-		const float Score = Rng.FRandRange(0.f, 900.f) + FMath::Min(RoadDist, 9000.f) * 0.03f - FMath::Abs(Dist - 10500.f) * 0.015f;
-		if (Score > BestScore) { BestScore = Score; Best = C; }
-	}
-	TornadoXY = Best;
-	TornadoBaseZ = FFuelTerrain::SinaiMeshHeightCm(Best.X, Best.Y);
+	const float BaseAng = FMath::Atan2(FwdFlat.Y, FwdFlat.X);
+	const float Side = (Rng.RandRange(0, 1) == 0) ? -1.f : 1.f;
+	TornadoAngStart = FMath::DegreesToRadians(Side * Rng.FRandRange(12.f, 21.f));
+	TornadoAngHold = FMath::DegreesToRadians(Side * Rng.FRandRange(19.f, 28.f));
+	TornadoSpawnDist = Rng.FRandRange(32000.f, 36000.f);
+	TornadoHoldDist = 11500.f;
+	TornadoApproachDur = 12.5f; TornadoHoldDur = Rng.FRandRange(15.f, 19.f); TornadoRecedeDur = 12.f;
+	const float A0 = BaseAng + TornadoAngStart;
+	TornadoXY = FVector2D(CamLoc.X + FMath::Cos(A0) * TornadoSpawnDist, CamLoc.Y + FMath::Sin(A0) * TornadoSpawnDist);
+	TornadoBaseZ = FMath::Max(60.f, FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y));
+	TornadoState = 0; TornadoStateT = 0.f; bTornadoDone = false;
 	TornadoHeading = Rng.FRandRange(0.f, 2.f * PI);
 	TornadoWanderSeed = Rng.FRandRange(0.f, 100.f);
 	TornadoPhase = Rng.FRandRange(0.f, 6.28f);
-	TornadoLife = 0.f;
-	TornadoSpawnAge = 0.f;
-	TornadoLifeSpan = Rng.FRandRange(70.f, 115.f);
+	TornadoLife = 0.f; TornadoSpawnAge = 0.f;
+	TornadoLifeSpan = TornadoApproachDur + TornadoHoldDur + TornadoRecedeDur;
 	TornadoSpeed = Rng.FRandRange(170.f, 330.f);
+	ProdSide = Side;
 	bTornadoAnchorValid = true;
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado anchor #%d at (%.0f,%.0f) dist=%.0f life=%.0fs speed=%.0f"), TornadoAnchorCounter, Best.X, Best.Y, FVector2D::Distance(Best, FVector2D(CamLoc.X, CamLoc.Y)), TornadoLifeSpan, TornadoSpeed);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado schedule #%d side=%.0f spawnDist=%.0f holdDist=%.0f angStart=%.1f angHold=%.1f total=%.1fs (single-shot far->near->hold->gone)"),
+		TornadoAnchorCounter, Side, TornadoSpawnDist, TornadoHoldDist, FMath::RadiansToDegrees(TornadoAngStart), FMath::RadiansToDegrees(TornadoAngHold), TornadoLifeSpan);
 }
 
 void AFuelSandboxActor::SetTornadoSize(float S)
@@ -860,43 +767,89 @@ void AFuelSandboxActor::UpdateProdFollow(float Dt)
 	const FVector Cam = ProdCamLoc;
 	FVector F = ProdCamFwd; F.Z = 0.f;
 	if (!F.Normalize()) F = FVector::ForwardVector;
-	if (!bTornadoAnchorValid) PickTornadoAnchor(Cam, F, true);
-
-	// ---- P2: free-roaming, randomly forming tornado (independent from the camera / car) ----
+	if (!bTornadoAnchorValid) InitTornadoSchedule(Cam, F);
+	const FVector R = FVector::CrossProduct(FVector::UpVector, F).GetSafeNormal();
+	const float BaseAng = FMath::Atan2(F.Y, F.X);
 	TornadoLife += Dt;
 	TornadoSpawnAge += Dt;
-	const float GrowIn = FMath::SmoothStep(0.f, 7.f, TornadoSpawnAge);
-	const float FadeOut = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((TornadoLifeSpan - TornadoLife) / 9.f, 0.f, 1.f));
-	SetTornadoSize(FMath::Max(0.05f, GrowIn * FadeOut));
-	// slow meander: the heading wanders on its own (not tied to the player's driving line)
-	TornadoHeading += FMath::Sin(SimTime * 0.073f + TornadoWanderSeed) * 0.24f * Dt;
-	const float Speed = TornadoSpeed * (0.72f + 0.34f * FMath::Sin(SimTime * 0.131f + TornadoWanderSeed * 2.1f));
-	TornadoXY += FVector2D(FMath::Cos(TornadoHeading), FMath::Sin(TornadoHeading)) * Speed * Dt;
-	const float CamDist = FVector2D::Distance(TornadoXY, FVector2D(Cam.X, Cam.Y));
-	if (TornadoLife >= TornadoLifeSpan || CamDist > 27000.f)
+	TornadoStateT += Dt;
+	float C = 0.26f;
+	FVector2D Des = TornadoXY;
+	float FollowK = 2.0f;
+
+	if (TornadoState == 0)
 	{
-		// dissipate & spawn somewhere new
-		PickTornadoAnchor(Cam, F, false);
-		SetTornadoSize(0.10f);
+		// Approach — born far on the horizon, closes in on the scheduled slot while swelling from a thin dust column to a full cell.
+		const float P = FMath::Clamp(TornadoStateT / TornadoApproachDur, 0.f, 1.f);
+		const float Ease = FMath::SmoothStep(0.f, 1.f, P);
+		const float Dist = FMath::Lerp(TornadoSpawnDist, TornadoHoldDist, Ease);
+		const float Ang = BaseAng + FMath::Lerp(TornadoAngStart, TornadoAngHold, Ease);
+		Des = FVector2D(Cam.X + FMath::Cos(Ang) * Dist, Cam.Y + FMath::Sin(Ang) * Dist);
+		const float G = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((P - 0.10f) / 0.86f, 0.f, 1.f));
+		C = 0.26f + 0.74f * G;
+		if (TornadoStateT >= TornadoApproachDur) { TornadoState = 1; TornadoStateT = 0.f; }
 	}
-	const FVector R = FVector::CrossProduct(FVector::UpVector, F).GetSafeNormal();
+	else if (TornadoState == 1)
+	{
+		// Hold — full-size funnel rides beside the racing line at ~115 m, drifting lazily inside its slot.
+		const float Ang = BaseAng + TornadoAngHold + 0.05f * FMath::Sin(SimTime * 0.21f + TornadoWanderSeed);
+		const float Dist = TornadoHoldDist + 900.f * FMath::Sin(SimTime * 0.17f + TornadoWanderSeed * 1.3f);
+		Des = FVector2D(Cam.X + FMath::Cos(Ang) * Dist, Cam.Y + FMath::Sin(Ang) * Dist);
+		C = 1.0f + 0.035f * FMath::Sin(SimTime * 0.9f + TornadoPhase);
+		FollowK = 1.6f;
+		if (TornadoStateT >= TornadoHoldDur) { TornadoState = 2; TornadoStateT = 0.f; }
+	}
+	else if (TornadoState == 2)
+	{
+		// Recede — throws off a wide berth, shrinking and dissolving as it goes.
+		const float P = FMath::Clamp(TornadoStateT / TornadoRecedeDur, 0.f, 1.f);
+		const float Ang = BaseAng + TornadoAngHold + 0.10f * P;
+		const float Dist = TornadoHoldDist + 12500.f * P * P;
+		Des = FVector2D(Cam.X + FMath::Cos(Ang) * Dist, Cam.Y + FMath::Sin(Ang) * Dist);
+		C = FMath::Max(0.05f, FMath::Pow(1.f - P, 1.5f));
+		if (TornadoStateT >= TornadoRecedeDur)
+		{
+			TornadoState = 3; TornadoStateT = 0.f; bTornadoDone = true;
+			// single-shot: gone for the rest of the session. Park the cell far outside the world so mesh / particles never draw again.
+			TornadoXY = FVector2D(9.0e6, 9.0e6);
+			SetTornadoSize(0.05f);
+			UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado gone at t=%.0fs — single-shot, no respawn this session"), TornadoLife);
+		}
+	}
+
+	if (TornadoState == 3)
+	{
+		bProdHasCam = true;
+		ProdCamPrev = Cam;
+		return;
+	}
+
+	// camera-relative spring: the cell keeps its own meander but is pulled to its scheduled slot beside the car, so it closes
+	// distance gradually from the far desert instead of popping in next to the vehicle.
+	const float K = 1.f - FMath::Exp(-Dt * FollowK);
+	TornadoXY += (Des - TornadoXY) * K;
+	TornadoHeading += FMath::Sin(SimTime * 0.073f + TornadoWanderSeed) * 0.5f * Dt;
+	TornadoXY += FVector2D(FMath::Cos(TornadoHeading), FMath::Sin(TornadoHeading)) * (TornadoSpeed * 0.35f) * Dt;
+	SetTornadoSize(C);
+	const float TargetZ = FMath::Max(60.f, FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y));
+	TornadoBaseZ = FMath::Lerp(TornadoBaseZ, TargetZ, 1.f - FMath::Exp(-Dt * 3.f));
+
 	const float SideDot = (TornadoXY.X - Cam.X) * R.X + (TornadoXY.Y - Cam.Y) * R.Y;
 	ProdSide = SideDot >= 0.f ? 1.f : -1.f;
 	bProdHasCam = true;
 	ProdCamPrev = Cam;
-	// Terrain-following base.
-	const float TargetZ = FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y);
-	TornadoBaseZ = FMath::Lerp(TornadoBaseZ, TargetZ, 1.f - FMath::Exp(-Dt * 3.f));
 
-	// Roll the sand bed so the drifting cell and the visible roadside stay inside the 72 m patch: the target blends
-	// 5 m in front of the car toward the tornado (clamped to 26 m so the bed never jumps).
-	FVector2D PatchTarget(Cam.X + F.X * 5000.f, Cam.Y + F.Y * 5000.f);
-	FVector2D ToT(TornadoXY.X - PatchTarget.X, TornadoXY.Y - PatchTarget.Y);
-	const float TD = ToT.Size();
-	if (TD > 2600.f) PatchTarget += ToT * (FMath::Min(TD, 26000.f) - 2600.f) / TD;
-	if (FVector2D::Distance(PatchTarget, ProdPatchCenter) > 2000.f)
+	// Roll the sand bed so the drifting cell and the visible roadside stay inside the 72 m patch (production only).
+	if (bProduction)
 	{
-		RollSandTo(PatchTarget);
+		FVector2D PatchTarget(Cam.X + F.X * 5000.f, Cam.Y + F.Y * 5000.f);
+		FVector2D ToT(TornadoXY.X - PatchTarget.X, TornadoXY.Y - PatchTarget.Y);
+		const float TD = ToT.Size();
+		if (TD > 2600.f) PatchTarget += ToT * (FMath::Min(TD, 26000.f) - 2600.f) / TD;
+		if (FVector2D::Distance(PatchTarget, ProdPatchCenter) > 2000.f)
+		{
+			RollSandTo(PatchTarget);
+		}
 	}
 }
 
@@ -1913,6 +1866,11 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 		const FRotationMatrix RM(PCM->GetCameraRotation());
 		const FVector Fwd = RM.GetUnitAxis(EAxis::X);
 		LastCamRight = FVector::CrossProduct(FVector::UpVector, FVector(Fwd.X, Fwd.Y, 0.f)).GetSafeNormal();
+		// P3: diorama / sandbox mode runs the same single-shot tornado lifecycle relative to the player camera.
+		ProdCamLoc = LastCamLoc;
+		ProdCamFwd = FVector::CrossProduct(LastCamRight, FVector::UpVector);
+		if (!bProdHasCam) ProdCamPrev = ProdCamLoc;
+		UpdateProdFollow(Dt);
 	}
 
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0);

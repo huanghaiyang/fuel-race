@@ -136,6 +136,25 @@ macro = lerp(macro, 1.0, farF * 0.5);
 // checkerboard / "田" lattice of ripple-vs-smooth patches across the erg. Now one warped gradient (no lattice).
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
+
+// P3 procedural aeolian (wind) ripples: two world-space scales + a far megaripple band, aligned to a 32 deg wind axis.
+// Fine 0.37 m crests carry the look under ~35 m, 4 m megaripples carry the mid distance, 19 m swells keep the far erg
+// readable - all analytic (no tiling, no texture cost) and faded by view depth so they never moire.
+float2 rW = float2(0.848, 0.530);        // wind travel direction
+float2 rP = float2(-0.530, 0.848);       // crest normal (across wind)
+float ra = dot(pm, rP);
+float rb = dot(pm, rW);
+float warp = 2.6 * sin(rb * 0.37 + ra * 0.21 + 1.3) + 1.1 * sin(rb * 1.13 - ra * 0.77 + 2.1) + 0.35 * sin(rb * 3.10 + ra * 2.30);
+float phF = ra * 17.0 + warp * 1.15;
+float phM = ra * 1.55 + warp * 0.55;
+float phL = ra * 0.33 + warp * 0.30;
+float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
+float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
+float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
+float flatNz = saturate((Nz - 0.90) / 0.08);
+float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
+float ripAmp = 0.62 + 0.38 * sin(rb * 0.19 + ra * 0.27 + 0.9);
+float ripH = ripAmp * (fineV * (0.62 * sin(phF) + 0.20 * sin(2.0 * phF + 0.7)) + medV * (0.68 * sin(phM) + 0.24 * sin(2.0 * phM + 1.1)) + farV * 0.55 * sin(phL));
 '''
 
 ALBEDO_BASE = r'''
@@ -154,12 +173,14 @@ float3 lc;
 '''
 
 ALBEDO_LAYER = r'''
+{{ // block scope: every layer repeats lcP/lcS, and all Custom nodes are concatenated into one generated function body
 float3 lcP = lerp(Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt}).rgb, Texture2DSample({p}Obj, {p}ObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)).rgb, farMix * 0.85);
 float3 lcS = lerp(Texture2DSample({s}Obj, {s}ObjSampler, pm / {st}).rgb, Texture2DSample({s}Obj, {s}ObjSampler, pm / ({st} * 2.37) + float2(0.61, 0.43)).rgb, farMix * 0.85);
 lc = lerp(lcP, lcS, selBase * (1.0 - 0.55 * farMix));
 lc = lerp(lc, float3({tr}, {tg}, {tb}), farA);
 lc *= macro * {g};
 albedo = albedo * (1.0 - {w}) + lc * {w};
+}}
 '''
 
 ALBEDO_ROCK = r'''
@@ -175,6 +196,10 @@ rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013))
 rockCol *= RockBoost;
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 albedo = lerp(albedo, rockCol, slope);
+// P3: ripple shading - crests a touch brighter / warmer, troughs cooler, strongest on low slopes
+float ripT = saturate(ripH * 0.5 + 0.5);
+albedo *= 1.0 + sandW * (1.0 - slope) * (0.20 * ripH);
+albedo *= lerp(float3(0.93, 0.92, 0.90), float3(1.09, 1.05, 0.98), ripT * sandW * (1.0 - slope));
 return float4(albedo, slope);
 '''
 
@@ -212,6 +237,25 @@ float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx *
 selBase = smoothstep(0.30, 0.70, selBase);
 float3 n = normalize(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).rgb * 2.0 - 1.0);
 float3 ln;
+// P3 procedural ripple normal (same field as the albedo ripple block)
+float2 rW = float2(0.848, 0.530);
+float2 rP = float2(-0.530, 0.848);
+float ra = dot(pm, rP);
+float rb = dot(pm, rW);
+float warp = 2.6 * sin(rb * 0.37 + ra * 0.21 + 1.3) + 1.1 * sin(rb * 1.13 - ra * 0.77 + 2.1) + 0.35 * sin(rb * 3.10 + ra * 2.30);
+float phF = ra * 17.0 + warp * 1.15;
+float phM = ra * 1.55 + warp * 0.55;
+float phL = ra * 0.33 + warp * 0.30;
+float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
+float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
+float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
+float flatNz = saturate((Nz - 0.90) / 0.08);
+float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
+float ripAmp = 0.62 + 0.38 * sin(rb * 0.19 + ra * 0.27 + 0.9);
+float dF = 17.0 * (0.62 * cos(phF) + 0.40 * cos(2.0 * phF + 0.7));
+float dM = 1.55 * (0.68 * cos(phM) + 0.48 * cos(2.0 * phM + 1.1));
+float dL = 0.33 * 0.55 * cos(phL);
+float dhdr = ripAmp * (fineV * dF * 0.026 + medV * dM * 0.150 + farV * dL * 0.520);
 '''
 
 NORMAL_LAYER = r'''
@@ -228,7 +272,9 @@ float3 nSide = normalize(Texture2DSample(RockNObj, RockNObjSampler, float2((lx +
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
-n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.985 * farF));
+// P3: add the analytic ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y)
+n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.90);
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
 return n * 0.5 + 0.5;
 '''
 
@@ -354,7 +400,7 @@ def main():
     except Exception as ex:
         log('recompile deferred: %s' % ex)
     EAL.save_loaded_asset(mat)
-    log('M_SinaiTerrain rebuilt P2: no-lattice selector, multi-scale tile cross-fade, brighter dark layers')
+    log('M_SinaiTerrain rebuilt P3: procedural aeolian ripples (3 scales, albedo + normal), no-lattice selector, brighter dark layers')
 
 
 main()

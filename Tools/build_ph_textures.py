@@ -203,7 +203,8 @@ def build_roads():
     xx = (np.arange(W, dtype=np.float32) + 0.5) / float(W)
 
     specs = {
-        1: dict(tex='asphalt_04', cov=4.04, W=12.0, target=(104, 102, 100), marks='ss1'),
+        # P3: SS1 is a desert stage - packed sand/gravel track with wheel ruts, no asphalt, no painted lane lines.
+        1: dict(tex='aerial_sand', cov=15.0, W=12.0, target=(198, 150, 96), edge=(224, 182, 122), ruts=(0.30, 0.70), rut=0.20, streak=0.14),
         2: dict(tex='aerial_sand', cov=15.0, W=10.0, target=(220, 150, 82), edge=(236, 172, 96), ruts=(0.30, 0.70), rut=0.15, streak=0.12),
         3: dict(tex='rocky_trail', cov=2.0, W=8.4, target=(166, 98, 64), edge=(198, 134, 94), ruts=(0.30, 0.70), rut=0.20),
         4: dict(tex='coast_sand_01', cov=15.0, W=9.0, target=(196, 172, 136), edge=(222, 206, 176), ruts=(0.30, 0.70), rut=0.17, streak=0.12),
@@ -214,7 +215,11 @@ def build_roads():
         9: dict(tex='rocks_ground_01', cov=2.0, W=11.0, target=(118, 114, 108), edge=(150, 146, 140), ruts=(0.30, 0.70), rut=0.24),
         10: dict(tex='asphalt_04', cov=4.04, W=17.0, target=(92, 92, 95), marks='ss10'),
     }
+    _only = os.environ.get('PH_ROADS', '').strip()
+    _only = set(int(x) for x in _only.split(',') if x.strip()) if _only else None
     for k, sp in specs.items():
+        if _only is not None and k not in _only:
+            continue
         cov, Wspec = sp['cov'], sp['W']
         nx = max(1, int(round(W_ALONG / cov)))
         ny = max(1, int(round(Wspec / cov)))
@@ -334,7 +339,10 @@ def build_models():
 
 
 if __name__ == '__main__':
-    build_tiles()
-    build_roads()
-    build_models()
+    if os.environ.get('PH_ROADS', '').strip():
+        build_roads()          # selective: tools can rebuild one road strip via PH_ROADS=1
+    else:
+        build_tiles()
+        build_roads()
+        build_models()
     print('POLYHAVEN TEXTURE BUILD DONE (4K)', flush=True)
