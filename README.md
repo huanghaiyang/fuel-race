@@ -10,11 +10,19 @@
 ```
 Run_FuelRace.bat            ← 推荐：自动把存档/日志重定向到 D 盘工程目录（Saved\PackagedUser）
 Build\Windows\FuelRace.exe  ← 直接双击也可运行（存档写入系统用户目录）
+Run_FuelRace_Debug.bat      ← 调试模式：用 UE 5.9 编辑器 -game 直接跑最新本地源码/资产（Development，免打包）
 ```
 
 - 打包产物位于 `Build\Windows\`（Windows Shipping，目录约 1.3 GB，其中 Pak 约 840 MB，IoStore + Pak；含车辆 HD 网格与 PBR 贴图集、西奈 Poly Haven 4K 实拍资产、4K 贴图升级与画质/贴图清晰度选项、手柄支持与中英双语）。
 - 若从源码运行：先 `. D:\sgames\fuel-race\Tools\Env.ps1`，再 `& $env:UE_EDITOR_CMD D:\sgames\fuel-race\FuelRace.uproject -game -windowed -ResX=1920 -ResY=1080`。
 - 需要 Windows 10/11 x64、支持 DirectX 12 (SM6) 的显卡。首次启动会编译着色器，请耐心等待。
+
+## 调试模式启动（最新源码，无需打包）
+
+- `Run_FuelRace_Debug.bat` 走 `D:\UE_5.9\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe <工程> -game -windowed -ResX=1920 -ResY=1080 -log`：**永远运行当前本地源码 + Content**，不依赖 `Build\Windows` 的打包包（改完 C++ 编译 `FuelRaceEditor` 后即可直接看效果）。切换器/DDC/临时目录都指向工程内（`.tmp`、`.ue`），不写 C 盘；日志在 `Saved\Logs\FuelRace.log`，同时弹出实时控制台日志窗口。
+- 默认开启仅开发版可用的 **QA 网格矩阵**（19×20 / 380 个 `A1–S20` 格牌 + 贴地网格线，HUD 左上角显示 `[DEV GRID] CELL …`），并可使用控制台命令 `FuelCell Q10 [yaw]`（瞬移）与 `FuelGrid 0|1`（开关网格）；附加 `-NoDevGrid` 可整局关闭。
+- 参数透传：`Run_FuelRace_Debug.bat -NoDevGrid -ResX=3840 -ResY=2160`，或用 `-AutoDemo -AutoMode=cell -Cell=R16 -AutoShotDir=…` 做单格快速截图（与 `Tools\run_qa.ps1` 同一套参数）。
+- 脚本自带单实例保护：检测到已有 `UnrealEditor*` / `FuelRace*` 进程时直接退出，避免同时开多个游戏实例。
 
 ## 操作
 
