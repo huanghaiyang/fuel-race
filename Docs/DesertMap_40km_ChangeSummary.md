@@ -157,3 +157,11 @@
 - **加载界面**：`DrawLoading`（ENTERING // 目标、spinner、阶段字幕含 `STREAMING TEXTURES & SHADERS // N JOBS`、百分比、进度条+刻度+光点、就绪转绿 `READY // ENTERING`）。
 - **其它**：`FuelRace.Build.cs` 增 `AssetRegistry`；`FuelSinaiMap.h`/`FuelPrimeMap.h` 加 `friend class AFuelWorld`；Locations/Events 头部下移 12 px 消除与品牌副标题重叠。
 - **QA**：`-AutoMode=boot`（AutoMode 16）`Screenshots/QA_p15b`：B01_Title_NoWorld、B02_Locations_NoWorld、B03_Events_NoWorld、B04_Loading_Assets(13%)、B05_Loading_World(65%)、B06_Loading_Ready(94%, 79 JOBS)、B07_Race_Ready。日志：prefetch 249 包 2.00 s；Sinai 地形步 15.23 s；`LOAD ready gate passed after 10.00s (remaining compile jobs=64)`；`LOAD complete in 48.00s (packages=249, world=1, player=1) -> target=1`；`BootQA loading finished: flow=1 world=1 player=1`。
+
+## P6 (2026-12-23) 地表流沙 / 风吹（开源移植：Shane《Desert Sand》）
+
+- **开源实现替换手写正弦**：波纹高度场改用 Shane《Desert Sand》（Shadertoy `Xs33Df`，2015-10-31，CC BY-NC-SA 3.0，https://www.shadertoy.com/view/Xs33Df ）的 `hash22 / gradN2D / grad / sandL / sand` 逐字移植（`FR_*` 前缀，`float2` 类型化），经 UE 5.9 `MaterialExpressionCustom::Preamble` 全局注入（`#ifndef FR_SAND_OPENSOURCE_PREAMBLE` 守卫），来源与许可见 `Tools/upgrade_terrain_material.py::SAND_PREAMBLE` / `Tools/build_ground_blend_material.py::SAND_PREAMBLE`。
+- **M_SinaiTerrain**（`Tools/upgrade_terrain_material.py`）：ALBEDO/NORMAL/EMISSIVE 三个 Custom 节点带同一 preamble。`rp=(gPos−WindPhase·0.80, gLat)` 对风蠕移；`FR_Sand(rp)` ≈0.44 m 细波纹 + `FR_Sand(rp·0.16+off)` ≈2.8 m 巨波纹 + 19 m 远波，`ripAmp`/`gustN`/盐跃条纹/薄幕全部改由 `FR_GradN2D`（各向异性下风拉长）驱动；法线 `dhdr` 用 `FR_Sand` 有限差分（±8.3/m 坡度，numpy 复刻校准）。
+- **M_SinaiGroundBlend**（`Tools/build_ground_blend_material.py`）：`WIND_FLOW_CODE` 同步同一套 `FR_Sand`/`FR_GradN2D`（同相位），近景地贴与地形波纹连续。
+- **驱动**：`MPC_FuelWind` 每帧由 `AFuelWorld` 写（WindPhase / WindStrength / WindLight / WindDir）；`FR_WIND_BOOST`（0..6）放大钩子；日志 `[FR-WIND]`。
+- **编译/实拍**：活编辑器重建两份 uasset 无编译错（日志无 `Failed to compile` / `invalid parameter`）；`Screenshots/QA_p17w6`（wind 三帧，近景 meanLum 116.0/117.3/118.9 稳定，中景 diff mean 4.37/3.64）；photo 回归 `Screenshots/QA_p17w7_photo` 12 张与基线 `QA_p16` 亮度/细节一致，无黑块/穿模。

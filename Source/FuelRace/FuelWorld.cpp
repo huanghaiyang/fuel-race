@@ -16,6 +16,8 @@
 #include "Engine/Font.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Engine/StaticMesh.h"
 #include "StaticMeshResources.h"
 #include "Rendering/PositionVertexBuffer.h"
@@ -506,6 +508,20 @@ void AFuelWorld::BuildLighting()
 	else
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_HeatHaze missing - desert heat shimmer disabled"));
+	}
+
+	// ---- P6 wind-driven terrain flow: MPC_FuelWind is sampled by M_SinaiTerrain (and any other material that opts in)
+	// for ripple creep / gust sheets / saltation streaks / spindrift. The values are written every frame from the weather
+	// wind vector inside UpdateWeatherVisuals, so the sandstorm particles and the ground share one wind. ----
+	WindMPC = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/FuelRace/Materials/MPC_FuelWind.MPC_FuelWind"));
+	if (WindMPC)
+	{
+		WindMPCInst = GetWorld() ? GetWorld()->GetParameterCollectionInstance(WindMPC) : nullptr;
+		UE_LOG(LogTemp, Display, TEXT("[FR-WIND] MPC_FuelWind bound (%s)"), WindMPCInst ? TEXT("instance ok") : TEXT("instance FAILED"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-WIND] MPC_FuelWind missing - terrain sand flow disabled"));
 	}
 }
 
@@ -1213,6 +1229,36 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	if (HeatHazeMID)
 	{
 		HeatHazeMID->SetScalarParameterValue(TEXT("Strength"), CurHeatHazeStrength);
+	}
+
+	// ---- P6 wind-driven terrain flow (MPC_FuelWind) ------------------------------------------------------------------
+	// A slow gust envelope rides on the weather wind vector (same CurWindX/Y that drives the sandstorm fluid field and the
+	// blowing-sand particles). WindPhase is the integrated advection distance in metres: the terrain shader translates its
+	// ripple field, gust sheets, saltation streaks and spindrift with it, so stronger weather wind = faster ground flow.
+	// QA hook: FR_WIND_BOOST amplifies the wind level (e.g. 3.0) so the flow reads clearly in stills.
+	static const float WindBoost = []() { const FString V = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_WIND_BOOST")); return V.IsEmpty() ? 1.f : FMath::Clamp(FCString::Atof(*V), 0.f, 6.f); }();
+	WindGustT += Dt;
+	const float WindMag = FVector2D(CurWindX, CurWindY).Size(); // cm/s
+	const float GustEnv = FMath::Clamp(0.62f + 0.26f * FMath::Sin(WindGustT * 0.43f) + 0.16f * FMath::Sin(WindGustT * 1.07f + 1.3f) + 0.09f * FMath::Sin(WindGustT * 2.31f + 2.7f), 0.20f, 1.30f);
+	const float WindBase = 0.22f + FMath::Clamp(WindMag / 2300.f, 0.f, 1.6f) * 1.15f;
+	CurWindStrength = WindBase * GustEnv * WindBoost;
+	WindPhaseM += WindMag * 0.01f * Dt * 0.12f * (0.55f + 0.45f * GustEnv) * FMath::Max(WindBoost, 0.f); // boost 0 freezes the flow (QA control)
+	const FVector2D WDir = WindMag > 1.f ? FVector2D(CurWindX, CurWindY) / WindMag : FVector2D(0.848f, 0.530f);
+	if (WindMPCInst)
+	{
+		WindMPCInst->SetScalarParameterValue(TEXT("WindPhase"), WindPhaseM);
+		WindMPCInst->SetScalarParameterValue(TEXT("WindStrength"), CurWindStrength);
+		WindMPCInst->SetScalarParameterValue(TEXT("WindLight"), 0.08f + 0.92f * DayF);
+		WindMPCInst->SetVectorParameterValue(TEXT("WindDir"), FLinearColor(static_cast<float>(WDir.X), static_cast<float>(WDir.Y), 0.f, 0.f));
+	}
+	// Throttled telemetry so QA logs can confirm the driver is live (phase advancing, strength tracking weather wind).
+	static float WindLogT = 0.f;
+	WindLogT += Dt;
+	if (WindLogT >= 4.f)
+	{
+		WindLogT = 0.f;
+		UE_LOG(LogTemp, Display, TEXT("[FR-WIND] phase=%.2fm strength=%.2f wind=(%.0f,%.0f)cm/s gust=%.2f light=%.2f inst=%d"),
+			WindPhaseM, CurWindStrength, CurWindX, CurWindY, GustEnv, 0.08f + 0.92f * DayF, WindMPCInst ? 1 : 0);
 	}
 }
 

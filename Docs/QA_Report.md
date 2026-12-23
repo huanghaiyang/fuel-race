@@ -585,3 +585,20 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 7. **QA（新增 AutoMode 16 = `-AutoMode=boot`）**：脚本驱动 标题（世界=0）→ Locations → Events → 确认 → Loading 各阶段截图 → 倒计时开赛。`Screenshots/QA_p15b` 7 张：`B01_Title_NoWorld`、`B02_Locations_NoWorld`、`B03_Events_NoWorld`、`B04_Loading_Assets`（13%）、`B05_Loading_World`（65%，`LOADING // SINAI // GROUND OVERLAYS`）、`B06_Loading_Ready`（94%，`STREAMING TEXTURES & SHADERS // 79 JOBS`）、`B07_Race_Ready`（就绪后 SS1 发车倒计时 3，场景/车辆/光照完整）。
    实测日志（QA_p15b）：`Title ready: world NOT loaded` → `BootQA title shot: world=0 player=0` → `LOAD begin: target=1 world=0` → `LOAD prefetch: 249 packages requested`（2.00 s）→ 12 步分步日志（Sinai 40 km 地形 15.23 s 最大，其余 0.04–2.49 s）→ `World built: 300 terrain cells, 134 props, 25 scatter comps, 12 caches, 12396 colliders` → `GameMode ready` → `LOAD ready gate passed after 10.00s (remaining compile jobs=64)` → `LOAD complete in 48.00s (packages=249, world=1, player=1) -> target=1` → `BootQA loading finished: flow=1(Countdown) world=1 player=1`。首轮 QA_p15（就绪上限旧值 15 s）总耗时 58.00 s。
    边界：首次进入 3D 的加载约 46–58 s（其中 40 km 地形构建 15–19 s 是单帧最大阻塞，进度条在步骤切换间推进，画面不冻结在 0%）。
+
+## P6 (2026-12-23) 地表流沙 / 风吹（开源移植：Shane《Desert Sand》）
+
+1. **开源来源**：Shane《Desert Sand》（Shadertoy `Xs33Df`，2015-10-31，CC BY-NC-SA 3.0；原文 https://www.shadertoy.com/view/Xs33Df ，镜像全文 https://www.shadcn.io/shaders/desert-sand-shaders ）里的程序化沙丘波纹高度场 `hash22 / gradN2D / grad / sandL / sand`。逐字移植为 `FR_*` 函数（仅加前缀 + `float2` 类型化），不保留任何手写正弦风纹。因为 UE 的 Custom 节点没有"函数库"概念，改用 UE 5.9 `MaterialExpressionCustom::Preamble`（全局作用域，位于 `CustomExpressionN()` 之前，源码见 `MaterialExpressionCustom.h` 的 `FString Preamble` 与 `HLSLMaterialTranslator.cpp`）注入，并加 `#ifndef FR_SAND_OPENSOURCE_PREAMBLE` 守卫（同材质多个 Custom 节点共享同一个生成的 .usf，否则重定义）。
+   - numpy 原样复刻校验（`.tmp/patch/fr_sand_proto.py`）：v∈[0.005, 0.941]，mean 0.421，std 0.191；横向坡度 mean|.|=3.17/m，p1/p99=±8.3/m；`FR_GradN2D` mean 0.500、std 0.106。
+2. **M_SinaiTerrain（`Tools/upgrade_terrain_material.py`）**：ALBEDO / NORMAL / EMISSIVE 三个 Custom 节点全部 `preamble=SAND_PREAMBLE`。
+   - 波纹：`rp = (gPos − WindPhase·0.80, gLat)` 沿实时风向对风蠕移；`ripH = ripAmp·(fineV·fFine + medV·0.75·fMed + farV·0.55·fFar)`，fine `FR_Sand(rp)` ≈ 0.44 m 波峰、med `FR_Sand(rp·0.16+off)` ≈ 2.8 m 巨波纹（Shane `sand()` 同款双尺度），far 保留 19 m 噪声扭曲长波；`ripAmp` 由 `FR_GradN2D` 控幅，`windAmp = 1 + 0.55(gust−0.45)ws`。
+   - 法线：`dhdr = ripAmp·(fineV·slopeFine·0.052 + medV·slopeMed·0.240 + farV·slopeFar·0.300)`，`slopeFine/slopeMed` 为 `FR_Sand` 有限差分（保持 numpy 校准的 ±8.3/m 坡度），`rP` 为实时跨风单位向量。
+   - 阵风：`gustN` 手工合成两层下风拉长的 `FR_GradN2D`（cells ≈ 22 m×50 m / 71 m×125 m），`smoothstep(0.30,0.85)` 成型（numpy 校准 mean 0.60、std 0.078）。
+   - 盐跃条纹：各向异性 `FR_GradN2D`（沿风拉长 ~17×）`0.65·N1 + 0.35·N2`，阈值 `(x−0.50)/0.30` 三次幂（numpy 校准 >0.60 = 10.3%、>0.72 = 0.21%），5× 风速推进（−WindPhase·3.6）。
+   - 飞沙薄幕 emissive：`FR_GradN2D` 各向异性 `veil = 0.6·n1 + 0.4·n2` 经 `smoothstep(0.50,0.80)`（numpy 校准 >0.60 = 9.6%、>0.70 = 0.4%），强度 `0.52` 不变。
+3. **M_SinaiGroundBlend（`Tools/build_ground_blend_material.py`）**：`WIND_FLOW_CODE` 同步换成同一套 `FR_Sand` 高度场与 `FR_GradN2D`（同常量、同相位），近景地贴出现与地形连续的波纹明暗带 `a *= 1 + flatNz·0.14·ripH`，阵风提亮 `a *= 1 + flatNz·0.30(gust−0.45)ws`，盐跃/薄幕与地形同位相。
+4. **驱动**：`MPC_FuelWind`（WindPhase 沿风蠕移累计 m / WindStrength / WindLight / WindDir）由 `AFuelWorld::UpdateWind…` 每帧写，`FR_WIND_BOOST`（0..6，默认 1）用于 QA 放大，日志 `[FR-WIND] phase=… strength=… wind=(…)cm/s gust=… light=… inst=…`。
+5. **编译**：活编辑器（`-LiveCoding`，`.tmp/patch/ue_remote.py` 远程执行）重建两份 uasset（11:31:03 / 11:31:23）；UE 5.9 Python 接受 `preamble` 属性（无 `preamble rejected` 日志），`Saved/Logs/FuelRace.log` 无 `Failed to compile` / `invalid parameter`。
+6. **QA 实拍**：
+   - wind 探针 `Screenshots/QA_p17w6`（`FR_WIND_BOOST=3`，Wind_A/B/C 间隔 2.2 s；日志 phase 1.16 → 2.36 → 3.29 m，strength 0.58 / 0.40 / 0.39，gust 0.74 / 0.50 / 0.50）：天空 diff mean 1.2–1.3（无全局闪烁）；中景地面带 45–62% diff mean 4.37 / 3.64（>6 的像素 20.6% / 14.7%）；近景 62–80% mean 1.99–2.11；近景 meanLum 116.0 / 117.3 / 118.9 稳定（无过曝/白块）。对比图 `.tmp/patch/p17w6_wind_band.jpg`（三帧波纹带）。
+   - photo 回归 `Screenshots/QA_p17w7_photo`（12 张，`elapsed=220 s`）逐张 vs 基线 `QA_p16`：SS02–SS10 亮度/中位/高频细节基本一致（差 ≤1，SS08 mean 145.2 vs 142.2、SS01 124.3 vs 135.8 —— 与旧正弦版 p17w_photo 的 126.7 同向，因新波纹在起点近景更密使均值略降）；目检 SS01/SS02 无黑块/穿模/贴图丢失，波纹为开源高度场的自然脊形（非规则网格）。

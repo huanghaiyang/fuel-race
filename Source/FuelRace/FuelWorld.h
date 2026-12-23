@@ -161,6 +161,10 @@ protected:
 	// P4: post-process heat-haze blendable (M_HeatHaze MID) attached to the unbound FUEL post process volume.
 	UPROPERTY() TObjectPtr<UMaterialInterface> HeatHazeMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
+	// P6: wind-driven sand-flow shader driver (MPC_FuelWind, sampled by M_SinaiTerrain for ripple creep / gust sheets /
+	// saltation streaks / spindrift). Written every frame in UpdateWeatherVisuals from the weather wind vector.
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> WindMPC;
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> WindMPCInst;
 
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> SnowISM;
@@ -328,6 +332,10 @@ private:
 	float CurSecondFogFinal = 0.0007f;
 	FLinearColor CurDirInscatterFinal = FLinearColor(0.85f, 0.72f, 0.55f);
 	float CurHeatHazeStrength = 0.f;
+	// P6 wind shader state: integrated advection distance (metres) handed to the material, gust envelope clock, level.
+	float WindPhaseM = 0.f;
+	float WindGustT = 0.f;
+	float CurWindStrength = 0.f;
 	FWeatherParams CurParams;
 	FWeatherParams TgtParams;
 	float CurGrip = 1.f;

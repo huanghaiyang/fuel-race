@@ -63,6 +63,165 @@ def tex_param(mat, pname, tex, sampler, x, y):
     return e
 
 
+# P6 open-source port: sand ripple height field from "Desert Sand" by Shane (Shadertoy, 2015-10-31)
+#   https://www.shadertoy.com/view/Xs33Df   (Shadertoy default licence: CC BY-NC-SA 3.0, attribution kept here + Docs)
+# Verbatim functions (FR_ prefix): hash22(), gradN2D(), grad(), sandL(), sand(). Same source as M_SinaiTerrain's
+# SAND_PREAMBLE in Tools/upgrade_terrain_material.py - keep both copies in sync. Emitted through
+# MaterialExpressionCustom::Preamble (global scope) and include-guarded because all Custom nodes of a material share
+# one generated .usf.
+SAND_PREAMBLE = r'''
+#ifndef FR_SAND_OPENSOURCE_PREAMBLE
+#define FR_SAND_OPENSOURCE_PREAMBLE
+float2 FR_Hash22(float2 p, float t)
+{
+    float n = sin(dot(p, float2(113.0, 1.0)));
+    p = frac(float2(2097152.0, 262144.0) * n) * 2.0 - 1.0;
+    return cos(p * 6.2831853 + t);
+}
+float FR_GradN2D(float2 f, float t)
+{
+    const float2 e = float2(0.0, 1.0);
+    float2 p = floor(f);
+    f -= p;
+    float2 w = f * f * (3.0 - 2.0 * f);
+    float c = lerp(lerp(dot(FR_Hash22(p + e.xx, t), f - e.xx), dot(FR_Hash22(p + e.yx, t), f - e.yx), w.x),
+                   lerp(dot(FR_Hash22(p + e.xy, t), f - e.xy), dot(FR_Hash22(p + e.yy, t), f - e.yy), w.x), w.y);
+    return c * 0.5 + 0.5;
+}
+float FR_Grad(float x, float offs)
+{
+    x = abs(frac(x / 6.2831853 + offs - 0.25) - 0.5) * 2.0;
+    float x2 = clamp(x * x * (-1.0 + 2.0 * x), 0.0, 1.0);
+    x = smoothstep(0.0, 1.0, x);
+    return lerp(x, x2, 0.15);
+}
+float2 FR_Rot(float2 p, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+float FR_SandL(float2 p, float t)
+{
+    float2 q = FR_Rot(p, 3.14159 / 18.0);
+    q.y += (FR_GradN2D(q * 18.0, t) - 0.5) * 0.05;
+    float g1 = FR_Grad(q.y * 80.0, 0.0);
+    q = FR_Rot(p, -3.14159 / 20.0);
+    q.y += (FR_GradN2D(q * 12.0, t) - 0.5) * 0.05;
+    float g2 = FR_Grad(q.y * 80.0, 0.5);
+    q = FR_Rot(p, 3.14159 / 4.0);
+    float a2 = dot(sin(q * 12.0 - cos(q.yx * 12.0)), float2(0.25, 0.25)) + 0.5;
+    float a1 = 1.0 - a2;
+    return 1.0 - (1.0 - g1 * a1) * (1.0 - g2 * a2);
+}
+float FR_Sand(float2 p, float t)
+{
+    p = float2(p.y - p.x, p.x + p.y) * 0.7071 / 4.0;
+    float c1 = FR_SandL(p, t);
+    float2 q = FR_Rot(p, 3.14159 / 12.0);
+    float c2 = FR_SandL(q * 1.25, t);
+    c1 = lerp(c1, c2, smoothstep(0.1, 0.9, FR_GradN2D(p * float2(4.0, 4.0), t)));
+    return c1;
+}
+#endif
+'''
+
+
+# P6 wind-driven sand flow on the near-route ground sheets. Same MPC_FuelWind parameters as M_SinaiTerrain and the same
+# open-source field (FR_Sand ripple height field, FR_GradN2D gust sheets / saltation filaments / spindrift veil), so the
+# foreground sand next to the road reacts to the weather wind exactly like the terrain further out.
+# Output: rgb = wind-lit albedo, a = veil amount.
+WIND_FLOW_CODE = r'''
+float3 P = WorldPos;
+float2 pm = P.xy * 0.01;
+float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
+float flatNz = saturate((Nz - 0.86) / 0.10);
+float2 wd = WindDir.xy;
+float wdl = length(wd);
+wd = wdl > 0.001 ? wd / wdl : float2(0.848, 0.530);
+float ws = saturate(WindStrength);
+float wEx = max(WindStrength, 0.0);
+float gPos = dot(pm, wd);
+float gLat = dot(pm, float2(-wd.y, wd.x));
+float tW = WindPhase * 0.35;
+float gustN = 0.50 + 0.90 * (FR_GradN2D(float2(gPos * 0.045 - WindPhase * 1.10, gLat * 0.020 + 3.7), tW) - 0.5)
+                   + 0.60 * (FR_GradN2D(float2(gPos * 0.014 - WindPhase * 0.42, gLat * 0.008 - 1.9), tW) - 0.5);
+float gust = smoothstep(0.30, 0.85, gustN);
+float3 a = Albedo;
+a *= 1.0 + flatNz * 0.30 * (gust - 0.45) * ws;
+// open-source ripple field (FR_Sand, across-wind advected by WindPhase) as moving light bands on the photo sand
+float2 rp = float2(gPos - WindPhase * 0.80, gLat);
+float windAmp = 1.0 + 0.55 * (gust - 0.45) * ws;
+float ripAmp = (0.62 + 0.38 * FR_GradN2D(rp * 0.14 + float2(5.3, 2.1), tW)) * windAmp;
+float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
+float fFine = 0.0, fMed = 0.0;
+if (fineV > 0.002) fFine = (FR_Sand(rp, tW) - 0.42) * 2.0;
+if (Depth < 14000.0) fMed = (FR_Sand(rp * 0.16 + float2(17.0, 9.0), tW + 0.8) - 0.42) * 2.0;
+float ripH = ripAmp * (fineV * fFine + 0.75 * fMed);
+a *= 1.0 + flatNz * 0.14 * ripH;
+// saltation filaments: anisotropic gradient noise (cells ~17x longer along wind), advected ~4.5x faster than creep
+float saltN = FR_GradN2D(float2(gPos * 0.16 - WindPhase * 3.6, gLat * 2.7), tW * 2.0);
+float saltN2 = FR_GradN2D(float2(gPos * 0.08 - WindPhase * 3.6 + 3.3, gLat * 6.5 + 1.2), tW * 2.0);
+float streak = pow(saturate((0.65 * saltN + 0.35 * saltN2 - 0.50) / 0.30), 3.0);
+float streakW = streak * saturate(1.0 - (Depth - 2400.0) / 5200.0) * saturate(wEx * 6.0) * saturate(0.25 + wEx * (0.45 + 0.90 * gust));
+a += streakW * flatNz * float3(0.62, 0.52, 0.36) * 0.85;
+// spindrift veil: anisotropic gradient noise stretched downwind (same mask as the terrain emissive node)
+float2 q = float2(gPos * 0.085 - WindPhase * 1.15, gLat * 0.42);
+float n1 = FR_GradN2D(q, tW);
+float n2 = FR_GradN2D(q * float2(2.3, 1.7) + float2(1.7, 4.1), tW + 1.3);
+float veil = n1 * 0.60 + n2 * 0.40;
+veil = smoothstep(0.50, 0.80, veil);
+float n3 = FR_GradN2D(float2(q.x * 0.42, q.y * 0.8) + float2(5.2, 2.6), tW * 0.6);
+veil *= 0.30 + 0.70 * smoothstep(0.35, 0.75, n3);
+float em = veil * flatNz * (0.16 + 0.62 * ws) * WindLight * saturate(Depth / 900.0);
+return float4(a, em);
+'''
+
+
+def mask_rgba(mat, src, r, g, b, a, x, y):
+    e = expr(mat, unreal.MaterialExpressionComponentMask, x, y)
+    e.set_editor_property('r', r)
+    e.set_editor_property('g', g)
+    e.set_editor_property('b', b)
+    e.set_editor_property('a', a)
+    MEL.connect_material_expressions(src, '', e, '')
+    return e
+
+
+def mpc_param(mat, mpc, name, x, y):
+    # Collection then ParameterName: set_editor_property fires PostEditChangeProperty in C++, which fills ParameterId.
+    e = expr(mat, unreal.MaterialExpressionCollectionParameter, x, y)
+    e.set_editor_property('collection', mpc)
+    e.set_editor_property('parameter_name', name)
+    return e
+
+
+def add_custom(mat, code, in_names, conns, out_type, x, y, preamble=''):
+    custom = expr(mat, unreal.MaterialExpressionCustom, x, y)
+    custom.set_editor_property('code', code)
+    custom.set_editor_property('output_type', out_type)
+    if preamble:
+        # Preamble (UE 5.9) is emitted at global scope above CustomExpressionN(), where the open-source FR_* helpers live
+        try:
+            custom.set_editor_property('preamble', preamble)
+        except Exception as ex:
+            log('preamble rejected: %s' % ex)
+    inputs = []
+    for nm in in_names:
+        ci = unreal.CustomInput()
+        ci.set_editor_property('input_name', nm)
+        inputs.append(ci)
+    custom.set_editor_property('inputs', inputs)
+    for nm, node in conns:
+        MEL.connect_material_expressions(node, '', custom, nm)
+    return custom
+
+
+def vec_const(mat, rgb, x, y):
+    e = expr(mat, unreal.MaterialExpressionConstant3Vector, x, y)
+    e.set_editor_property('constant', unreal.LinearColor(rgb[0], rgb[1], rgb[2], 1.0))
+    return e
+
+
 def main():
     salt = EAL.load_asset(BASE + '/Textures/T_Sinai_SaltPan')
     salt_n = EAL.load_asset(BASE + '/Textures/T_Sinai_SaltPan_N')
@@ -125,7 +284,8 @@ def main():
     MEL.connect_material_expressions(gmul, '', blerp, 'A')
     MEL.connect_material_expressions(farcol, '', blerp, 'B')
     MEL.connect_material_expressions(fsat, '', blerp, 'Alpha')
-    MEL.connect_material_property(blerp, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    # P6: BaseColor is wired at the end of the graph through the wind-flow custom node (straight from blerp if the
+    # wind collection is missing).
     gn = tex_param(mat, 'NormalTex', salt_n if salt_n else flat_n, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 440)
     MEL.connect_material_expressions(guvm, '', gn, 'UVs')
     upv = expr(mat, unreal.MaterialExpressionConstant3Vector, -420, 520)
@@ -159,6 +319,31 @@ def main():
     MEL.connect_material_expressions(vc, 'A', opmul, 'A')
     MEL.connect_material_expressions(aone, '', opmul, 'B')
     MEL.connect_material_property(opmul, '', unreal.MaterialProperty.MP_OPACITY)
+
+    # ---- P6 wind-driven sand flow on the ground sheets (MPC_FuelWind, driven every frame by AFuelWorld) ----
+    mpc = EAL.load_asset(BASE + '/Materials/MPC_FuelWind')
+    if mpc:
+        w_phase = mpc_param(mat, mpc, 'WindPhase', -1120, 1100)
+        w_strength = mpc_param(mat, mpc, 'WindStrength', -1120, 1170)
+        w_light = mpc_param(mat, mpc, 'WindLight', -1120, 1240)
+        w_dir = mpc_param(mat, mpc, 'WindDir', -1120, 1310)
+        wp2 = expr(mat, unreal.MaterialExpressionWorldPosition, -1120, 1380)
+        nws2 = expr(mat, unreal.MaterialExpressionVertexNormalWS, -1120, 1440)
+        wf = add_custom(mat, WIND_FLOW_CODE,
+                        ['WorldPos', 'NormalWS', 'Depth', 'Albedo', 'WindPhase', 'WindStrength', 'WindLight', 'WindDir'],
+                        [('WorldPos', wp2), ('NormalWS', nws2), ('Depth', depth), ('Albedo', blerp), ('WindPhase', w_phase),
+                         ('WindStrength', w_strength), ('WindLight', w_light), ('WindDir', w_dir)],
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT4, -560, 1080, preamble=SAND_PREAMBLE)
+        wf_rgb = mask_rgba(mat, wf, True, True, True, False, -260, 1040)
+        MEL.connect_material_property(wf_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
+        wf_a = mask_rgba(mat, wf, False, False, False, True, -260, 1160)
+        em_mul = mul(mat, vec_const(mat, (1.0, 0.84, 0.62), -560, 1240), wf_a, -100, 1200)
+        em_sc = mul(mat, em_mul, const(mat, 0.50, -100, 1300), 60, 1240)
+        MEL.connect_material_property(em_sc, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        log('wind flow wired: MPC_FuelWind -> gust sweep + saltation streaks + spindrift emissive')
+    else:
+        log('MPC_FuelWind missing - ground sheets stay static')
+        MEL.connect_material_property(blerp, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):
         try:

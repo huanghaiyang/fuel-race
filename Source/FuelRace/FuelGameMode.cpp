@@ -80,6 +80,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("daycycle")) AutoMode = 14;
 		else if (ModeStr == TEXT("menutour")) AutoMode = 15;
 		else if (ModeStr == TEXT("boot")) AutoMode = 16; // P5: deferred-load boot flow (title w/o world -> loading -> race)
+		else if (ModeStr == TEXT("wind")) AutoMode = 17; // P6: parked 3-frame wind/sand-flow animation probe
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -133,7 +134,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else
@@ -159,7 +160,7 @@ void AFuelGameMode::BeginPlay()
 	// their screenshots stay deterministic; the interactive game follows the saved profile / system locale.
 	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
 	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
-	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9 || AutoMode == 10)) FFuelLoc::SetLanguage(FFuelLoc::EN);
+	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9 || AutoMode == 10 || AutoMode == 17)) FFuelLoc::SetLanguage(FFuelLoc::EN);
 	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
@@ -1576,7 +1577,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Deterministic photo tours teleport the player across the whole route; running the race logic then fired the finish
 		// (SS9 -> RESULT -> Results flow) and froze the tour at shot 9. The tour keeps its own pacing, so skip race updates.
-		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14))) UpdateRace(Dt);
+		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14 || AutoMode == 17))) UpdateRace(Dt);
 	}
 	else if (Flow == EFuelFlow::FreeRide)
 	{
@@ -2631,6 +2632,53 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 					}
 				}
 				else { AutoStage = 9; AutoStageTime = 0.f; }
+			}
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.2f) ExitAutoDemo();
+		}
+		return;
+	}
+
+	// P6 wind/sand-flow probe (`-AutoDemo -AutoMode=17|wind`): parked on the SS02 dune vantage, three frames 2.2 s apart.
+	// With FR_WIND_BOOST amplifying the wind level, consecutive frames prove the terrain-shader flow is animating (ripple
+	// creep, gust sheets, saltation streaks, spindrift) while the camera, car and HUD stay fixed between captures.
+	if (AutoMode == 17)
+	{
+		static const TCHAR* WindShot[3] = { TEXT("Wind_A"), TEXT("Wind_B"), TEXT("Wind_C") };
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player)
+			{
+				Player->SetAutoPilot(false);
+				Player->SetControlsEnabled(false);
+				Player->SetFrozen(true);
+			}
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		if (AutoStage == 1 && Flow == EFuelFlow::Racing && Player)
+		{
+			if (AutoShotIdx == 0 && AutoStageTime <= 0.f)
+			{
+				FVector P, D;
+				if (World) { P = World->SinaiStagePointCm(1, 0.12f, &D); } // SS02 dunes hero vantage
+				else { P = FFuelTracks::ControlPosCm(0, 5); D = FFuelTracks::ControlDir(0, 5); }
+				Player->PlaceOnGround(P.X, P.Y, D, true);
+				Player->RaceSeq = 1;
+				AutoStageTime = 3.2f; // same settle as the photo tour (texture streaming)
+			}
+			AutoStageTime -= Dt;
+			if (AutoStageTime <= 0.f)
+			{
+				TakeShot(WindShot[AutoShotIdx]);
+				++AutoShotIdx;
+				if (AutoShotIdx >= 3) { AutoStage = 9; AutoStageTime = 0.f; }
+				else { AutoStageTime = 2.2f; }
 			}
 		}
 		else if (AutoStage == 9)

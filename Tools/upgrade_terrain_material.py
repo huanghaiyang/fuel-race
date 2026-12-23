@@ -10,6 +10,16 @@ terracotta, off-white salt, warm grey gravel, ochre sandstone):
   Canyon T_PH_CanyonFloor + T_PH_SandstoneStrata   Wadi T_Sinai_WadiMud + T_PH_CrackedMud
   Salt  T_Sinai_SaltPan + T_PH_SaltCrust       Gravel T_Sinai_GravelField + T_PH_Gravel2
   Rubble T_PH_Rubble + T_PH_Rubble2            Rock  T_PH_RockFace (dual projection)
+
+P6 wind-driven sand flow (shader, no textures): this script also creates the Material Parameter Collection
+/Game/FuelRace/Materials/MPC_FuelWind, sampled by three MaterialExpressionCollectionParameter nodes:
+  WindPhase (m, accumulated advection distance), WindStrength (gust-shaped 0..~1.5), WindLight (0..1),
+  WindDir (xy unit wind travel direction). AFuelWorld::UpdateWeatherVisuals writes them every frame from the
+  weather wind vector (CurWindX/CurWindY), so the same wind that drives the sandstorm particles drives the
+  ground:  (1) the whole procedural ripple field CREEPs downwind with the accumulated phase,
+           (2) broad gust sheets race downwind and swell / flatten the ripples and sweep light bands,
+           (3) saltation: sparse bright grain filaments hop downwind ~10x faster than creep (albedo),
+           (4) spindrift: curling sand veils sliding just above the dunes (emissive, scaled by WindLight).
 Run: UE_EDITOR_CMD ... -run=pythonscript -script=Tools/upgrade_terrain_material.py -AllowCommandletRendering
 """
 import unreal
@@ -63,10 +73,17 @@ def tex_obj_param(mat, pname, tex, sampler, x, y):
     return e
 
 
-def add_custom(mat, code, in_names, conns, out_type, x, y):
+def add_custom(mat, code, in_names, conns, out_type, x, y, preamble=''):
     custom = expr(mat, unreal.MaterialExpressionCustom, x, y)
     custom.set_editor_property('code', code)
     custom.set_editor_property('output_type', out_type)
+    if preamble:
+        # Preamble (UE 5.9 MaterialExpressionCustom::Preamble) is emitted at global scope right above the generated
+        # CustomExpressionN() function, so helper functions (open-source port FR_*) can be defined there.
+        try:
+            custom.set_editor_property('preamble', preamble)
+        except Exception as ex:
+            log('preamble rejected: %s' % ex)
     inputs = []
     for nm in in_names:
         ci = unreal.CustomInput()
@@ -76,6 +93,133 @@ def add_custom(mat, code, in_names, conns, out_type, x, y):
     for nm, node in conns:
         MEL.connect_material_expressions(node, '', custom, nm)
     return custom
+
+
+WIND_SCALARS = [('WindPhase', 0.0), ('WindStrength', 0.32), ('WindLight', 1.0)]
+WIND_VECTORS = [('WindDir', (0.848, 0.530, 0.0, 0.0))]
+
+# ====================================================================================================================
+# P6 open-source port: sand ripple height field from "Desert Sand" by Shane (Shadertoy, 2015-10-31)
+#   https://www.shadertoy.com/view/Xs33Df   (Shadertoy default licence: CC BY-NC-SA 3.0, attribution kept here + Docs)
+# Ported verbatim (FR_ prefix to avoid UE shader collisions): hash22(), gradN2D(), grad(), sandL(), sand().
+#   grad():     asymmetric sawtooth ridge profile (steep lee face, gentle windward face)
+#   sandL():    two ridge trains at different yaw, both domain-warped by gradN2D, unioned through a lenticular
+#               fork mask -> crests split and merge like real aeolian ripples instead of an endless sine grid
+#   sand():     sandL() at two scales fused by a gradN2D mask (Shane's anti-repetition trick)
+# Adaptations: (1) Shadertoy's hash time term (iTime) is driven by WindPhase so the crest network evolves with the
+# wind; (2) the field is evaluated in wind-aligned metres (along-wind, across-wind) advected downwind by WindPhase,
+# so the crests creep downwind; (3) the 1/(1+gT*gT*.015) view fade is applied by the callers with our own depth fades.
+# NOTE: emitted in MaterialExpressionCustom::Preamble (global scope, UE 5.9) and include-guarded because every Custom
+# node in the material emits its preamble into the same generated .usf.
+# ====================================================================================================================
+SAND_PREAMBLE = r'''
+#ifndef FR_SAND_OPENSOURCE_PREAMBLE
+#define FR_SAND_OPENSOURCE_PREAMBLE
+float2 FR_Hash22(float2 p, float t)
+{
+    float n = sin(dot(p, float2(113.0, 1.0)));
+    p = frac(float2(2097152.0, 262144.0) * n) * 2.0 - 1.0;
+    return cos(p * 6.2831853 + t);
+}
+float FR_GradN2D(float2 f, float t)
+{
+    const float2 e = float2(0.0, 1.0);
+    float2 p = floor(f);
+    f -= p;
+    float2 w = f * f * (3.0 - 2.0 * f);
+    float c = lerp(lerp(dot(FR_Hash22(p + e.xx, t), f - e.xx), dot(FR_Hash22(p + e.yx, t), f - e.yx), w.x),
+                   lerp(dot(FR_Hash22(p + e.xy, t), f - e.xy), dot(FR_Hash22(p + e.yy, t), f - e.yy), w.x), w.y);
+    return c * 0.5 + 0.5;
+}
+float FR_Grad(float x, float offs)
+{
+    x = abs(frac(x / 6.2831853 + offs - 0.25) - 0.5) * 2.0;
+    float x2 = clamp(x * x * (-1.0 + 2.0 * x), 0.0, 1.0);
+    x = smoothstep(0.0, 1.0, x);
+    return lerp(x, x2, 0.15);
+}
+float2 FR_Rot(float2 p, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+float FR_SandL(float2 p, float t)
+{
+    float2 q = FR_Rot(p, 3.14159 / 18.0);
+    q.y += (FR_GradN2D(q * 18.0, t) - 0.5) * 0.05;
+    float g1 = FR_Grad(q.y * 80.0, 0.0);
+    q = FR_Rot(p, -3.14159 / 20.0);
+    q.y += (FR_GradN2D(q * 12.0, t) - 0.5) * 0.05;
+    float g2 = FR_Grad(q.y * 80.0, 0.5);
+    q = FR_Rot(p, 3.14159 / 4.0);
+    float a2 = dot(sin(q * 12.0 - cos(q.yx * 12.0)), float2(0.25, 0.25)) + 0.5;
+    float a1 = 1.0 - a2;
+    return 1.0 - (1.0 - g1 * a1) * (1.0 - g2 * a2);
+}
+float FR_Sand(float2 p, float t)
+{
+    p = float2(p.y - p.x, p.x + p.y) * 0.7071 / 4.0;
+    float c1 = FR_SandL(p, t);
+    float2 q = FR_Rot(p, 3.14159 / 12.0);
+    float c2 = FR_SandL(q * 1.25, t);
+    c1 = lerp(c1, c2, smoothstep(0.1, 0.9, FR_GradN2D(p * float2(4.0, 4.0), t)));
+    return c1;
+}
+#endif
+'''
+
+
+def ensure_wind_mpc():
+    """Create / refresh /Game/FuelRace/Materials/MPC_FuelWind and return (mpc, {param_name: FGuid})."""
+    path = BASE + '/Materials/MPC_FuelWind'
+    mpc = None
+    if EAL.does_asset_exist(path):
+        mpc = EAL.load_asset(path)
+    if mpc is None:
+        if EAL.does_asset_exist(path):
+            EAL.delete_asset(path)
+        mpc = AT.create_asset('MPC_FuelWind', BASE + '/Materials', unreal.MaterialParameterCollection,
+                              unreal.MaterialParameterCollectionFactoryNew())
+    if mpc is None:
+        log('MPC_FuelWind create FAILED')
+        return None, {}
+    # Reuse the existing collection when the layout already matches: rewriting the parameter structs would generate new
+    # random FCollectionParameterBase::Id GUIDs, which silently invalidates the ParameterId cached in every material
+    # that already references this collection (M_SinaiTerrain and M_SinaiGroundBlend).
+    have_s = [str(x.get_editor_property('parameter_name')) for x in mpc.get_editor_property('scalar_parameters')]
+    have_v = [str(x.get_editor_property('parameter_name')) for x in mpc.get_editor_property('vector_parameters')]
+    if have_s == [n for n, _ in WIND_SCALARS] and have_v == [n for n, _ in WIND_VECTORS]:
+        log('MPC_FuelWind reused (parameter Ids preserved): %s' % (have_s + have_v))
+        return mpc, have_s + have_v
+    sps = []
+    for nm, dv in WIND_SCALARS:
+        sp = unreal.CollectionScalarParameter()
+        sp.set_editor_property('parameter_name', nm)
+        sp.set_editor_property('default_value', dv)
+        sps.append(sp)
+    vps = []
+    for nm, dv in WIND_VECTORS:
+        vp = unreal.CollectionVectorParameter()
+        vp.set_editor_property('parameter_name', nm)
+        vp.set_editor_property('default_value', unreal.LinearColor(dv[0], dv[1], dv[2], dv[3]))
+        vps.append(vp)
+    mpc.set_editor_property('scalar_parameters', sps)
+    mpc.set_editor_property('vector_parameters', vps)
+    EAL.save_loaded_asset(mpc)
+    names = [str(sp.get_editor_property('parameter_name')) for sp in mpc.get_editor_property('scalar_parameters')]
+    names += [str(vp.get_editor_property('parameter_name')) for vp in mpc.get_editor_property('vector_parameters')]
+    log('MPC_FuelWind ready: %s' % names)
+    return mpc, names
+
+
+def mpc_param(mat, mpc, ids, name, x, y):
+    # NOTE: FCollectionParameterBase::Id / UMaterialExpressionCollectionParameter::ParameterId are protected in Python.
+    # Setting Collection then ParameterName through set_editor_property fires PostEditChangeProperty, which fills
+    # ParameterId from Collection->GetParameterId(ParameterName) in C++ (MaterialExpressions.cpp).
+    e = expr(mat, unreal.MaterialExpressionCollectionParameter, x, y)
+    e.set_editor_property('collection', mpc)
+    e.set_editor_property('parameter_name', name)
+    return e
 
 
 # layer order: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble
@@ -137,24 +281,45 @@ macro = lerp(macro, 1.0, farF * 0.5);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
 
-// P3 procedural aeolian (wind) ripples: two world-space scales + a far megaripple band, aligned to a 32 deg wind axis.
-// Fine 0.37 m crests carry the look under ~35 m, 4 m megaripples carry the mid distance, 19 m swells keep the far erg
-// readable - all analytic (no tiling, no texture cost) and faded by view depth so they never moire.
-float2 rW = float2(0.848, 0.530);        // wind travel direction
-float2 rP = float2(-0.530, 0.848);       // crest normal (across wind)
-float ra = dot(pm, rP);
-float rb = dot(pm, rW);
-float warp = 2.6 * sin(rb * 0.37 + ra * 0.21 + 1.3) + 1.1 * sin(rb * 1.13 - ra * 0.77 + 2.1) + 0.35 * sin(rb * 3.10 + ra * 2.30);
-float phF = ra * 17.0 + warp * 1.15;
-float phM = ra * 1.55 + warp * 0.55;
-float phL = ra * 0.33 + warp * 0.30;
+// ---- P6 wind field: every pattern below is derived from the open-source height field FR_Sand / FR_GradN2D
+// (Shane "Desert Sand", Shadertoy Xs33Df - full source + attribution in SAND_PREAMBLE). No hand-rolled sine ripple grid.
+float2 rW = float2(0.848, 0.530);        // prevailing wind axis (fallback when WindDir is degenerate)
+float2 wd = WindDir.xy;
+float wdl = length(wd);
+wd = wdl > 0.001 ? wd / wdl : rW;
+float ws = saturate(WindStrength);       // gust-shaped wind level 0..1
+float wEx = max(WindStrength, 0.0);
+float gPos = dot(pm, wd);
+float gLat = dot(pm, float2(-wd.y, wd.x));
+float tW = WindPhase * 0.35;             // hash boil time (Shane's hash22 time term) driven by the wind phase
+// gust sheets racing downwind: 2 octaves of Shane's gradient noise -> broad non-repeating bands that swell / flatten
+// the ripples and sweep light over the sand
+float gustN = 0.50 + 0.90 * (FR_GradN2D(float2(gPos * 0.045 - WindPhase * 1.10, gLat * 0.020 + 3.7), tW) - 0.5)
+                   + 0.60 * (FR_GradN2D(float2(gPos * 0.014 - WindPhase * 0.42, gLat * 0.008 - 1.9), tW) - 0.5);
+float gust = smoothstep(0.30, 0.85, gustN);
+float windAmp = 1.0 + 0.55 * (gust - 0.45) * ws;
 float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
 float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
 float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
 float flatNz = saturate((Nz - 0.90) / 0.08);
 float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
-float ripAmp = 0.62 + 0.38 * sin(rb * 0.19 + ra * 0.27 + 0.9);
-float ripH = ripAmp * (fineV * (0.62 * sin(phF) + 0.20 * sin(2.0 * phF + 0.7)) + medV * (0.68 * sin(phM) + 0.24 * sin(2.0 * phM + 1.1)) + farV * 0.55 * sin(phL));
+// wind-aligned ripple coordinates (metres along / across wind) advected downwind by WindPhase (metres crept):
+float2 rp = float2(gPos - WindPhase * 0.80, gLat);
+float ripAmp = (0.62 + 0.38 * FR_GradN2D(rp * 0.14 + float2(5.3, 2.1), tW)) * windAmp;
+// three ripple scales: fine ~0.44 m crests (Shane's default scale on metre input), ~2.8 m megaripples (sand() at 0.16x,
+// the same two-scale trick Shane uses) and a 19 m noise-warped far swell
+float fFine = 0.0, fMed = 0.0, fFar = 0.0;
+if (fineV > 0.002) fFine = (FR_Sand(rp, tW) - 0.42) * 2.0;
+if (medV > 0.002) fMed = (FR_Sand(rp * 0.16 + float2(17.0, 9.0), tW + 0.8) - 0.42) * 2.0;
+float phL = rp.y * 0.33 + 1.9 * FR_GradN2D(rp * 0.013 + float2(2.2, 1.1), tW);
+if (farV > 0.002) fFar = sin(phL);
+float ripH = ripAmp * (fineV * fFine + medV * 0.75 * fMed + farV * 0.55 * fFar);
+// P6 saltation: thin grain filaments stretched along the wind. Anisotropic gradient noise (cells ~17x longer along
+// wind than across) advected ~4.5x faster than the ripple creep, thresholded down to sparse bright hopping grains.
+float saltN = FR_GradN2D(float2(gPos * 0.16 - WindPhase * 3.6, gLat * 2.7), tW * 2.0);
+float saltN2 = FR_GradN2D(float2(gPos * 0.08 - WindPhase * 3.6 + 3.3, gLat * 6.5 + 1.2), tW * 2.0);
+float streak = pow(saturate((0.65 * saltN + 0.35 * saltN2 - 0.50) / 0.30), 3.0);
+float streakW = streak * saturate(1.0 - (Depth - 2400.0) / 5200.0) * saturate(wEx * 6.0) * saturate(0.25 + wEx * (0.45 + 0.90 * gust));
 '''
 
 ALBEDO_BASE = r'''
@@ -200,6 +365,9 @@ albedo = lerp(albedo, rockCol, slope);
 float ripT = saturate(ripH * 0.5 + 0.5);
 albedo *= 1.0 + sandW * (1.0 - slope) * (0.20 * ripH);
 albedo *= lerp(float3(0.93, 0.92, 0.90), float3(1.09, 1.05, 0.98), ripT * sandW * (1.0 - slope));
+// P6: gust sheets sweep light / shade bands across the sand; saltation filaments add fine bright hopping grains.
+albedo *= 1.0 + sandW * (1.0 - slope) * 0.30 * (gust - 0.45) * ws;
+albedo += streakW * sandW * (1.0 - slope) * float3(0.62, 0.52, 0.36) * (0.80 + 0.50 * ripH);
 return float4(albedo, slope);
 '''
 
@@ -237,25 +405,36 @@ float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx *
 selBase = smoothstep(0.30, 0.70, selBase);
 float3 n = normalize(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).rgb * 2.0 - 1.0);
 float3 ln;
-// P3 procedural ripple normal (same field as the albedo ripple block)
+// P6 open-source ripple normal: FR_Sand (Shane "Desert Sand", see SAND_PREAMBLE) is the height field; its across-wind
+// slope is differenced out of the very same function, so shading crests ride exactly the albedo crests.
 float2 rW = float2(0.848, 0.530);
 float2 rP = float2(-0.530, 0.848);
-float ra = dot(pm, rP);
-float rb = dot(pm, rW);
-float warp = 2.6 * sin(rb * 0.37 + ra * 0.21 + 1.3) + 1.1 * sin(rb * 1.13 - ra * 0.77 + 2.1) + 0.35 * sin(rb * 3.10 + ra * 2.30);
-float phF = ra * 17.0 + warp * 1.15;
-float phM = ra * 1.55 + warp * 0.55;
-float phL = ra * 0.33 + warp * 0.30;
+float2 wd = WindDir.xy;
+float wdl = length(wd);
+wd = wdl > 0.001 ? wd / wdl : rW;
+rP = float2(-wd.y, wd.x);                // crest normal = across wind (follows the live wind direction)
+float ws = saturate(WindStrength);
+float gPos = dot(pm, wd);
+float gLat = dot(pm, rP);
+float tW = WindPhase * 0.35;
+float2 rp = float2(gPos - WindPhase * 0.80, gLat);
 float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
 float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
 float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
 float flatNz = saturate((Nz - 0.90) / 0.08);
 float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
-float ripAmp = 0.62 + 0.38 * sin(rb * 0.19 + ra * 0.27 + 0.9);
-float dF = 17.0 * (0.62 * cos(phF) + 0.40 * cos(2.0 * phF + 0.7));
-float dM = 1.55 * (0.68 * cos(phM) + 0.48 * cos(2.0 * phM + 1.1));
-float dL = 0.33 * 0.55 * cos(phL);
-float dhdr = ripAmp * (fineV * dF * 0.026 + medV * dM * 0.150 + farV * dL * 0.520);
+float gustN = 0.50 + 0.90 * (FR_GradN2D(float2(gPos * 0.045 - WindPhase * 1.10, gLat * 0.020 + 3.7), tW) - 0.5)
+                   + 0.60 * (FR_GradN2D(float2(gPos * 0.014 - WindPhase * 0.42, gLat * 0.008 - 1.9), tW) - 0.5);
+float gust = smoothstep(0.30, 0.85, gustN);
+float windAmp = 1.0 + 0.55 * (gust - 0.45) * ws;
+float ripAmp = (0.62 + 0.38 * FR_GradN2D(rp * 0.14 + float2(5.3, 2.1), tW)) * windAmp;
+float slopeFine = 0.0, slopeMed = 0.0, slopeFar = 0.0;
+if (fineV > 0.002) { float eF = 0.012; slopeFine = (FR_Sand(rp + float2(0.0, eF), tW) - FR_Sand(rp, tW)) / eF; }
+if (medV > 0.002) { float eM = 0.09; float2 rpM = rp * 0.16 + float2(17.0, 9.0); slopeMed = (FR_Sand(rpM + float2(0.0, eM), tW + 0.8) - FR_Sand(rpM, tW + 0.8)) / eM; }
+float phL = rp.y * 0.33 + 1.9 * FR_GradN2D(rp * 0.013 + float2(2.2, 1.1), tW);
+if (farV > 0.002) slopeFar = 0.33 * cos(phL);
+// slopeFine/Med are d(FR_Sand)/d(metres); fFine = 2*(FR_Sand-0.42) => x2; med band is weighted 0.75 and scales 0.16
+float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + farV * slopeFar * 0.300);
 '''
 
 NORMAL_LAYER = r'''
@@ -272,10 +451,59 @@ float3 nSide = normalize(Texture2DSample(RockNObj, RockNObjSampler, float2((lx +
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
-// P3: add the analytic ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y)
+// P3/P6: add the ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y); rP is the live across-wind normal
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.90);
 n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
 return n * 0.5 + 0.5;
+'''
+
+
+# P6 spindrift: curling wind-stretched sand veils sliding just above the dunes. Emissive only (unlit) so the veil
+# reads as lifted dust; masked to flat sand, faded with depth, and scaled by WindLight so it dies at night / dusk.
+EMISSIVE_SPINDRIFT = r'''
+float3 P = WorldPos;
+float2 pm = P.xy * 0.01;
+float lx = (P.x - 2200000.0) * 0.01;
+float ly = P.y * 0.01;
+float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
+float2 sUV = float2(0.5 + (P.x - 2200000.0) / 4000000.0, 0.5 + P.y / 4000000.0);
+float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1) + 0.16 * sin(lx * 0.53 + ly * 0.47 + 2.7);
+float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4) + 0.16 * sin(lx * 0.49 - ly * 0.51 + 1.1);
+float2 sUVw = sUV + float2(wobX, wobY) * (36.0 / 40000.0);
+float4 sA = Texture2DSample(SplatATex, SplatATexSampler, sUVw);
+float4 sB = Texture2DSample(SplatBTex, SplatBTexSampler, sUVw);
+float wDune = saturate(sA.r), wCoast = saturate(sA.g), wCanyon = saturate(sA.b), wWadi = saturate(sA.a);
+float wSalt = saturate(sB.r), wGravel = saturate(sB.g), wRubble = saturate(sB.b);
+float outside = saturate((max(abs(lx), abs(ly)) - 19850.0) / 450.0);
+float inMap = 1.0 - outside;
+wDune *= inMap; wCoast *= inMap; wCanyon *= inMap; wWadi *= inMap; wSalt *= inMap; wGravel *= inMap; wRubble *= inMap;
+float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
+float cov = saturate(wSum / 0.08);
+float wNorm = cov / max(wSum, 0.001);
+wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+float shiftW = wWadi * 0.40 + wRubble * 0.45 + wGravel * 0.25;
+wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
+wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
+float wBase = saturate(1.0 - cov);
+float flatNz = saturate((Nz - 0.90) / 0.08);
+float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
+float2 wd = WindDir.xy;
+float wdl = length(wd);
+wd = wdl > 0.001 ? wd / wdl : float2(0.848, 0.530);
+float gPos = dot(pm, wd);
+float gLat = dot(pm, float2(-wd.y, wd.x));
+float tW = WindPhase * 0.35;
+// P6 open-source veil: anisotropic gradient noise (Shane's gradN2D, cells stretched ~5x downwind) instead of sines
+float2 q = float2(gPos * 0.085 - WindPhase * 1.15, gLat * 0.42);
+float n1 = FR_GradN2D(q, tW);
+float n2 = FR_GradN2D(q * float2(2.3, 1.7) + float2(1.7, 4.1), tW + 1.3);
+float veil = n1 * 0.60 + n2 * 0.40;
+veil = smoothstep(0.50, 0.80, veil);
+float n3 = FR_GradN2D(float2(q.x * 0.42, q.y * 0.8) + float2(5.2, 2.6), tW * 0.6);
+veil *= 0.30 + 0.70 * smoothstep(0.35, 0.75, n3);
+float visE = saturate(1.0 - (Depth - 6500.0) / 62000.0);
+float e = veil * visE * sandW * (0.16 + 0.62 * saturate(WindStrength)) * WindLight;
+return float3(1.0, 0.84, 0.62) * e * 0.52;
 '''
 
 
@@ -295,6 +523,12 @@ def main():
             log('MISSING ' + nm)
             return
     log('terrain textures present: %d' % len(texs))
+
+    # ---- P6 wind driver: Material Parameter Collection sampled by the albedo / normal / emissive custom nodes ----
+    mpc, mpc_ids = ensure_wind_mpc()
+    if mpc is None:
+        log('ABORT: MPC_FuelWind unavailable')
+        return
 
     # ---- build custom code + parameter lists ----
     alb_code = ALBEDO_HEAD + ALBEDO_BASE
@@ -330,6 +564,13 @@ def main():
     nws = expr(mat, unreal.MaterialExpressionVertexNormalWS, -2600, 320)
     depth_node = expr(mat, unreal.MaterialExpressionPixelDepth, -2600, 900)
 
+    # P6 wind parameters (MPC_FuelWind, driven per frame by AFuelWorld::UpdateWeatherVisuals)
+    w_phase = mpc_param(mat, mpc, mpc_ids, 'WindPhase', -2600, -1120)
+    w_strength = mpc_param(mat, mpc, mpc_ids, 'WindStrength', -2600, -1060)
+    w_light = mpc_param(mat, mpc, mpc_ids, 'WindLight', -2600, -1000)
+    w_dir = mpc_param(mat, mpc, mpc_ids, 'WindDir', -2600, -940)
+    wind_in = [('WindPhase', w_phase), ('WindStrength', w_strength), ('WindDir', w_dir)]
+
     COLOR = unreal.MaterialSamplerType.SAMPLERTYPE_COLOR
     NORM = unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL
     splatA_node = tex_obj_param(mat, 'SplatATex', texs['SinaiSplatA'], COLOR, -2600, 1000)
@@ -359,8 +600,10 @@ def main():
     alb_inputs += ['Boost', 'RockBoost', 'RockTile', 'RockSharp', 'RockBias', 'Depth']
     alb_conns += [('Boost', p_boost), ('RockBoost', p_rboost), ('RockTile', p_rtile), ('RockSharp', p_rsharp),
                   ('RockBias', p_rbias), ('Depth', depth_node)]
+    alb_inputs += [nm for nm, _ in wind_in]
+    alb_conns += wind_in
     log('alb_inputs=%d %s' % (len(alb_inputs), alb_inputs))
-    custom = add_custom(mat, alb_code, alb_inputs, alb_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -1500, -320)
+    custom = add_custom(mat, alb_code, alb_inputs, alb_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -1500, -320, preamble=SAND_PREAMBLE)
     out_rgb = mask_rgba(mat, custom, True, True, True, False, -1100, -420)
     out_slope = mask_rgba(mat, custom, False, False, False, True, -1100, -240)
     MEL.connect_material_property(out_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
@@ -379,9 +622,20 @@ def main():
         y -= 55
     nrm_inputs += ['RockTile', 'RockSharp', 'RockBias', 'Depth']
     nrm_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
+    nrm_inputs += [nm for nm, _ in wind_in]
+    nrm_conns += wind_in
     log('nrm_inputs=%d %s' % (len(nrm_inputs), nrm_inputs))
-    custom_n = add_custom(mat, nrm_code, nrm_inputs, nrm_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 520)
+    custom_n = add_custom(mat, nrm_code, nrm_inputs, nrm_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 520, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_n, '', unreal.MaterialProperty.MP_NORMAL)
+
+    # P6 spindrift emissive: wind-blown sand veils above the dunes (shader-only, no texture cost beyond the 2 splats)
+    em_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'Depth', 'WindPhase', 'WindStrength', 'WindLight', 'WindDir']
+    em_conns = [('WorldPos', wp), ('NormalWS', nws), ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
+                ('Depth', depth_node), ('WindPhase', w_phase), ('WindStrength', w_strength), ('WindLight', w_light),
+                ('WindDir', w_dir)]
+    log('em_inputs=%d %s' % (len(em_inputs), em_inputs))
+    custom_e = add_custom(mat, EMISSIVE_SPINDRIFT, em_inputs, em_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 900, preamble=SAND_PREAMBLE)
+    MEL.connect_material_property(custom_e, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
     lerp_rough = expr(mat, unreal.MaterialExpressionLinearInterpolate, -640, 1380)
     MEL.connect_material_expressions(p_rsand, '', lerp_rough, 'A')
@@ -400,7 +654,7 @@ def main():
     except Exception as ex:
         log('recompile deferred: %s' % ex)
     EAL.save_loaded_asset(mat)
-    log('M_SinaiTerrain rebuilt P3: procedural aeolian ripples (3 scales, albedo + normal), no-lattice selector, brighter dark layers')
+    log('M_SinaiTerrain rebuilt P6: wind-driven sand flow via MPC_FuelWind (ripple creep, gust sheets, saltation, spindrift emissive)')
 
 
 main()
