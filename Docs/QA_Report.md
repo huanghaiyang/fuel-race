@@ -646,3 +646,22 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
     - 对照运行：`p19_perf2`（未带 Fast，机器负载高时 108 s）、`p19_perf4`（ZenServer 启动卡死重试后 200 s 超时）—— 说明剩余耗时受机器负载 + Zen/DDC 启动波动主导。
 11. **photo 回归（`Screenshots/QA_p19_photo`，12 张，elapsed≈258 s）vs `QA_p18_photo`**：SS02–SS10 共 11 张 mean 差 ≤0.1、dark% 差 ≤0.02、hf 差 ≤0.5；SS01_Start mean 124.5→136.8 / dark 13.88%→4.90%（顶部 1/3 亮度 169.5 vs 169.5、中部 126.5 vs 128.0、底部 62.4 vs 92.9）—— 差异来自倒计时开场镜头的飞入相机相位（各车在画面中占比不同）以及 dev-grid HUD 行默认不再绘制，场景光照/贴图一致。目检 SS01 无贴图丢失/穿模。
 12. **perf 模式**（`p19_perfrun`，1920×1080，`-AutoRaceTime=12`）：`PERF avg=50.00 ms (20.0 fps) frames=240 window=12.0s mode=perf`（旧基线 p1perf 为 1600×900，分辨率/内容/机器负载不同，不可直接对比）。
+
+## P9 (2026-12-23) 标题 / 菜单画面重新实现（电影级 Key Art + 实时氛围层 + 真渐变）
+
+**背景**：P5 的标题背景是纯 Canvas 程序化矢量落日（渐变条 + 几个同心圆 Disc + 正弦沙丘剪影），在编辑器 PIE 里一眼就是占位图级别；同时 `FFuelHudPainter::GradHorizontal / GradVertical` 用 28–32 块半透明 Tile 拼接，在亮背景上出现 37 px 的竖向接缝和横向色带。
+
+1. **主视觉资产**：新生成 2048×1152 电影级 key art（黄昏西奈沙丘 + 橙色拉力皮卡俯冲 + 逆光沙尘 + 层叠沙丘远山，左侧留暗部负空间），落盘 `ArtSource/UI/T_TitleKeyArt.png`，由 `Tools/import_title_keyart.py`（可远程执行/可 commandlet，幂等）导入 `/Game/FuelRace/UI/T_TitleKeyArt`：`TC_BC7` / sRGB / `TEXTUREGROUP_UI` / 允许 mips / `never_stream` / Clamp / MaxSize 2048。
+2. **运行时绘制**（`FuelPlayerController.cpp::DrawTitleBackdrop`）：
+   - 新 `FFuelHudPainter::Image()`（`FCanvasTileItem + FTexture* + UV 窗口`，Opaque）绘制 cover-fit 底图，按视口宽高比裁切；
+   - 缓慢 Ken-Burns：`Zoom = 0.86 + 0.10·(0.5+0.5·sin(0.05t))`，`U0/V0` 在剩余范围内 ±0.42 正弦漂移（全程不出图界）；
+   - 实时氛围层：右上落日位置的呼吸光晕（两层 Disc，α 0.03+0.02·sin(0.42t)）+ 两条缓慢飘移的暖色沙尘幕（22 段 sin² 包络的软边条带，α≈0.03）；
+   - 底部渐隐 0.32H/α0.86 + 顶部 0.11H/α0.45；左侧文字区遮罩仍由 `DrawMenuBackdrop`（Root 页 1180 px）负责；
+   - 资产缺失时回退 P5 程序化落日（旧代码原样保留）。
+   - 标题阶段依旧零世界数据（只多读 1 张 UI 贴图），符合 P5「进入游戏不加载场景」。
+3. **真渐变**：`GradHorizontal / GradVertical` 从「N 块半透明 Tile 叠加（+0.6 px 重叠）」改为单次 `FCanvasTriangleItem`（`GWhiteTexture` + 逐顶点颜色插值的三角形条带，横 16 段 / 竖 12 段），消除竖向接缝与横向分层；所有 HUD 页面的渐变同步受益（签名不变，`Steps` 参数保留不用）。新增 `#include "Engine/Texture2D.h"`、`#include "GlobalRenderResources.h"`。
+4. **验证（编辑器活体 PIE，远程 Python 起 PIE + 桌面截图）**：
+   - `Screenshots/QA_p9_title/Title_Root_KeyArt.png`（PIE 视口 2604×1728 原始像素裁剪）：标题页显示 key art + 菜单，文字可读；1280 宽预览 `.tmp/patch/p9_title_preview.jpg`。
+   - 放大检查顶部区域 `.tmp/patch/title_top_crop.png`（改前：37 px 竖缝 + 横带）→ `.tmp/patch/title_top_crop2.png`（改后：平滑无带）。
+   - 菜单可用：模拟输入 ENTER 进入「选择地形」页，`SINAI DESERT / PRIME RIDGE` 两卡片下仍是 key art 暗化背景（截图 `.tmp/patch/editor_pie3.jpg`）。
+   - 编译：`FuelRaceEditor Win64 Development` 成功（Live Coding 热补丁尝试失败：`LiveCodingConsole.log` 只到 `Creating patch`，改用关编辑器 → UBT → 重开编辑器）。

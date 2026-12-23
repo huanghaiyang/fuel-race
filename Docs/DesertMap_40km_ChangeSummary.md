@@ -185,3 +185,10 @@
 - **加载管线重叠**（`FuelGameMode.cpp::TickLoading`）：prefetch 至少 0.30 s 即与 WorldBuild 重叠（门控仍等 `bPrefetchDone`）；WorldBuild 0.20 s 窗口内连续合帧跑便宜步骤，>0.20 s 的单步独占一帧；构建日志带 `(t=%.2fs)` 时间戳。
 - **运行时检查**：车辙/旗帜布料/DevGrid 标签/可撞件均为有界增量更新，无每帧重型地形循环，未加运行时代码。
 - **QA**：`Screenshots/QA_p19_perf3` boot 8 张，`LOAD complete in 32.00s`（P7 基线 36 s），12 步构建 t=0→12.45 s；B04–B06b 亮度差 ≤0.1、B07 mean -0.8；`Screenshots/QA_p19_photo` 12 张 vs `QA_p18_photo`：SS02–SS10 差 ≤0.1（SS01 差来自倒计时飞入相机相位 + dev-grid 读数默认关闭）；perf `p19_perfrun`：1920×1080 下 avg 50.00 ms / 20.0 fps。
+
+## P9 (2026-12-23) 标题 / 菜单画面重新实现
+
+- **主视觉**：`ArtSource/UI/T_TitleKeyArt.png`（2048×1152 电影级 key art：黄昏西奈沙丘 + 橙色拉力皮卡 + 逆光沙尘）→ `Tools/import_title_keyart.py` 导入 `/Game/FuelRace/UI/T_TitleKeyArt`（BC7 / sRGB / UI 组 / never_stream / Clamp，mips 开）。
+- **`DrawTitleBackdrop` 重写**：`FFuelHudPainter::Image()` cover-fit 绘制 + Ken-Burns 缓慢推拉/平移 + 落日呼吸光晕 + 两条漂移沙尘幕 + 底部/顶部渐隐；缺资产时回退 P5 程序化落日；标题仍零世界数据（只读 1 张 UI 贴图）。
+- **渐变重做**：`GradHorizontal / GradVertical` 改为 `FCanvasTriangleItem` 逐顶点颜色插值（横 16 / 竖 12 段），消除 37 px 竖缝与横向色带，全局 HUD 受益。
+- **验证**：编辑器 PIE 实拍 `Screenshots/QA_p9_title/Title_Root_KeyArt.png`；顶部区域改前/改后对比 `.tmp/patch/title_top_crop.png` → `title_top_crop2.png`；ENTER 进入「选择地形」页背景同套 key art 暗化（`.tmp/patch/editor_pie3.jpg`）。

@@ -8,7 +8,9 @@
 #include "HAL/IConsoleManager.h"
 #include "Engine/Canvas.h"
 #include "Engine/World.h"
+#include "Engine/Texture2D.h"
 #include "CanvasItem.h"
+#include "GlobalRenderResources.h"
 #include "Engine/Engine.h"
 #include "Styling/CoreStyle.h"
 #include "Framework/Application/SlateApplication.h"
@@ -114,6 +116,15 @@ struct FFuelHudPainter
 		Canvas->DrawItem(T);
 	}
 
+	// P9: textured tile (cover-fit backdrop art / key visuals). UV window in [0,1].
+	void Image(const UTexture2D* Tex, float x, float y, float w, float h, float U0, float V0, float U1, float V1) const
+	{
+		if (!Tex || !Tex->GetResource() || w <= 0.f || h <= 0.f) return;
+		FCanvasTileItem T(FVector2D(x * S, y * S), Tex->GetResource(), FVector2D(w * S, h * S), FVector2D(U0, V0), FVector2D(U1, V1), FLinearColor::White);
+		T.BlendMode = SE_BLEND_Opaque;
+		Canvas->DrawItem(T);
+	}
+
 	void Line(float x1, float y1, float x2, float y2, const FLinearColor& C, float Thick = 1.5f) const
 	{
 		if (C.A <= 0.001f) return;
@@ -177,26 +188,67 @@ struct FFuelHudPainter
 		Canvas->DrawItem(Item);
 	}
 
+	const FLinearColor InkColor(const FLinearColor& C, float A) const { return FLinearColor(C.R, C.G, C.B, FMath::Clamp(A, 0.f, 1.f)); }
+
+	// P9: gradients are now real per-vertex interpolated triangle strips (one batched draw, smooth in the interior of
+	// every cell) instead of stacks of translucent tiles: the old stepped version showed 30+ px vertical seams and
+	// horizontal bands on bright backdrops (the title key art made them obvious).
 	void GradHorizontal(float x, float y, float w, float h, const FLinearColor& C, bool bOpaqueAtLeft = true, int32 Steps = 28) const
 	{
-		for (int32 i = 0; i < Steps; ++i)
+		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
+		const int32 N = 16;
+		TArray<FCanvasUVTri> Tris;
+		Tris.Reserve(N * 2);
+		const float XS = x * S, Y0 = y * S, Y1 = (y + h) * S;
+		for (int32 i = 0; i < N; ++i)
 		{
-			const float T0 = (float)i / (float)Steps;
-			const float T1 = (float)(i + 1) / (float)Steps;
-			const float A = bOpaqueAtLeft ? (1.f - T0) : T0;
-			Tile(x + w * T0, y, w * (T1 - T0) + 0.6f, h, FLinearColor(C.R, C.G, C.B, C.A * A * A));
+			const float T0 = (float)i / (float)N;
+			const float T1 = (float)(i + 1) / (float)N;
+			const float A0 = bOpaqueAtLeft ? (1.f - T0) : T0;
+			const float A1 = bOpaqueAtLeft ? (1.f - T1) : T1;
+			const FLinearColor C0 = InkColor(C, C.A * A0 * A0);
+			const FLinearColor C1 = InkColor(C, C.A * A1 * A1);
+			const float X0 = XS + w * S * T0, X1 = XS + w * S * T1;
+			FCanvasUVTri A, B;
+			A.V0_Pos = FVector2D(X0, Y0); A.V0_UV = FVector2D(0, 0); A.V0_Color = C0;
+			A.V1_Pos = FVector2D(X1, Y0); A.V1_UV = FVector2D(1, 0); A.V1_Color = C1;
+			A.V2_Pos = FVector2D(X1, Y1); A.V2_UV = FVector2D(1, 1); A.V2_Color = C1;
+			B.V0_Pos = FVector2D(X0, Y0); B.V0_UV = FVector2D(0, 0); B.V0_Color = C0;
+			B.V1_Pos = FVector2D(X1, Y1); B.V1_UV = FVector2D(1, 1); B.V1_Color = C1;
+			B.V2_Pos = FVector2D(X0, Y1); B.V2_UV = FVector2D(0, 1); B.V2_Color = C0;
+			Tris.Add(A); Tris.Add(B);
 		}
+		FCanvasTriangleItem Item(Tris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
 	}
 
 	void GradVertical(float x, float y, float w, float h, const FLinearColor& C, float AStart, float AEnd, int32 Steps = 12) const
 	{
-		for (int32 i = 0; i < Steps; ++i)
+		if (w <= 0.f || h <= 0.f) return;
+		const int32 N = 12;
+		TArray<FCanvasUVTri> Tris;
+		Tris.Reserve(N * 2);
+		const float X0 = x * S, X1 = (x + w) * S, YS = y * S;
+		for (int32 i = 0; i < N; ++i)
 		{
-			const float T0 = (float)i / (float)Steps;
-			const float T1 = (float)(i + 1) / (float)Steps;
-			const float A = FMath::Lerp(AStart, AEnd, T0);
-			Tile(x, y + h * T0, w, h * (T1 - T0) + 0.6f, FLinearColor(C.R, C.G, C.B, A));
+			const float T0 = (float)i / (float)N;
+			const float T1 = (float)(i + 1) / (float)N;
+			const FLinearColor C0 = InkColor(C, FMath::Lerp(AStart, AEnd, T0));
+			const FLinearColor C1 = InkColor(C, FMath::Lerp(AStart, AEnd, T1));
+			const float Y0 = YS + h * S * T0, Y1 = YS + h * S * T1;
+			FCanvasUVTri A, B;
+			A.V0_Pos = FVector2D(X0, Y0); A.V0_UV = FVector2D(0, 0); A.V0_Color = C0;
+			A.V1_Pos = FVector2D(X1, Y0); A.V1_UV = FVector2D(1, 0); A.V1_Color = C0;
+			A.V2_Pos = FVector2D(X1, Y1); A.V2_UV = FVector2D(1, 1); A.V2_Color = C1;
+			B.V0_Pos = FVector2D(X0, Y0); B.V0_UV = FVector2D(0, 0); B.V0_Color = C0;
+			B.V1_Pos = FVector2D(X1, Y1); B.V1_UV = FVector2D(1, 1); B.V1_Color = C1;
+			B.V2_Pos = FVector2D(X0, Y1); B.V2_UV = FVector2D(0, 1); B.V2_Color = C1;
+			Tris.Add(A); Tris.Add(B);
 		}
+		FCanvasTriangleItem Item(Tris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
 	}
 };
 
@@ -763,6 +815,52 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 {
 	const float W = P.DW, H = P.DH;
 	const float T = (float)FPlatformTime::Seconds();
+	// ---- P9 title re-implementation: one 2K cinematic key visual (/Game/FuelRace/UI/T_TitleKeyArt, source
+	// ArtSource/UI/T_TitleKeyArt.png) painted cover-fit with a slow Ken-Burns push-in + pan, a breathing sun glow over
+	// the key art's sun (top-right) and two slowly drifting warm dust curtains above the horizon. Still zero world /
+	// terrain / mesh data at the title: only this single texture is touched. The P5 procedural sunset below stays as
+	// the fallback when the asset is missing.
+	static TWeakObjectPtr<UTexture2D> KeyArtCache;
+	if (!KeyArtCache.IsValid()) KeyArtCache = LoadObject<UTexture2D>(nullptr, TEXT("/Game/FuelRace/UI/T_TitleKeyArt.T_TitleKeyArt"));
+	UTexture2D* KeyArt = KeyArtCache.Get();
+	if (KeyArt && KeyArt->GetResource())
+	{
+		const float ImgAspect = 2048.f / 1152.f;
+		const float ViewAspect = W / FMath::Max(1.f, H);
+		float USpan = 1.f, VSpan = 1.f;
+		if (ViewAspect > ImgAspect) VSpan = ImgAspect / ViewAspect; else USpan = ViewAspect / ImgAspect;
+		const float Zoom = 0.86f + 0.10f * (0.5f + 0.5f * FMath::Sin(T * 0.05f));
+		USpan *= Zoom; VSpan *= Zoom;
+		const float U0 = (0.5f + 0.42f * FMath::Sin(T * 0.031f + 0.4f)) * (1.f - USpan);
+		const float V0 = (0.5f + 0.42f * FMath::Sin(T * 0.023f)) * (1.f - VSpan);
+		P.Image(KeyArt, 0.f, 0.f, W, H, U0, V0, U0 + USpan, V0 + VSpan);
+
+		const float Pulse = 0.5f + 0.5f * FMath::Sin(T * 0.42f);
+		P.Disc(W * 0.925f, H * 0.085f, H * 0.34f, FLinearColor(1.f, 0.66f, 0.34f, 0.026f + 0.020f * Pulse), 40);
+		P.Disc(W * 0.925f, H * 0.085f, H * 0.16f, FLinearColor(1.f, 0.80f, 0.52f, 0.030f + 0.022f * Pulse), 36);
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const float Ph = T * (0.020f - 0.007f * (float)i) + (float)i * 1.7f;
+			const float Cx = W * (0.32f + 0.36f * (float)i) + FMath::Sin(Ph) * W * 0.10f;
+			const float Cy = H * (0.60f + 0.035f * (float)i) + FMath::Sin(Ph * 1.31f + 0.7f) * H * 0.012f;
+			const float Cw = W * (0.52f - 0.10f * (float)i);
+			const float Ch = H * (0.050f + 0.018f * (float)i);
+			const float A0 = 0.028f + 0.012f * FMath::Sin(Ph * 0.9f + 1.3f);
+			const int32 Steps = 22;
+			for (int32 k = 0; k < Steps; ++k)
+			{
+				const float u = ((float)k + 0.5f) / (float)Steps;
+				const float Env = FMath::Sin(u * PI);
+				const float A = A0 * Env * Env;
+				if (A > 0.002f) P.Tile(Cx - Cw * 0.5f + Cw * (float)k / (float)Steps, Cy - Ch, Cw / (float)Steps + 0.6f, Ch * 2.f, FLinearColor(1.f, 0.78f, 0.50f, A));
+			}
+		}
+		P.GradVertical(0.f, H - H * 0.32f, W, H * 0.32f, FLinearColor(0.006f, 0.008f, 0.016f, 1.f), 0.f, 0.86f, 16);
+		P.GradVertical(0.f, 0.f, W, H * 0.11f, FLinearColor(0.006f, 0.008f, 0.016f, 1.f), 0.45f, 0.f, 10);
+		return;
+	}
+
+	// ---- fallback: P5 procedural desert-dusk sunset ----
 	const float Horizon = H * 0.655f;
 
 	// --- sky: cool zenith -> dusty violet -> hot amber band sitting on the horizon
