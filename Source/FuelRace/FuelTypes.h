@@ -20,7 +20,9 @@ enum class EFuelFlow : uint8
 	Racing,
 	Paused,
 	Results,
-	FreeRide
+	FreeRide,
+	/** P5: resource loading / world build pipeline (loading screen). Only entered when the player commits to play. */
+	Loading
 };
 
 UENUM(BlueprintType)

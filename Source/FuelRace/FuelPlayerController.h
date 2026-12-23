@@ -49,6 +49,10 @@ private:
 	void UpdatePadFeedback(float Dt);
 	void DrawLegend(const FFuelHudPainter& P, float X, float Y, const TArray<FLegendEntry>& Items, bool bLastPrimary = false) const;
 
+	// P5: procedural, asset-free title backdrop drawn while GM->World is still nullptr (the title menu no
+	// longer builds the 3D world), plus the resource loading screen (EFuelFlow::Loading).
+	void DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode* GM);
+	void DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM);

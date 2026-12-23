@@ -19,6 +19,13 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
 #include "GameFramework/HUD.h"
+// P5 loading pipeline
+#include "Engine/StreamableManager.h"
+#include "Engine/AssetManager.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "AssetRegistry/AssetData.h"
+#include "AssetCompilingManager.h"
+#include "ShaderCompiler.h"
 
 namespace
 {
@@ -72,6 +79,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("overview")) AutoMode = 13;
 		else if (ModeStr == TEXT("daycycle")) AutoMode = 14;
 		else if (ModeStr == TEXT("menutour")) AutoMode = 15;
+		else if (ModeStr == TEXT("boot")) AutoMode = 16; // P5: deferred-load boot flow (title w/o world -> loading -> race)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -155,12 +163,42 @@ void AFuelGameMode::BeginPlay()
 	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
-	// Build the open world
+	// P5: the interactive boot does NOT build the world here. The title / location / event menus are pure 2D
+	// (canvas HUD over a procedural backdrop); terrain, meshes, textures and the vehicle are only loaded when the
+	// player commits to play, through the loading pipeline (BeginLoading -> TickLoading -> FinishLoading).
+	// Automated capture tours keep the eager world + showcase so their fixed timelines stay intact; the "boot"
+	// tour (AutoMode 16) exercises the deferred interactive flow end-to-end.
+	Flow = EFuelFlow::Menu;
+	Page = EFuelPage::Root;
+	RootIndex = 0;
+	if (bAutoDemo && AutoMode != 16)
+	{
+		BuildWorldImmediate();
+	}
+	else
+	{
+		World = nullptr;
+		Player = nullptr;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Title ready: world NOT loaded (deferred until play). Events=%d Vehicles=%d"), EventCount, FFuelVehicles::Count());
+	}
+}
+
+void AFuelGameMode::BuildWorldImmediate()
+{
+	// Legacy eager path: spawn AFuelWorld (its BeginPlay runs the full BuildWorld synchronously), then the showcase.
 	FActorSpawnParameters Sp;
 	Sp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	World = GetWorld()->SpawnActor<AFuelWorld>(AFuelWorld::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, Sp);
+	SpawnShowcaseActors();
+}
 
-	// Spawn the player vehicle in the showroom
+void AFuelGameMode::SpawnShowcaseActors()
+{
+	if (!World || Player) return;
+	FActorSpawnParameters Sp;
+	Sp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	// Player vehicle in the hub showroom
 	const FVector ShowPos = GetShowcasePos();
 	const FVector Forward = GetShowcaseForward();
 	Player = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(ShowPos.X, ShowPos.Y, 20000.f), FRotator::ZeroRotator, Sp);
@@ -178,19 +216,202 @@ void AFuelGameMode::BeginPlay()
 	}
 	SpawnAIVehicles();
 
-	// Initial state: title screen over the hub showcase
-	Flow = EFuelFlow::Menu;
-	Page = EFuelPage::Root;
-	RootIndex = 0;
-	if (World)
-	{
-		World->ShowRoute(-1);
-		World->SetWeather(EFuelWeather::Clear, true);
-		World->SetCachesVisible(false);
-		World->SetCheckpointMarker(0, 0, false);
-	}
+	World->ShowRoute(-1);
+	World->SetWeather(EFuelWeather::Clear, true);
+	World->SetCachesVisible(false);
+	World->SetCheckpointMarker(0, 0, false);
 	ConfigureShowroom(false);
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] GameMode ready. Events=%d Vehicles=%d"), EventCount, FFuelVehicles::Count());
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] GameMode ready. Events=%d Vehicles=%d"), FFuelEvents::Count(), FFuelVehicles::Count());
+}
+
+// =====================================================================================================================
+// P5 loading pipeline
+// =====================================================================================================================
+
+void AFuelGameMode::BeginLoading(EFuelLoadTarget Target)
+{
+	if (Flow == EFuelFlow::Loading) return;
+	LoadTarget = Target;
+	Flow = EFuelFlow::Loading;
+	LoadPhase = EFuelLoadPhase::WaitIndex;
+	LoadWorldStep = 0;
+	const float Now = (float)FPlatformTime::Seconds();
+	LoadStartTime = Now;
+	LoadPhaseStart = Now;
+	LoadProgress = 0.02f;
+	LoadShownProgress = 0.f;
+	LoadAssetTotal = 0;
+	LoadAssetLoaded = 0;
+	LoadReadyFrames = 0;
+	LoadStageText = TEXT("INDEXING GAME RESOURCES");
+	LoadHandle.Reset();
+	PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD begin: target=%d world=%d"), (int32)Target, World ? 1 : 0);
+}
+
+void AFuelGameMode::TickLoading(float Dt)
+{
+	if (Flow != EFuelFlow::Loading) return;
+	const float Now = (float)FPlatformTime::Seconds();
+	const float PhaseElapsed = Now - LoadPhaseStart;
+	float Target = LoadProgress;
+
+	switch (LoadPhase)
+	{
+	case EFuelLoadPhase::WaitIndex:
+	{
+		Target = 0.03f;
+		// Asset registry discovery (first launch may still be scanning Content/); bounded wait.
+		IAssetRegistry* Reg = IAssetRegistry::Get();
+		const bool bIndexing = Reg && Reg->IsLoadingAssets();
+		if (!bIndexing || PhaseElapsed > 3.0f)
+		{
+			// Enter Prefetch: request every game package asynchronously at high priority. The returned handle pins
+			// the loaded packages (bManageActiveHandle) until FinishLoading(), so nothing can be GC'd while the
+			// world build steps below still reference by path.
+			TArray<FSoftObjectPath> Paths;
+			if (Reg)
+			{
+				TArray<FAssetData> Assets;
+				Reg->GetAssetsByPath(FName(TEXT("/Game/FuelRace")), Assets, true, false);
+				TSet<FName> Seen;
+				for (const FAssetData& A : Assets)
+				{
+					if (!A.PackageName.IsNone() && !Seen.Contains(A.PackageName))
+					{
+						Seen.Add(A.PackageName);
+						Paths.Add(A.GetSoftObjectPath());
+					}
+				}
+			}
+			LoadAssetTotal = Paths.Num();
+			LoadAssetLoaded = 0;
+			if (Paths.Num() > 0)
+			{
+				LoadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority, true, false, TEXT("FuelP5Preload"));
+			}
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch: %d packages requested (handle=%d) after %.2fs index wait"), Paths.Num(), LoadHandle.IsValid() ? 1 : 0, PhaseElapsed);
+			LoadPhase = EFuelLoadPhase::Prefetch;
+			LoadPhaseStart = Now;
+			LoadStageText = TEXT("PRELOADING TEXTURES, MESHES & AUDIO");
+		}
+		break;
+	}
+	case EFuelLoadPhase::Prefetch:
+	{
+		const bool bHas = LoadHandle.IsValid();
+		const float HP = bHas ? FMath::Clamp(LoadHandle->GetProgress(), 0.f, 1.f) : 1.f;
+		LoadAssetLoaded = FMath::RoundToInt(HP * (float)LoadAssetTotal);
+		Target = 0.05f + 0.40f * HP;
+		if (!bHas || LoadHandle->HasLoadCompleted() || HP >= 0.999f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch done: %d/%d packages in %.2fs"), LoadAssetLoaded, LoadAssetTotal, PhaseElapsed);
+			LoadPhase = EFuelLoadPhase::WorldBuild;
+			LoadPhaseStart = Now;
+			LoadStageText = AFuelWorld::BuildStepName(0);
+		}
+		break;
+	}
+	case EFuelLoadPhase::WorldBuild:
+	{
+		if (!World)
+		{
+			// Deferred spawn so AFuelWorld::BeginPlay does not run the monolithic build; TickLoading drives the steps.
+			AFuelWorld* W = GetWorld()->SpawnActorDeferred<AFuelWorld>(AFuelWorld::StaticClass(), FTransform::Identity, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+			if (W)
+			{
+				W->bManualBuild = true;
+				UGameplayStatics::FinishSpawningActor(W, FTransform::Identity);
+				World = W;
+			}
+		}
+		if (World && LoadWorldStep < AFuelWorld::NumBuildSteps())
+		{
+			const int32 Step = LoadWorldStep;
+			const double T0 = FPlatformTime::Seconds();
+			LoadStageText = AFuelWorld::BuildStepName(Step);
+			World->RunBuildStep(Step);
+			const double T1 = FPlatformTime::Seconds();
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD build step %d/%d '%s' %.2fs"), Step + 1, AFuelWorld::NumBuildSteps(), AFuelWorld::BuildStepName(Step), T1 - T0);
+			++LoadWorldStep;
+		}
+		Target = 0.45f + 0.45f * ((float)LoadWorldStep / (float)AFuelWorld::NumBuildSteps());
+		if (World && LoadWorldStep >= AFuelWorld::NumBuildSteps())
+		{
+			LoadPhase = EFuelLoadPhase::SpawnActors;
+			LoadStageText = TEXT("DEPLOYING VEHICLES");
+		}
+		break;
+	}
+	case EFuelLoadPhase::SpawnActors:
+	{
+		Target = 0.92f;
+		SpawnShowcaseActors();
+		LoadPhase = EFuelLoadPhase::WaitReady;
+		LoadPhaseStart = Now;
+		LoadReadyFrames = 0;
+		LoadStageText = TEXT("STREAMING TEXTURES & SHADERS");
+		break;
+	}
+	case EFuelLoadPhase::WaitReady:
+	{
+		// Ready gate: let async asset compilation + shader jobs drain (bounded) and hold the screen briefly so the
+		// bar actually reads 100 % before the track fades in -- the player cannot enter play before this.
+		int32 Remaining = FAssetCompilingManager::Get().GetNumRemainingAssets();
+		if (GShaderCompilingManager) Remaining += GShaderCompilingManager->GetNumRemainingJobs();
+		++LoadReadyFrames;
+		LoadStageText = Remaining > 0 ? FString::Printf(TEXT("STREAMING TEXTURES & SHADERS  //  %d JOBS"), Remaining) : FString(TEXT("READY TO ENTER"));
+		Target = 0.92f + 0.08f * FMath::Clamp(PhaseElapsed / 1.2f, 0.f, 1.f);
+		// Hold the screen for >= 1.25 s with the bar essentially full: gives streaming/shader warm-up a moment and
+		// makes the "ready" state visible before the track fades in (the player still cannot skip or enter early).
+		const bool bVisualOk = PhaseElapsed >= 1.25f && LoadReadyFrames >= 3 && LoadShownProgress >= 0.97f;
+		const bool bCompileOk = Remaining == 0 || PhaseElapsed > 8.f;
+		if (bVisualOk && bCompileOk)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD ready gate passed after %.2fs (remaining compile jobs=%d)"), PhaseElapsed, Remaining);
+			FinishLoading();
+			return;
+		}
+		break;
+	}
+	default: break;
+	}
+
+	// Smooth, monotonic progress: ease towards the phase target (never backwards).
+	LoadProgress = FMath::Clamp(Target, 0.f, 1.f);
+	const float Rate = FMath::Clamp(Dt * 5.5f, 0.f, 1.f);
+	LoadShownProgress = FMath::Max(LoadShownProgress, FMath::Lerp(LoadShownProgress, LoadProgress, Rate));
+	LoadShownProgress = FMath::Clamp(LoadShownProgress, 0.f, 0.985f);
+}
+
+void AFuelGameMode::FinishLoading()
+{
+	const EFuelLoadTarget Target = LoadTarget;
+	LoadTarget = EFuelLoadTarget::None;
+	LoadHandle.Reset(); // the built world holds its own references now; drop the preload pin
+	LoadPhase = EFuelLoadPhase::None;
+	LoadShownProgress = 1.f;
+	const float Total = (float)FPlatformTime::Seconds() - LoadStartTime;
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD complete in %.2fs (packages=%d, world=%d, player=%d) -> target=%d"), Total, LoadAssetTotal, World ? 1 : 0, Player ? 1 : 0, (int32)Target);
+	if (Target == EFuelLoadTarget::FreeRide)
+	{
+		StartFreeRide();
+	}
+	else if (Target == EFuelLoadTarget::Garage)
+	{
+		RootIndex = 2;
+		ReturnToMenu(EFuelPage::Garage);
+	}
+	else
+	{
+		StartEvent(EventIndex);
+	}
+	if (Flow == EFuelFlow::Loading)
+	{
+		// Defensive: the pending action refused to start (should not happen once the world/player exist).
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] LOAD complete but pending action did not start; returning to title."));
+		ReturnToMenu(EFuelPage::Root);
+	}
 }
 
 void AFuelGameMode::SpawnAIVehicles()
@@ -349,6 +570,7 @@ void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 
 void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 {
+	if (Flow == EFuelFlow::Loading) return; // P5: input locked while resources load / the world builds
 	if (Flow == EFuelFlow::Countdown || Flow == EFuelFlow::Racing || Flow == EFuelFlow::FreeRide) return;
 
 	switch (Page)
@@ -365,7 +587,8 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 			if (RootIndex == 0)
 			{
-				// P2: race entry now opens the location picker first (location -> track).
+				// P2: race entry now opens the location picker first (location -> track). Both pages are pure 2D,
+				// so this works on the world-less title screen; the world only loads once a track is confirmed.
 				Page = EFuelPage::Locations;
 				LocationIndex = LocationOfEvent(FMath::Clamp(SelectedEvent, 0, FFuelEvents::Count() - 1));
 				EventIndex = LocationEventAt(LocationIndex, 0);
@@ -374,15 +597,27 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			}
 			else if (RootIndex == 1)
 			{
-				StartFreeRide();
+				// P5: free ride triggers the loading pipeline; StartFreeRide() runs when everything is ready.
+				if (World && Player) StartFreeRide();
+				else BeginLoading(EFuelLoadTarget::FreeRide);
 			}
 			else if (RootIndex == 2)
 			{
-				Page = EFuelPage::Garage;
-				GarageVehicle = FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1);
-				GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
-				if (World) World->ShowRoute(-1);
-				ConfigureShowroom(true);
+				if (World && Player)
+				{
+					Page = EFuelPage::Garage;
+					GarageVehicle = FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1);
+					GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
+					if (World) World->ShowRoute(-1);
+					ConfigureShowroom(true);
+				}
+				else
+				{
+					// Showroom needs the world: open the garage page through the loading pipeline.
+					GarageVehicle = FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1);
+					GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
+					BeginLoading(EFuelLoadTarget::Garage);
+				}
 			}
 			else if (RootIndex == 3)
 			{
@@ -445,7 +680,16 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		if (bConfirm)
 		{
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.75f);
-			StartEvent(EventIndex);
+			if (World && Player)
+			{
+				StartEvent(EventIndex);
+			}
+			else
+			{
+				// P5: the world is not loaded on the title/selection screens. Confirming the track starts the
+				// loading pipeline; FinishLoading() calls StartEvent(EventIndex) once everything is ready.
+				BeginLoading(EFuelLoadTarget::Event);
+			}
 		}
 		else if (bBack)
 		{
@@ -1297,6 +1541,14 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	if (BannerTime > 0.f) BannerTime = FMath::Max(0.f, BannerTime - Dt);
 	if (GoFlash > 0.f) GoFlash = FMath::Max(0.f, GoFlash - Dt);
 
+	// P5: the loading screen owns the frame while the world is half-built; keep the gameplay flow out of Tick.
+	if (Flow == EFuelFlow::Loading)
+	{
+		TickLoading(Dt);
+		if (bAutoDemo) TickAutoDemo(Dt);
+		return;
+	}
+
 	if (Flow == EFuelFlow::Countdown && Player)
 	{
 		CountdownTime -= Dt;
@@ -1476,6 +1728,59 @@ namespace
 
 void AFuelGameMode::TickAutoDemo(float Dt)
 {
+	// P5: deferred-boot tour (`-AutoDemo -AutoMode=16|boot`): proves the title/location/event menus run with NO world
+	// (World == nullptr), then walks the loading pipeline (registry -> async prefetch -> stepwise world build ->
+	// spawn -> ready gate) and captures the loading screen, then confirms the race starts with a ready world.
+	if (AutoMode == 16)
+	{
+		if (AutoStage == 0) { AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0; UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA start: world=%d player=%d"), World ? 1 : 0, Player ? 1 : 0); return; }
+		if (AutoStage == 1)
+		{
+			AutoStageTime += Dt;
+			switch (AutoShotIdx)
+			{
+			case 0: if (AutoStageTime >= 2.2f) { UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA title shot: world=%d player=%d"), World ? 1 : 0, Player ? 1 : 0); TakeShot(TEXT("B01_Title_NoWorld")); ++AutoShotIdx; } break;
+			case 1: if (AutoStageTime >= 3.3f) { MenuInput(0, 0, true, false); ++AutoShotIdx; } break;
+			case 2: if (AutoStageTime >= 4.9f) { TakeShot(TEXT("B02_Locations_NoWorld")); ++AutoShotIdx; } break;
+			case 3: if (AutoStageTime >= 5.8f) { MenuInput(0, 0, true, false); ++AutoShotIdx; } break;
+			case 4: if (AutoStageTime >= 7.4f) { TakeShot(TEXT("B03_Events_NoWorld")); ++AutoShotIdx; } break;
+			case 5: if (AutoStageTime >= 8.3f) { MenuInput(0, 0, true, false); ++AutoShotIdx; } break;
+			default: break;
+			}
+			if (AutoShotIdx >= 6 && Flow == EFuelFlow::Loading)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA loading started t=%.2f world=%d"), AutoStageTime, World ? 1 : 0);
+				AutoStage = 2; AutoShotIdx = 0; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 2)
+		{
+			if (AutoShotIdx == 0 && LoadShownProgress >= 0.12f) { TakeShot(TEXT("B04_Loading_Assets")); ++AutoShotIdx; }
+			else if (AutoShotIdx == 1 && LoadShownProgress >= 0.62f) { TakeShot(TEXT("B05_Loading_World")); ++AutoShotIdx; }
+			else if (AutoShotIdx == 2 && LoadShownProgress >= 0.93f) { TakeShot(TEXT("B06_Loading_Ready")); ++AutoShotIdx; }
+			if (Flow != EFuelFlow::Loading)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA loading finished: flow=%d world=%d player=%d shots=%d"), (int32)Flow, World ? 1 : 0, Player ? 1 : 0, AutoShotIdx);
+				AutoStage = 3; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStage == 3)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.5f) { TakeShot(TEXT("B07_Race_Ready")); AutoStage = 4; AutoStageTime = 0.f; }
+			return;
+		}
+		if (AutoStage == 4)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime >= 1.6f) ExitAutoDemo();
+			return;
+		}
+		return;
+	}
+
 	// P1: fixed-vantage performance audit (`-AutoDemo -AutoMode=perf [-AutoRaceTime=12]`): drives the SS2 hero
 // straight on autopilot for N seconds, logs average frame time / FPS and exits.
 	if (AutoMode == 12)

@@ -480,6 +480,15 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	AFuelGameMode* GM = W ? W->GetAuthGameMode<AFuelGameMode>() : nullptr;
 	if (!GM) return;
 
+	// P5: the loading screen owns the frame -- input is locked until the world/resources are ready
+	// (the pending action starts automatically from AFuelGameMode::FinishLoading()).
+	if (GM->Flow == EFuelFlow::Loading)
+	{
+		Pad.Poll(FMath::Clamp(DeltaTime, 0.0005f, 0.1f));
+		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+		return;
+	}
+
 	const float Dt = FMath::Clamp(DeltaTime, 0.0005f, 0.1f);
 	SmoothedFrameMs = FMath::Lerp(SmoothedFrameMs, Dt * 1000.f, 0.07f);
 	SmoothedFPS = 1000.f / FMath::Max(0.01f, SmoothedFrameMs);
@@ -697,12 +706,17 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 	switch (GM->Flow)
 	{
 	case EFuelFlow::Menu:
+		// P5: no world has been built yet on the interactive title screens -> pure canvas desert-dusk backdrop.
+		if (!GM->World) DrawTitleBackdrop(P, GM);
 		DrawMenuBackdrop(P, GM);
 		if (GM->Page == EFuelPage::Events) DrawEvents(P, GM);
 		else if (GM->Page == EFuelPage::Locations) DrawLocations(P, GM);
 		else if (GM->Page == EFuelPage::Garage) DrawGarage(P, GM);
 		else if (GM->Page == EFuelPage::Options) DrawOptions(P, GM);
 		else DrawRoot(P, GM);
+		break;
+	case EFuelFlow::Loading:
+		DrawLoading(P, GM);
 		break;
 	case EFuelFlow::Countdown:
 		DrawRaceHud(P, GM);
@@ -736,6 +750,144 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		P.Text(Info, 24.f, 252.f, 14.f, FLinearColor(0.25f, 0.95f, 1.f), 3, 0, 1.5f, 0.8f);
 	}
 #endif
+}
+
+// P5: procedural desert-dusk backdrop for the world-less title / location / event screens. The interactive boot no
+// longer spawns AFuelWorld (zero terrain / mesh / texture loads at startup), so there is nothing 3D to render
+// behind the menus: this paints sky gradient, stars, a setting sun with layered glow and 4 parallax dune ridges
+// with a sunset rim light -- pure canvas tiles/discs, no assets, deterministic and allocation-light.
+void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode* GM)
+{
+	const float W = P.DW, H = P.DH;
+	const float T = (float)FPlatformTime::Seconds();
+	const float Horizon = H * 0.655f;
+
+	// --- sky: cool zenith -> dusty violet -> hot amber band sitting on the horizon
+	P.Tile(0.f, 0.f, W, H, FLinearColor(0.028f, 0.034f, 0.062f, 1.f));
+	P.GradVertical(0.f, 0.f, W, Horizon, FLinearColor(0.10f, 0.115f, 0.205f, 1.f), 0.90f, 0.0f, 22);
+	P.GradVertical(0.f, Horizon - H * 0.34f, W, H * 0.34f, FLinearColor(0.85f, 0.36f, 0.20f, 1.f), 0.0f, 0.55f, 24);
+	P.GradVertical(0.f, Horizon - H * 0.13f, W, H * 0.13f, FLinearColor(1.0f, 0.56f, 0.22f, 1.f), 0.05f, 0.62f, 14);
+
+	// --- stars (upper sky only; deterministic hash positions, gentle twinkle)
+	for (int32 i = 0; i < 46; ++i)
+	{
+		const float fx = FMath::Frac(FMath::Sin((float)i * 12.9898f) * 43758.5453f);
+		const float fy = FMath::Frac(FMath::Sin((float)i * 78.233f + 1.7f) * 12543.852f);
+		const float sx = fx * W;
+		const float sy = fy * fy * H * 0.46f;
+		const float tw = 0.55f + 0.45f * FMath::Sin(T * (0.7f + fx * 1.3f) + (float)i);
+		P.Disc(sx, sy, 1.1f + 1.3f * FMath::Frac(fx * 7.13f), FLinearColor(0.86f, 0.90f, 1.f, 0.42f * tw), 8);
+	}
+
+	// --- setting sun on the right, low over the dunes: layered halo + white-gold core
+	const float SunX = W * 0.705f;
+	const float SunY = Horizon - H * 0.055f;
+	const float SunR = H * 0.070f;
+	P.Disc(SunX, SunY, SunR * 6.4f, FLinearColor(1.f, 0.42f, 0.16f, 0.055f), 32);
+	P.Disc(SunX, SunY, SunR * 3.6f, FLinearColor(1.f, 0.50f, 0.20f, 0.10f), 32);
+	P.Disc(SunX, SunY, SunR * 1.95f, FLinearColor(1.f, 0.64f, 0.30f, 0.20f), 28);
+	P.Disc(SunX, SunY, SunR * 1.16f, FLinearColor(1.f, 0.78f, 0.46f, 0.50f), 28);
+	P.Disc(SunX, SunY, SunR, FLinearColor(1.f, 0.90f, 0.66f, 0.95f), 28);
+	P.Disc(SunX, SunY - SunR * 0.12f, SunR * 0.72f, FLinearColor(1.f, 0.97f, 0.86f, 0.9f), 24);
+
+	// --- four dune ridges (far -> near) built column by column; each front layer covers the previous one
+	const FLinearColor DuneCol[4] = {
+		FLinearColor(0.315f, 0.185f, 0.155f, 1.f),
+		FLinearColor(0.185f, 0.110f, 0.100f, 1.f),
+		FLinearColor(0.090f, 0.058f, 0.066f, 1.f),
+		FLinearColor(0.028f, 0.026f, 0.038f, 1.f) };
+	const float DuneBase[4] = { 0.012f, 0.050f, 0.108f, 0.170f }; // fraction of H below the horizon
+	const float DuneAmp[4]  = { 0.014f, 0.026f, 0.040f, 0.058f }; // fraction of H
+	const float DuneFreq[4] = { 0.0030f, 0.0022f, 0.0016f, 0.00115f };
+	const float DuneSpeed[4] = { 0.012f, 0.020f, 0.032f, 0.048f };
+	for (int32 L = 0; L < 4; ++L)
+	{
+		const float BaseY = Horizon + H * DuneBase[L];
+		const float Amp = H * DuneAmp[L];
+		const float Fq = DuneFreq[L];
+		const float Ph = T * DuneSpeed[L] + (float)L * 1.9f;
+		for (float x = 0.f; x < W; x += 12.f)
+		{
+			const float u = x * Fq;
+			const float Ridge = BaseY - Amp * (0.62f * FMath::Sin(u + Ph) + 0.26f * FMath::Sin(u * 2.31f + Ph * 0.6f + 1.3f) + 0.12f * FMath::Sin(u * 4.7f - Ph * 0.35f + 0.4f));
+			P.Tile(x, Ridge, 12.8f, H - Ridge + 1.f, DuneCol[L]);
+			// sunset rim light on the crest, strongest on the sun side
+			const float Dx = (x + 6.f - SunX) / (W * 0.24f);
+			const float Hl = FMath::Exp(-Dx * Dx) * (0.46f - 0.09f * L);
+			if (Hl > 0.01f) P.Tile(x, Ridge, 12.8f, 2.4f, FLinearColor(1.f, 0.62f, 0.32f, Hl));
+		}
+	}
+
+	// --- vignettes
+	P.GradVertical(0.f, H - H * 0.30f, W, H * 0.30f, FLinearColor(0.012f, 0.012f, 0.02f, 1.f), 0.f, 0.72f, 16);
+	P.GradVertical(0.f, 0.f, W, H * 0.12f, FLinearColor(0.01f, 0.012f, 0.025f, 1.f), 0.50f, 0.f, 10);
+}
+
+// P5: resource loading screen (EFuelFlow::Loading). Shows the deferred-load destination, the current pipeline
+// stage caption, a smooth monotonic progress bar with percentage and an animated spinner. Input is locked
+// (PlayerTick + MenuInput both ignore input while loading): the player enters play only after FinishLoading().
+void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
+{
+	const float W = P.DW, H = P.DH;
+	const float T = (float)FPlatformTime::Seconds();
+	DrawTitleBackdrop(P, GM);
+	P.Tile(0.f, 0.f, W, H, WithA(HC::Ink, 0.52f)); // dim the backdrop so the loading HUD reads clearly
+	DrawBrand(P);
+	DrawProfile(P, GM);
+
+	const float X = 108.f;
+	P.Text(TEXT("FUEL"), X - 4.f, 148.f, 150.f, HC::Paper, 4, 0, 4.f, 0.55f);
+	P.Text(TEXT("AFTERBURN"), X + 6.f, 314.f, 56.f, HC::Orange, 5, 0, 3.f, 0.55f);
+	P.Tile(X + 6.f, 388.f, 420.f, 3.f, HC::Orange);
+
+	FString Dest;
+	if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::Event)
+	{
+		const int32 EI = FMath::Clamp(GM->EventIndex, 0, FFuelEvents::Count() - 1);
+		Dest = FFuelLoc::Tf(TEXT("ENTERING  //  %s"), *FFuelLoc::T(FFuelEvents::Get(EI).Name));
+	}
+	else if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::FreeRide)
+	{
+		Dest = FFuelLoc::T(TEXT("ENTERING  //  FREE RIDE  ·  PRIME RIDGE"));
+	}
+	else if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::Garage)
+	{
+		Dest = FFuelLoc::T(TEXT("ENTERING  //  GARAGE SHOWROOM"));
+	}
+	else
+	{
+		Dest = FFuelLoc::T(TEXT("PREPARING THE DESERT"));
+	}
+	P.Text(Dest, X + 8.f, 410.f, 24.f, HC::Paper, 3, 0, 2.f, 0.6f);
+
+	const float BarX = X, BarW = W - 2.f * X, BarY = H - 152.f;
+	const float Pct = FMath::Clamp(GM->LoadShownProgress, 0.f, 1.f);
+	const bool bReady = Pct >= 0.97f;
+	P.Panel(BarX - 26.f, BarY - 78.f, BarW + 52.f, 158.f, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.4f, 5.f, HC::Orange);
+
+	// spinner (left of the stage caption) + caption
+	const float SpX = BarX + 11.f, SpY = BarY - 43.f;
+	P.Ring(SpX, SpY, 10.f, WithA(HC::Paper, 0.16f), 3.f, 20, 0.f, PI * 2.f);
+	const float A0 = T * 5.0f;
+	P.Ring(SpX, SpY, 10.f, bReady ? HC::Green : HC::Orange, 3.2f, 10, A0, A0 + 2.1f);
+	const FString Caption = bReady ? FFuelLoc::T(TEXT("READY  //  ENTERING")) : FString::Printf(TEXT("LOADING  //  %s"), *GM->LoadStageText);
+	P.Text(Caption, BarX + 30.f, BarY - 53.f, 17.f, bReady ? HC::Green : HC::Paper, 6);
+	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Pct * 100.f)), BarX + BarW, BarY - 62.f, 40.f, bReady ? HC::Green : HC::Orange, 4, 2, 2.f, 0.6f);
+
+	// progress bar with track, fill, bevel, glint and 10 % ticks
+	const float TrackH = 12.f;
+	P.Tile(BarX, BarY, BarW, TrackH, WithA(HC::Paper, 0.10f));
+	if (Pct > 0.001f)
+	{
+		P.Tile(BarX, BarY, BarW * Pct, TrackH, bReady ? HC::Green : HC::Orange);
+		P.Tile(BarX, BarY, BarW * Pct, 3.f, WithA(FLinearColor::White, 0.35f));
+		const float EdgeX = BarX + BarW * Pct;
+		P.Tile(FMath::Max(BarX, EdgeX - 3.f), BarY - 4.f, 6.f, TrackH + 8.f, WithA(HC::Paper, 0.95f));
+	}
+	for (int32 i = 1; i < 10; ++i) P.Tile(BarX + BarW * (float)i * 0.1f - 1.f, BarY - 3.f, 2.f, TrackH + 6.f, WithA(HC::Ink, 0.55f));
+
+	const FString Sub = FFuelLoc::T(TEXT("PRELOADING TEXTURES · MESHES · MATERIALS · AUDIO  //  THE WORLD IS BUILT ONLY WHEN YOU PLAY"));
+	P.Text(Sub, BarX, BarY + 30.f, 13.f, HC::Dim, 6);
 }
 
 void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* GM)
@@ -788,6 +940,15 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Tile(X + 8.f, 492.f, 470.f, 3.f, HC::Orange);
 	P.Text(FFuelLoc::T(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE")), X + 8.f, 510.f, 24.f, HC::Paper, 0, 0, 2.f, 0.65f);
 	P.Text(TEXT("原创致敬版  ·  开放地形  ·  极端天气  ·  AI 对手  ·  车辆涂装"), X + 9.f, 548.f, 20.f, HC::Dim, 9, 0, 1.5f);
+	if (!GM->World)
+	{
+		// P5: world-less title screen -- the scene is not loaded until the player commits to play; say so quietly.
+		const FString Hint = FFuelLoc::T(TEXT("WORLD LOADS ON DEMAND  //  NO SCENE DATA UNTIL YOU ENTER"));
+		const float HintW = P.TextW(Hint, 13, 6) + 44.f;
+		P.Panel(X + 9.f, 586.f, HintW, 30.f, WithA(HC::Ink, 0.62f), WithA(HC::Orange, 0.70f), 1.4f, 3.f, HC::Orange);
+		P.Tile(X + 24.f, 598.f, 6.f, 6.f, HC::Orange);
+		P.Text(Hint, X + 38.f, 594.f, 13.f, WithA(HC::Paper, 0.88f), 6);
+	}
 
 	static const TCHAR* Descs[5] =
 	{
@@ -843,10 +1004,10 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	const TCHAR* LocName = (Loc == 1) ? TEXT("PRIME RIDGE") : TEXT("SINAI DESERT");
 	const FLinearColor LocAccent = (Loc == 1) ? HC::Cyan : HC::Orange;
 
-	P.Tile(94.f, 92.f, 6.f, 86.f, LocAccent);
-	P.Text(FFuelLoc::Tf(TEXT("STEP 02 / 02  ·  LOCATION: %s"), *FFuelLoc::T(LocName)), 116.f, 88.f, 15.f, LocAccent, 6);
-	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 114.f, 108.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::Tf(TEXT("%d EVENTS IN THIS REGION  //  A / D SWITCHES REGION  //  ESC GOES BACK TO LOCATION"), Count), 118.f, 182.f, 17.f, HC::Dim, 0);
+	P.Tile(94.f, 104.f, 6.f, 84.f, LocAccent);
+	P.Text(FFuelLoc::Tf(TEXT("STEP 02 / 02  ·  LOCATION: %s"), *FFuelLoc::T(LocName)), 116.f, 100.f, 15.f, LocAccent, 6);
+	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::Tf(TEXT("%d EVENTS IN THIS REGION  //  A / D SWITCHES REGION  //  ESC GOES BACK TO LOCATION"), Count), 118.f, 194.f, 17.f, HC::Dim, 0);
 
 	const float CardX = 84.f, CardW = 656.f, CardTop = 228.f, Gap = 14.f;
 	const float CardH = (Count >= 4) ? 150.f : 204.f;
@@ -970,10 +1131,10 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Tile(94.f, 92.f, 6.f, 86.f, HC::Orange);
-	P.Text(FFuelLoc::T(TEXT("STEP 01 / 02  ·  SELECT LOCATION")), 116.f, 88.f, 15.f, HC::Orange, 6);
-	P.Text(FFuelLoc::T(TEXT("CHOOSE YOUR TERRAIN")), 114.f, 108.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(TEXT("TWO OPEN-WORLD THEATRES  //  NEXT: PICK THE TRACK INSIDE THAT REGION")), 118.f, 182.f, 17.f, HC::Dim, 0);
+	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("STEP 01 / 02  ·  SELECT LOCATION")), 116.f, 100.f, 15.f, HC::Orange, 6);
+	P.Text(FFuelLoc::T(TEXT("CHOOSE YOUR TERRAIN")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("TWO OPEN-WORLD THEATRES  //  NEXT: PICK THE TRACK INSIDE THAT REGION")), 118.f, 194.f, 17.f, HC::Dim, 0);
 
 	struct FLocCard { const TCHAR* Name; const TCHAR* Tag; const TCHAR* Desc; const TCHAR* Surfaces; const TCHAR* Stat; int32 RepEv; FLinearColor Accent; };
 	const FLocCard Infos[2] =
@@ -982,7 +1143,7 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 		{ TEXT("PRIME RIDGE"), TEXT("MOUNTAIN STRONGHOLD  //  STORM FRONT"), TEXT("HIGH-ALTITUDE RIDGES, FOREST, SNOW AND ROCK  ·  STORM CHASE & WHITEOUT EVENTS  ·  FOUR WEATHER STATES"), TEXT("RIDGES · FOREST · SNOW · ROCK"), TEXT("2 EVENTS   ·   LAPS + SPRINT"), 1, HC::Cyan }
 	};
 	const int32 SelLoc = FMath::Clamp(GM->LocationIndex, 0, 1);
-	const float CX = 94.f, CY = 232.f, CW = 900.f, CH = 300.f, Gap = 24.f;
+	const float CX = 94.f, CY = 238.f, CW = 900.f, CH = 297.f, Gap = 24.f;
 	for (int32 L = 0; L < 2; ++L)
 	{
 		const FLocCard& In = Infos[L];

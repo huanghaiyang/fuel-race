@@ -15,7 +15,8 @@ public class FuelRace : ModuleRules
 			"ProceduralMeshComponent",
 			"Slate",
 			"SlateCore",
-			"ApplicationCore"
+			"ApplicationCore",
+			"AssetRegistry"
 		});
 	}
 }

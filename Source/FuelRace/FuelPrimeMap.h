@@ -44,6 +44,7 @@ public:
 	int32 NumScatterComponents() const { return ScatterISMs.Num(); }
 
 protected:
+	friend class AFuelWorld; // P5 staged build: AFuelWorld::RunBuildStep drives the sub-builders one step per frame
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TerrainMesh;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> RouteMeshes;

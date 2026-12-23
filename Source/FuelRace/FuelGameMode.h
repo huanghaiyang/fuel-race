@@ -11,6 +11,7 @@ class AFuelWorld;
 class AFuelSandboxActor;
 class UFuelSaveGame;
 class USoundBase;
+struct FStreamableHandle;
 
 UENUM(BlueprintType)
 enum class EFuelPage : uint8
@@ -148,6 +149,36 @@ public:
 
 	UPROPERTY() TObjectPtr<AFuelSandboxActor> SandboxActor;
 
+	// ---- P5: deferred world load + resource loading pipeline (the title menu runs with NO world spawned) --------
+	// Interactive boot: BeginPlay only builds the 2D title/menus. When the player commits to play (event confirmed,
+	// free ride, garage showcase) BeginLoading() runs: asset-registry index -> async prefetch of every game package
+	// (FStreamableManager) -> stepwise world build (AFuelWorld::RunBuildStep) -> vehicles/showcase -> wait for shader
+	// & asset compilation -> the pending action starts. Input is locked (EFuelFlow::Loading) until FinishLoading().
+	enum class EFuelLoadTarget : uint8 { None, Event, FreeRide, Garage };
+	enum class EFuelLoadPhase : uint8 { None, WaitIndex, Prefetch, WorldBuild, SpawnActors, WaitReady };
+	EFuelLoadTarget LoadTarget = EFuelLoadTarget::None;
+	EFuelLoadPhase LoadPhase = EFuelLoadPhase::None;
+	int32 LoadWorldStep = 0;
+	float LoadProgress = 0.f;       // target progress of the pipeline (0..1)
+	float LoadShownProgress = 0.f;  // smoothed, monotonic progress drawn by the loading screen
+	float LoadStartTime = 0.f;      // FPlatformTime::Seconds() when the load began
+	float LoadPhaseStart = 0.f;     // FPlatformTime::Seconds() when the current phase began
+	int32 LoadAssetTotal = 0;
+	int32 LoadAssetLoaded = 0;
+	int32 LoadReadyFrames = 0;
+	FString LoadStageText;          // caption under the progress bar
+	TSharedPtr<FStreamableHandle> LoadHandle;
+	bool IsLoading() const { return Flow == EFuelFlow::Loading; }
+	bool IsWorldLoaded() const { return World != nullptr && Player != nullptr; }
+	/** Kick off the loading pipeline towards Target (event, free ride or garage showcase). */
+	void BeginLoading(EFuelLoadTarget Target);
+	/** Per-frame pipeline pump (called from Tick while Flow == Loading). */
+	void TickLoading(float Dt);
+	/** All phases ready: switch to the pending action (StartEvent / StartFreeRide / garage showcase). */
+	void FinishLoading();
+	/** Spawns the player + AI vehicles and puts the showroom camera on the hub showcase. */
+	void SpawnShowcaseActors();
+
 	// Automated capture / QA tour
 	bool bAutoDemo = false;
 	int32 AutoMode = 0;
@@ -187,6 +218,8 @@ public:
 	TObjectPtr<AActor> OverviewCam;
 
 private:
+	/** Legacy eager path (automated capture tours): spawn AFuelWorld (BeginPlay builds it) + vehicles + showroom. */
+	void BuildWorldImmediate();
 	void PlayUISound(const TCHAR* SoundName, float Volume = 0.7f);
 	void OpenOptions(bool bFromPause);
 	void ApplyGraphicsFromOptions(bool bDisplayRow);

@@ -259,6 +259,14 @@ AFuelWorld::AFuelWorld()
 	HeightFog->SetVolumetricFogScatteringDistribution(0.35f);
 	HeightFog->SetVolumetricFogExtinctionScale(1.2f);
 	HeightFog->SetVolumetricFogDistance(12000.f);
+	// P4 depth layering: second fog layer = long-range suspended haze (slow height falloff) above the ground dust layer;
+	// directional inscattering = warm forward-scattered glow toward the sun so back-lit dune ridges separate from shadowed sand.
+	HeightFog->SetSecondFogDensity(0.0001f);
+	HeightFog->SetSecondFogHeightFalloff(0.0012f);
+	HeightFog->SetSecondFogHeightOffset(0.f);
+	HeightFog->SetDirectionalInscatteringExponent(12.f);
+	HeightFog->SetDirectionalInscatteringStartDistance(5000.f);
+	HeightFog->SetDirectionalInscatteringColor(FLinearColor(0.85f, 0.72f, 0.55f));
 
 	PostProcess = CreateDefaultSubobject<UPostProcessComponent>(TEXT("PostProcess"));
 	PostProcess->SetupAttachment(SceneRoot);
@@ -268,7 +276,7 @@ AFuelWorld::AFuelWorld()
 void AFuelWorld::BeginPlay()
 {
 	Super::BeginPlay();
-	BuildWorld();
+	if (!bManualBuild) BuildWorld();
 }
 
 const TArray<FVector>& AFuelWorld::GetCachePositions() const
@@ -282,58 +290,138 @@ FVector AFuelWorld::GetCachePosition(int32 Index) const
 	return PrimeMap ? PrimeMap->GetCachePosition(Index) : FVector::ZeroVector;
 }
 
+const TCHAR* AFuelWorld::BuildStepName(int32 Step)
+{
+	// Captions are ASCII & language-neutral (the loading screen shows them verbatim under the progress bar).
+	switch (Step)
+	{
+	case 0: return TEXT("INITIALIZING RALLY DATA");
+	case 1: return TEXT("PRIME RIDGE  //  TERRAIN & ROUTES");
+	case 2: return TEXT("PRIME RIDGE  //  PROPS & CACHES");
+	case 3: return TEXT("LIGHTING & ATMOSPHERE");
+	case 4: return TEXT("SINAI  //  40 KM TERRAIN");
+	case 5: return TEXT("SINAI  //  HORIZON & RED SEA");
+	case 6: return TEXT("SINAI  //  RALLY ROAD RIBBON");
+	case 7: return TEXT("SINAI  //  GROUND OVERLAYS");
+	case 8: return TEXT("SINAI  //  STAGES, PROPS & FLAGS");
+	case 9: return TEXT("SINAI  //  SCATTER & QA GRID");
+	case 10: return TEXT("WEATHER & PARTICLE FX");
+	default: return TEXT("FINALIZING SCENE");
+	}
+}
+
 void AFuelWorld::BuildWorld()
 {
+	// Synchronous legacy path (automated capture tours): identical result to running every step back-to-back.
+	for (int32 Step = 0; Step < NumBuildSteps(); ++Step) RunBuildStep(Step);
+}
+
+// P5: the former monolithic BuildWorld() split into 12 ordered steps so the interactive loading screen can advance
+// its progress bar and repaint between the heavy phases (same order as before: prime -> lighting -> sinai -> fx).
+void AFuelWorld::RunBuildStep(int32 Step)
+{
 	if (bWeatherBuilt) return;
-	FFuelTracks::EnsureInit();
-
-	ParamMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParam.M_FuelParam"));
-	ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
-	ThunderSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Thunder.SFX_Thunder"));
-
-	// Each map lives in its own actor / file: AFuelPrimeMap = Prime Ridge hub + Storm / Whiteout circuits,
-	// AFuelSinaiMap = Sinai desert rally (Event 0). This actor only provides shared services (lighting, weather,
-	// particles, sandstorm engine, prop material factory, scene-collision registry).
-	if (UWorld* W = GetWorld())
+	switch (Step)
 	{
-		if (!PrimeMap) PrimeMap = W->SpawnActor<AFuelPrimeMap>();
-		if (!SinaiMap) SinaiMap = W->SpawnActor<AFuelSinaiMap>();
+	case 0:
+	{
+		FFuelTracks::EnsureInit();
+		ParamMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParam.M_FuelParam"));
+		ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
+		ThunderSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Thunder.SFX_Thunder"));
+		// Each map lives in its own actor / file: AFuelPrimeMap = Prime Ridge hub + Storm / Whiteout circuits,
+		// AFuelSinaiMap = Sinai desert rally (Event 0). This actor only provides shared services (lighting, weather,
+		// particles, sandstorm engine, prop material factory, scene-collision registry).
+		if (UWorld* W = GetWorld())
+		{
+			if (!PrimeMap) PrimeMap = W->SpawnActor<AFuelPrimeMap>();
+			if (!SinaiMap) SinaiMap = W->SpawnActor<AFuelSinaiMap>();
+		}
+		break;
 	}
-	if (PrimeMap) PrimeMap->Build(this);
-	BuildLighting();
-	if (SinaiMap) SinaiMap->Build(this);
-
-	BuildWeatherFX();
-	BuildPuffPools();
-	Sandstorm = NewObject<UFuelSandstormComponent>(this, TEXT("SandstormEngine"));
-	AddInstanceComponent(Sandstorm);
-	Sandstorm->RegisterComponent();
-	Sandstorm->Build(this);
-	// Dynamic 24h day/night + weather schedule: QA / tuning hooks (-DayMinutes=24 real minutes per day, -StartHour=8.5, -NoDynamicWeather).
+	case 1:
+		if (PrimeMap)
+		{
+			PrimeMap->Host = this;
+			PrimeMap->BuildTerrain();
+			for (int32 I = 0; I < FFuelEvents::Count() && I < PrimeMap->RouteMeshes.Num(); ++I) PrimeMap->BuildRouteRibbon(I);
+		}
+		break;
+	case 2:
+		if (PrimeMap)
+		{
+			PrimeMap->BuildProps();
+			PrimeMap->BuildCaches();
+			PrimeMap->BuildScatter();
+		}
+		break;
+	case 3:
+		BuildLighting();
+		break;
+	case 4:
+		if (SinaiMap)
+		{
+			SinaiMap->Host = this;
+			SinaiMap->BuildTerrain();
+			SinaiMap->BuildCorridorMesh();
+		}
+		break;
+	case 5:
+		if (SinaiMap) { SinaiMap->BuildHorizonLand(); SinaiMap->BuildSea(); }
+		break;
+	case 6:
+		if (SinaiMap) SinaiMap->BuildRoad();
+		break;
+	case 7:
+		if (SinaiMap) SinaiMap->BuildOverlays();
+		break;
+	case 8:
+		if (SinaiMap) SinaiMap->BuildProps();
+		break;
+	case 9:
+		if (SinaiMap) { SinaiMap->BuildDecor(); SinaiMap->BuildDevGrid(); }
+		break;
+	case 10:
 	{
-		const TCHAR* CmdTxt = FCommandLine::Get();
-		FParse::Value(CmdTxt, TEXT("DayMinutes="), DayMinutes);
-		DayMinutes = FMath::Clamp(DayMinutes, 0.5f, 600.f);
-		FParse::Value(CmdTxt, TEXT("StartHour="), TimeOfDayHours);
-		TimeOfDayHours = FMath::Fmod(FMath::Max(0.f, TimeOfDayHours), 24.f);
-		if (FParse::Param(CmdTxt, TEXT("NoDynamicWeather"))) bDynamicWeather = false;
-		WeatherSlotIndex = FMath::FloorToInt(TimeOfDayHours / 4.f);
+		// Sandstorm engine + weather particles (puff pools / thunder sound are owned by this actor).
+		BuildWeatherFX();
+		BuildPuffPools();
+		Sandstorm = NewObject<UFuelSandstormComponent>(this, TEXT("SandstormEngine"));
+		AddInstanceComponent(Sandstorm);
+		Sandstorm->RegisterComponent();
+		Sandstorm->Build(this);
+		break;
 	}
-	SetWeather(EFuelWeather::Clear, true);
-	ShowRoute(-1);
-	SetCachesVisible(false);
-	bWeatherBuilt = true;
-	UE_LOG(LogTemp, Display, TEXT("[FuelRace] World built: %d terrain cells, %d props, %d scatter comps, %d caches, %d colliders (%d knockable props)."),
-		FuelConst::TerrainCells, PropComponents.Num(), PrimeMap ? PrimeMap->NumScatterComponents() : 0, PrimeMap ? PrimeMap->NumCaches() : 0,
-		Colliders.Num(), Knockables.Num());
-	// Optional machine-readable diagnostics file for packaged (log-less) builds: `-AutoDiag=<absolute path>`.
-	FString DiagPath;
-	if (FParse::Value(FCommandLine::Get(), TEXT("AutoDiag="), DiagPath) && !DiagPath.IsEmpty())
+	default:
 	{
-		const FString Text = FString::Printf(
-			TEXT("colliders=%d knockables=%d rockMeshes=%d rockInstances=%d rockVerts=%d rockNoCpuData=%d rockCircles=%d\n"),
-			Colliders.Num(), Knockables.Num(), DiagRockMeshes, DiagRockInstances, DiagRockVerts, DiagRockNoCpuData, DiagRockCircles);
-		FFileHelper::SaveStringToFile(Text, *FPaths::ConvertRelativePathToFull(DiagPath));
+		// Finalize: 24h schedule hooks, initial clear weather, hide caches/route, flip bWeatherBuilt (Tick starts).
+		{
+			const TCHAR* CmdTxt = FCommandLine::Get();
+			FParse::Value(CmdTxt, TEXT("DayMinutes="), DayMinutes);
+			DayMinutes = FMath::Clamp(DayMinutes, 0.5f, 600.f);
+			FParse::Value(CmdTxt, TEXT("StartHour="), TimeOfDayHours);
+			TimeOfDayHours = FMath::Fmod(FMath::Max(0.f, TimeOfDayHours), 24.f);
+			if (FParse::Param(CmdTxt, TEXT("NoDynamicWeather"))) bDynamicWeather = false;
+			WeatherSlotIndex = FMath::FloorToInt(TimeOfDayHours / 4.f);
+		}
+		SetWeather(EFuelWeather::Clear, true);
+		ShowRoute(-1);
+		SetCachesVisible(false);
+		bWeatherBuilt = true;
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] World built: %d terrain cells, %d props, %d scatter comps, %d caches, %d colliders (%d knockable props)."),
+			FuelConst::TerrainCells, PropComponents.Num(), PrimeMap ? PrimeMap->NumScatterComponents() : 0, PrimeMap ? PrimeMap->NumCaches() : 0,
+			Colliders.Num(), Knockables.Num());
+		// Optional machine-readable diagnostics file for packaged (log-less) builds: `-AutoDiag=<absolute path>`.
+		FString DiagPath;
+		if (FParse::Value(FCommandLine::Get(), TEXT("AutoDiag="), DiagPath) && !DiagPath.IsEmpty())
+		{
+			const FString Text = FString::Printf(
+				TEXT("colliders=%d knockables=%d rockMeshes=%d rockInstances=%d rockVerts=%d rockNoCpuData=%d rockCircles=%d\n"),
+				Colliders.Num(), Knockables.Num(), DiagRockMeshes, DiagRockInstances, DiagRockVerts, DiagRockNoCpuData, DiagRockCircles);
+			FFileHelper::SaveStringToFile(Text, *FPaths::ConvertRelativePathToFull(DiagPath));
+		}
+		break;
+	}
 	}
 }
 
@@ -404,6 +492,21 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 32000.f;
 	S.bOverride_LumenFinalGatherQuality = true; S.LumenFinalGatherQuality = 2.0f;
 	S.bOverride_LumenReflectionQuality = true; S.LumenReflectionQuality = 1.5f;
+
+	// ---- P4 desert heat shimmer: full-screen post-process blendable (M_HeatHaze), weight fixed at 1 and effect
+	// amount driven per frame through its "Strength" scalar (0 at night / rain -> identity pass-through).
+	HeatHazeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_HeatHaze.M_HeatHaze"));
+	if (HeatHazeMat)
+	{
+		HeatHazeMID = UMaterialInstanceDynamic::Create(HeatHazeMat, this);
+		HeatHazeMID->SetScalarParameterValue(TEXT("Strength"), 0.f);
+		PostProcess->Settings.WeightedBlendables.Array.Add(FWeightedBlendable(1.0f, HeatHazeMID));
+		UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] M_HeatHaze post-process blendable attached (weight=1, Strength MID)"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_HeatHaze missing - desert heat shimmer disabled"));
+	}
 }
 
 void AFuelWorld::ShowRoute(int32 EventIdx)
@@ -902,6 +1005,7 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 	if (SnowISM) SnowISM->SetVisibility(InWeather == EFuelWeather::Blizzard);
 	if (DustISM) DustISM->SetVisibility(false); // basic sphere sandstorm superseded by UFuelSandstormComponent
 	UpdateWeatherVisuals(0.f);
+	UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] weather=%d instant=%d fog=%.4f secondFog=%.4f fogColor=(%.2f,%.2f,%.2f) aerial=%.2f heat=%.2f"), (int32)InWeather, bInstant ? 1 : 0, CurFogDensityFinal, CurSecondFogFinal, CurFogColorFinal.R, CurFogColorFinal.G, CurFogColorFinal.B, CurAerialFinal, CurHeatHazeStrength);
 }
 
 void AFuelWorld::SetTimeOfDayHours(float Hours)
@@ -997,6 +1101,36 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurRayleighFinal = CurParams.RayleighScale * FMath::Lerp(0.85f, 1.f, DayF);
 	CurMieFinal = CurParams.MieScale * (1.f + GoldF * 0.35f + NightF * 0.25f);
 
+	// ---- P4 aerial depth layering -----------------------------------------------------------------------------
+	// Three distance bands read apart: near sand stays warm & crisp; the ground dust layer (fog 1) veils mid-distance
+	// valleys; the suspended haze (fog 2) + scaled sky-atmosphere aerial perspective melt 5-30 km ridges into a cool,
+	// pale sky-toned silhouette. Directional inscattering adds a warm forward-scattered glow toward the sun.
+	const bool bStormyW = (TargetWeather == EFuelWeather::Sandstorm || TargetWeather == EFuelWeather::Blizzard);
+	const bool bOvercastW = (TargetWeather == EFuelWeather::Thunder);
+	// far-distance aerial perspective: thicker at noon / golden hour (distant ridges dissolve into sky colour), lighter
+	// in storms where the dust fog itself already owns the visibility.
+	// NOTE: tuned conservatively - the first pass (aerial 2.15-3.0 + second fog 30% + glow 1.0) white-washed the horizon;
+	// p10 pixel probe showed why: the ExponentialHeightFog directional-inscattering glow defaults to BLACK in UE, so any
+	// non-trivial luminance (0.30-0.42) stacks on SkyAtmosphere's own Mie sun aureole and clips the whole sun-side sky to
+	// white (centre-top pixel 0.66 -> 0.94). Now: aerial only lifts the far band ~5-10%, glow is a faint warm kiss
+	// (<= 0.10 luminance) that reads as golden-hour warmth without touching the sky.
+	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.06f + GoldF * 0.08f));
+	CurAerialFinal = FMath::Lerp(0.95f, AerialDay, DayF);
+	// long-range suspended haze: fraction of the weather fog density; almost height-independent (SecondFogHeightFalloff)
+	CurSecondFogFinal = CurFogDensityFinal * (bStormyW ? 0.06f : (bOvercastW ? 0.07f : 0.010f));
+	// sun-facing haze glow: pale gold at midday, deep amber at golden hour, dimmed under storm dust / overcast
+	const FLinearColor HazeNoon(1.0f, 0.86f, 0.66f, 1.f);
+	const FLinearColor HazeGold(1.0f, 0.54f, 0.26f, 1.f);
+	const float HazeLum = FMath::Lerp(0.015f, 0.028f, DayF) * (bStormyW ? 0.50f : (bOvercastW ? 0.30f : 1.0f));
+	CurDirInscatterFinal = FMath::Lerp(HazeNoon, HazeGold, GoldF) * HazeLum;
+	// desert heat shimmer: strongest on clear hot noon, softer at golden hour, hidden by storm dust / rain / night.
+	// QA hook: FR_HEAT_BOOST env var amplifies the shimmer (e.g. 3.0) so its refraction is easy to verify in stills.
+	static const float HeatBoost = []() { const FString V = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_HEAT_BOOST")); return V.IsEmpty() ? 1.f : FMath::Clamp(FCString::Atof(*V), 0.f, 8.f); }();
+	const float NoonHot = FMath::SmoothStep(10.f, 38.f, ElevDeg);
+	if (TargetWeather == EFuelWeather::Clear) CurHeatHazeStrength = DayF * FMath::Lerp(0.62f, 1.0f, NoonHot) * HeatBoost;
+	else if (TargetWeather == EFuelWeather::Sandstorm) CurHeatHazeStrength = DayF * 0.16f * HeatBoost;
+	else CurHeatHazeStrength = 0.f;
+
 	CurFogDensity = CurFogDensityFinal;
 	CurHeadlightFactor = FMath::Max(CurParams.HeadlightFactor, HeadlightNight);
 	CurGrip = CurParams.Grip;
@@ -1054,6 +1188,9 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		// straight in (as an earlier build did) produced a 40-125x over-thick atmosphere: an orange monochrome haze.
 		SkyAtmosphere->SetMieScatteringScale(0.003996f * CurMieFinal);
 		SkyAtmosphere->SetRayleighScatteringScale(0.0331f * CurRayleighFinal);
+		// P4: thicker aerial perspective at distance + warm Mie dust tint (neutral-cool noon -> amber golden hour)
+		SkyAtmosphere->SetAerialPespectiveViewDistanceScale(CurAerialFinal);
+		SkyAtmosphere->SetMieScattering(FMath::Lerp(FLinearColor(1.f, 0.98f, 0.95f, 1.f), FLinearColor(1.f, 0.84f, 0.64f, 1.f), FMath::Clamp(GoldF, 0.f, 1.f)));
 	}
 	if (HeightFog)
 	{
@@ -1061,12 +1198,21 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		HeightFog->SetFogHeightFalloff(CurParams.FogFalloff);
 		HeightFog->SetFogInscatteringColor(FMath::Lerp(CurFogColorFinal, FLinearColor(0.62f, 0.7f, 0.84f), FMath::Clamp(Flash / 30.f, 0.f, 0.7f)));
 		HeightFog->SetVolumetricFogExtinctionScale(FMath::Clamp(0.8f + CurFogDensityFinal * 8.f, 0.8f, 2.4f));
+		// P4 depth layering: long-range suspended haze layer + sun-facing directional glow
+		HeightFog->SetSecondFogDensity(CurSecondFogFinal);
+		HeightFog->SetSecondFogHeightFalloff(0.0012f);
+		HeightFog->SetSecondFogHeightOffset(0.f);
+		HeightFog->SetDirectionalInscatteringColor(CurDirInscatterFinal);
 	}
 	if (PostProcess)
 	{
 		FPostProcessSettings& S = PostProcess->Settings;
 		S.AutoExposureBias = CurExposureFinal;
 		S.VignetteIntensity = (TargetWeather == EFuelWeather::Clear) ? 0.26f : 0.34f;
+	}
+	if (HeatHazeMID)
+	{
+		HeatHazeMID->SetScalarParameterValue(TEXT("Strength"), CurHeatHazeStrength);
 	}
 }
 

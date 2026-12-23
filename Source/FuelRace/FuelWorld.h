@@ -45,6 +45,20 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void BuildWorld();
+
+	// ---- P5 staged world build (deferred loading) ------------------------------------------------------------
+	// The interactive boot spawns this actor only when the player commits to play and then drives the build from
+	// the loading screen: RunBuildStep(0) .. RunBuildStep(NumBuildSteps()-1), one per frame, so the loading bar
+	// advances between the heavy phases. bManualBuild must be set (via SpawnActorDeferred) before BeginPlay.
+	bool bManualBuild = false;
+	/** True once the final build step ran (lighting / weather / particles / sandstorm alive); Tick guards on it. */
+	bool IsWorldBuilt() const { return bWeatherBuilt; }
+	/** Number of incremental build steps (heavy phases are split: prime terrain / prime props / lighting / sinai ...). */
+	static int32 NumBuildSteps() { return 12; }
+	/** Human-readable caption for step (shown on the loading screen). */
+	static const TCHAR* BuildStepName(int32 Step);
+	/** Runs build step Step (0-based, once each, in ascending order). Blocking: heavy steps can take seconds. */
+	void RunBuildStep(int32 Step);
 	void SetWeather(EFuelWeather InWeather, bool bInstant);
 	void ShowRoute(int32 EventIdx);
 	void SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVisible);
@@ -76,6 +90,10 @@ public:
 	FVector GetSunDirection() const { return SunDir; }
 	FVector GetMoonDirection() const { return MoonDir; }
 	FLinearColor GetCurrentSunColor() const { return CurSunColor; }
+	// P4 atmosphere depth layering + desert heat shimmer (0 at night / storms, ~1 at hot noon)
+	float GetHeatHazeStrength() const { return CurHeatHazeStrength; }
+	float GetAerialPerspectiveScale() const { return CurAerialFinal; }
+	float GetSecondFogDensity() const { return CurSecondFogFinal; }
 
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
@@ -140,6 +158,9 @@ protected:
 	UPROPERTY() TObjectPtr<USkyAtmosphereComponent> SkyAtmosphere;
 	UPROPERTY() TObjectPtr<UExponentialHeightFogComponent> HeightFog;
 	UPROPERTY() TObjectPtr<UPostProcessComponent> PostProcess;
+	// P4: post-process heat-haze blendable (M_HeatHaze MID) attached to the unbound FUEL post process volume.
+	UPROPERTY() TObjectPtr<UMaterialInterface> HeatHazeMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
 
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> SnowISM;
@@ -301,6 +322,12 @@ private:
 	float CurExposureFinal = 0.3f;
 	float CurRayleighFinal = 1.35f;
 	float CurMieFinal = 0.5f;
+	// P4 aerial depth layering: far-distance aerial perspective scale, long-range suspended haze (2nd fog layer),
+	// sun-facing directional fog glow and desert heat-shimmer strength (all derived from sun elevation + weather).
+	float CurAerialFinal = 2.15f;
+	float CurSecondFogFinal = 0.0007f;
+	FLinearColor CurDirInscatterFinal = FLinearColor(0.85f, 0.72f, 0.55f);
+	float CurHeatHazeStrength = 0.f;
 	FWeatherParams CurParams;
 	FWeatherParams TgtParams;
 	float CurGrip = 1.f;

@@ -62,6 +62,7 @@ public:
 	bool IsDevGridVisible() const { return bDevGridVisible; }
 
 protected:
+	friend class AFuelWorld; // P5 staged build: AFuelWorld::RunBuildStep drives the sub-builders one step per frame
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	// 4x4 terrain chunk components so frustum / shadow culling can drop ~half of the 1024^2-vertex terrain per view.
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> TerrainChunks;
