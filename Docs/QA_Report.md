@@ -665,3 +665,16 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
    - 放大检查顶部区域 `.tmp/patch/title_top_crop.png`（改前：37 px 竖缝 + 横带）→ `.tmp/patch/title_top_crop2.png`（改后：平滑无带）。
    - 菜单可用：模拟输入 ENTER 进入「选择地形」页，`SINAI DESERT / PRIME RIDGE` 两卡片下仍是 key art 暗化背景（截图 `.tmp/patch/editor_pie3.jpg`）。
    - 编译：`FuelRaceEditor Win64 Development` 成功（Live Coding 热补丁尝试失败：`LiveCodingConsole.log` 只到 `Creating patch`，改用关编辑器 → UBT → 重开编辑器）。
+
+## P10 补充 — Sculta 地面摆件 v2 实拍验证 (2026-12-23)
+
+- 编译：`FuelRaceEditor Win64 Development` 成功（新增 `SpawnPropISM` / `BuildScultaProps`、`AutoMode=props(18)`）。
+- 资源：34 件 `SM_Prop_*` 网格重导（18:15），材质 28/28 key 有对应 `MI_Prop_*`。
+- `-Mode photo -Tag sculta2`（12 张）：SS01–SS10 与原版无回归；SS03 路边可见锥桶/绿锥/反光牌。
+- `-Mode props -Tag sculta_props`（4 张）：`SP01_PaddockWide` / `SP02_PaddockRow` / `SP03_PaddockFuel` / `SP04_StageCones` — 维修区黄桶、红色灭火器、轮胎堆、沙袋、红白水马、路障板、警示牌均贴地成组，无悬浮/发黑；`[FR-SCULTA] prop ISMs=32 instances=7169`。
+
+## P10 补充 — 地面贴图粗糙度 / 透明度补齐 + 解决发黑 (2026-12-23)
+
+- 资源：`RawAssets/Textures/Sinai` 新增 35 张 `<name>_R.png`（R=roughness / G=AO / B=height / A=opacity，来自 Poly Haven CC0 Rough/AO 原图 + 赛道条带近似），14 张层 albedo 打包 alpha=coverage，9 张 `<tex>_NR.png`（法线XY+roughness+AO）；导入 35 `_R` + 23 打包贴图。
+- 材质：`M_SinaiTerrain` 重建成功（采样器 27/32，无编译错误）；新增裂隙填沙 `VoidFill=0.82` 与逐层真实 roughness；`M_SinaiRoad` 新增 `RoughTex`；`FuelRaceEditor` 编译成功。
+- 实拍 `Screenshots/QA_groundfix/`（12 张 + `Compare_SS07_before_after.jpg`）：SS07 山坡砾石/碎石暗缝由近黑→暖色沙填；SS05 泥裂沙填裂缝；SS03 崖壁自然明暗；SS02/SS04/SS06/SS09/SS10 无黑块无回归；运行日志无 `Failed to compile` / `too many Samplers`。

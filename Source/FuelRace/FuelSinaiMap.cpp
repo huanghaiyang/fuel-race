@@ -822,6 +822,10 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 			UTexture* Nrm = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *NrmName, *NrmName), nullptr, LOAD_NoWarn | LOAD_Quiet);
 			if (!Nrm) Nrm = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_Sinai_Flat_N.T_Sinai_Flat_N"));
 			if (Nrm) MID->SetTextureParameterValue(TEXT("NormalTex"), Nrm);
+			// P10 per-stage roughness map (T_Sinai_RoadSS*_R.png .r: real Rough map lifted to dry-desert values)
+			const FString RoughName = TexName + TEXT("_R");
+			UTexture* RoughTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *RoughName, *RoughName), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			if (RoughTex) MID->SetTextureParameterValue(TEXT("RoughTex"), RoughTex);
 			MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
 			M->SetMaterial(Section, MID);
 			MapMIDs.Add(MID);
@@ -2533,6 +2537,216 @@ void AFuelSinaiMap::UpdateClothFlags(float Dt)
 	ClothMesh->UpdateMeshSection_LinearColor(0, ClothPos, ClothNormals, ClothUVs, ClothColors, ClothTangents, false);
 }
 
+// =================================================================================================
+// Sculta ground props (SM_Prop_*): high-detail rally paddock / trackside clutter modelled in Sculta
+// (ArtSource/Sculta/props/*.sculta) with dedicated PBR instances MI_Prop_* (Tools/import_sculta_props.py).
+// Kept out of ApplyPalette so their authored albedo / normal / roughness textures survive intact.
+// =================================================================================================
+UInstancedStaticMeshComponent* AFuelSinaiMap::SpawnPropISM(const TCHAR* MeshName, const TArray<FTransform>& Xf)
+{
+	if (Xf.Num() == 0 || !Host) return nullptr;
+	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
+	if (!SM)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-SCULTA] Missing Sculta prop mesh: %s"), MeshName);
+		return nullptr;
+	}
+	UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(this, NAME_None);
+	AddInstanceComponent(ISM);
+	ISM->SetupAttachment(SceneRoot);
+	ISM->RegisterComponent();
+	ISM->SetStaticMesh(SM);
+	ISM->SetMobility(EComponentMobility::Movable);
+	ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ISM->SetGenerateOverlapEvents(false);
+	ISM->SetCastShadow(true);
+	ISM->SetCullDistances(0, 42000);
+	ISM->AddInstances(Xf, false, true, false);
+	SinaiISMs.Add(ISM);
+	return ISM;
+}
+
+void AFuelSinaiMap::BuildScultaProps()
+{
+	if (!Host) return;
+	using namespace FuelSinaiLocal;
+	auto YawOf = [](const FVector& D) { return FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)); };
+	auto RightOf = [](const FVector& D) { return FVector(-D.Y, D.X, 0.f); };
+	TMap<FString, TArray<FTransform>> X;
+	auto GroundZ = [](const FVector& P) { return FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y); };
+	// Put: world position (XY cm, Z evaluated on the terrain mesh), yaw, uniform scale, optional sink in cm.
+	auto Put = [&X, &GroundZ](const TCHAR* Mesh, const FVector2D& XY, float YawDeg, float Scale, float SinkCm = 2.f, float Pitch = 0.f, float Roll = 0.f)
+	{
+		const float Z = GroundZ(FVector(XY.X, XY.Y, 0.f));
+		if (Z < 30.f) return; // sea / below water line
+		X.FindOrAdd(FString(Mesh)).Add(FTransform(FRotator(Pitch, YawDeg, Roll), FVector(XY.X, XY.Y, Z - SinkCm), FVector(Scale)));
+	};
+	FFuelSinaiRouteSampler RS; RS.Init(0);
+	FRandomStream Rng(90211);
+
+	// ------------------------------------------------------------ paddock / service park at the start line
+	{
+		const FVector P0 = FFuelTracks::ControlPosCm(0, 0);
+		const FVector D0 = FFuelTracks::ControlDir(0, 0).GetSafeNormal2D();
+		const FVector R0 = RightOf(D0);
+		const float Yaw0 = YawOf(D0);
+		const FVector2D S(P0.X - D0.X * 1150.f + R0.X * 1500.f, P0.Y - D0.Y * 1150.f + R0.Y * 1500.f);
+		auto Park = [&](const TCHAR* Mesh, float FwdM, float RightM, float YawOff, float Scale = 1.f, float Sink = 1.f)
+		{
+			const FVector2D XY(S.X + D0.X * FwdM * 100.f + R0.X * RightM * 100.f, S.Y + D0.Y * FwdM * 100.f + R0.Y * RightM * 100.f);
+			Put(Mesh, XY, Yaw0 + YawOff, Scale, Sink);
+		};
+		// fuel & fluid corner
+		Park(TEXT("SM_Prop_OilDrumSilver"), 0.00f, 0.00f, 12.f);
+		Park(TEXT("SM_Prop_OilDrumSilver"), 0.72f, 0.04f, 47.f);
+		Park(TEXT("SM_Prop_OilDrumSilver"), 1.44f, -0.03f, 88.f);
+		Park(TEXT("SM_Prop_YellowDrum"), 0.36f, 0.86f, 25.f);
+		Park(TEXT("SM_Prop_YellowDrum"), 1.12f, 0.90f, -18.f);
+		Park(TEXT("SM_Prop_JerryCan"), 1.86f, -0.34f, 20.f);
+		Park(TEXT("SM_Prop_JerryCan"), 1.84f, -0.78f, -35.f);
+		Park(TEXT("SM_Prop_JerryCan"), 2.42f, -0.62f, 68.f);
+		// tool bench
+		Park(TEXT("SM_Prop_Toolbox"), 2.20f, 0.28f, 14.f);
+		Park(TEXT("SM_Prop_Toolbox"), 2.24f, 0.94f, -9.f, 0.92f);
+		Park(TEXT("SM_Prop_PartsTray"), 2.78f, 0.20f, 6.f);
+		Park(TEXT("SM_Prop_PartsTray"), 2.78f, 0.78f, -12.f);
+		Park(TEXT("SM_Prop_WorkGloves"), 3.26f, 0.42f, 24.f);
+		Park(TEXT("SM_Prop_TireGauge"), 3.24f, 0.92f, 40.f);
+		Park(TEXT("SM_Prop_TapeRollYellow"), 3.10f, -0.16f, 0.f);
+		Park(TEXT("SM_Prop_WebbingRoll"), 3.44f, -0.28f, 18.f);
+		Park(TEXT("SM_Prop_Crowbar"), 3.52f, 0.58f, 72.f);
+		Park(TEXT("SM_Prop_FireExtinguisher"), 0.18f, 1.52f, 0.f);
+		Park(TEXT("SM_Prop_FireExtinguisher"), 2.10f, 1.62f, 35.f);
+		Park(TEXT("SM_Prop_DuffelBag"), 0.86f, 1.34f, 8.f);
+		Park(TEXT("SM_Prop_DuffelBag"), 2.72f, 1.86f, -22.f);
+		Park(TEXT("SM_Prop_WheelChock"), 3.70f, 1.02f, 90.f);
+		Park(TEXT("SM_Prop_WheelChock"), 3.98f, 0.76f, 82.f);
+		Park(TEXT("SM_Prop_BeaconLight"), 0.06f, 2.26f, 0.f);
+		Park(TEXT("SM_Prop_BeaconLight"), 3.44f, 2.24f, 0.f);
+		Park(TEXT("SM_Prop_TireStack"), -0.92f, 0.62f, 15.f);
+		Park(TEXT("SM_Prop_OldTire"), -0.92f, 1.62f, 0.f);
+		Park(TEXT("SM_Prop_OldTire"), -0.34f, 2.28f, 0.f);
+		Park(TEXT("SM_Prop_RustWheel"), -0.42f, -0.02f, 90.f);
+		Park(TEXT("SM_Prop_RustWheel"), -0.46f, -0.70f, 78.f);
+		Park(TEXT("SM_Prop_RecoveryBoard"), 1.24f, 2.92f, 4.f);
+		Park(TEXT("SM_Prop_TractionMat"), 2.10f, 3.02f, 8.f);
+		Park(TEXT("SM_Prop_SpeedBump"), 4.10f, 3.86f, 0.f);
+		Park(TEXT("SM_Prop_CheckSign"), 2.94f, -1.62f, 180.f);
+		Park(TEXT("SM_Prop_TriWarn"), 4.36f, -1.84f, 25.f);
+		Park(TEXT("SM_Prop_ReflectorSign"), 4.96f, -2.56f, 10.f);
+		Park(TEXT("SM_Prop_ConcreteBlock"), 5.30f, 2.04f, 14.f);
+		Park(TEXT("SM_Prop_ConcreteBlock"), 4.72f, 2.36f, -8.f);
+		Park(TEXT("SM_Prop_ConcreteJerseyLow"), 5.02f, -1.16f, 0.f);
+		Park(TEXT("SM_Prop_ConcreteJerseyLow"), 5.02f, 0.28f, 0.f);
+		Park(TEXT("SM_Prop_WaterBarrier"), 6.24f, -2.36f, 0.f);
+		Park(TEXT("SM_Prop_WaterBarrier"), 6.24f, -0.92f, 0.f);
+		Park(TEXT("SM_Prop_AFrameBarrierRed"), 6.56f, 1.42f, 4.f);
+		Park(TEXT("SM_Prop_BarricadeBoard"), 4.24f, 3.26f, 10.f);
+		Park(TEXT("SM_Prop_BarricadeBoard"), 5.84f, 3.22f, -8.f);
+		Park(TEXT("SM_Prop_Sandbag"), 5.62f, 2.66f, 10.f);
+		Park(TEXT("SM_Prop_Sandbag"), 5.66f, 2.94f, -4.f);
+		Park(TEXT("SM_Prop_Sandbag"), 5.90f, 2.80f, 22.f);
+	}
+	// ------------------------------------------------------------ stage-side dressing
+	for (int32 Stage = 0; Stage < FuelConst::SinaiStageCount; ++Stage)
+	{
+		const float Len = RS.StageLen(Stage);
+		if (Len < 40.f) continue;
+		const float HWm = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
+		// (1) cone taper at the stage start, both shoulders
+		for (float At = 5.f; At < 30.f; At += 3.2f)
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				FVector P = RS.PosAt(Stage, At + (Side > 0 ? 0.9f : 0.f), nullptr, Side * (HWm + 0.86f));
+				Put(TEXT("SM_Prop_TrafficCone"), FVector2D(P.X, P.Y), Rng.FRandRange(0.f, 360.f), 1.f);
+			}
+		}
+		// (2) W-beam guardrail runs along the outside of tighter bends
+		for (float At = 30.f; At < Len - 26.f; At += 9.f)
+		{
+			FVector D1, D2;
+			RS.PosAt(Stage, At, &D1, 0.f);
+			RS.PosAt(Stage, At + 10.f, &D2, 0.f);
+			const float Cross = FVector::CrossProduct(D1, D2).Z;
+			if (FMath::Abs(Cross) < 0.17f) continue;
+			const int32 Side = (Cross > 0.f) ? 1 : -1; // outside of the bend
+			const float Yaw = YawOf(D1) + 90.f;
+			for (int32 K = 0; K < 4; ++K)
+			{
+				FVector P = RS.PosAt(Stage, At + K * 1.96f, &D1, 0.f);
+				const FVector R = RightOf(D1);
+				const FVector2D XY(P.X + R.X * Side * (HWm + 1.55f) * 100.f, P.Y + R.Y * Side * (HWm + 1.55f) * 100.f);
+				Put(TEXT("SM_Prop_WBeamGuardrail"), XY, Yaw + (Side < 0 ? 180.f : 0.f), 1.f, 3.f);
+			}
+			At += 4.f;
+		}
+		// (3) reflector posts + instruction boards
+		int32 SignIdx = 0;
+		for (float At = 22.f; At < Len - 12.f; At += 58.f, ++SignIdx)
+		{
+			const int32 Side = (SignIdx % 2 == 0) ? 1 : -1;
+			FVector D;
+			FVector P = RS.PosAt(Stage, At, &D, Side * (HWm + 1.55f));
+			Put(TEXT("SM_Prop_ReflectorSign"), FVector2D(P.X, P.Y), YawOf(D) + (Side > 0 ? 180.f : 0.f) + 12.f, 1.f, 3.f);
+			if (SignIdx % 2 == 1)
+			{
+				FVector P2 = RS.PosAt(Stage, At + 14.f, &D, -Side * (HWm + 1.95f));
+				Put(TEXT("SM_Prop_CheckSign"), FVector2D(P2.X, P2.Y), YawOf(D) + 168.f, 1.f, 2.f);
+			}
+		}
+		// (4) roadside scatter: tyres, concrete, drums, barriers, warning signage
+		static const TCHAR* Scatter[] = {
+			TEXT("SM_Prop_GreenCone"), TEXT("SM_Prop_ConcreteBlock"), TEXT("SM_Prop_ConcreteBollard"), TEXT("SM_Prop_ConcreteJerseyLow"),
+			TEXT("SM_Prop_OldTire"), TEXT("SM_Prop_TireStack"), TEXT("SM_Prop_RustWheel"), TEXT("SM_Prop_Sandbag"),
+			TEXT("SM_Prop_BarricadeBoard"), TEXT("SM_Prop_AFrameBarrierRed"), TEXT("SM_Prop_WaterBarrier"), TEXT("SM_Prop_RecoveryBoard"),
+			TEXT("SM_Prop_TractionMat"), TEXT("SM_Prop_TriWarn"), TEXT("SM_Prop_TrafficCone"), TEXT("SM_Prop_ConcreteBollard") };
+		const int32 NumScatter = UE_ARRAY_COUNT(Scatter);
+		for (float At = 18.f + Rng.FRandRange(0.f, 8.f); At < Len - 14.f; At += Rng.FRandRange(8.5f, 15.f))
+		{
+			const int32 Side = Rng.FRand() < 0.5f ? -1 : 1;
+			FVector D;
+			const float Off = Side * (HWm + Rng.FRandRange(1.9f, 4.4f));
+			FVector P = RS.PosAt(Stage, At, &D, Off);
+			const TCHAR* Mesh = Scatter[Rng.RandRange(0, NumScatter - 1)];
+			// heavy snow-cap objects: skip cluster spam by nudging duplicates apart
+			Put(Mesh, FVector2D(P.X, P.Y), YawOf(D) + Rng.FRandRange(-25.f, 25.f) + (Rng.FRand() < 0.5f ? 0.f : 180.f), Rng.FRandRange(0.94f, 1.08f), 2.f);
+			if (Rng.FRand() < 0.35f)
+			{
+				FVector P2 = RS.PosAt(Stage, At + Rng.FRandRange(0.8f, 1.6f), &D, Off + Side * Rng.FRandRange(0.7f, 1.2f));
+				Put(Scatter[Rng.RandRange(0, NumScatter - 1)], FVector2D(P2.X, P2.Y), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.92f, 1.06f), 2.f);
+			}
+		}
+		}
+	// stage gates share the single Sinai route (index 0) -> dress both sides of every gate once
+	for (int32 B = 1; B <= 9; ++B)
+	{
+		const int32 Ctrl = FFuelTracks::GateControl(0, B - 1);
+		const FVector P = FFuelTracks::ControlPosCm(0, Ctrl);
+		const FVector D = FFuelTracks::ControlDir(0, Ctrl);
+		const FVector R = RightOf(D);
+		const float Yaw = YawOf(D);
+		auto Side2 = [&](float LatM, float AlongM) { return FVector2D(P.X + R.X * LatM * 100.f + D.X * AlongM * 100.f, P.Y + R.Y * LatM * 100.f + D.Y * AlongM * 100.f); };
+		for (int32 S = -1; S <= 1; S += 2)
+		{
+			Put(TEXT("SM_Prop_Sandbag"), Side2(S * 11.2f, -2.6f), Yaw + 16.f * S, 1.f, 2.f);
+			Put(TEXT("SM_Prop_Sandbag"), Side2(S * 11.5f, -1.8f), Yaw - 10.f * S, 0.96f, 2.f);
+			Put(TEXT("SM_Prop_Sandbag"), Side2(S * 11.1f, -1.1f), Yaw + 24.f * S, 1.02f, 2.f);
+			Put(TEXT("SM_Prop_TriWarn"), Side2(S * 11.9f, 3.6f), Yaw + (S > 0 ? 180.f : 0.f) - 14.f * S, 1.f, 2.f);
+			Put(TEXT("SM_Prop_AFrameBarrierRed"), Side2(S * 12.2f, 8.4f), Yaw + 90.f, 1.f, 2.f);
+			Put(TEXT("SM_Prop_WaterBarrier"), Side2(S * 12.4f, 12.2f), Yaw + 90.f, 1.f, 2.f);
+			Put(TEXT("SM_Prop_BeaconLight"), Side2(S * 10.9f, 2.4f), Yaw, 1.f, 2.f);
+		}
+	}
+	// ------------------------------------------------------------ push buckets into ISMs
+	int32 Total = 0, Meshes = 0;
+	for (auto& KV : X)
+	{
+		if (SpawnPropISM(*KV.Key, KV.Value)) { ++Meshes; Total += KV.Value.Num(); }
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-SCULTA] prop ISMs=%d instances=%d"), Meshes, Total);
+}
+
 void AFuelSinaiMap::BuildDecor()
 {
 	if (!Host) return;
@@ -2629,4 +2843,5 @@ void AFuelSinaiMap::BuildDecor()
 		}
 	}
 	UE_LOG(LogTemp, Display, TEXT("[FR-DECOR] plants=%d pebbles=%d bigRocks=%d"), XPlant.Num(), XRockSmall.Num(), XRockBig.Num());
+	BuildScultaProps();
 }

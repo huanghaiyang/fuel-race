@@ -107,9 +107,12 @@ def main():
     rn = tex_param(mat, 'NormalTex', flat_n, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 760)
     MEL.connect_material_property(rn, 'RGB', unreal.MaterialProperty.MP_NORMAL)
 
-    rrough = scalar_param(mat, 'Roughness', 0.86, -760, 980)
+    # P10 roughness: per-stage Roughness map (RawAssets/Textures/Sinai/<road>_R.png .r, desert-lifted values); the
+    # road MIDs override RoughTex per stage next to Tex. Shoulder columns fall back to the terrain's sand roughness.
+    rough_tex = EAL.load_asset(BASE + '/Textures/T_Sinai_RoadSS1_R')
+    rmap = tex_param(mat, 'RoughTex', rough_tex, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -760, 960)
     lerp_r = expr(mat, unreal.MaterialExpressionLinearInterpolate, -420, 920)
-    MEL.connect_material_expressions(rrough, '', lerp_r, 'A')
+    MEL.connect_material_expressions(rmap, 'R', lerp_r, 'A')
     MEL.connect_material_expressions(const(mat, 0.94, -420, 1040), '', lerp_r, 'B')
     MEL.connect_material_expressions(edge, '', lerp_r, 'Alpha')
     MEL.connect_material_property(lerp_r, '', unreal.MaterialProperty.MP_ROUGHNESS)

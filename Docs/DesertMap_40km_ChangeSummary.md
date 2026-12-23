@@ -192,3 +192,26 @@
 - **`DrawTitleBackdrop` 重写**：`FFuelHudPainter::Image()` cover-fit 绘制 + Ken-Burns 缓慢推拉/平移 + 落日呼吸光晕 + 两条漂移沙尘幕 + 底部/顶部渐隐；缺资产时回退 P5 程序化落日；标题仍零世界数据（只读 1 张 UI 贴图）。
 - **渐变重做**：`GradHorizontal / GradVertical` 改为 `FCanvasTriangleItem` 逐顶点颜色插值（横 16 / 竖 12 段），消除 37 px 竖缝与横向色带，全局 HUD 受益。
 - **验证**：编辑器 PIE 实拍 `Screenshots/QA_p9_title/Title_Root_KeyArt.png`；顶部区域改前/改后对比 `.tmp/patch/title_top_crop.png` → `title_top_crop2.png`；ENTER 进入「选择地形」页背景同套 key art 暗化（`.tmp/patch/editor_pie3.jpg`）。
+
+## P10 (2026-12-23) Sculta 高精度地面摆件 v2（34 件）
+
+- **建模**：按 9 张参考图重写 `ArtSource/Sculta/props/SM_Prop_*.sculta`（全部 v2：锥桶双反光带+圆角橡胶座、路障板红白斜条+钢管 A 架、旧胎 38 胎块、黄桶三道滚筋+提手+螺栓孔、三条轮胎堆、W 梁护栏、红白水马 10 筋+黑脚+白管红箍、工具盘内 18 螺栓螺母、胎压表滚花身+12 刻度+指针+黄铜夹、沙板 12 履带+12 销、防滑垫 8×8 块、织带卷同心环+尾带、镀锌油桶双滚筋+双塞+提耳、红 A 架水马带筋板+A 腿+顶耳、灭火器瓶+阀+表+压把+胶管、手套 remesh 0.006 命名 L/R 等）。生成器在 `.tmp/sculta/v2_b1..b4.py`。
+- **导出链**：`sculta eval --scene` → `RawAssets/Sculta/*.glb`（34 件 7.6 MB）→ Blender `ArtSource/Blender/sculta_glb2fbx.py` → `RawAssets/Meshes/SM_Prop_*.fbx`（34 件，glove 多 part 自动 join）→ `Tools/import_sculta_props.py`（重建 M_PropPBR + MI、重导 34 个 mesh 并绑槽；v2 用到的 28 个材质 key 全部有 MI）。
+- **布置**（`FuelSinaiMap.h/.cpp` `SpawnPropISM` / `BuildScultaProps`，由 `BuildDecor` 末尾调用）：
+  - 起点维修区（起点后方 11.5 m、右侧 15 m）成组摆放 48 件：油/水桶角、工具台、轮组、安防路障区、沙袋堆；
+  - 各赛段：起点两侧锥桶渐变带（每 3.2 m）、急弯外侧 W 梁护栏（4 段 ×1.96 m 连续）、反光牌 / 检查牌每 58 m 交替、路边 16 种摆件随机散布（8.5–15 m 间隔，35% 成对）；
+  - 9 个赛段门两侧：沙袋堆 + 三角警示牌 + 红 A 架水马 + 水马 + 警示灯；
+  - ISM 参数：`Movable`、`NoCollision`、`CastShadow`、Cull 420 m。日志 `[FR-SCULTA] prop ISMs=32 instances=7169`。
+- **验证**：`FuelRaceEditor Win64 Development` 编译成功；`Tools/run_qa.ps1 -Mode photo -Tag sculta2` 12 张 + 新增 `-Mode props`（AutoMode 18）4 张近景 `Screenshots/QA_sculta_props/SP01..SP04`：摆件贴地、尺度/材质正常；SS01–SS10 无回归。
+
+## P10 (2026-12-23) 地面贴图补齐粗糙度 / 透明度 + 解决地面发黑
+
+- **问题**：`RawAssets/Textures/Sinai` 下全部地面层贴图只有 albedo + `_N`，没有 roughness / opacity；`M_SinaiTerrain` 只有常量 `RoughSand/RoughRock` 标量插值，碎石/砾石/泥裂层的暗缝直接渲染成近黑板块（SS07 等）。
+- **下载开源 Rough/AO**：`Tools/fetch_polyhaven_rough.py`（stdlib）从 Poly Haven（CC0）补齐 24 个 id 的 `Rough` + `AO` 原图 → `RawAssets/PolyHaven/Textures/<id>_rough_{4k|2k}.jpg` / `_ao_{4k|2k}.jpg`（48/48）。
+- **生成 `<name>_R.png`（RGBA）**：`Tools/build_ground_pbr_maps.py` → 35 张（14 地形层 + Grain + RockFace + Cliff + CityPaving + 2 悬崖 + 5 巨石 + 10 条赛道条带）。通道 `R=roughness`（Poly Haven Rough 抬升至干沙漠值，如 sand 0.91–0.96、rubble 0.985、gravel 0.79–0.87、mud 0.67–0.87；赛道条带按阶段 0.77–0.96 + 车辙压光）、`G=AO`、`B=height(1)`、`A=opacity/coverage`（沙/盐类全 1；碎石/砾石/裂隙/岩面按 albedo 亮度 p12→p50 的 smoothstep 把暗缝标为 void）。
+- **采样器预算**（UE 材质片上上限 32 个采样器，直接加 14 张 `_R` 报 `too many Samplers: 41`）：`Tools/pack_ground_pbr_channels.py` 做两级打包，总采样器保持 27：
+  - 14 张层 albedo 加 alpha = coverage（`RawAssets` PNG 变 RGBA，A=opacity），地形 albedo 节点直接读 `.a`；
+  - 9 张 `<tex>_NR.png`（地形 normal 节点实际采样的 Grain + 7 主层 + RockFace）：`R,G=法线 XY`、`B=roughness`、`A=AO`；shader `FR_UnpackNR()` 重构法线 Z，roughness 节点零额外采样器读 `.b`；次层用各层 `_R` 均值常量（`RSEC`）。
+- **导入**：`Tools/import_ground_rough.py`（35 `_R`，TC_MASKS / linear）、`Tools/import_ground_pbr_pack.py`（14 albedo RGBA sRGB + 9 NR TC_MASKS）。
+- **材质**：`Tools/upgrade_terrain_material.py`：`ALBEDO_LAYER` 用 opacity 做裂隙填沙 `lc = lerp(lc, sandFill, (1-op)*VoidFill*flatness)`（新标量 `VoidFill=0.82`，竖直岩面 Nz<0.55 渐隐）；法线节点改读 `_NR` 并重构 Z；新增 `ROUGH_*` Custom 节点按同一层权重输出真实 roughness（替换常量 lerp；`RoughSand/RoughRock` 参数移除）。`Tools/upgrade_road_material.py` + `FuelSinaiMap.cpp::BuildRoadForEvent`：`M_SinaiRoad` 新增 `RoughTex`（SAMPLERTYPE_MASKS），按赛段 MID 覆盖为 `T_Sinai_RoadSS*_R`，路肩列退回 0.94。
+- **验证**：`FuelRaceEditor` 编译成功；`Tools/run_qa.ps1 -Mode photo -Tag groundfix` → `Screenshots/QA_groundfix/` 12 张（+ `Compare_SS07_before_after.jpg` 对比 `QA_sculta2`）：SS07 山坡砾石 / 碎石缝由近黑变为暖色沙填，SS05 泥裂为沙填裂缝，SS02/SS04/SS06/SS09/SS10 无黑块、无回归，运行日志无材质编译错误。

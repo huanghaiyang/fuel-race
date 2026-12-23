@@ -105,6 +105,9 @@ protected:
 	UMaterialInstanceDynamic* MakeSurfaceMID(UMaterialInterface* Master, const TCHAR* TexName, const TCHAR* CacheKey, float UVScale = 1.f, const FLinearColor* Tint = nullptr);
 	UInstancedStaticMeshComponent* SpawnISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const FLinearColor& RockColor, int32 SignVariant = -1);
 	UInstancedStaticMeshComponent* SpawnTexturedISM(const TCHAR* MeshName, const TArray<FTransform>& Xf, const TCHAR* TexName, float UVScale = 1.f);
+	// Sculta-authored ground props (SM_Prop_*): keep their own PBR instances (MI_Prop_*), never palette-overridden.
+	UInstancedStaticMeshComponent* SpawnPropISM(const TCHAR* MeshName, const TArray<FTransform>& Xf);
+	void BuildScultaProps();
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ClothMesh;

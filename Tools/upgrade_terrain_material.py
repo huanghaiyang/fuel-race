@@ -165,6 +165,13 @@ float FR_Sand(float2 p, float t)
     c1 = lerp(c1, c2, smoothstep(0.1, 0.9, FR_GradN2D(p * float2(4.0, 4.0), t)));
     return c1;
 }
+// P10: terrain layers pack tangent normal XY (rg), roughness (b) and AO (a) into one RGBA <tex>_NR map
+// (sampler budget: a UE material shader supports at most 32 texture samplers). Reconstruct normal Z like BC5.
+float3 FR_UnpackNR(float4 t)
+{
+    float2 xy = t.rg * 2.0 - 1.0;
+    return float3(xy, sqrt(saturate(1.0 - dot(xy, xy))));
+}
 #endif
 '''
 
@@ -235,6 +242,10 @@ LAYERS = [
     ('Gravel', 'T_Sinai_GravelField', 'T_PH_Gravel2',     10.0, 12.0, (0.575, 0.520, 0.425), 1.46),
     ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.560, 0.495, 0.395), 1.72),
 ]
+
+# P10: mean roughness of each layer's SECONDARY texture, measured from RawAssets/Textures/Sinai/<tex>_R.png (Poly Haven
+# CC0 Rough lifted to dry-desert values). Primary layers read the real Rough map from their <tex>_NR.b channel.
+RSEC = {'Dune': 0.83, 'Coast': 0.92, 'Canyon': 0.88, 'Wadi': 0.67, 'Salt': 0.87, 'Gravel': 0.79, 'Rubble': 0.77}
 
 ALBEDO_HEAD = r'''
 float3 P = WorldPos;                     // world cm
@@ -329,6 +340,8 @@ float gLum = max(dot(grain, float3(0.299, 0.587, 0.114)), 0.05);
 grain = lerp(grain, gLum.xxx, 0.55) / 0.38;
 float3 baseTint = float3(0.62, 0.50, 0.34);
 float3 albedo = grain * baseTint * macro * Boost;
+// P10 crevice fill colour: sunlit loose sand (same grain structure as the base sand layer)
+float3 sandFill = albedo * 1.10;
 if (outside > 0.001) {
     float3 farSand = baseTint * (0.92 + 0.16 * sin(lx * 0.00043 + ly * 0.00029) + 0.08 * sin(lx * 0.0011 - ly * 0.0009));
     albedo = lerp(albedo, farSand, outside);
@@ -339,9 +352,22 @@ float3 lc;
 
 ALBEDO_LAYER = r'''
 {{ // block scope: every layer repeats lcP/lcS, and all Custom nodes are concatenated into one generated function body
-float3 lcP = lerp(Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt}).rgb, Texture2DSample({p}Obj, {p}ObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)).rgb, farMix * 0.85);
-float3 lcS = lerp(Texture2DSample({s}Obj, {s}ObjSampler, pm / {st}).rgb, Texture2DSample({s}Obj, {s}ObjSampler, pm / ({st} * 2.37) + float2(0.61, 0.43)).rgb, farMix * 0.85);
-lc = lerp(lcP, lcS, selBase * (1.0 - 0.55 * farMix));
+// P10: the albedo textures carry the layer coverage (opacity) mask in their alpha channel (RawAssets <tex>_R.png .a)
+float fmL = farMix * 0.85;
+float4 aP = Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt});
+float4 aP2 = Texture2DSample({p}Obj, {p}ObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19));
+float4 aS = Texture2DSample({s}Obj, {s}ObjSampler, pm / {st});
+float4 aS2 = Texture2DSample({s}Obj, {s}ObjSampler, pm / ({st} * 2.37) + float2(0.61, 0.43));
+float3 lcP = lerp(aP.rgb, aP2.rgb, fmL);
+float3 lcS = lerp(aS.rgb, aS2.rgb, fmL);
+float selL = selBase * (1.0 - 0.55 * farMix);
+float opP = lerp(aP.a, aP2.a, fmL);
+float opS = lerp(aS.a, aS2.a, fmL);
+lc = lerp(lcP, lcS, selL);
+// P10 crevice fill: opacity 0 = void between stones / inside cracks. Fill those with sunlit sand instead of letting
+// the baked photo shadows read as near-black slabs; faded on steep faces (loose sand cannot sit there).
+float crev = saturate(1.0 - lerp(opP, opS, selL));
+lc = lerp(lc, sandFill, crev * VoidFill * saturate((Nz - 0.30) * 2.2));
 lc = lerp(lc, float3({tr}, {tg}, {tb}), farA);
 lc *= macro * {g};
 albedo = albedo * (1.0 - {w}) + lc * {w};
@@ -406,7 +432,7 @@ float farF = saturate((Depth - 6000.0) / 48000.0);
 float farMix = saturate((Depth - 2500.0) / 12000.0);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
-float3 n = normalize(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).rgb * 2.0 - 1.0);
+float3 n = normalize(FR_UnpackNR(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0)));
 float3 ln;
 // P6 open-source ripple normal: FR_Sand (Shane "Desert Sand", see SAND_PREAMBLE) is the height field; its across-wind
 // slope is differenced out of the very same function, so shading crests ride exactly the albedo crests.
@@ -441,16 +467,16 @@ float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + far
 '''
 
 NORMAL_LAYER = r'''
-float3 lnA_{w} = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt}).rgb * 2.0 - 1.0;
-float3 lnB_{w} = Texture2DSample({p}NObj, {p}NObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)).rgb * 2.0 - 1.0;
+float3 lnA_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt}));
+float3 lnB_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)));
 ln = normalize(lerp(lnA_{w}, lnB_{w}, selBase));
 n = normalize(lerp(n, ln, {w}));
 '''
 
 NORMAL_ROCK = r'''
 float invT = 1.0 / max(RockTile, 1.0);
-float3 nTop = normalize(Texture2DSample(RockNObj, RockNObjSampler, pm * invT).rgb * 2.0 - 1.0);
-float3 nSide = normalize(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT)).rgb * 2.0 - 1.0);
+float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pm * invT)));
+float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
@@ -459,6 +485,57 @@ n = normalize(lerp(n, nRock, slope));
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
 n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
 return n * 0.5 + 0.5;
+'''
+
+# P10 roughness: the old constant RoughSand/RoughRock lerp is replaced by real per-layer Roughness maps (Poly Haven
+# CC0 Rough lifted to dry-desert values) packed into the <tex>_NR.b channel (R=normalX, G=normalY, B=roughness, A=AO)
+# of the textures the normal node already samples, so it costs zero extra samplers. Secondary layer roughness uses the
+# mean of its own _R map (measured from RawAssets/Textures/Sinai/<tex>_R.png). Weights mirror albedo / normal exactly.
+ROUGH_HEAD = r'''
+float3 P = WorldPos;
+float2 pm = P.xy * 0.01;
+float lx = (P.x - 2200000.0) * 0.01;
+float ly = P.y * 0.01;
+float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
+float2 sUV = float2(0.5 + (P.x - 2200000.0) / 4000000.0, 0.5 + P.y / 4000000.0);
+float wobX = 0.5 * sin(lx * 0.021 + ly * 0.013) + 0.32 * sin(lx * 0.057 - ly * 0.049 + 1.3) + 0.18 * sin(lx * 0.103 + ly * 0.089 + 2.1) + 0.16 * sin(lx * 0.53 + ly * 0.47 + 2.7);
+float wobY = 0.5 * sin(lx * 0.017 - ly * 0.023 + 0.7) + 0.32 * sin(lx * 0.047 + ly * 0.061 + 2.4) + 0.18 * sin(lx * 0.097 - ly * 0.083 + 0.4) + 0.16 * sin(lx * 0.49 - ly * 0.51 + 1.1);
+float2 sUVw = sUV + float2(wobX, wobY) * (36.0 / 40000.0);
+float4 sA = Texture2DSample(SplatATex, SplatATexSampler, sUVw);
+float4 sB = Texture2DSample(SplatBTex, SplatBTexSampler, sUVw);
+float wDune = saturate(sA.r), wCoast = saturate(sA.g), wCanyon = saturate(sA.b), wWadi = saturate(sA.a);
+float wSalt = saturate(sB.r), wGravel = saturate(sB.g), wRubble = saturate(sB.b);
+float outside = saturate((max(abs(lx), abs(ly)) - 19850.0) / 450.0);
+float inMap = 1.0 - outside;
+wDune *= inMap; wCoast *= inMap; wCanyon *= inMap; wWadi *= inMap; wSalt *= inMap; wGravel *= inMap; wRubble *= inMap;
+float wSum = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble;
+float cov = saturate(wSum / 0.08);
+float wNorm = cov / max(wSum, 0.001);
+wDune *= wNorm; wCoast *= wNorm; wCanyon *= wNorm; wWadi *= wNorm; wSalt *= wNorm; wGravel *= wNorm; wRubble *= wNorm;
+float shiftW = wWadi * 0.40 + wRubble * 0.45 + wGravel * 0.25;
+wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
+wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
+float wBase = saturate(1.0 - cov);
+float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
+selBase = smoothstep(0.30, 0.70, selBase);
+float rr = wBase * Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).b;
+'''
+
+ROUGH_LAYER = r'''
+{{
+float rp = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt}).b;
+rr = lerp(rr, lerp(rp, {rs}, selBase), {w});
+}}
+'''
+
+ROUGH_ROCK = r'''
+float invT = 1.0 / max(RockTile, 1.0);
+float rTop = Texture2DSample(RockNObj, RockNObjSampler, pm * invT).b;
+float rSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT)).b;
+float rRock = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
+float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
+rr = lerp(rr, rRock, slope);
+return saturate(rr);
 '''
 
 
@@ -513,9 +590,9 @@ return float3(1.0, 0.74, 0.46) * e * 0.17;
 
 
 def main():
-    names = ['T_Sinai_Grain', 'T_Sinai_Grain_N', 'T_PH_RockFace', 'T_PH_RockFace_N', 'SinaiSplatA', 'SinaiSplatB']
+    names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'SinaiSplatA', 'SinaiSplatB']
     for L in LAYERS:
-        names += [L[1], L[1] + '_N', L[2], L[2] + '_N']
+        names += [L[1], L[2], L[1] + '_NR']
     # dedupe preserving order
     seen = set()
     texs = {}
@@ -558,8 +635,7 @@ def main():
     p_rtile = scalar_param(mat, 'RockTile', 32.0, -2600, -560)
     p_rsharp = scalar_param(mat, 'RockSharp', 3.6, -2600, -460)
     p_rbias = scalar_param(mat, 'RockBias', 0.34, -2600, -360)
-    p_rsand = scalar_param(mat, 'RoughSand', 0.93, -2600, -160)
-    p_rrock = scalar_param(mat, 'RoughRock', 0.82, -2600, -60)
+    p_voidfill = scalar_param(mat, 'VoidFill', 0.82, -2600, -260)
 
     wp = expr(mat, unreal.MaterialExpressionWorldPosition, -2600, 120)
     try:
@@ -586,12 +662,9 @@ def main():
     alb_conns = [('WorldPos', wp), ('NormalWS', nws),
                  ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
                  ('GrainTexObj', grain_node), ('RockTexObj', rock_node)]
+    # albedo texture object params (name = <tex>Obj for both primary and secondary); the coverage/opacity mask is
+    # stored in the albedo alpha channel (P10), so the crevice fill costs zero extra samplers
     y = 1040
-    for nm, tp, ts, pt, st, tint, gain in LAYERS:
-        for base_nm, suf in ((tp, ''), (ts, '')):
-            # parameter names per layer are needed inside code as <texname>Obj -> add both albedo & normal params below
-            pass
-    # albedo texture object params (name = <tex>Obj for both primary and secondary)
     seen_p = set()
     for nm, tp, ts, pt, st, tint, gain in LAYERS:
         for tn in (tp, ts):
@@ -602,6 +675,8 @@ def main():
             alb_inputs.append(pn)
             alb_conns.append((pn, tex_obj_param(mat, pn, texs[tn], COLOR, -2600, y)))
             y -= 55
+    alb_inputs += ['VoidFill']
+    alb_conns += [('VoidFill', p_voidfill)]
     alb_inputs += ['Boost', 'RockBoost', 'RockTile', 'RockSharp', 'RockBias', 'Depth']
     alb_conns += [('Boost', p_boost), ('RockBoost', p_rboost), ('RockTile', p_rtile), ('RockSharp', p_rsharp),
                   ('RockBias', p_rbias), ('Depth', depth_node)]
@@ -613,18 +688,25 @@ def main():
     out_slope = mask_rgba(mat, custom, False, False, False, True, -1100, -240)
     MEL.connect_material_property(out_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
-    # normal custom node
-    nrm_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj']
-    nrm_conns = [('WorldPos', wp), ('NormalWS', nws),
-                 ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
-                 ('GrainNObj', tex_obj_param(mat, 'GrainNObj', texs['T_Sinai_Grain_N'], NORM, -1500, 1120)),
-                 ('RockNObj', tex_obj_param(mat, 'RockNObj', texs['T_PH_RockFace_N'], NORM, -1500, 1180))]
+    # P10 combined normal-xy + roughness + AO maps (<tex>_NR, RGBA linear). One node per texture, shared by the normal
+    # node (rg -> tangent normal) and the roughness node (b -> roughness), so the sampler budget stays at 27 / 32.
+    LIN = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
+    nr_nodes = {}
+    grain_nr = tex_obj_param(mat, 'GrainNObj', texs['T_Sinai_Grain_NR'], LIN, -1500, 1120)
+    rock_nr = tex_obj_param(mat, 'RockNObj', texs['T_PH_RockFace_NR'], LIN, -1500, 1180)
     y = 1040
+    prim_order = []
     for nm, tp, ts, pt, st, tint, gain in LAYERS:
         pn = tp + 'NObj'
-        nrm_inputs.append(pn)
-        nrm_conns.append((pn, tex_obj_param(mat, pn, texs[tp + '_N'], NORM, -1500, y)))
+        nr_nodes[tp] = tex_obj_param(mat, pn, texs[tp + '_NR'], LIN, -1500, y)
+        prim_order.append(tp)
         y -= 55
+    # normal custom node
+    nrm_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj'] + [tn + 'NObj' for tn in prim_order]
+    nrm_conns = [('WorldPos', wp), ('NormalWS', nws),
+                 ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
+                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr)]
+    nrm_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
     nrm_inputs += ['RockTile', 'RockSharp', 'RockBias', 'Depth']
     nrm_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
     nrm_inputs += [nm for nm, _ in wind_in]
@@ -642,11 +724,20 @@ def main():
     custom_e = add_custom(mat, EMISSIVE_SPINDRIFT, em_inputs, em_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 900, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_e, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-    lerp_rough = expr(mat, unreal.MaterialExpressionLinearInterpolate, -640, 1380)
-    MEL.connect_material_expressions(p_rsand, '', lerp_rough, 'A')
-    MEL.connect_material_expressions(p_rrock, '', lerp_rough, 'B')
-    MEL.connect_material_expressions(out_slope, '', lerp_rough, 'Alpha')
-    MEL.connect_material_property(lerp_rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    # P10 per-layer roughness: reads the <tex>_NR.b Roughness channel with the exact albedo/normal layer weights
+    rgh_code = ROUGH_HEAD
+    for nm, tp, ts, pt, st, tint, gain in LAYERS:
+        rgh_code += ROUGH_LAYER.format(p=tp, pt='%.2f' % pt, rs='%.2f' % RSEC[nm], w='w' + nm)
+    rgh_code += ROUGH_ROCK
+    rgh_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj'] + [tn + 'NObj' for tn in prim_order]
+    rgh_conns = [('WorldPos', wp), ('NormalWS', nws), ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
+                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr)]
+    rgh_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
+    rgh_inputs += ['RockTile', 'RockSharp', 'RockBias']
+    rgh_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias)]
+    log('rgh_inputs=%d %s' % (len(rgh_inputs), rgh_inputs))
+    custom_r = add_custom(mat, rgh_code, rgh_inputs, rgh_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT1, -900, 1320, preamble=SAND_PREAMBLE)
+    MEL.connect_material_property(custom_r, '', unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(const(mat, 0.22, -640, 1480), '', unreal.MaterialProperty.MP_SPECULAR)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):

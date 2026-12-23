@@ -88,6 +88,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("menutour")) AutoMode = 15;
 		else if (ModeStr == TEXT("boot")) AutoMode = 16; // P5: deferred-load boot flow (title w/o world -> loading -> race)
 		else if (ModeStr == TEXT("wind")) AutoMode = 17; // P6: parked 3-frame wind/sand-flow animation probe
+		else if (ModeStr == TEXT("props")) AutoMode = 18; // Sculta prop paddock close-up tour
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -141,7 +142,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else
@@ -167,7 +168,7 @@ void AFuelGameMode::BeginPlay()
 	// their screenshots stay deterministic; the interactive game follows the saved profile / system locale.
 	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
 	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
-	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9 || AutoMode == 10 || AutoMode == 17)) FFuelLoc::SetLanguage(FFuelLoc::EN);
+	else if (bAutoDemo && ((AutoMode >= 1 && AutoMode <= 4) || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18)) FFuelLoc::SetLanguage(FFuelLoc::EN);
 	else FFuelLoc::SetLanguage(Save->Language >= 0 ? Save->Language : FFuelLoc::DetectSystemLanguage());
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Language: %s (cmd=%d profile=%d)"), *FFuelLoc::LanguageName(FFuelLoc::GetLanguage()), CmdLang, Save->Language);
 
@@ -1734,7 +1735,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Deterministic photo tours teleport the player across the whole route; running the race logic then fired the finish
 		// (SS9 -> RESULT -> Results flow) and froze the tour at shot 9. The tour keeps its own pacing, so skip race updates.
-		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14 || AutoMode == 17))) UpdateRace(Dt);
+		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14 || AutoMode == 17 || AutoMode == 18))) UpdateRace(Dt);
 	}
 	else if (Flow == EFuelFlow::FreeRide)
 	{
@@ -2932,6 +2933,57 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 				{
 					AutoStage = 9; AutoStageTime = 0.f;
 				}
+			}
+		}
+		else if (AutoStage == 9)
+		{
+			AutoStageTime += Dt;
+			if (AutoStageTime > 1.2f) ExitAutoDemo();
+		}
+		return;
+	}
+
+	// Sculta prop close-up tour: paddock shots at the start line + one stage-side shot.
+	if (AutoMode == 18)
+	{
+		static const TCHAR* PName[4] = { TEXT("SP01_PaddockWide"), TEXT("SP02_PaddockRow"), TEXT("SP03_PaddockFuel"), TEXT("SP04_StageCones") };
+		const int32 PCount = 4;
+		if (AutoStage == 0)
+		{
+			AutoEvent = 0;
+			StartEvent(0);
+			if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+			AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+			return;
+		}
+		if (AutoStage == 1)
+		{
+			if (Flow == EFuelFlow::Racing && Player)
+			{
+				if (AutoShotIdx < PCount)
+				{
+					if (AutoStageTime <= 0.f)
+					{
+						const FVector P0 = FFuelTracks::ControlPosCm(0, 0);
+						const FVector D0 = FFuelTracks::ControlDir(0, 0).GetSafeNormal2D();
+						const FVector R0(-D0.Y, D0.X, 0.f);
+						FVector P, D;
+						if (AutoShotIdx == 0) { P = P0 - D0 * 300.f + R0 * 500.f; D = (D0 * 0.7f + R0 * 0.7f).GetSafeNormal2D(); }
+						else if (AutoShotIdx == 1) { P = P0 - D0 * 1180.f + R0 * 900.f; D = (D0 * 0.55f + R0 * 0.84f).GetSafeNormal2D(); }
+						else if (AutoShotIdx == 2) { P = P0 - D0 * 1500.f + R0 * 1350.f; D = (D0 * 0.85f + R0 * 0.35f).GetSafeNormal2D(); }
+						else { P = FFuelTracks::ControlPosCm(0, 5); D = FFuelTracks::ControlDir(0, 5).GetSafeNormal2D(); }
+						Player->PlaceOnGround(P.X, P.Y, D, true);
+						AutoStageTime = 2.6f;
+					}
+					AutoStageTime -= Dt;
+					if (AutoStageTime <= 0.f)
+					{
+						TakeShot(PName[AutoShotIdx]);
+						AutoShotIdx++;
+						AutoStageTime = 0.f;
+					}
+				}
+				else { AutoStage = 9; AutoStageTime = 0.f; }
 			}
 		}
 		else if (AutoStage == 9)

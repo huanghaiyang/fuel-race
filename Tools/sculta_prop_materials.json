@@ -1,0 +1,502 @@
+{
+ "PlasticRed": {
+  "color": [
+   0.4479884207248688,
+   0.00489630876109004,
+   0.003501015482470393,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.41999998688697815,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_AFrameBarrierRed",
+   "_RecoveryBoard"
+  ]
+ },
+ "PaintWhite": {
+  "color": [
+   0.7105666399002075,
+   0.7105666399002075,
+   0.655930757522583,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.44999998807907104,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_BarricadeBoard",
+   "_CheckSign",
+   "_ConcreteBollard",
+   "_FireExtinguisher",
+   "_RecoveryBoard",
+   "_ReflectorSign",
+   "_TireGauge",
+   "_WaterBarrier"
+  ]
+ },
+ "PaintRed": {
+  "color": [
+   0.47699984908103943,
+   0.00489630876109004,
+   0.003935939632356167,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.44999998807907104,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_BarricadeBoard",
+   "_CheckSign",
+   "_FireExtinguisher",
+   "_ReflectorSign",
+   "_TireGauge",
+   "_WaterBarrier"
+  ]
+ },
+ "SteelGalv": {
+  "color": [
+   0.3185468316078186,
+   0.34239163994789124,
+   0.3672465085983277,
+   1.0
+  ],
+  "metallic": 0.8999999761581421,
+  "rough": 0.3799999952316284,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_BarricadeBoard",
+   "_BeaconLight",
+   "_CheckSign",
+   "_DuffelBag",
+   "_FireExtinguisher",
+   "_OilDrumSilver",
+   "_PartsTray",
+   "_RustWheel",
+   "_Toolbox",
+   "_TriWarn",
+   "_WBeamGuardrail"
+  ]
+ },
+ "PlasticBlack": {
+  "color": [
+   0.003501015482470393,
+   0.003501015482470393,
+   0.003935939632356167,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.550000011920929,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_BeaconLight",
+   "_JerryCan",
+   "_ReflectorSign",
+   "_SpeedBump",
+   "_TireGauge",
+   "_Toolbox",
+   "_WaterBarrier"
+  ]
+ },
+ "PlasticRedLight": {
+  "color": [
+   0.47699984908103943,
+   0.003501015482470393,
+   0.0023219813592731953,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.20000000298023224,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_BeaconLight"
+  ]
+ },
+ "SteelRust": {
+  "color": [
+   0.10653924196958542,
+   0.02451501041650772,
+   0.0071944077499210835,
+   1.0
+  ],
+  "metallic": 0.3499999940395355,
+  "rough": 0.6000000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_CheckSign",
+   "_RustWheel"
+  ]
+ },
+ "Concrete": {
+  "color": [
+   0.2632734179496765,
+   0.24286679923534393,
+   0.21404114365577695,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8999999761581421,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_ConcreteBlock",
+   "_ConcreteBollard",
+   "_ConcreteJerseyLow"
+  ]
+ },
+ "RockGravel": {
+  "color": [
+   0.19599415361881256,
+   0.17064493894577026,
+   0.13998490571975708,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.949999988079071,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_ConcreteBollard"
+  ]
+ },
+ "PlasticOrange": {
+  "color": [
+   0.8900055289268494,
+   0.07323896884918213,
+   0.0023219813592731953,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.41999998688697815,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_ConcreteBollard",
+   "_SpeedBump",
+   "_TrafficCone",
+   "_TriWarn"
+  ]
+ },
+ "RubberBlack": {
+  "color": [
+   0.0027089782524853945,
+   0.0027089782524853945,
+   0.0029411762952804565,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8500000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_ConcreteBollard",
+   "_ConcreteJerseyLow",
+   "_FireExtinguisher",
+   "_TrafficCone",
+   "_WheelChock"
+  ]
+ },
+ "PaintBlack": {
+  "color": [
+   0.0027089782524853945,
+   0.0027089782524853945,
+   0.0030959751456975937,
+   1.0
+  ],
+  "metallic": 0.30000001192092896,
+  "rough": 0.6000000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_Crowbar",
+   "_FireExtinguisher",
+   "_MudFlap",
+   "_TireGauge",
+   "_Toolbox",
+   "_TriWarn"
+  ]
+ },
+ "FabricOrange": {
+  "color": [
+   0.7105666399002075,
+   0.07323896884918213,
+   0.00489630876109004,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8500000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_DuffelBag"
+  ]
+ },
+ "FabricBlack": {
+  "color": [
+   0.0023219813592731953,
+   0.0023219813592731953,
+   0.0027089782524853945,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8999999761581421,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_DuffelBag"
+  ]
+ },
+ "Brass": {
+  "color": [
+   0.5225216150283813,
+   0.295699805021286,
+   0.03968191519379616,
+   1.0
+  ],
+  "metallic": 0.8999999761581421,
+  "rough": 0.3199999928474426,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_FireExtinguisher",
+   "_TireGauge"
+  ]
+ },
+ "PlasticGreen": {
+  "color": [
+   0.008540382608771324,
+   0.2330220341682434,
+   0.01960664987564087,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.41999998688697815,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_GreenCone"
+  ]
+ },
+ "RubberYellow": {
+  "color": [
+   0.7874123454093933,
+   0.47699984908103943,
+   0.003935939632356167,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.550000011920929,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_MudFlap",
+   "_TapeRollYellow"
+  ]
+ },
+ "RubberTire": {
+  "color": [
+   0.0037584034726023674,
+   0.003671423066407442,
+   0.0033353138715028763,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8999999761581421,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_OldTire",
+   "_RustWheel",
+   "_TireStack"
+  ]
+ },
+ "PlasticBlue": {
+  "color": [
+   0.0071944077499210835,
+   0.06372380256652832,
+   0.34239163994789124,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.41999998688697815,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_PartsTray",
+   "_Toolbox",
+   "_TractionMat"
+  ]
+ },
+ "SteelSilver": {
+  "color": [
+   0.5704815983772278,
+   0.5870164036750793,
+   0.6038274168968201,
+   1.0
+  ],
+  "metallic": 0.9200000166893004,
+  "rough": 0.30000001192092896,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_RecoveryBoard",
+   "_TireGauge"
+  ]
+ },
+ "FabricBurlap": {
+  "color": [
+   0.24286679923534393,
+   0.16264721751213074,
+   0.07323896884918213,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.949999988079071,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_Sandbag"
+  ]
+ },
+ "FabricTapeYellow": {
+  "color": [
+   0.7105666399002075,
+   0.42003333568573,
+   0.005981058813631535,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.6000000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_TapeRollYellow"
+  ]
+ },
+ "Cardboard": {
+  "color": [
+   0.34239163994789124,
+   0.21404114365577695,
+   0.09462963789701462,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8999999761581421,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_TapeRollYellow"
+  ]
+ },
+ "ReflectiveWhite": {
+  "color": [
+   0.7874123454093933,
+   0.7874123454093933,
+   0.7484142184257507,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.30000001192092896,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_TrafficCone"
+  ]
+ },
+ "SteelBlue": {
+  "color": [
+   0.010022825561463833,
+   0.07323896884918213,
+   0.3185468316078186,
+   1.0
+  ],
+  "metallic": 0.3499999940395355,
+  "rough": 0.44999998807907104,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_WBeamGuardrail"
+  ]
+ },
+ "PlasticYellow": {
+  "color": [
+   0.7484142184257507,
+   0.39312320947647095,
+   0.00489630876109004,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.41999998688697815,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_WaterBarrier",
+   "_YellowDrum"
+  ]
+ },
+ "FabricWhite": {
+  "color": [
+   0.7484142184257507,
+   0.7293471693992615,
+   0.655930757522583,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8500000238418579,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_WebbingRoll"
+  ]
+ },
+ "FabricGlove": {
+  "color": [
+   0.6738595366477966,
+   0.6382832527160645,
+   0.538235604763031,
+   1.0
+  ],
+  "metallic": 0.0,
+  "rough": 0.8999999761581421,
+  "alpha": "OPAQUE",
+  "name": false,
+  "em": null,
+  "models": [
+   "_WorkGloves"
+  ]
+ }
+}
