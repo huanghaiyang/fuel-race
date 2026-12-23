@@ -25,6 +25,8 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetCompilingManager.h"
+#include "StaticMeshCompiler.h"
+#include "TextureCompiler.h"
 #include "ShaderCompiler.h"
 // P7 strict entry gate
 #include "ContentStreaming.h"
@@ -276,6 +278,8 @@ int32 AFuelGameMode::QueryEntryGate(FFuelEntryGateStatus& Out) const
 	S.bWorldReady = World != nullptr && Player != nullptr && World->IsWorldBuilt();
 	S.bPrefetchDone = !LoadHandle.IsValid() || LoadHandle->HasLoadCompleted();
 	S.AssetJobs = FMath::Max(0, FAssetCompilingManager::Get().GetNumRemainingAssets());
+	S.MeshJobs = FMath::Max(0, FStaticMeshCompilingManager::Get().GetNumRemainingMeshes());
+	S.TexJobs = FMath::Max(0, FTextureCompilingManager::Get().GetNumRemainingTextures());
 	S.ShaderJobs = GShaderCompilingManager ? FMath::Max(0, GShaderCompilingManager->GetNumRemainingJobs()) : 0;
 	S.PsoJobs = (int32)FShaderPipelineCache::NumPrecompilesRemaining();
 	S.StreamWant = IStreamingManager::HasShutdown() ? 0 : FMath::Max(0, IStreamingManager::Get().GetNumWantingResources());
@@ -303,7 +307,7 @@ bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 		if (GateLogTimer <= 0.f)
 		{
 			GateLogTimer = 2.5f;
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] %s gate drain: world=%d prefetch=%d asset=%d shader=%d pso=%d stream=%d"), Tag, S.bWorldReady ? 1 : 0, S.bPrefetchDone ? 1 : 0, S.AssetJobs, S.ShaderJobs, S.PsoJobs, S.StreamWant);
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] %s gate drain: world=%d prefetch=%d asset=%d (mesh=%d tex=%d) shader=%d pso=%d stream=%d"), Tag, S.bWorldReady ? 1 : 0, S.bPrefetchDone ? 1 : 0, S.AssetJobs, S.MeshJobs, S.TexJobs, S.ShaderJobs, S.PsoJobs, S.StreamWant);
 		}
 		return false;
 	}
@@ -411,7 +415,7 @@ void AFuelGameMode::TickLoading(float Dt)
 			{
 				LoadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority, true, false, TEXT("FuelP5Preload"));
 			}
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch: %d packages requested (handle=%d) after %.2fs index wait"), Paths.Num(), LoadHandle.IsValid() ? 1 : 0, PhaseElapsed);
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch: %d packages requested (handle=%d) after %.2fs index wait (t=%.2fs)"), Paths.Num(), LoadHandle.IsValid() ? 1 : 0, PhaseElapsed, Now - LoadStartTime);
 			LoadPhase = EFuelLoadPhase::Prefetch;
 			LoadPhaseStart = Now;
 			LoadStageText = TEXT("PRELOADING TEXTURES, MESHES & AUDIO");
@@ -426,7 +430,13 @@ void AFuelGameMode::TickLoading(float Dt)
 		Target = 0.05f + 0.40f * HP;
 		if (!bHas || LoadHandle->HasLoadCompleted() || HP >= 0.999f)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch done: %d/%d packages in %.2fs"), LoadAssetLoaded, LoadAssetTotal, PhaseElapsed);
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch done: %d/%d packages in %.2fs (t=%.2fs)"), LoadAssetLoaded, LoadAssetTotal, PhaseElapsed, Now - LoadStartTime);
+		}
+		// P8: overlap the async package prefetch with the world build. As soon as the request is under way (short grace
+		// period) the build steps start on the game thread while the loading threads keep streaming the remaining
+		// packages; the strict entry gate still waits for prefetch completion + zero compile jobs before the countdown.
+		if (!bHas || LoadHandle->HasLoadCompleted() || HP >= 0.999f || PhaseElapsed >= 0.30f)
+		{
 			LoadPhase = EFuelLoadPhase::WorldBuild;
 			LoadPhaseStart = Now;
 			LoadStageText = AFuelWorld::BuildStepName(0);
@@ -448,13 +458,21 @@ void AFuelGameMode::TickLoading(float Dt)
 		}
 		if (World && LoadWorldStep < AFuelWorld::NumBuildSteps())
 		{
-			const int32 Step = LoadWorldStep;
-			const double T0 = FPlatformTime::Seconds();
-			LoadStageText = AFuelWorld::BuildStepName(Step);
-			World->RunBuildStep(Step);
-			const double T1 = FPlatformTime::Seconds();
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD build step %d/%d '%s' %.2fs"), Step + 1, AFuelWorld::NumBuildSteps(), AFuelWorld::BuildStepName(Step), T1 - T0);
-			++LoadWorldStep;
+			// P8: run the cheap steps back-to-back inside one frame (0.20 s slice) instead of one step per frame.
+			// One-step-per-frame spent ~12 loading frames on 12 steps, and each of those frames also has to service the
+			// engine's async asset-compile queue, so the small steps were paying a full frame of wall time each.
+			const double FrameStart = FPlatformTime::Seconds();
+			while (World && LoadWorldStep < AFuelWorld::NumBuildSteps() && FPlatformTime::Seconds() - FrameStart < 0.20)
+			{
+				const int32 Step = LoadWorldStep;
+				const double T0 = FPlatformTime::Seconds();
+				LoadStageText = AFuelWorld::BuildStepName(Step);
+				World->RunBuildStep(Step);
+				const double T1 = FPlatformTime::Seconds();
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD build step %d/%d '%s' %.2fs (t=%.2fs)"), Step + 1, AFuelWorld::NumBuildSteps(), AFuelWorld::BuildStepName(Step), T1 - T0, T1 - LoadStartTime);
+				++LoadWorldStep;
+				if (T1 - T0 > 0.20) break; // heavy step (terrain / sea) gets its own frame
+			}
 		}
 		Target = 0.45f + 0.45f * ((float)LoadWorldStep / (float)AFuelWorld::NumBuildSteps());
 		if (World && LoadWorldStep >= AFuelWorld::NumBuildSteps())
@@ -1986,6 +2004,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 		{
 			AutoEvent = 0;
 			StartEvent(0);
+			if (World) World->SetDevGridVisible(true); // P8: builds the lazy dev grid for cell QA
 			if (Player)
 			{
 				Player->SetAutoPilot(false);

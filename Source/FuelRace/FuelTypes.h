@@ -166,6 +166,9 @@ namespace FFuelTerrain
 	FLinearColor SinaiColorAt(float X, float Y);
 	// Seven surface blend weights packed for M_SinaiTerrain: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble.
 	void SinaiLayerWeightsAt(float X, float Y, float OutW[7]);
+	// P8: fused per-vertex sample for terrain baking — layer weights + colour from a single 10-stage distance pass.
+	// Thread-safe once the game thread has called SinaiLayerWeightsAt/SinaiColorAt once (lazy geometry warm-up).
+	void SinaiVertexAt(float X, float Y, float OutW[7], FLinearColor& OutColor);
 	float SinaiGripAt(float X, float Y);
 	float SinaiTrackMaskAt(float X, float Y);
 	FString SinaiSurfaceName(float X, float Y);

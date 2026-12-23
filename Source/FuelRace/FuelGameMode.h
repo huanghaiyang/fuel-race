@@ -19,6 +19,8 @@ struct FStreamableHandle;
 struct FFuelEntryGateStatus
 {
 	int32 AssetJobs = 0;     // FAssetCompilingManager::GetNumRemainingAssets()
+	int32 MeshJobs = 0;      // P8 breakdown: FStaticMeshCompilingManager::GetNumRemainingMeshes()
+	int32 TexJobs = 0;       // P8 breakdown: FTextureCompilingManager::GetNumRemainingTextures()
 	int32 ShaderJobs = 0;    // GShaderCompilingManager->GetNumRemainingJobs()
 	int32 PsoJobs = 0;       // FShaderPipelineCache::NumPrecompilesRemaining() (file-cache tasks + on-demand PSO precache)
 	int32 StreamWant = 0;    // IStreamingManager::GetNumWantingResources()

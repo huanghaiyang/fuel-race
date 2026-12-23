@@ -382,6 +382,11 @@ namespace
 		int32 NumSeg = 0;
 		TArray<int32> SegStage;   // stage index per segment
 		FSinaiStageGeom Stages[FuelConst::SinaiStageCount];
+		// P8: upper bound of the Hausdorff gap between stage 2's Catmull-Rom racing curve and its control polyline.
+		// The terrain colour mask only needs CurveDistToStageM where the canyon tint can be non-zero; with this gap a
+		// point whose control-polyline distance D[2] >= 150 + gap is guaranteed to be >= 150 m from the curve too
+		// (SS(95, 150, DC) == 1 -> weight 0), so the 16x-subdivided distance loop is skipped for those vertices.
+		float Stage2CurveGapM = 0.f;
 	};
 
 	// Builds (once) the local-metre geometry of one Sinai event. Events 0/3/4/5 share the 40 km map:
@@ -422,6 +427,33 @@ namespace
 					G.Stages[K].FirstSeg = G.NumSeg;
 					G.Stages[K].EndSeg = G.NumSeg;
 				}
+			}
+			G.Stage2CurveGapM = 0.f;
+			{
+				const FSinaiStageGeom& St = G.Stages[2];
+				float Gap = 0.f, MaxChord = 0.f;
+				for (int32 S = St.FirstSeg; S < St.EndSeg; ++S)
+				{
+					const FVector2D P0 = G.Ctrl[FMath::Max(S - 1, 0)];
+					const FVector2D P1 = G.Ctrl[S];
+					const FVector2D P2 = G.Ctrl[S + 1];
+					const FVector2D P3 = G.Ctrl[FMath::Min(S + 2, G.Ctrl.Num() - 1)];
+					FVector2D PrevSample = P1;
+					for (int32 J = 1; J <= 16; ++J)
+					{
+						const FVector2D Cur = CatmullRom(P0, P1, P2, P3, static_cast<float>(J) / 16.f);
+						const float ABX = P2.X - P1.X, ABY = P2.Y - P1.Y;
+						const float L2 = ABX * ABX + ABY * ABY;
+						float T = L2 > 1e-6f ? ((Cur.X - P1.X) * ABX + (Cur.Y - P1.Y) * ABY) / L2 : 0.f;
+						T = FMath::Clamp(T, 0.f, 1.f);
+						const float DX = Cur.X - (P1.X + ABX * T), DY = Cur.Y - (P1.Y + ABY * T);
+						Gap = FMath::Max(Gap, DX * DX + DY * DY);
+						MaxChord = FMath::Max(MaxChord, static_cast<float>(FVector2D::Distance(PrevSample, Cur)));
+						PrevSample = Cur;
+					}
+				}
+				// Sampled gap + generous allowance for the curve bulging between the 16 samples + 1 m slack.
+				G.Stage2CurveGapM = FMath::Sqrt(Gap) + MaxChord * 0.05f + 1.f;
 			}
 			G.bReady = true;
 		}
@@ -479,11 +511,12 @@ namespace
 	// (Legacy analytic Sinai relief removed: the desert now comes from the Gaea-eroded height field baked
 	// into Content/Data/SinaiHeight.bin and read through SinaiGridCmImpl below.)
 
-	FLinearColor SinaiColorM(float LX, float LY, float H)
+	// P8: colour core that takes the stage distances computed by the caller, so a terrain vertex samples the
+	// 10-stage distance field once for both the layer weights and the colour (was 2x DistToStageM per vertex).
+	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, float H, const float DRaw[FuelConst::SinaiStageCount])
 	{
-		const FSinaiGeom& G = SinaiGeom();
 		float D[FuelConst::SinaiStageCount];
-		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DRaw[K];
 		const float CoastD = (LX + LY) * 0.70710678f;
 		const float N1 = 0.5f + 0.5f * Fbm(LX * 0.006f + 1.3f, LY * 0.006f + 4.7f, 3, 301);
 		const float N2 = 0.5f + 0.5f * Fbm(LX * 0.017f + 6.1f, LY * 0.017f + 2.9f, 2, 307);
@@ -508,7 +541,9 @@ namespace
 		}
 		// SS3 canyon: red sandstone walls with strata bands, pale red gravel floor.
 		{
-			const float DC = CurveDistToStageM(G, 2, LX, LY);
+			// P8: exact skip. If the control-polyline distance already exceeds 150 m + the curve/polyline gap bound,
+			// the racing curve is >= 150 m away too -> SS(95, 150, DC) == 1 -> canyon weight 0 (same colour).
+			const float DC = (DRaw[2] >= 150.f + G.Stage2CurveGapM) ? 1e6f : CurveDistToStageM(G, 2, LX, LY);
 			const float W = 1.f - SS(95.f, 150.f, DC);
 			if (W > 0.f)
 			{
@@ -593,6 +628,14 @@ namespace
 			Col = FMath::Lerp(Col, FLinearColor(0.68f + 0.06f * N2, 0.53f + 0.05f * N2, 0.35f + 0.04f * N1, 1.f), TM * 0.55f);
 		}
 		return FLinearColor(FMath::Clamp(Col.R, 0.f, 1.f), FMath::Clamp(Col.G, 0.f, 1.f), FMath::Clamp(Col.B, 0.f, 1.f), 1.f);
+	}
+
+	FLinearColor SinaiColorM(float LX, float LY, float H)
+	{
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		return SinaiColorCore(G, LX, LY, H, D);
 	}
 
 	float SinaiGripM(float LX, float LY)
@@ -1072,19 +1115,14 @@ float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
 	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
 }
 
-void FFuelTerrain::SinaiLayerWeightsAt(float X, float Y, float OutW[7])
-{
-	for (int32 I = 0; I < 7; ++I) OutW[I] = 0.f;
-	const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
-	const float LY = Y * 0.01f;
-	const FSinaiGeom& G = SinaiGeom();
-	float D[FuelConst::SinaiStageCount];
-	for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
-	float DRoute = D[0];
+// P8: layer-weight core sharing the caller's stage distances (identical maths to the old inline version).
+	void SinaiWeightsCore(const FSinaiGeom& G, float LX, float LY, float H, const float D[FuelConst::SinaiStageCount], float OutW[7])
+	{
+		for (int32 I = 0; I < 7; ++I) OutW[I] = 0.f;
+		float DRoute = D[0];
 	for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
-	const float H = SinaiGridCmImpl(X, Y) * 0.01f;
-	const float CoastD = (LX + LY) * 0.70710678f;
-	const float N1 = 0.5f + 0.5f * Fbm(LX * 0.0014f + 1.3f, LY * 0.0014f + 4.7f, 3, 401);
+		const float CoastD = (LX + LY) * 0.70710678f;
+		const float N1 = 0.5f + 0.5f * Fbm(LX * 0.0014f + 1.3f, LY * 0.0014f + 4.7f, 3, 401);
 	const float N2 = 0.5f + 0.5f * Fbm(LX * 0.0038f + 6.1f, LY * 0.0038f + 2.9f, 2, 409);
 	const float Land = SS(-20.f, 120.f, CoastD);
 	const float FarMask = SS(550.f, 1700.f, DRoute) * Land * (1.f - SS(100.f, 215.f, D[9]));
@@ -1121,6 +1159,31 @@ void FFuelTerrain::SinaiLayerWeightsAt(float X, float Y, float OutW[7])
 		for (int32 I = 0; I < 7; ++I) OutW[I] *= Sc;
 	}
 }
+
+	// P8: public wrappers. SinaiLayerWeightsAt keeps its old behaviour; SinaiVertexAt computes layer weights + colour
+	// from ONE 10-stage distance pass (used by AFuelSinaiMap::BuildTerrain on worker threads; caller pre-heats
+	// SinaiGeom() on the game thread first). Same maths as SinaiLayerWeightsAt + SinaiColorAt, so the terrain looks
+	// identical, just with half the DistToStageM calls.
+	void FFuelTerrain::SinaiLayerWeightsAt(float X, float Y, float OutW[7])
+	{
+		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+		const float LY = Y * 0.01f;
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		SinaiWeightsCore(G, LX, LY, SinaiGridCmImpl(X, Y) * 0.01f, D, OutW);
+	}
+
+	void FFuelTerrain::SinaiVertexAt(float X, float Y, float OutW[7], FLinearColor& OutColor)
+	{
+		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+		const float LY = Y * 0.01f;
+		const FSinaiGeom& G = SinaiGeom();
+		float D[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
+		SinaiWeightsCore(G, LX, LY, SinaiGridCmImpl(X, Y) * 0.01f, D, OutW);
+		OutColor = SinaiColorCore(G, LX, LY, SinaiCoarseGridCmImpl(X, Y) * 0.01f, D);
+	}
 
 FString FFuelTerrain::SinaiGridNameCm(float X, float Y)
 {

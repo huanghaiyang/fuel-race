@@ -10,6 +10,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Async/ParallelFor.h"
 
 namespace FuelPrimeLocal
 {
@@ -178,54 +179,64 @@ void AFuelPrimeMap::BuildTerrain()
 	const int32 V = Cells + 1;
 	const float Half = FuelConst::WorldHalfCm;
 	const float Step = (Half * 2.f) / static_cast<float>(Cells);
+	// P8: row-parallel terrain baking. The samplers (HeightCm / ColorAt / NormalAt) are pure const reads once the
+	// lazy singletons exist, so warm them on the game thread and let every core fill its own rows; output arrays are
+	// pre-sized and index-written, so the result is identical to the old single-threaded loop (~2 s -> ~0.3 s).
+	{
+		FFuelTerrain::HeightCm(0.f, 0.f);
+		FFuelTerrain::ColorAt(0.f, 0.f);
+		FFuelTerrain::NormalAt(0.f, 0.f);
+	}
+	const int32 NumV = V * V;
 	TArray<float> Zs;
-	Zs.SetNumZeroed(V * V);
+	Zs.SetNumUninitialized(NumV);
 	TArray<FVector> Verts;
 	TArray<FVector> Normals;
 	TArray<int32> Tris;
 	TArray<FVector2D> UVs;
 	TArray<FLinearColor> Colors;
 	TArray<FProcMeshTangent> Tangents;
-	Verts.Reserve(V * V); Normals.Reserve(V * V); Colors.Reserve(V * V); UVs.Reserve(V * V);
-	Tris.Reserve(Cells * Cells * 6);
-
-	for (int32 IY = 0; IY < V; ++IY)
+	Verts.SetNumUninitialized(NumV); Normals.SetNumUninitialized(NumV); UVs.SetNumUninitialized(NumV); Colors.SetNumUninitialized(NumV);
+	ParallelFor(V, [&](int32 IY)
 	{
+		const float Y = -Half + IY * Step;
 		for (int32 IX = 0; IX < V; ++IX)
 		{
 			const float X = -Half + IX * Step;
-			const float Y = -Half + IY * Step;
-			const float Z = FFuelTerrain::HeightCm(X, Y);
 			const int32 Idx = IY * V + IX;
+			const float Z = FFuelTerrain::HeightCm(X, Y);
 			Zs[Idx] = Z;
-			Verts.Add(FVector(X, Y, Z));
-			UVs.Add(FVector2D(X / 800.f, Y / 800.f));
-			Colors.Add(FFuelTerrain::ColorAt(X, Y));
+			Verts[Idx] = FVector(X, Y, Z);
+			UVs[Idx] = FVector2D(X / 800.f, Y / 800.f);
+			Colors[Idx] = FFuelTerrain::ColorAt(X, Y);
 		}
-	}
-	for (int32 IY = 0; IY < V; ++IY)
+	});
+	ParallelFor(V, [&](int32 IY)
 	{
+		const int32 IYD = FMath::Max(IY - 1, 0), IYU = FMath::Min(IY + 1, V - 1);
 		for (int32 IX = 0; IX < V; ++IX)
 		{
 			const int32 IXL = FMath::Max(IX - 1, 0), IXR = FMath::Min(IX + 1, V - 1);
-			const int32 IYD = FMath::Max(IY - 1, 0), IYU = FMath::Min(IY + 1, V - 1);
 			const float DZx = (Zs[IY * V + IXR] - Zs[IY * V + IXL]) / (Step * (IXR - IXL));
 			const float DZy = (Zs[IYU * V + IX] - Zs[IYD * V + IX]) / (Step * (IYU - IYD));
-			Normals.Add(FVector(-DZx, -DZy, 1.f).GetSafeNormal());
+			Normals[IY * V + IX] = FVector(-DZx, -DZy, 1.f).GetSafeNormal();
 		}
-	}
-	for (int32 IY = 0; IY < Cells; ++IY)
+	});
+	Tris.SetNumUninitialized(Cells * Cells * 6);
+	ParallelFor(Cells, [&](int32 IY)
 	{
+		int32* Row = &Tris[IY * Cells * 6];
 		for (int32 IX = 0; IX < Cells; ++IX)
 		{
 			const int32 A = IY * V + IX;
 			const int32 B = A + 1;
 			const int32 C = A + V;
 			const int32 D = C + 1;
-			Tris.Add(A); Tris.Add(C); Tris.Add(B);
-			Tris.Add(B); Tris.Add(C); Tris.Add(D);
+			int32* T = Row + IX * 6;
+			T[0] = A; T[1] = C; T[2] = B;
+			T[3] = B; T[4] = C; T[5] = D;
 		}
-	}
+	});
 	P->ClearAllMeshSections();
 	P->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 	if (TerrainMat) P->SetMaterial(0, TerrainMat);

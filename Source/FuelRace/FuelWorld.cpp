@@ -344,9 +344,13 @@ void AFuelWorld::RunBuildStep(int32 Step)
 	case 1:
 		if (PrimeMap)
 		{
+			const double T0 = FPlatformTime::Seconds();
 			PrimeMap->Host = this;
 			PrimeMap->BuildTerrain();
+			const double T1 = FPlatformTime::Seconds();
 			for (int32 I = 0; I < FFuelEvents::Count() && I < PrimeMap->RouteMeshes.Num(); ++I) PrimeMap->BuildRouteRibbon(I);
+			const double T2 = FPlatformTime::Seconds();
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF Prime terrain %.2fs, route ribbons %.2fs"), T1 - T0, T2 - T1);
 		}
 		break;
 	case 2:
@@ -369,7 +373,15 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		}
 		break;
 	case 5:
-		if (SinaiMap) { SinaiMap->BuildHorizonLand(); SinaiMap->BuildSea(); }
+		if (SinaiMap)
+		{
+			const double T0 = FPlatformTime::Seconds();
+			SinaiMap->BuildHorizonLand();
+			const double T1 = FPlatformTime::Seconds();
+			SinaiMap->BuildSea();
+			const double T2 = FPlatformTime::Seconds();
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF Sinai horizon %.2fs, sea %.2fs"), T1 - T0, T2 - T1);
+		}
 		break;
 	case 6:
 		if (SinaiMap) SinaiMap->BuildRoad();
@@ -381,7 +393,15 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		if (SinaiMap) SinaiMap->BuildProps();
 		break;
 	case 9:
-		if (SinaiMap) { SinaiMap->BuildDecor(); SinaiMap->BuildDevGrid(); }
+		if (SinaiMap)
+		{
+			const double T0 = FPlatformTime::Seconds();
+			SinaiMap->BuildDecor();
+			const double T1 = FPlatformTime::Seconds();
+			if (FParse::Param(FCommandLine::Get(), TEXT("BuildDevGrid"))) SinaiMap->BuildDevGrid();
+			const double T2 = FPlatformTime::Seconds();
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF Sinai decor %.2fs, devgrid %.2fs"), T1 - T0, T2 - T1);
+		}
 		break;
 	case 10:
 	{

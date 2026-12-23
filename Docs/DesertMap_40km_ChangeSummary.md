@@ -174,3 +174,14 @@
 - **构建**：`FuelRace.Build.cs` 增 `RenderCore`、`RHI`。
 - **QA**：`Screenshots/QA_p18_boot` 8 张（含新增 `B06b_Warmup_TrackView`）；日志 `LOAD gate drain: asset=89` → `resources clear at 50.00s -> render settle from frame 751` → `rendered 4 frames after clear` → `LOAD ready gate passed after 14.00s` → warmup `frame 758 → 4 frames` → `COUNTDOWN armed`。
 - **photo 回归**：`Screenshots/QA_p18_photo` 12 张 vs `QA_p17w7_photo` 亮度/暗像素/高频细节逐张一致（差 ≤0.2 / ≤0.02% / ≤0.07），AutoDemo 巡拍路径无回归。
+
+## P8 (2026-12-23) 地形与加载性能优化（不降画质）
+
+- **Sinai 40 km 地形**（`FuelSinaiMap.cpp::BuildTerrain` + `FuelTypes.cpp`）：高度/分块 `ParallelFor` 直出 `FChunkMeshData` 再串行建 section；新增 `FFuelTerrain::SinaiVertexAt(X, Y, OutW[7], OutColor)` 一次测距同时出 splat 权重 + 底色（`SinaiColorCore` / `SinaiWeightsCore` 拆核 + 薄包装）；`FSinaiGeom::Stage2CurveGapM`（Catmull-Rom 与折线最大偏差）跳过峡谷段超界距离计算。**13.2 s → 1.46–2.50 s**。
+- **Prime 地形**（`FuelPrimeMap.cpp::BuildTerrain`）：3 个 `ParallelFor`（高度+颜色 / 法线 / 三角形）填 `SetNumUninitialized` 缓冲。**2.01 s → 0.30–0.46 s**。
+- **红海海面**（`FuelSinaiMap.cpp::BuildSea`）：角点高度 / 发格判定 / 顶点属性 `ParallelFor`，索引与三角形保持原顺序。**1.77 s → 0.18–0.38 s**。
+- **QA 网格懒构建**（`FuelSinaiMap.h/.cpp`）：`bDevGridVisible` 默认 `false` + `bDevGridBuilt`；仅 `-BuildDevGrid`、`-AutoMode=cell`、`SetDevGridVisible(true)`（`FuelGrid 1`）才建。**0.76 s → 0.00 s**，默认画面不再叠 `[DEV GRID]` 读数。
+- **门控诊断**（`FuelGameMode.h/.cpp`）：`FFuelEntryGateStatus` 增 `MeshJobs` / `TexJobs`；drain 日志 `asset=%d (mesh=%d tex=%d)`；实测剩余 asset job 全是 4K 纹理（mesh=0），161 张共 1.49 GB。**不改 `CookUsesSpeed=Final` / 不切 Fast**（保纹理质量）。
+- **加载管线重叠**（`FuelGameMode.cpp::TickLoading`）：prefetch 至少 0.30 s 即与 WorldBuild 重叠（门控仍等 `bPrefetchDone`）；WorldBuild 0.20 s 窗口内连续合帧跑便宜步骤，>0.20 s 的单步独占一帧；构建日志带 `(t=%.2fs)` 时间戳。
+- **运行时检查**：车辙/旗帜布料/DevGrid 标签/可撞件均为有界增量更新，无每帧重型地形循环，未加运行时代码。
+- **QA**：`Screenshots/QA_p19_perf3` boot 8 张，`LOAD complete in 32.00s`（P7 基线 36 s），12 步构建 t=0→12.45 s；B04–B06b 亮度差 ≤0.1、B07 mean -0.8；`Screenshots/QA_p19_photo` 12 张 vs `QA_p18_photo`：SS02–SS10 差 ≤0.1（SS01 差来自倒计时飞入相机相位 + dev-grid 读数默认关闭）；perf `p19_perfrun`：1920×1080 下 avg 50.00 ms / 20.0 fps。

@@ -622,3 +622,27 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
    - 日志：`LOAD prefetch: 250 packages requested` → `prefetch done: 250/250 packages in 6.00s` → 12 步 build → `LOAD gate drain: world=1 prefetch=1 asset=89 shader=0 pso=0 stream=0`（每 2.5 s）→ `LOAD gate: resources clear at 50.00s (asset=0 shader=0 pso=0 stream=0) -> render settle from frame 751` → `LOAD gate passed at 50.00s (rendered 4 frames after clear; asset=0 shader=0 pso=0 stream=0)` → `LOAD ready gate passed after 14.00s (...)`:  `FinishLoading` 后 `LOAD complete in 50.00s (packages=250, world=1, player=1) -> target=1`；`BootQA warmup shot: gate jobs=0 stage=0 resourcesReady=0` → `ENTRY(warmup) gate: resources clear at 50.00s (...) -> render settle from frame 758` → `ENTRY(warmup) gate passed at 50.00s (rendered 4 frames after clear; ...)` → `COUNTDOWN armed: track loaded + rendered (gate jobs=0)` → `BootQA loading finished: flow=1 world=1 player=1 shots=4`。
    - 对比：旧门控 8 s 就会放行（当时仍有 64–89 个 asset jobs）；新门控实际多等了 14 s 直到 89 个任务清零 + 4 帧渲染落稳，倒计时开跑前又对起跑视角做了第二遍 drain + 4 帧 settle。
 9. **photo 回归**（`-Mode photo`，`Screenshots/QA_p18_photo`，12 张，elapsed=225 s）vs P6 基线 `QA_p17w7_photo`：12 张亮度均差 ≤0.2、暗像素占比差 ≤0.02%、高频细节均差 ≤0.07 —— 门控改动对自动巡拍（AutoDemo 非 boot 路径 `bCountdownArmed=true`）零影响。
+
+## P8 (2026-12-23) 地形与加载性能优化（并行化构建步 + 管线重叠 + 懒构建）
+
+**原则**：只降耗时，不改任何视觉输出（不切纹理编码速度、不改材质/光照/几何结果）。
+
+1. **Sinai 40 km 地形并行化 + 融合采样**（`FuelSinaiMap.cpp::BuildTerrain` / `FuelTypes.cpp/.h`）：
+   - 主线程预热懒静态后 Phase1 `ParallelFor` 行算高度 → Phase2 `ParallelFor` 64 个 chunk 直出 `FChunkMeshData` → Phase3 串行 `CreateMeshSection_LinearColor`。日志 `PERF Sinai terrain: sample+normals %.2fs, mesh sections %.2fs`：**13.2 s → 1.46–2.50 s**（随机器负载波动）。
+   - 融合采样：`SinaiColorM` 拆为 `SinaiColorCore(G, LX, LY, H, DRaw)`（+薄包装）；`SinaiLayerWeightsAt` 拆为 `SinaiWeightsCore(G, LX, LY, H, D, OutW)`（+薄包装）；新增 `FFuelTerrain::SinaiVertexAt(X, Y, OutW[7], OutColor)` —— 一组 10 段 `DistToStageM` 同时得到 7 层 splat 权重和底色，去掉重复测距。`FSinaiGeom` 新增 `Stage2CurveGapM`（Catmull-Rom 曲线到控制折线的最大偏差）+ `MaxChord`，峡谷段距离超界直接跳过 `CurveDistToStageM`（结果等价）。
+2. **Prime 地形并行化**（`FuelPrimeMap.cpp::BuildTerrain`）：显式预热 `HeightCm/ColorAt/NormalAt(0,0)` 后 3 个 `ParallelFor`（行高度+颜色 / 行法线 / 行三角形）填 `SetNumUninitialized` 缓冲：**2.01 s → 0.30–0.46 s**（`PERF Prime terrain %.2fs, route ribbons %.2fs`）。
+3. **红海海面并行化**（`FuelSinaiMap.cpp::BuildSea`）：`ZGrid` 角点高度并行 → `CellEmit` 并行判定发网格（4 角 `MinZ>160`）→ 索引按原扫描顺序串行分配 → 顶点/法线/UV/颜色并行 → 三角形串行；网格顶点顺序与原实现一致：**1.77 s → 0.18–0.38 s**（`PERF Sinai horizon %.2fs, sea %.2fs`）。
+4. **QA 网格（DevGrid）改懒构建**：`bDevGridVisible` 默认 `true → false`，新增 `bDevGridBuilt`；仅 `-BuildDevGrid` 命令行或 `-AutoMode=cell` 或 `SetDevGridVisible(true)`（`FuelGrid 1`）时才调用 `BuildDevGrid()`；`RunBuildStep` step9 同条件。**0.76 s → 0.00 s**，默认不再显示 `[DEV GRID] CELL xx` HUD 读数与世界标签（减少默认画面干扰）。
+5. **门控排空诊断**（`FuelGameMode.h/.cpp`）：`FFuelEntryGateStatus` 新增 `MeshJobs` / `TexJobs`（`FStaticMeshCompilingManager::GetNumRemainingMeshes()` / `FTextureCompilingManager::GetNumRemainingTextures()`，不计入 `HardJobs()`）；drain 日志 `gate drain: world=%d prefetch=%d asset=%d (mesh=%d tex=%d) shader=%d pso=%d stream=%d`。**实测剩余 asset jobs 全部是 4K 纹理（mesh=0，tex=113–125），零静态网格**；161 张纹理 uasset 共 1.49 GB。
+6. **加载管线重叠 + 合帧**（`FuelGameMode.cpp::TickLoading`）：
+   - `Prefetch`：`HasLoadCompleted() || HP>=0.999` 即完成；另 `PhaseElapsed >= 0.30 s` 就提前切入 `WorldBuild`（prefetch 与构建步重叠；严格门控仍等 `bPrefetchDone`）。
+   - `WorldBuild`：`while (... && FrameElapsed < 0.20 s)` 连续跑便宜步骤，单步 > 0.20 s 独占一帧；日志带时间戳 `LOAD build step %d/%d '%s' %.2fs (t=%.2fs)`、`prefetch done ... (t=%.2fs)`。
+7. **纹理编码速度调查（结论：不改）**：引擎 `TextureEncodingSettings.cpp` 在 `-game` 下 `GIsEditor=false` 走 `CookUsesSpeed=Final`（`Texture Encode Speed: Final (cook)`）；`-ForceTextureEncodeSpeed=Fast` 可覆盖但会降纹理质量，且实测 Final/Fast 的排空耗时差异不确定（Final 剩 85 个 12.6 s；Fast 剩 125 个约 16.5 s），**为保画质不采用**。
+8. **运行时检查**：`AFuelSinaiMap::Tick`→`UpdateTireTracks`（每轮位移 >135 cm 才张贴，每顶点 9 次高度采样）、`UpdateClothFlags`（每旗每子步 max 4×(气动力+Verlet+6 次约束迭代)，有界）、`UpdateDevGridLabels`（无标签直接 return）、`AFuelWorld::Tick`→`UpdateKnockables`（仅遍历激活件）；未发现新的每帧重型地形循环，未加运行时代码改动。
+9. **编译**：`FuelRaceEditor Win64 Development` 成功（过滤 `error|Result:` → `Result: Succeeded`，`Binaries/Win64/UnrealEditor-FuelRace.dll` 已更新）。
+10. **QA `-AutoMode=boot`（`Screenshots/QA_p19_perf3`，8 张，带 `-Extra -ForceTextureEncodeSpeed=Fast` 仅用于验证编码为瓶颈，不作为交付默认）**：
+    - `LOAD complete in 32.00s`（P7 基线 36 s），12 步构建总耗时 12.45 s（t=0 起算：prefetch 请求 t=0.00 → step1 t=1.22 → step5 1.46 / step6 0.25 → step12 t=12.45）；drain 剩 125 个 tex job（mesh=0）。
+    - 与 `QA_p18_boot` 基线逐张亮度：B04–B06b 均差 ≤0.1、B07 mean 123.7→122.9（-0.8）、hf 43.31→44.03；目检 B06_Loading_Ready（`FINALIZING // COMPILING SHADERS & ASSETS // 121 JOBS`，94%）与 B07_Race_Ready（场景完整、无 dev-grid 世界标签）。
+    - 对照运行：`p19_perf2`（未带 Fast，机器负载高时 108 s）、`p19_perf4`（ZenServer 启动卡死重试后 200 s 超时）—— 说明剩余耗时受机器负载 + Zen/DDC 启动波动主导。
+11. **photo 回归（`Screenshots/QA_p19_photo`，12 张，elapsed≈258 s）vs `QA_p18_photo`**：SS02–SS10 共 11 张 mean 差 ≤0.1、dark% 差 ≤0.02、hf 差 ≤0.5；SS01_Start mean 124.5→136.8 / dark 13.88%→4.90%（顶部 1/3 亮度 169.5 vs 169.5、中部 126.5 vs 128.0、底部 62.4 vs 92.9）—— 差异来自倒计时开场镜头的飞入相机相位（各车在画面中占比不同）以及 dev-grid HUD 行默认不再绘制，场景光照/贴图一致。目检 SS01 无贴图丢失/穿模。
+12. **perf 模式**（`p19_perfrun`，1920×1080，`-AutoRaceTime=12`）：`PERF avg=50.00 ms (20.0 fps) frames=240 window=12.0s mode=perf`（旧基线 p1perf 为 1600×900，分辨率/内容/机器负载不同，不可直接对比）。

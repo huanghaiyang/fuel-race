@@ -138,7 +138,9 @@ protected:
 	TArray<FVector2D> TireTrackUVs;
 	TArray<FLinearColor> TireTrackColors;
 
-	bool bDevGridVisible = true;
+	bool bDevGridVisible = false;
+	// P8: the dev QA grid (1600 text labels + 1.46M line verts, ~0.76 s) is built on first use, not at load.
+	bool bDevGridBuilt = false;
 	TArray<uint8> DevGridLabelOn;
 	int32 DevGridCurCell = -1;
 	FVector LastDevCamPos = FVector::ZeroVector;

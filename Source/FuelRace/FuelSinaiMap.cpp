@@ -20,6 +20,7 @@
 #include "Misc/Parse.h"
 #include "Misc/CommandLine.h"
 #include "EngineUtils.h"
+#include "Async/ParallelFor.h"
 
 namespace FuelSinaiLocal
 {
@@ -153,7 +154,8 @@ void AFuelSinaiMap::Build(AFuelWorld* InHost)
 	BuildOverlays();
 	BuildProps();
 	BuildDecor();
-	BuildDevGrid();
+	// P8: dev QA grid is lazy (built on first FuelGrid 1 / cell QA jump); -BuildDevGrid forces it up front.
+	if (FParse::Param(FCommandLine::Get(), TEXT("BuildDevGrid"))) BuildDevGrid();
 }
 
 void AFuelSinaiMap::Tick(float DeltaSeconds)
@@ -192,6 +194,7 @@ void AFuelSinaiMap::SetRoadVisible(bool bVisible)
 void AFuelSinaiMap::SetDevGridVisible(bool bVisible)
 {
 	bDevGridVisible = bVisible;
+	if (bVisible && !bDevGridBuilt) BuildDevGrid();
 	if (DevGridMesh) DevGridMesh->SetVisibility(bVisible);
 	for (UTextRenderComponent* Tx : DevGridLabels)
 	{
@@ -205,6 +208,7 @@ void AFuelSinaiMap::SetDevGridVisible(bool bVisible)
 void AFuelSinaiMap::BuildTerrain()
 {
 	using namespace FuelSinaiLocal;
+	const double T0 = FPlatformTime::Seconds();
 	// Sinai terrain uses its own vertex-colour x neutral sand-grain material (the PR M_Terrain detail is cracked
 	// mud, which made every Sinai lowland read as a wadi).
 	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
@@ -213,118 +217,123 @@ void AFuelSinaiMap::BuildTerrain()
 	const float Half = FuelConst::SinaiHalfCm;
 	const float OX = FuelConst::SinaiOriginXCm;
 	const float Step = (Half * 2.f) / static_cast<float>(Cells);
+
+	// P8 build-time optimization. The per-vertex samplers (Gaea height bilinear, 10-stage distance field, fbm
+	// palette, layer weights) are pure const reads once the lazy singletons exist, so the 2049^2 grid is generated on
+	// every core instead of one thread (single-threaded it was ~13 s of the loading bar). Warm the singletons on the
+	// game thread first: track store, height field, per-event route geometry.
+	{
+		float WarmW[7];
+		FFuelTerrain::SinaiLayerWeightsAt(OX, 0.f, WarmW);
+		FFuelTerrain::SinaiColorAt(OX, 0.f);
+		FFuelTerrain::SinaiGripAt(OX, 0.f);
+	}
+
+	// Phase 1: height grid (row-parallel).
 	TArray<float> Zs;
-	Zs.SetNumZeroed(V * V);
-	TArray<FVector> Verts;
-	TArray<FVector> Normals;
-	TArray<int32> Tris;
-	TArray<FVector2D> UVs, UV1, UV2, UV3;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
-	Verts.Reserve(V * V); Normals.Reserve(V * V); Colors.Reserve(V * V); UVs.Reserve(V * V);
-	UV1.Reserve(V * V); UV2.Reserve(V * V); UV3.Reserve(V * V);
-	Tris.Reserve(Cells * Cells * 6);
-	for (int32 IY = 0; IY < V; ++IY)
+	Zs.SetNumUninitialized(V * V);
+	const float XBase = OX - Half;
+	ParallelFor(V, [&Zs, V, XBase, Half, Step](int32 IY)
 	{
-		for (int32 IX = 0; IX < V; ++IX)
-		{
-			const float X = OX - Half + IX * Step;
-			const float Y = -Half + IY * Step;
-			const float Z = FFuelTerrain::HeightCm(X, Y);
-			Zs[IY * V + IX] = Z;
-			Verts.Add(FVector(X, Y, Z));
-			// World-planar 42 m UV0 keeps a non-degenerate tangent basis for the layered normal maps.
-			// Seven terrain surface layers are packed for M_SinaiTerrain: Dune/Coast in UV1, Canyon/Wadi in UV2,
-			// Salt/Gravel in UV3 and Rubble in vertex alpha. Base T_Sinai_Grain takes the remaining weight budget.
-			float W[7];
-			FFuelTerrain::SinaiLayerWeightsAt(X, Y, W);
-			FLinearColor C = FFuelTerrain::ColorAt(X, Y);
-			C.A = FMath::Clamp(W[6], 0.f, 1.f);
-			Colors.Add(C);
-			UVs.Add(FVector2D(X / 4200.f, Y / 4200.f));
-			UV1.Add(FVector2D(W[0], W[1]));
-			UV2.Add(FVector2D(W[2], W[3]));
-			UV3.Add(FVector2D(W[4], W[5]));
-		}
-	}
-	for (int32 IY = 0; IY < V; ++IY)
-	{
-		for (int32 IX = 0; IX < V; ++IX)
-		{
-			const int32 IXL = FMath::Max(IX - 1, 0), IXR = FMath::Min(IX + 1, V - 1);
-			const int32 IYD = FMath::Max(IY - 1, 0), IYU = FMath::Min(IY + 1, V - 1);
-			const float DZx = (Zs[IY * V + IXR] - Zs[IY * V + IXL]) / (Step * (IXR - IXL));
-			const float DZy = (Zs[IYU * V + IX] - Zs[IYD * V + IX]) / (Step * (IYU - IYD));
-			Normals.Add(FVector(-DZx, -DZy, 1.f).GetSafeNormal());
-		}
-	}
-	for (int32 IY = 0; IY < Cells; ++IY)
-	{
-		for (int32 IX = 0; IX < Cells; ++IX)
-		{
-			const int32 A = IY * V + IX;
-			const int32 B = A + 1;
-			const int32 C = A + V;
-			const int32 D = C + 1;
-			Tris.Add(A); Tris.Add(C); Tris.Add(B);
-			Tris.Add(B); Tris.Add(C); Tris.Add(D);
-		}
-	}
-	// 8x8 chunks over 40 km: each chunk owns 257^2 verts and independent bounds, so frustum culling drops the
-	// 3/4 of the map behind/beside the camera and the shadow pass only rasterises nearby chunks.
-	for (UProceduralMeshComponent* Chunk : TerrainChunks) { if (Chunk) Chunk->DestroyComponent(); }
-	TerrainChunks.Reset();
+		const float Y = -Half + IY * Step;
+		float* Row = &Zs[IY * V];
+		for (int32 IX = 0; IX < V; ++IX) Row[IX] = FFuelTerrain::HeightCm(XBase + IX * Step, Y);
+	});
+	const double T1 = FPlatformTime::Seconds();
+
+	// Phase 2: per-chunk mesh arrays (64 chunks in parallel, straight from the height grid — no global vertex/UV
+	// copies any more). 8x8 chunks over 40 km: each chunk owns 257^2 verts and independent bounds, so frustum
+	// culling drops the 3/4 of the map behind/beside the camera and the shadow pass only rasterises nearby chunks.
 	const int32 CPS = 8;
 	const int32 ChunkCells = Cells / CPS;
 	const int32 CV = ChunkCells + 1;
 	const int32 ChunkVerts = CV * CV;
-	for (int32 CY = 0; CY < CPS; ++CY)
+	struct FChunkMeshData
 	{
-		for (int32 CX = 0; CX < CPS; ++CX)
+		TArray<FVector> Verts, Normals;
+		TArray<FVector2D> UV0, UV1, UV2, UV3;
+		TArray<FLinearColor> Colors;
+		TArray<FProcMeshTangent> Tangents;
+		TArray<int32> Tris;
+	};
+	TArray<FChunkMeshData> ChunkData;
+	ChunkData.SetNum(CPS * CPS);
+	ParallelFor(CPS * CPS, [&](int32 CI)
+	{
+		const int32 CX = CI % CPS, CY = CI / CPS;
+		FChunkMeshData& D = ChunkData[CI];
+		D.Verts.SetNumUninitialized(ChunkVerts); D.Normals.SetNumUninitialized(ChunkVerts);
+		D.UV0.SetNumUninitialized(ChunkVerts); D.UV1.SetNumUninitialized(ChunkVerts);
+		D.UV2.SetNumUninitialized(ChunkVerts); D.UV3.SetNumUninitialized(ChunkVerts);
+		D.Colors.SetNumUninitialized(ChunkVerts); D.Tangents.SetNumUninitialized(ChunkVerts);
+		D.Tris.Reserve(ChunkCells * ChunkCells * 6);
+		const int32 X0 = CX * ChunkCells, Y0 = CY * ChunkCells;
+		// World-planar UV0 => tangent +X, bitangent derived from the terrain normal. Without an explicit tangent the
+		// procedural mesh tangent basis is degenerate and layered normal maps shade black.
+		const FProcMeshTangent FlatTan(FVector(1.f, 0.f, 0.f), false);
+		for (int32 LY = 0; LY < CV; ++LY)
 		{
-			TArray<FVector> CVerts; TArray<FVector> CNormals; TArray<int32> CTris; TArray<FVector2D> CUVs, CUV1, CUV2, CUV3; TArray<FLinearColor> CColors; TArray<FProcMeshTangent> CTangents;
-			CVerts.Reserve(ChunkVerts); CNormals.Reserve(ChunkVerts); CUVs.Reserve(ChunkVerts); CColors.Reserve(ChunkVerts);
-			CUV1.Reserve(ChunkVerts); CUV2.Reserve(ChunkVerts); CUV3.Reserve(ChunkVerts); CTangents.Reserve(ChunkVerts);
-			CTris.Reserve(ChunkCells * ChunkCells * 6);
-			const int32 X0 = CX * ChunkCells, Y0 = CY * ChunkCells;
-			for (int32 LY = 0; LY < CV; ++LY)
+			const int32 GIY = Y0 + LY;
+			const float Y = -Half + GIY * Step;
+			const int32 IYD = FMath::Max(GIY - 1, 0), IYU = FMath::Min(GIY + 1, V - 1);
+			for (int32 LX = 0; LX < CV; ++LX)
 			{
-				for (int32 LX = 0; LX < CV; ++LX)
-				{
-					const int32 GI = (Y0 + LY) * V + (X0 + LX);
-					CVerts.Add(Verts[GI]);
-					CNormals.Add(Normals[GI]);
-					CUVs.Add(UVs[GI]);
-					CUV1.Add(UV1[GI]);
-					CUV2.Add(UV2[GI]);
-					CUV3.Add(UV3[GI]);
-					CColors.Add(Colors[GI]);
-					// World-planar UV0 => tangent +X, bitangent derived from the terrain normal. Without an explicit
-					// tangent the procedural mesh tangent basis is degenerate and layered normal maps shade black.
-					CTangents.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
-				}
+				const int32 GIX = X0 + LX;
+				const float X = XBase + GIX * Step;
+				const int32 LI = LY * CV + LX;
+				D.Verts[LI] = FVector(X, Y, Zs[GIY * V + GIX]);
+				// Seven terrain surface layers are packed for M_SinaiTerrain: Dune/Coast in UV1, Canyon/Wadi in
+				// UV2, Salt/Gravel in UV3 and Rubble in vertex alpha. Base T_Sinai_Grain takes the rest.
+				float W[7];
+				// P8: fused sampler — weights + colour from one 10-stage distance pass (was 2x DistToStageM).
+				FLinearColor C;
+				FFuelTerrain::SinaiVertexAt(X, Y, W, C);
+				C.A = FMath::Clamp(W[6], 0.f, 1.f);
+				D.Colors[LI] = C;
+				D.UV0[LI] = FVector2D(X / 4200.f, Y / 4200.f);
+				D.UV1[LI] = FVector2D(W[0], W[1]);
+				D.UV2[LI] = FVector2D(W[2], W[3]);
+				D.UV3[LI] = FVector2D(W[4], W[5]);
+				D.Tangents[LI] = FlatTan;
+				const int32 IXL = FMath::Max(GIX - 1, 0), IXR = FMath::Min(GIX + 1, V - 1);
+				const float DZx = (Zs[GIY * V + IXR] - Zs[GIY * V + IXL]) / (Step * static_cast<float>(IXR - IXL));
+				const float DZy = (Zs[IYU * V + GIX] - Zs[IYD * V + GIX]) / (Step * static_cast<float>(IYU - IYD));
+				D.Normals[LI] = FVector(-DZx, -DZy, 1.f).GetSafeNormal();
 			}
-			for (int32 LY = 0; LY < ChunkCells; ++LY)
-			{
-				for (int32 LX = 0; LX < ChunkCells; ++LX)
-				{
-					const int32 A = LY * CV + LX, B = A + 1, C = A + CV, Dc = C + 1;
-					CTris.Add(A); CTris.Add(C); CTris.Add(B);
-					CTris.Add(B); CTris.Add(C); CTris.Add(Dc);
-				}
-			}
-			UProceduralMeshComponent* ChunkComp = NewObject<UProceduralMeshComponent>(this, NAME_None);
-			AddInstanceComponent(ChunkComp);
-			ChunkComp->SetupAttachment(SceneRoot);
-			ChunkComp->RegisterComponent();
-			ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			ChunkComp->SetMobility(EComponentMobility::Movable);
-			ChunkComp->bUseAsyncCooking = false;
-			ChunkComp->CreateMeshSection_LinearColor(0, CVerts, CTris, CNormals, CUVs, CUV1, CUV2, CUV3, CColors, CTangents, false, false);
-			ChunkComp->SetMaterial(0, TerrainMat);
-			TerrainChunks.Add(ChunkComp);
 		}
+		for (int32 LY = 0; LY < ChunkCells; ++LY)
+		{
+			for (int32 LX = 0; LX < ChunkCells; ++LX)
+			{
+				const int32 A = LY * CV + LX, B = A + 1, C = A + CV, Dc = C + 1;
+				D.Tris.Add(A); D.Tris.Add(C); D.Tris.Add(B);
+				D.Tris.Add(B); D.Tris.Add(C); D.Tris.Add(Dc);
+			}
+		}
+	});
+	const double T2 = FPlatformTime::Seconds();
+
+	// Phase 3: components + sections (game thread; UObject / render state work).
+	for (UProceduralMeshComponent* Chunk : TerrainChunks) { if (Chunk) Chunk->DestroyComponent(); }
+	TerrainChunks.Reset();
+	for (int32 CI = 0; CI < CPS * CPS; ++CI)
+	{
+		FChunkMeshData& D = ChunkData[CI];
+		UProceduralMeshComponent* ChunkComp = NewObject<UProceduralMeshComponent>(this, NAME_None);
+		AddInstanceComponent(ChunkComp);
+		ChunkComp->SetupAttachment(SceneRoot);
+		ChunkComp->RegisterComponent();
+		ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ChunkComp->SetMobility(EComponentMobility::Movable);
+		ChunkComp->bUseAsyncCooking = false;
+		ChunkComp->CreateMeshSection_LinearColor(0, D.Verts, D.Tris, D.Normals, D.UV0, D.UV1, D.UV2, D.UV3, D.Colors, D.Tangents, false, false);
+		ChunkComp->SetMaterial(0, TerrainMat);
+		TerrainChunks.Add(ChunkComp);
+		D = FChunkMeshData(); // free the transient arrays as soon as the section copied them
 	}
+	const double T3 = FPlatformTime::Seconds();
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF Sinai terrain: height %.2fs, sample+normals %.2fs, mesh sections %.2fs, total %.2fs (%d verts, %d chunks)"),
+		T1 - T0, T2 - T1, T3 - T2, T3 - T0, V * V, CPS * CPS);
 	(void)TerrainMat;
 }
 
@@ -626,40 +635,78 @@ void AFuelSinaiMap::BuildSea()
 		AddQuad(XR, YE, XT, -YE, Deep);  // far south-east block
 	}
 	// Inner grid over the playable square: only cells touching the sea side are emitted.
-	TMap<int32, int32> VM;
-	auto VertIdx = [&](int32 IX, int32 IY) -> int32
+	// P8: the two hot passes (corner height samples + 8-ray shore distance per vertex) are row-parallel now
+	// (~1.8 s -> ~0.25 s). The serial part only assigns vertex / triangle indices in the same scan order as
+	// before, so the resulting mesh (positions, UVs, colours, triangles) is identical.
+	const int32 GV = Cells + 1;
+	FFuelTerrain::HeightCm(OX - HalfM * 100.f, -HalfM * 100.f); // warm the lazy terrain singletons on the game thread
+	TArray<float> ZGrid;
+	ZGrid.SetNumUninitialized(GV * GV);
+	ParallelFor(GV, [&](int32 IY)
 	{
-		const int32 Key = IY * (Cells + 1) + IX;
-		if (int32* Found = VM.Find(Key)) return *Found;
-		const float LXM = -HalfM + IX * StepCm * 0.01f;
 		const float LYM = -HalfM + IY * StepCm * 0.01f;
-		const int32 Idx = Verts.Num();
-		Verts.Add(FVector(OX + LXM * 100.f, LYM * 100.f, 0.f));
-		Normals.Add(FVector::UpVector);
-		UVs.Add(FVector2D(LXM / 120.f, LYM / 120.f));
-		const float SDist = ShoreDistM(LXM, LYM);
-		FLinearColor SC = SeaColor(SDist);
-		UVs[UVs.Num() - 1] = FVector2D(SDist * 0.001f, 0.f);   // km to shore for foam bands in M_Sea
-		Colors.Add(SC);
-		VM.Add(Key, Idx);
-		return Idx;
-	};
+		const float PY = LYM * 100.f;
+		float* Row = &ZGrid[IY * GV];
+		for (int32 IX = 0; IX < GV; ++IX)
+		{
+			const float LXM = -HalfM + IX * StepCm * 0.01f;
+			Row[IX] = FFuelTerrain::HeightCm(OX + LXM * 100.f, PY);
+		}
+	});
+	TArray<uint8> CellEmit;
+	CellEmit.SetNumUninitialized(Cells * Cells);
+	ParallelFor(Cells, [&](int32 IY)
+	{
+		const float* R0 = &ZGrid[IY * GV];
+		const float* R1 = &ZGrid[(IY + 1) * GV];
+		uint8* Out = &CellEmit[IY * Cells];
+		for (int32 IX = 0; IX < Cells; ++IX)
+		{
+			// Emit any cell that is sea or within the low beach band (real DEM coastline, not a diagonal line).
+			const float MinZ = FMath::Min(FMath::Min(R0[IX], R0[IX + 1]), FMath::Min(R1[IX], R1[IX + 1]));
+			Out[IX] = MinZ > 160.f ? 0 : 1;
+		}
+	});
+	TArray<int32> VertKeys;
+	VertKeys.Reserve(131072);
+	TArray<int32> CornerIdx;
+	CornerIdx.Init(-1, GV * GV);
 	for (int32 IY = 0; IY < Cells; ++IY)
 	{
 		for (int32 IX = 0; IX < Cells; ++IX)
 		{
-			const float LX0 = -HalfM + IX * StepCm * 0.01f, LY0 = -HalfM + IY * StepCm * 0.01f;
-			const float LX1 = LX0 + StepCm * 0.01f, LY1 = LY0 + StepCm * 0.01f;
-			// Emit any cell that is sea or within the low beach band (real DEM coastline, not a diagonal line).
-			float MinZ = 1e9f;
+			if (!CellEmit[IY * Cells + IX]) continue;
+			const int32 Keys[4] = { IY * GV + IX, IY * GV + IX + 1, (IY + 1) * GV + IX, (IY + 1) * GV + IX + 1 };
 			for (int32 K = 0; K < 4; ++K)
 			{
-				const float QX = OX + (K & 1 ? LX1 : LX0) * 100.f;
-				const float QY = (K & 2 ? LY1 : LY0) * 100.f;
-				MinZ = FMath::Min(MinZ, FFuelTerrain::HeightCm(QX, QY));
+				if (CornerIdx[Keys[K]] < 0) { CornerIdx[Keys[K]] = VertKeys.Num(); VertKeys.Add(Keys[K]); }
 			}
-			if (MinZ > 160.f) continue;
-			const int32 A = VertIdx(IX, IY), B = VertIdx(IX + 1, IY), C = VertIdx(IX, IY + 1), D = VertIdx(IX + 1, IY + 1);
+		}
+	}
+	const int32 BaseIdx = Verts.Num();
+	const int32 NumSea = VertKeys.Num();
+	Verts.SetNumUninitialized(BaseIdx + NumSea); Normals.SetNumUninitialized(BaseIdx + NumSea);
+	UVs.SetNumUninitialized(BaseIdx + NumSea); Colors.SetNumUninitialized(BaseIdx + NumSea);
+	ParallelFor(NumSea, [&](int32 VIdx)
+	{
+		const int32 Key = VertKeys[VIdx];
+		const int32 IX = Key % GV, IY = Key / GV;
+		const float LXM = -HalfM + IX * StepCm * 0.01f;
+		const float LYM = -HalfM + IY * StepCm * 0.01f;
+		const int32 Idx = BaseIdx + VIdx;
+		Verts[Idx] = FVector(OX + LXM * 100.f, LYM * 100.f, 0.f);
+		Normals[Idx] = FVector::UpVector;
+		const float SDist = ShoreDistM(LXM, LYM);
+		UVs[Idx] = FVector2D(SDist * 0.001f, 0.f);   // km to shore for foam bands in M_Sea
+		Colors[Idx] = SeaColor(SDist);
+	});
+	for (int32 IY = 0; IY < Cells; ++IY)
+	{
+		for (int32 IX = 0; IX < Cells; ++IX)
+		{
+			if (!CellEmit[IY * Cells + IX]) continue;
+			const int32 A = BaseIdx + CornerIdx[IY * GV + IX], B = BaseIdx + CornerIdx[IY * GV + IX + 1];
+			const int32 C = BaseIdx + CornerIdx[(IY + 1) * GV + IX], D = BaseIdx + CornerIdx[(IY + 1) * GV + IX + 1];
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
 			Tris.Add(B); Tris.Add(C); Tris.Add(D);
 		}
@@ -1171,6 +1218,8 @@ void AFuelSinaiMap::BuildOverlays()
 void AFuelSinaiMap::BuildDevGrid()
 {
 #if !UE_BUILD_SHIPPING
+	if (bDevGridBuilt) return;
+	bDevGridBuilt = true;
 	if (FParse::Param(FCommandLine::Get(), TEXT("NoDevGrid"))) return;
 	if (!DevGridMesh) return;
 	const float CellCm = FuelConst::SinaiGridCellCm;
