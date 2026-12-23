@@ -678,3 +678,11 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 资源：`RawAssets/Textures/Sinai` 新增 35 张 `<name>_R.png`（R=roughness / G=AO / B=height / A=opacity，来自 Poly Haven CC0 Rough/AO 原图 + 赛道条带近似），14 张层 albedo 打包 alpha=coverage，9 张 `<tex>_NR.png`（法线XY+roughness+AO）；导入 35 `_R` + 23 打包贴图。
 - 材质：`M_SinaiTerrain` 重建成功（采样器 27/32，无编译错误）；新增裂隙填沙 `VoidFill=0.82` 与逐层真实 roughness；`M_SinaiRoad` 新增 `RoughTex`；`FuelRaceEditor` 编译成功。
 - 实拍 `Screenshots/QA_groundfix/`（12 张 + `Compare_SS07_before_after.jpg`）：SS07 山坡砾石/碎石暗缝由近黑→暖色沙填；SS05 泥裂沙填裂缝；SS03 崖壁自然明暗；SS02/SS04/SS06/SS09/SS10 无黑块无回归；运行日志无 `Failed to compile` / `too many Samplers`。
+
+## P11 补充 — PolyForge 沙漠模型散布 / 移除赛道贴图与违和摆件 / 赛车烟尘拖尾 (2026-12-23)
+
+- **散布**：PolyForge（Poly Haven CC0）52 个沙漠模型（18 岩石 / 26 植物 / 8 物品）→ `Tools/ph_forge_models.json` → Blender `ph_forge_gltf2fbx.py` 52 FBX（pivot 底中）→ `Tools/import_ph_forge_models.py`（52 网格 + 126 贴图 + `M_SinaiFoliage`）。`FuelSinaiMap::BuildDesertScatter` 52 个 HISM：`[FR-FHSCATTER] HISM comps=52 instances=22269 (rocks=7538 cliffs=162 plants=7309 clutter=7197 items=63) time=1.39s`。`Screenshots/QA_phforge5/` 12 张：SS02 沙丘灌木/岩石、SS03 峡谷枯枝、SS07 山坡灌木 + 岩石、SS08 沙丘迷宫岩石/枯枝/灌木、SS09 砾石坡石块群、SS10 棕榈/旗杆（无路灯）；无浮空/无穿模穿插；`M_SinaiFoliage` 不再报 `Failed to compile`。
+- **alpha 修复**：Poly Haven gltf 丢 alpha → 补下 `flower_gazania` Alpha、`didelta_spinosa` Alpha、`leipoldtia_schultzei` Mask、`quiver_tree_02` Mask → `T_FH_*_diff_alpha`；4 模型改走 `M_SinaiFoliage`（masked，two-sided）；`SM_Scrub`（贴 `T_Sinai_Cliff` 橙红色低模灌木）停止生成。
+- **移除**：`bRoadRibbonEnabled=false` → 不生成赛道条带（资产保留）；车辙改走贴地 sheet + 越野配色；删除 SS1/SS10 路灯 `SM_Sinai_LampPost` 与 `BuildScultaProps` 调用（`SM_Prop_*` 资产与函数保留）。
+- **烟尘**：`AFuelWorld::UpdateWheelDustTrails` + `AFuelVehicle::IsWheelGrounded` + 池 128→384 + 新材质 `M_SoftPuffBall`（`Tools/build_puffball_material.py`，视角羽化不透明度）。`Screenshots/QA_dust9/PERF_drive1..4.png`（`-Mode perf -Extra "-AutoRaceTime=8"` + `FR_PERF_SHOTS=1`）：双后轮软边沙色烟尘扩散，随速度/横向滑移增强；`[FR-DUST] active≈100–125, near15m≈9–19`。
+- **回归**：`QA_phforge5` 日志无 `Failed to compile` / `Missing FH scatter mesh` / `Error:`；SS01–SS10 无回归。

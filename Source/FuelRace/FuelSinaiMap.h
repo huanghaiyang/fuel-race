@@ -9,6 +9,7 @@
 class AFuelWorld;
 class UProceduralMeshComponent;
 class UInstancedStaticMeshComponent;
+class UHierarchicalInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UTextRenderComponent;
@@ -53,7 +54,12 @@ public:
 	// Length of sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
 	float StageLengthM(int32 Stage) const;
 
-	/** Road ribbon visibility (route view: Event 0 or the free-roam / menu backdrop show it). Also clears tyre tracks when hidden. */
+	/**
+	 * Road ribbon visibility (route view: Event 0 or the free-roam / menu backdrop show it). Also clears tyre tracks when hidden.
+	 * P11: the road texture ribbon is retired for now (bRoadRibbonEnabled = false): stages drive on the terrain material itself,
+	 * RoadMesh stays empty and the RM assets / BuildRoadForEvent code are kept for an easy re-enable.
+	 */
+	static constexpr bool bRoadRibbonEnabled = false;
 	void SetRoadVisible(bool bVisible);
 	void BuildRoadForEvent(int32 EvIdx);
 	void BuildCorridorMeshForEvent(int32 EvIdx);
@@ -108,6 +114,10 @@ protected:
 	// Sculta-authored ground props (SM_Prop_*): keep their own PBR instances (MI_Prop_*), never palette-overridden.
 	UInstancedStaticMeshComponent* SpawnPropISM(const TCHAR* MeshName, const TArray<FTransform>& Xf);
 	void BuildScultaProps();
+	// P11: PolyForge-downloaded Poly Haven desert scatters (SM_FH_* rocks / plants / items) on HISM batches
+	// (cluster culling + per-component max draw distance for off-screen / far-away culling).
+	UHierarchicalInstancedStaticMeshComponent* SpawnFHScatter(const TCHAR* MeshName, const TArray<FTransform>& Xf, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow);
+	void BuildDesertScatter();
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ClothMesh;

@@ -1,0 +1,1745 @@
+[
+ {
+  "id": "bark_debris_01",
+  "res": "1k",
+  "kind": "rock",
+  "mesh": "SM_FH_BarkDebris01",
+  "tex": "T_FH_BarkDebris01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_BarkDebris01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_BarkDebris01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_BarkDebris01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "bark_debris_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 193406,
+  "width_m": 0.247,
+  "height_m": 0.112,
+  "depth_m": 0.68,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\bark_debris_01\\1k_gltf\\bark_debris_01_1k.gltf"
+ },
+ {
+  "id": "barrel_03",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_Barrel03",
+  "tex": "T_FH_Barrel03_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Barrel03_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Barrel03_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Barrel03_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "barrel_03",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 1473,
+  "width_m": 0.634,
+  "height_m": 0.93,
+  "depth_m": 0.639,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\barrel_03\\1k_gltf\\barrel_03_1k.gltf"
+ },
+ {
+  "id": "boulder_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Boulder01",
+  "tex": "T_FH_Boulder01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Boulder01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Boulder01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Boulder01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "boulder_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 66122,
+  "width_m": 1.272,
+  "height_m": 1.004,
+  "depth_m": 1.83,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\boulder_01\\2k_gltf\\boulder_01_2k.gltf"
+ },
+ {
+  "id": "brass_pot_01",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_BrassPot01",
+  "tex": "T_FH_BrassPot01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_BrassPot01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_BrassPot01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_BrassPot01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "brass_pot_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 3760,
+  "width_m": 0.302,
+  "height_m": 0.291,
+  "depth_m": 0.302,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\brass_pot_01\\1k_gltf\\brass_pot_01_1k.gltf"
+ },
+ {
+  "id": "ceramic_pot",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_CeramicPot",
+  "tex": "T_FH_CeramicPot_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CeramicPot_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CeramicPot_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CeramicPot_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "ceramic_pot",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 3592,
+  "width_m": 0.656,
+  "height_m": 0.372,
+  "depth_m": 0.502,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\ceramic_pot\\1k_gltf\\ceramic_pot_1k.gltf"
+ },
+ {
+  "id": "cheiridopsis_succulent",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_CheiridopsisSucculent",
+  "tex": "T_FH_CheiridopsisSucculent_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CheiridopsisSucculent_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CheiridopsisSucculent_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CheiridopsisSucculent_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "cheiridopsis_succulent",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "cheiridopsis_succulent_flower",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 82438,
+  "width_m": 0.602,
+  "height_m": 0.271,
+  "depth_m": 0.558,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_CheiridopsisSucculent_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\cheiridopsis_succulent\\1k_gltf\\cheiridopsis_succulent_1k.gltf"
+ },
+ {
+  "id": "crystalline_iceplant",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_CrystallineIceplant",
+  "tex": "T_FH_CrystallineIceplant_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CrystallineIceplant_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CrystallineIceplant_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CrystallineIceplant_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "crystalline_iceplant",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 13094,
+  "width_m": 0.295,
+  "height_m": 0.082,
+  "depth_m": 0.335,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_CrystallineIceplant_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\crystalline_iceplant\\1k_gltf\\crystalline_iceplant_1k.gltf"
+ },
+ {
+  "id": "dead_quiver_branch_01",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_DeadQuiverBranch01",
+  "tex": "T_FH_DeadQuiverBranch01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DeadQuiverBranch01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverBranch01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverBranch01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dead_quiver_branch_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 14834,
+  "width_m": 0.255,
+  "height_m": 0.439,
+  "depth_m": 0.227,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dead_quiver_branch_01\\1k_gltf\\dead_quiver_branch_01_1k.gltf"
+ },
+ {
+  "id": "dead_quiver_branch_02",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_DeadQuiverBranch02",
+  "tex": "T_FH_DeadQuiverBranch02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DeadQuiverBranch02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverBranch02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverBranch02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dead_quiver_branch_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 14386,
+  "width_m": 0.287,
+  "height_m": 0.526,
+  "depth_m": 0.201,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dead_quiver_branch_02\\1k_gltf\\dead_quiver_branch_02_1k.gltf"
+ },
+ {
+  "id": "dead_quiver_trunk",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_DeadQuiverTrunk",
+  "tex": "T_FH_DeadQuiverTrunk_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DeadQuiverTrunk_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverTrunk_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadQuiverTrunk_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dead_quiver_trunk",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 17978,
+  "width_m": 0.306,
+  "height_m": 1.994,
+  "depth_m": 0.268,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dead_quiver_trunk\\2k_gltf\\dead_quiver_trunk_2k.gltf"
+ },
+ {
+  "id": "dead_tree_trunk",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_DeadTreeTrunk",
+  "tex": "T_FH_DeadTreeTrunk_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DeadTreeTrunk_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadTreeTrunk_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadTreeTrunk_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dead_tree_trunk",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 101802,
+  "width_m": 3.051,
+  "height_m": 0.29,
+  "depth_m": 0.278,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dead_tree_trunk\\2k_gltf\\dead_tree_trunk_2k.gltf"
+ },
+ {
+  "id": "dead_tree_trunk_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_DeadTreeTrunk02",
+  "tex": "T_FH_DeadTreeTrunk02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DeadTreeTrunk02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadTreeTrunk02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DeadTreeTrunk02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dead_tree_trunk_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 83128,
+  "width_m": 4.051,
+  "height_m": 1.055,
+  "depth_m": 1.056,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dead_tree_trunk_02\\2k_gltf\\dead_tree_trunk_02_2k.gltf"
+ },
+ {
+  "id": "didelta_spinosa",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_DideltaSpinosa",
+  "tex": "T_FH_DideltaSpinosa_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DideltaSpinosa_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DideltaSpinosa_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DideltaSpinosa_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "didelta_spinosa",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 417187,
+  "width_m": 2.123,
+  "height_m": 2.072,
+  "depth_m": 4.563,
+  "alpha_modes": [
+   "OPAQUE",
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_DideltaSpinosa_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\didelta_spinosa\\2k_gltf\\didelta_spinosa_2k.gltf"
+ },
+ {
+  "id": "dry_branches_medium_01",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_DryBranchesMedium01",
+  "tex": "T_FH_DryBranchesMedium01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DryBranchesMedium01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DryBranchesMedium01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DryBranchesMedium01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dry_branches_medium_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 16803,
+  "width_m": 0.323,
+  "height_m": 0.341,
+  "depth_m": 1.299,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dry_branches_medium_01\\1k_gltf\\dry_branches_medium_01_1k.gltf"
+ },
+ {
+  "id": "dry_quiver_leaf",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_DryQuiverLeaf",
+  "tex": "T_FH_DryQuiverLeaf_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_DryQuiverLeaf_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DryQuiverLeaf_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_DryQuiverLeaf_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dry_quiver_leaf",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 78720,
+  "width_m": 0.15,
+  "height_m": 0.43,
+  "depth_m": 0.192,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dry_quiver_leaf\\1k_gltf\\dry_quiver_leaf_1k.gltf"
+ },
+ {
+  "id": "flower_empodium",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_FlowerEmpodium",
+  "tex": "T_FH_FlowerEmpodium_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_FlowerEmpodium_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerEmpodium_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerEmpodium_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "flower_empodium",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 3053,
+  "width_m": 0.23,
+  "height_m": 0.268,
+  "depth_m": 0.284,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_FlowerEmpodium_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_empodium\\1k_gltf\\flower_empodium_1k.gltf"
+ },
+ {
+  "id": "flower_gazania",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_FlowerGazania",
+  "tex": "T_FH_FlowerGazania_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_FlowerGazania_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerGazania_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerGazania_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "flower_gazania",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 14340,
+  "width_m": 1.961,
+  "height_m": 1.627,
+  "depth_m": 2.105,
+  "alpha_modes": [
+   "OPAQUE",
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_FlowerGazania_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_gazania\\1k_gltf\\flower_gazania_1k.gltf"
+ },
+ {
+  "id": "flower_heliophila",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_FlowerHeliophila",
+  "tex": "T_FH_FlowerHeliophila_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_FlowerHeliophila_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerHeliophila_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerHeliophila_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "flower_heliophila",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 101621,
+  "width_m": 1.663,
+  "height_m": 0.399,
+  "depth_m": 1.417,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_FlowerHeliophila_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_heliophila\\1k_gltf\\flower_heliophila_1k.gltf"
+ },
+ {
+  "id": "flower_stinkkruid",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_FlowerStinkkruid",
+  "tex": "T_FH_FlowerStinkkruid_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_FlowerStinkkruid_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerStinkkruid_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerStinkkruid_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "flower_stinkkruid",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 80716,
+  "width_m": 0.35,
+  "height_m": 0.179,
+  "depth_m": 0.3,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_FlowerStinkkruid_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_stinkkruid\\1k_gltf\\flower_stinkkruid_1k.gltf"
+ },
+ {
+  "id": "flower_ursinia",
+  "res": "1k",
+  "kind": "plant",
+  "mesh": "SM_FH_FlowerUrsinia",
+  "tex": "T_FH_FlowerUrsinia_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_FlowerUrsinia_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerUrsinia_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_FlowerUrsinia_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "flower_ursinia",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 24933,
+  "width_m": 0.425,
+  "height_m": 0.172,
+  "depth_m": 0.343,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_FlowerUrsinia_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_ursinia\\1k_gltf\\flower_ursinia_1k.gltf"
+ },
+ {
+  "id": "leipoldtia_schultzei",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_LeipoldtiaSchultzei",
+  "tex": "T_FH_LeipoldtiaSchultzei_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_LeipoldtiaSchultzei_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_LeipoldtiaSchultzei_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_LeipoldtiaSchultzei_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "leipoldtia_schultzei",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 385504,
+  "width_m": 5.082,
+  "height_m": 0.697,
+  "depth_m": 1.78,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_LeipoldtiaSchultzei_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\leipoldtia_schultzei\\2k_gltf\\leipoldtia_schultzei_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulder_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulder02",
+  "tex": "T_FH_NamaqualandBoulder02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulder02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "boulder_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 97964,
+  "width_m": 2.532,
+  "height_m": 0.883,
+  "depth_m": 1.234,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulder_02\\2k_gltf\\namaqualand_boulder_02_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulder_03",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulder03",
+  "tex": "T_FH_NamaqualandBoulder03_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulder03_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder03_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder03_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "boulder_03",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 64826,
+  "width_m": 2.407,
+  "height_m": 1.473,
+  "depth_m": 3.065,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulder_03\\2k_gltf\\namaqualand_boulder_03_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulder_04",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulder04",
+  "tex": "T_FH_NamaqualandBoulder04_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulder04_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder04_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder04_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "boulder_04",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 59066,
+  "width_m": 2.522,
+  "height_m": 1.9,
+  "depth_m": 2.496,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulder_04\\2k_gltf\\namaqualand_boulder_04_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulder_05",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulder05",
+  "tex": "T_FH_NamaqualandBoulder05_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulder05_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder05_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder05_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "namaqualand_boulder_05",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 89618,
+  "width_m": 1.364,
+  "height_m": 0.538,
+  "depth_m": 0.748,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulder_05\\2k_gltf\\namaqualand_boulder_05_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulder_06",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulder06",
+  "tex": "T_FH_NamaqualandBoulder06_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulder06_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder06_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulder06_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "namaqualand_boulder_06",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 109114,
+  "width_m": 0.675,
+  "height_m": 0.652,
+  "depth_m": 1.212,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulder_06\\2k_gltf\\namaqualand_boulder_06_2k.gltf"
+ },
+ {
+  "id": "namaqualand_boulders_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandBoulders01",
+  "tex": "T_FH_NamaqualandBoulders01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandBoulders01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulders01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandBoulders01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "namaqualand_rocks_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 40850,
+  "width_m": 0.377,
+  "height_m": 0.252,
+  "depth_m": 0.587,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_boulders_01\\2k_gltf\\namaqualand_boulders_01_2k.gltf"
+ },
+ {
+  "id": "namaqualand_cliff_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandCliff01",
+  "tex": "T_FH_NamaqualandCliff01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandCliff01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandCliff01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandCliff01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "drone_rock_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 94369,
+  "width_m": 8.279,
+  "height_m": 4.961,
+  "depth_m": 4.39,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_cliff_01\\2k_gltf\\namaqualand_cliff_01_2k.gltf"
+ },
+ {
+  "id": "namaqualand_cliff_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandCliff02",
+  "tex": "T_FH_NamaqualandCliff02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandCliff02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandCliff02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandCliff02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "drone_rock_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 194080,
+  "width_m": 20.228,
+  "height_m": 7.184,
+  "depth_m": 6.593,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_cliff_02\\2k_gltf\\namaqualand_cliff_02_2k.gltf"
+ },
+ {
+  "id": "namaqualand_rocks_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandRocks01",
+  "tex": "T_FH_NamaqualandRocks01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandRocks01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandRocks01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandRocks01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "namaqualand_rocks_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 85716,
+  "width_m": 0.233,
+  "height_m": 0.152,
+  "depth_m": 0.217,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_rocks_01\\2k_gltf\\namaqualand_rocks_01_2k.gltf"
+ },
+ {
+  "id": "namaqualand_stones_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_NamaqualandStones01",
+  "tex": "T_FH_NamaqualandStones01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_NamaqualandStones01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandStones01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_NamaqualandStones01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "namaqualand_stones_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 70124,
+  "width_m": 1.022,
+  "height_m": 0.084,
+  "depth_m": 0.112,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\namaqualand_stones_01\\2k_gltf\\namaqualand_stones_01_2k.gltf"
+ },
+ {
+  "id": "old_military_crate",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_OldMilitaryCrate",
+  "tex": "T_FH_OldMilitaryCrate_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_OldMilitaryCrate_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_OldMilitaryCrate_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_OldMilitaryCrate_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "military_crate_m_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 10476,
+  "width_m": 0.933,
+  "height_m": 0.36,
+  "depth_m": 0.684,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\old_military_crate\\1k_gltf\\old_military_crate_1k.gltf"
+ },
+ {
+  "id": "othonna_cerarioides",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_OthonnaCerarioides",
+  "tex": "T_FH_OthonnaCerarioides_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_OthonnaCerarioides_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_OthonnaCerarioides_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_OthonnaCerarioides_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "othonna_cerarioides",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "othonna_cerarioides_leaves",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 118149,
+  "width_m": 1.215,
+  "height_m": 1.97,
+  "depth_m": 1.111,
+  "alpha_modes": [
+   "MASK",
+   "OPAQUE"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_OthonnaCerarioides_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\othonna_cerarioides\\2k_gltf\\othonna_cerarioides_2k.gltf"
+ },
+ {
+  "id": "quiver_tree_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_QuiverTree01",
+  "tex": "T_FH_QuiverTree01_diff",
+  "tex_count": 2,
+  "texs": [
+   {
+    "tex": "T_FH_QuiverTree01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree01_diff_N.png"
+   },
+   {
+    "tex": "T_FH_QuiverTree01_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree01_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree01_diff1_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "quiver_tree_01_trunk",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "quiver_tree_01_leaf",
+    "alpha": "BLEND",
+    "slot": 1
+   }
+  ],
+  "tris": 150124,
+  "width_m": 1.181,
+  "height_m": 2.715,
+  "depth_m": 0.969,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\quiver_tree_01\\2k_gltf\\quiver_tree_01_2k.gltf"
+ },
+ {
+  "id": "quiver_tree_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_QuiverTree02",
+  "tex": "T_FH_QuiverTree02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_QuiverTree02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_QuiverTree02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "quiver_tree_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 82074,
+  "width_m": 0.872,
+  "height_m": 1.469,
+  "depth_m": 0.881,
+  "alpha_modes": [
+   "OPAQUE",
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_QuiverTree02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\quiver_tree_02\\2k_gltf\\quiver_tree_02_2k.gltf"
+ },
+ {
+  "id": "rock_07",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Rock07",
+  "tex": "T_FH_Rock07_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Rock07_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Rock07_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Rock07_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "rock_07",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 14844,
+  "width_m": 0.169,
+  "height_m": 0.144,
+  "depth_m": 0.32,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\rock_07\\2k_gltf\\rock_07_2k.gltf"
+ },
+ {
+  "id": "rock_09",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Rock09",
+  "tex": "T_FH_Rock09_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Rock09_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Rock09_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Rock09_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "rock_09",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 12416,
+  "width_m": 0.074,
+  "height_m": 0.033,
+  "depth_m": 0.145,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\rock_09\\2k_gltf\\rock_09_2k.gltf"
+ },
+ {
+  "id": "rock_face_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_RockFace01",
+  "tex": "T_FH_RockFace01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_RockFace01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RockFace01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RockFace01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "rock_face_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 20174,
+  "width_m": 4.954,
+  "height_m": 3.564,
+  "depth_m": 3.827,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\rock_face_01\\2k_gltf\\rock_face_01_2k.gltf"
+ },
+ {
+  "id": "rock_face_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_RockFace02",
+  "tex": "T_FH_RockFace02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_RockFace02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RockFace02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RockFace02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "rock_face_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 29566,
+  "width_m": 2.711,
+  "height_m": 2.472,
+  "depth_m": 2.127,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\rock_face_02\\2k_gltf\\rock_face_02_2k.gltf"
+ },
+ {
+  "id": "sand_rocks_small_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_SandRocksSmall01",
+  "tex": "T_FH_SandRocksSmall01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_SandRocksSmall01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SandRocksSmall01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SandRocksSmall01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "sand_rocks_small_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 739469,
+  "width_m": 4.627,
+  "height_m": 0.535,
+  "depth_m": 3.883,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\sand_rocks_small_01\\2k_gltf\\sand_rocks_small_01_2k.gltf"
+ },
+ {
+  "id": "searsia_burchellii",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_SearsiaBurchellii",
+  "tex": "T_FH_SearsiaBurchellii_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_SearsiaBurchellii_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SearsiaBurchellii_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SearsiaBurchellii_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "searsia_burchellii_leaves",
+    "alpha": "BLEND",
+    "slot": 0
+   },
+   {
+    "name": "searsia_burchellii",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "searsia_burchellii_twigs",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 616336,
+  "width_m": 4.356,
+  "height_m": 3.247,
+  "depth_m": 5.049,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_SearsiaBurchellii_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\searsia_burchellii\\2k_gltf\\searsia_burchellii_2k.gltf"
+ },
+ {
+  "id": "searsia_lucida",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_SearsiaLucida",
+  "tex": "T_FH_SearsiaLucida_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_SearsiaLucida_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SearsiaLucida_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SearsiaLucida_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "searsia_lucida",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "searsia_lucida_leaves",
+    "alpha": "BLEND",
+    "slot": 0
+   },
+   {
+    "name": "searsia_lucida_twigs",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 377192,
+  "width_m": 1.806,
+  "height_m": 2.339,
+  "depth_m": 1.982,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_SearsiaLucida_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\searsia_lucida\\2k_gltf\\searsia_lucida_2k.gltf"
+ },
+ {
+  "id": "shrub_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 156012,
+  "width_m": 2.587,
+  "height_m": 0.396,
+  "depth_m": 0.219,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf"
+ },
+ {
+  "id": "shrub_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub02",
+  "tex": "T_FH_Shrub02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 27254,
+  "width_m": 2.339,
+  "height_m": 1.977,
+  "depth_m": 1.793,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_02\\2k_gltf\\shrub_02_2k.gltf"
+ },
+ {
+  "id": "shrub_03",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub03",
+  "tex": "T_FH_Shrub03_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub03_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub03_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub03_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_03",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 8287,
+  "width_m": 0.22,
+  "height_m": 0.403,
+  "depth_m": 0.151,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub03_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_03\\2k_gltf\\shrub_03_2k.gltf"
+ },
+ {
+  "id": "stone_01",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Stone01",
+  "tex": "T_FH_Stone01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Stone01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Stone01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Stone01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "stone_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 53520,
+  "width_m": 0.147,
+  "height_m": 0.072,
+  "depth_m": 0.089,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\stone_01\\2k_gltf\\stone_01_2k.gltf"
+ },
+ {
+  "id": "tree_stump_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_TreeStump01",
+  "tex": "T_FH_TreeStump01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_TreeStump01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeStump01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeStump01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "tree_stump_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 41046,
+  "width_m": 1.426,
+  "height_m": 0.573,
+  "depth_m": 1.59,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\tree_stump_01\\2k_gltf\\tree_stump_01_2k.gltf"
+ },
+ {
+  "id": "wild_rooibos_bush",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_WildRooibosBush",
+  "tex": "T_FH_WildRooibosBush_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_WildRooibosBush_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WildRooibosBush_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WildRooibosBush_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "wild_rooibos_bush_twigs",
+    "alpha": "BLEND",
+    "slot": 0
+   },
+   {
+    "name": "wild_rooibos_bush_leaves",
+    "alpha": "BLEND",
+    "slot": 0
+   },
+   {
+    "name": "wild_rooibos_bush",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 27519,
+  "width_m": 0.697,
+  "height_m": 0.541,
+  "depth_m": 0.843,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_WildRooibosBush_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\wild_rooibos_bush\\2k_gltf\\wild_rooibos_bush_2k.gltf"
+ },
+ {
+  "id": "wooden_barrels_01",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_WoodenBarrels01",
+  "tex": "T_FH_WoodenBarrels01_diff",
+  "tex_count": 3,
+  "texs": [
+   {
+    "tex": "T_FH_WoodenBarrels01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff_N.png"
+   },
+   {
+    "tex": "T_FH_WoodenBarrels01_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff1_N.png"
+   },
+   {
+    "tex": "T_FH_WoodenBarrels01_diff2",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff2.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBarrels01_diff2_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "wooden_barrels_01_barrel01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "wooden_barrels_01_barrel02",
+    "alpha": "OPAQUE",
+    "slot": 1
+   },
+   {
+    "name": "wooden_barrels_01_pieces",
+    "alpha": "OPAQUE",
+    "slot": 2
+   }
+  ],
+  "tris": 33142,
+  "width_m": 0.753,
+  "height_m": 0.97,
+  "depth_m": 0.888,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\wooden_barrels_01\\1k_gltf\\wooden_barrels_01_1k.gltf"
+ },
+ {
+  "id": "wooden_bucket_01",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_WoodenBucket01",
+  "tex": "T_FH_WoodenBucket01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_WoodenBucket01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBucket01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenBucket01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "wooden_bucket_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 5116,
+  "width_m": 0.367,
+  "height_m": 0.357,
+  "depth_m": 0.342,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\wooden_bucket_01\\1k_gltf\\wooden_bucket_01_1k.gltf"
+ },
+ {
+  "id": "wooden_crate_01",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_WoodenCrate01",
+  "tex": "T_FH_WoodenCrate01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_WoodenCrate01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenCrate01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenCrate01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "wooden_crate_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 6576,
+  "width_m": 0.825,
+  "height_m": 0.35,
+  "depth_m": 0.409,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\wooden_crate_01\\1k_gltf\\wooden_crate_01_1k.gltf"
+ },
+ {
+  "id": "wooden_crate_02",
+  "res": "1k",
+  "kind": "item",
+  "mesh": "SM_FH_WoodenCrate02",
+  "tex": "T_FH_WoodenCrate02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_WoodenCrate02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenCrate02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WoodenCrate02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "wooden_crate_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 5176,
+  "width_m": 0.529,
+  "height_m": 0.469,
+  "depth_m": 1.166,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\wooden_crate_02\\1k_gltf\\wooden_crate_02_1k.gltf"
+ }
+]

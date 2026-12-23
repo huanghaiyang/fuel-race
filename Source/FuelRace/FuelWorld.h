@@ -298,6 +298,8 @@ private:
 	void BuildPuffPools();
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
+	// P11: rally wheel dust trail — pooled soft puffs emitted from grounded rear wheels (rate = speed x drift/slip x surface)
+	void UpdateWheelDustTrails(float Dt);
 	void UpdateWeatherVisuals(float Dt);
 	void UpdateDayCycle(float Dt);
 	FWeatherParams MakeWeatherParams(EFuelWeather W) const;
@@ -313,6 +315,9 @@ private:
 	bool bFlareActive = false;
 	float FlareAccum = 0.f;
 	float FlareSideAccum = 0.f;
+	// P11 wheel dust trail emission state
+	float WheelDustAccum = 0.f;
+	int32 WheelDustWheel = 0;
 
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
 	// ---- 24h clock + weather schedule state ----

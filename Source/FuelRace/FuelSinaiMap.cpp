@@ -8,6 +8,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/Font.h"
 #include "Engine/StaticMesh.h"
@@ -187,7 +188,8 @@ float AFuelSinaiMap::StageLengthM(int32 Stage) const
 
 void AFuelSinaiMap::SetRoadVisible(bool bVisible)
 {
-	if (RoadMesh) RoadMesh->SetVisibility(bVisible);
+	// P11: no ribbon -> never show RoadMesh (empty anyway); tyre tracks still clear when hidden.
+	if (RoadMesh) RoadMesh->SetVisibility(bVisible && bRoadRibbonEnabled);
 	if (!bVisible) ClearTireTracks();
 }
 
@@ -738,6 +740,9 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 	M->ClearAllMeshSections();
 	M->SetCastShadow(false); // road ribbon is 1-3 cm above terrain: casting shadows made dithered black bands in aerial shots
 	InitTireTrackMesh();
+	// P11: track texture ribbon retired for now (`移除赛道贴图（暂时弃用，资源不用删除）`). Stages drive on the terrain material
+	// itself; the RM meshes / M_SinaiRoad / T_Sinai_RoadSS* assets stay untouched for an easy re-enable.
+	if (!bRoadRibbonEnabled) return;
 	const FTrackData& T = FFuelTracks::Get(EvIdx);
 	FFuelSinaiRouteSampler RS; RS.Init(EvIdx);
 	for (int32 Stage = 0; Stage < RS.NumStages; ++Stage)
@@ -913,7 +918,7 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 			FFuelTerrain::SinaiNearest(Cur.X, Cur.Y, Sg, Dcm);
 			Sg = FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1);
 			const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(Sg);
-			const bool bOnRoad = Dcm <= Hw + 60.f;
+			const bool bOnRoad = bRoadRibbonEnabled && Dcm <= Hw + 60.f;
 			if (!bOnRoad && Dcm > Hw + 1200.f) continue; // > 12 m off the road edge: skip
 			float HalfTrack = 11.0f;
 			FLinearColor TC(0.05f, 0.042f, 0.034f, 0.62f);
@@ -1601,7 +1606,7 @@ void AFuelSinaiMap::BuildProps()
 	}
 
 	// ---------------------------------------------------------------- Instanced batches
-	TArray<FTransform> XBarrier, XFlag, XMarker, XLamp, XTent, XTire, XPalm;
+	TArray<FTransform> XBarrier, XFlag, XMarker, XTent, XTire, XPalm; // P11: XLamp (street lamps) removed — out of place in the desert
 	TArray<FTransform> XRock1, XRock2, XRock3, XRock4, XRock5, XScrub;
 	TArray<FTransform> XCliffA, XCliffB, XMesa, XSpire;
 	TArray<FTransform> XBldA, XBldB, XBldC, XBldD, XMosque;
@@ -1701,25 +1706,7 @@ void AFuelSinaiMap::BuildProps()
 			BarrierLine(9, 0.f, L10 - 2.f, 3.3f, 0);
 		}
 	}
-	// Street lamps on SS1 and SS10.
-	{
-		auto LampRow = [&](int32 Stage, float StartM, float StepM, float EndPad, float LatM)
-		{
-			const float Len = RS.StageLen(Stage);
-			for (float At = StartM; At <= Len - EndPad; At += StepM)
-			{
-				for (int32 Sd = -1; Sd <= 1; Sd += 2)
-				{
-					FVector D;
-					const FVector P = RS.PosAt(Stage, At, &D, Sd * LatM);
-					const float Yaw = YawOf(D) + (Sd > 0 ? -90.f : 90.f); // arm (+X) points at the road
-					XLamp.Add(Xf(P, Yaw, 1.0f));
-				}
-			}
-		};
-		LampRow(0, 18.f, 36.f, 24.f, 8.4f);
-		LampRow(9, 20.f, 40.f, 16.f, 11.2f);
-	}
+	// P11: street lamps on SS1 / SS10 removed (user: `移除赛道旁的路灯和摆件（违和）`) — no XF_LampPost row.
 	// Tents, tire stacks, palms.
 	{
 		FVector D;
@@ -2200,7 +2187,7 @@ void AFuelSinaiMap::BuildProps()
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_DuneMarker"), XMarker, GateSteel)) Host->RegisterISMKnockables(M, XMarker, 10.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_TireStack"), XTire, GateSteel)) Host->RegisterISMKnockables(M, XTire, 70.f);
 		// Solid statics: thin round colliders for posts / trunks, oriented boxes for buildings, tents and rocks.
-		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_LampPost"), XLamp, GateSteel)) Host->RegisterISMColliders(M, XLamp, true, 34.f, 1.f);
+		// P11: SM_Sinai_LampPost spawn removed along with the street-lamp rows above.
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Tent"), XTent, CityRock)) Host->RegisterISMColliders(M, XTent, false, 0.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Palm"), XPalm, PalmRock)) Host->RegisterISMColliders(M, XPalm, true, 52.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_A"), XBldA, CityRock)) Host->RegisterISMColliders(M, XBldA, false, 0.f, 1.f);
@@ -2806,12 +2793,12 @@ void AFuelSinaiMap::BuildDecor()
 			}
 		}
 	}
-	// Plants: SM_Cactus on rocky/canyon/gravel stages; SM_DeadTree near the wadi; SM_Scrub everywhere as low tufts.
+	// Plants: SM_Cactus on rocky/canyon/gravel stages. Low-poly PR SM_Scrub tufts retired: they were textured
+	// with T_Sinai_Cliff (canyon rock) and read as glowing orange blobs — replaced by the PolyForge FH shrubs/bushes.
 	if (XPlant.Num() > 0)
 	{
-		TArray<FTransform> XCactus, XTuft;
-		for (int32 I = 0; I < XPlant.Num(); ++I) ((I % 5) == 0 ? XCactus : XTuft).Add(XPlant[I]);
-		if (XTuft.Num() > 0 && SpawnTexturedISM(TEXT("SM_Scrub"), XTuft, TEXT("T_Sinai_Cliff"), 1.6f)) {}
+		TArray<FTransform> XCactus;
+		for (int32 I = 0; I < XPlant.Num(); ++I) if ((I % 5) == 0) XCactus.Add(XPlant[I]);
 		if (XCactus.Num() > 0) SpawnISM(TEXT("SM_Cactus"), XCactus, FLinearColor(0.30f, 0.36f, 0.20f));
 	}
 	// Pebbles / loose rocks: engine sphere + rubble photo material (M_SinaiGround) on a dedicated ISM (no collision, no shadow for grit).
@@ -2843,5 +2830,396 @@ void AFuelSinaiMap::BuildDecor()
 		}
 	}
 	UE_LOG(LogTemp, Display, TEXT("[FR-DECOR] plants=%d pebbles=%d bigRocks=%d"), XPlant.Num(), XRockSmall.Num(), XRockBig.Num());
-	BuildScultaProps();
+	// P11: BuildScultaProps() retired (`移除赛道旁的路灯和摆件（违和）`; the SM_Prop_* assets / function stay for later use).
+	// Replaced by the PolyForge Poly Haven desert scatter (rocks / plants / items, grounded + randomly rotated + HISM culled).
+	BuildDesertScatter();
+}
+
+// =================================================================================================
+// P11: PolyForge / Poly Haven CC0 desert scatter — scanned rocks, desert plants and rally-outpost items
+//   * SM_FH_* meshes are converted bottom-centre pivots (ArtSource/Blender/ph_forge_gltf2fbx.py), so every
+//     instance is planted at the lowest terrain sample under its footprint minus a sink fraction -> never floats
+//   * uniform random yaw + bounded pitch/roll -> no two instances face the same way
+//   * UHierarchicalInstancedStaticMeshComponent batches with SetCullDistances -> cluster (view-frustum) culling
+//     plus per-component max draw distance for far-away instances.
+// =================================================================================================
+namespace
+{
+	struct FFHScatterDef
+	{
+		const TCHAR* Mesh;
+		float W, H, D;   // mesh bbox in metres (Tools/ph_forge_models.json)
+		float Weight;
+		float MinSc, MaxSc;
+		float Sink;      // fraction of the scaled height buried under the terrain surface
+		float CullCm;    // end cull distance (cm)
+		int32 TexCount;  // material slots / diffuse textures (1 = T_FH_<Name>_diff, extra _diff1..)
+		bool bFoliage;   // masked foliage master (has T_FH_<Name>_diff_alpha)
+	};
+
+	const FFHScatterDef GFH_Rocks[] = {
+		{ TEXT("SM_FH_NamaqualandBoulder02"), 2.53f, 0.88f, 1.23f, 1.15f, 0.75f, 1.40f, 0.16f, 75000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandBoulder03"), 2.41f, 1.47f, 3.07f, 1.15f, 0.60f, 1.20f, 0.18f, 80000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandBoulder04"), 2.52f, 1.90f, 2.50f, 1.05f, 0.55f, 1.15f, 0.16f, 80000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandBoulder05"), 1.36f, 0.54f, 0.75f, 1.25f, 0.75f, 1.60f, 0.18f, 60000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandBoulder06"), 0.67f, 0.65f, 1.21f, 1.20f, 0.75f, 1.70f, 0.20f, 55000.f, 1, false },
+		{ TEXT("SM_FH_Boulder01"),            1.27f, 1.00f, 1.83f, 1.05f, 0.70f, 1.40f, 0.16f, 70000.f, 1, false },
+		{ TEXT("SM_FH_RockFace02"),           2.71f, 2.47f, 2.13f, 0.65f, 0.80f, 1.50f, 0.20f, 80000.f, 1, false },
+		{ TEXT("SM_FH_RockFace01"),           4.95f, 3.56f, 3.83f, 0.35f, 0.80f, 1.55f, 0.20f, 90000.f, 1, false },
+		{ TEXT("SM_FH_SandRocksSmall01"),     4.63f, 0.53f, 3.88f, 0.75f, 0.80f, 1.60f, 0.24f, 65000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandBoulders01"), 1.06f, 0.25f, 0.59f, 0.95f, 0.85f, 1.80f, 0.22f, 35000.f, 1, false },
+	};
+
+	const FFHScatterDef GFH_Cliffs[] = {
+		{ TEXT("SM_FH_NamaqualandCliff01"),   8.28f, 4.96f, 4.39f, 1.0f, 0.85f, 1.55f, 0.22f, 115000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandCliff02"),  20.23f, 7.18f, 6.59f, 1.0f, 0.80f, 1.30f, 0.24f, 140000.f, 1, false },
+	};
+
+	// medium / large desert plants (alpha-masked foliage where Poly Haven ships an opacity map)
+	const FFHScatterDef GFH_Plants[] = {
+		{ TEXT("SM_FH_Shrub02"),              6.05f, 1.70f, 2.29f, 1.10f, 0.60f, 1.25f, 0.05f, 42000.f, 1, true },
+		{ TEXT("SM_FH_WildRooibosBush"),      2.28f, 0.54f, 0.84f, 1.35f, 0.75f, 1.50f, 0.05f, 32000.f, 1, true },
+		{ TEXT("SM_FH_SearsiaLucida"),        4.78f, 2.34f, 2.84f, 0.95f, 0.60f, 1.25f, 0.05f, 48000.f, 1, true },
+		{ TEXT("SM_FH_OthonnaCerarioides"),   3.97f, 1.97f, 1.80f, 0.95f, 0.65f, 1.30f, 0.05f, 48000.f, 1, true },
+		{ TEXT("SM_FH_DideltaSpinosa"),       2.12f, 2.07f, 4.56f, 0.55f, 0.55f, 1.10f, 0.05f, 65000.f, 1, true },
+		{ TEXT("SM_FH_SearsiaBurchellii"),    8.36f, 3.25f, 5.05f, 0.40f, 0.55f, 1.00f, 0.05f, 80000.f, 1, true },
+		{ TEXT("SM_FH_LeipoldtiaSchultzei"),  2.31f, 0.32f, 0.81f, 0.65f, 0.65f, 1.20f, 0.05f, 52000.f, 1, true },
+		{ TEXT("SM_FH_QuiverTree01"),         1.18f, 2.72f, 0.97f, 1.00f, 0.60f, 1.25f, 0.04f, 75000.f, 2, false },
+		{ TEXT("SM_FH_QuiverTree02"),         0.87f, 1.47f, 0.88f, 0.90f, 0.70f, 1.40f, 0.04f, 55000.f, 1, true },
+		{ TEXT("SM_FH_FlowerGazania"),        1.48f, 0.17f, 0.70f, 0.60f, 0.60f, 1.10f, 0.04f, 42000.f, 1, true },
+		{ TEXT("SM_FH_DeadTreeTrunk02"),      4.05f, 1.06f, 1.06f, 0.40f, 0.60f, 1.10f, 0.08f, 52000.f, 1, false },
+		{ TEXT("SM_FH_TreeStump01"),          1.43f, 0.57f, 1.59f, 0.50f, 0.60f, 1.10f, 0.08f, 38000.f, 1, false },
+		{ TEXT("SM_FH_DeadTreeTrunk"),        3.05f, 0.29f, 0.28f, 0.55f, 0.70f, 1.20f, 0.08f, 38000.f, 1, false },
+		{ TEXT("SM_FH_DeadQuiverTrunk"),      0.31f, 1.99f, 0.27f, 0.85f, 0.70f, 1.20f, 0.06f, 34000.f, 1, false },
+		{ TEXT("SM_FH_DryBranchesMedium01"),  1.06f, 0.34f, 1.30f, 0.75f, 0.70f, 1.30f, 0.08f, 24000.f, 1, false },
+	};
+
+	// low ground cover: tiny stones / leaves / succulents / flowers (cheap, short cull distance, no shadow)
+	const FFHScatterDef GFH_Clutter[] = {
+		{ TEXT("SM_FH_NamaqualandRocks01"),   1.45f, 0.15f, 0.22f, 1.10f, 0.80f, 1.90f, 0.25f, 18000.f, 1, false },
+		{ TEXT("SM_FH_Rock07"),               0.17f, 0.14f, 0.32f, 0.95f, 0.80f, 1.80f, 0.25f, 16000.f, 1, false },
+		{ TEXT("SM_FH_Rock09"),               0.07f, 0.03f, 0.14f, 0.80f, 0.80f, 2.00f, 0.25f, 12000.f, 1, false },
+		{ TEXT("SM_FH_Stone01"),              0.15f, 0.07f, 0.09f, 0.85f, 0.80f, 1.80f, 0.25f, 12000.f, 1, false },
+		{ TEXT("SM_FH_NamaqualandStones01"),  1.02f, 0.08f, 0.11f, 0.65f, 0.70f, 1.50f, 0.35f, 25000.f, 1, false },
+		{ TEXT("SM_FH_BarkDebris01"),         1.21f, 0.11f, 0.67f, 0.55f, 0.80f, 1.40f, 0.15f, 20000.f, 1, false },
+		{ TEXT("SM_FH_CheiridopsisSucculent"), 2.16f, 0.27f, 0.96f, 0.90f, 0.80f, 1.60f, 0.05f, 18000.f, 1, true },
+		{ TEXT("SM_FH_CrystallineIceplant"),  1.69f, 0.08f, 0.74f, 0.80f, 0.80f, 1.80f, 0.06f, 13000.f, 1, true },
+		{ TEXT("SM_FH_DryQuiverLeaf"),        0.40f, 0.42f, 0.19f, 0.60f, 0.80f, 1.50f, 0.08f, 12000.f, 1, false },
+		{ TEXT("SM_FH_FlowerEmpodium"),       1.32f, 0.27f, 0.28f, 0.70f, 0.80f, 1.60f, 0.05f, 12000.f, 1, true },
+		{ TEXT("SM_FH_FlowerHeliophila"),     2.75f, 0.40f, 1.42f, 0.45f, 0.80f, 1.40f, 0.07f, 16000.f, 1, true },
+		{ TEXT("SM_FH_FlowerStinkkruid"),     1.71f, 0.18f, 0.30f, 0.70f, 0.80f, 1.60f, 0.06f, 12000.f, 1, true },
+		{ TEXT("SM_FH_FlowerUrsinia"),        2.19f, 0.17f, 0.34f, 0.70f, 0.80f, 1.60f, 0.06f, 12000.f, 1, true },
+		{ TEXT("SM_FH_Shrub03"),              1.37f, 0.40f, 0.15f, 0.55f, 0.70f, 1.40f, 0.08f, 14000.f, 1, true },
+		{ TEXT("SM_FH_Shrub01"),              2.59f, 0.40f, 0.22f, 0.45f, 0.70f, 1.20f, 0.08f, 28000.f, 1, true },
+		{ TEXT("SM_FH_DeadQuiverBranch01"),   0.25f, 0.44f, 0.23f, 0.65f, 0.70f, 1.30f, 0.08f, 18000.f, 1, false },
+		{ TEXT("SM_FH_DeadQuiverBranch02"),   0.29f, 0.53f, 0.20f, 0.65f, 0.70f, 1.30f, 0.08f, 18000.f, 1, false },
+	};
+
+	// desert-rally outpost items (crates / barrels / pots), placed in small camps off the road
+	const FFHScatterDef GFH_Items[] = {
+		{ TEXT("SM_FH_WoodenCrate01"),        0.83f, 0.35f, 0.41f, 1.00f, 0.75f, 1.15f, 0.03f, 35000.f, 1, false },
+		{ TEXT("SM_FH_WoodenCrate02"),        0.53f, 0.46f, 1.17f, 0.85f, 0.75f, 1.15f, 0.03f, 35000.f, 1, false },
+		{ TEXT("SM_FH_WoodenBarrels01"),      4.44f, 0.96f, 3.34f, 0.85f, 0.75f, 1.15f, 0.03f, 35000.f, 3, false },
+		{ TEXT("SM_FH_OldMilitaryCrate"),     1.82f, 0.30f, 0.98f, 0.65f, 0.75f, 1.15f, 0.03f, 35000.f, 1, false },
+		{ TEXT("SM_FH_Barrel03"),             0.63f, 0.93f, 0.64f, 0.70f, 0.80f, 1.20f, 0.03f, 35000.f, 1, false },
+		{ TEXT("SM_FH_CeramicPot"),           0.66f, 0.37f, 0.50f, 0.60f, 0.80f, 1.30f, 0.03f, 30000.f, 1, false },
+		{ TEXT("SM_FH_BrassPot01"),           0.30f, 0.29f, 0.30f, 0.60f, 0.80f, 1.30f, 0.03f, 25000.f, 1, false },
+		{ TEXT("SM_FH_WoodenBucket01"),       0.37f, 0.55f, 0.34f, 0.60f, 0.80f, 1.30f, 0.03f, 25000.f, 1, false },
+	};
+}
+
+UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::SpawnFHScatter(const TCHAR* MeshName, const TArray<FTransform>& Xf, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow)
+{
+	if (Xf.Num() == 0) return nullptr;
+	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
+	if (!SM)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] Missing FH scatter mesh: %s"), MeshName);
+		return nullptr;
+	}
+	if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
+	UMaterialInterface* FoliageMaster = bFoliage ? LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+	if (!FoliageMaster && !GroundMaster) return nullptr;
+
+	UHierarchicalInstancedStaticMeshComponent* HISM = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None);
+	AddInstanceComponent(HISM);
+	HISM->SetupAttachment(SceneRoot);
+	HISM->RegisterComponent();
+	HISM->SetStaticMesh(SM);
+	HISM->SetMobility(EComponentMobility::Movable);
+	HISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HISM->SetGenerateOverlapEvents(false);
+	HISM->SetCastShadow(bCastShadow);
+
+	// one MID per material slot: slot i samples T_FH_<Name>_diff (+ suffix 1, 2, ... for multi-material models)
+	const FString ShortName = FString(MeshName);
+	const FString BaseTex = FString::Printf(TEXT("T_FH_%s_diff"), *ShortName.RightChop(6));
+	const int32 NumSlots = FMath::Max(1, HISM->GetNumMaterials());
+	for (int32 Slot = 0; Slot < NumSlots; ++Slot)
+	{
+		const int32 TI = FMath::Clamp(Slot, 0, FMath::Max(0, TexCount - 1));
+		const FString TexName = TI == 0 ? BaseTex : FString::Printf(TEXT("%s%d"), *BaseTex, TI);
+		UMaterialInstanceDynamic* MID = nullptr;
+		if (FoliageMaster)
+		{
+			const FString Key = FString::Printf(TEXT("fhf|%s"), *TexName);
+			if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(Key)) MID = Found->Get();
+			if (!MID)
+			{
+				MID = UMaterialInstanceDynamic::Create(FoliageMaster, this);
+				auto LoadTex = [](const FString& N) -> UTexture*
+				{
+					return LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *N, *N), nullptr, LOAD_NoWarn | LOAD_Quiet);
+				};
+				if (UTexture* T = LoadTex(TexName)) MID->SetTextureParameterValue(TEXT("Tex"), T);
+				if (UTexture* N = LoadTex(TexName + TEXT("_N"))) MID->SetTextureParameterValue(TEXT("NormalTex"), N);
+				if (UTexture* A = LoadTex(TexName + TEXT("_alpha"))) MID->SetTextureParameterValue(TEXT("AlphaTex"), A);
+				MID->SetScalarParameterValue(TEXT("UVScale"), 1.f);
+				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
+				MIDCache.Add(Key, MID);
+				MapMIDs.Add(MID);
+			}
+		}
+		else
+		{
+			const FString Key = FString::Printf(TEXT("fh|%s"), *TexName);
+			MID = MakeSurfaceMID(GroundMaster, *TexName, *Key, 1.0f);
+		}
+		if (MID) HISM->SetMaterial(Slot, MID);
+	}
+
+	HISM->AddInstances(Xf, false, true, false);
+	HISM->SetCullDistances(0, FMath::RoundToInt(CullCm)); // view-frustum cluster culling + max draw distance
+	SinaiISMs.Add(HISM);
+	return HISM;
+}
+
+void AFuelSinaiMap::BuildDesertScatter()
+{
+	if (!Host) return;
+	using namespace FuelSinaiLocal;
+	FFuelSinaiRouteSampler RS; RS.Init(0);
+	const double T0 = FPlatformTime::Seconds();
+	FRandomStream Rng(60417); // deterministic build
+
+	auto MakeCum = [](const FFHScatterDef* Defs, int32 Num) -> TArray<float>
+	{
+		TArray<float> Cum; float S = 0.f;
+		for (int32 I = 0; I < Num; ++I) { S += Defs[I].Weight; Cum.Add(S); }
+		return Cum;
+	};
+	const int32 NRock = UE_ARRAY_COUNT(GFH_Rocks), NCliff = UE_ARRAY_COUNT(GFH_Cliffs), NPlant = UE_ARRAY_COUNT(GFH_Plants);
+	const int32 NClut = UE_ARRAY_COUNT(GFH_Clutter), NItem = UE_ARRAY_COUNT(GFH_Items);
+	const TArray<float> CumRock = MakeCum(GFH_Rocks, NRock), CumCliff = MakeCum(GFH_Cliffs, NCliff), CumPlant = MakeCum(GFH_Plants, NPlant);
+	const TArray<float> CumClut = MakeCum(GFH_Clutter, NClut), CumItem = MakeCum(GFH_Items, NItem);
+	TArray<TArray<FTransform>> RockXf, CliffXf, PlantXf, ClutXf, ItemXf;
+	RockXf.SetNum(NRock); CliffXf.SetNum(NCliff); PlantXf.SetNum(NPlant); ClutXf.SetNum(NClut); ItemXf.SetNum(NItem);
+	auto Pick = [&Rng](const TArray<float>& Cum) -> int32
+	{
+		const float R = Rng.FRand() * Cum.Last();
+		for (int32 I = 0; I < Cum.Num(); ++I) if (R <= Cum[I]) return I;
+		return Cum.Num() - 1;
+	};
+	const float MinX = FuelConst::SinaiOriginXCm - FuelConst::SinaiPlayHalfCm + 3000.f, MaxX = FuelConst::SinaiOriginXCm + FuelConst::SinaiPlayHalfCm - 3000.f;
+	const float MinY = -FuelConst::SinaiPlayHalfCm + 3000.f, MaxY = FuelConst::SinaiPlayHalfCm - 3000.f;
+
+	// lowest / highest terrain sample under the footprint (+-R, 8 rim directions + centre): the lowest sample anchors
+	// the instance (no corner or centre ever hovers on a slope) and the spread gate keeps wide multi-object sets off steep ground.
+	auto SampleGround = [](float X, float Y, float R, float& OutMin, float& OutMax)
+	{
+		float Lo = FFuelTerrain::SinaiMeshHeightCm(X, Y), Hi = Lo;
+		auto S = [&](float PX, float PY)
+		{
+			const float Z = FFuelTerrain::SinaiMeshHeightCm(PX, PY);
+			Lo = FMath::Min(Lo, Z); Hi = FMath::Max(Hi, Z);
+		};
+		S(X + R, Y); S(X - R, Y); S(X, Y + R); S(X, Y - R);
+		const float D = R * 0.7071f;
+		S(X + D, Y + D); S(X - D, Y - D); S(X + D, Y - D); S(X - D, Y + D);
+		OutMin = Lo; OutMax = Hi;
+	};
+	auto Place = [&](const FFHScatterDef& Df, TArray<FTransform>& Out, float X, float Y, float MinClearCm) -> bool
+	{
+		if (X < MinX || X > MaxX || Y < MinY || Y > MaxY) return false;
+		int32 Sg; float Dcm;
+		FFuelTerrain::SinaiNearest(X, Y, Sg, Dcm);
+		const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Sg, 0, FuelConst::SinaiStageCount - 1));
+		if (Dcm < Hw + MinClearCm) return false;
+		const float FootprintM = FMath::Max(Df.W, Df.D);
+		const bool bWide = FootprintM > 3.0f; // Poly Haven multi-object set (row / grove / barrel pile)
+		const float Sc = Rng.FRandRange(Df.MinSc, bWide ? FMath::Min(Df.MaxSc, 1.0f) : Df.MaxSc);
+		const float Rad = 0.40f * FootprintM * Sc * 100.f;
+		float ZLo, ZHi;
+		SampleGround(X, Y, Rad, ZLo, ZHi);
+		if (ZLo < 30.f) return false; // sea / shoreline
+		if (ZHi - ZLo > FMath::Max(38.f, 0.30f * Df.H * Sc * 100.f)) return false; // too steep for this asset
+		FRotator Rot;
+		Rot.Yaw = Rng.FRandRange(0.f, 360.f);
+		const float Tilt = (Df.Sink >= 0.10f) ? 11.f : 4.f;
+		Rot.Pitch = Rng.FRandRange(-Tilt, Tilt);
+		Rot.Roll = Rng.FRandRange(-Tilt, Tilt);
+		Out.Add(FTransform(Rot, FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc)));
+		return true;
+	};
+
+	// per-stage density (SS1..SS10: coast, dunes, canyon, coral coast, wadi, salt pan, mountain, maze, gravel, city)
+	static const float RockDens[10] = { 0.55f, 0.55f, 1.15f, 0.85f, 0.40f, 0.28f, 1.20f, 0.70f, 0.95f, 0.35f };
+	static const float PlantDens[10] = { 0.30f, 0.85f, 0.80f, 0.45f, 0.35f, 0.10f, 0.50f, 0.70f, 0.45f, 0.15f };
+	int32 NearRocks = 0, NearPlants = 0, Clutters = 0, WideN = 0, ItemN = 0, CliffN = 0;
+
+	for (int32 Stage = 0; Stage < FuelConst::SinaiStageCount; ++Stage)
+	{
+		const float Len = RS.StageLen(Stage);
+		if (Len < 20.f) continue;
+		const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
+		const float RD = RockDens[Stage], PD = PlantDens[Stage];
+
+		// ---- A. roadside rocks (both sides), with occasional 2-4 rock clusters --------------------------------
+		for (float At = Rng.FRandRange(0.f, 6.f); At < Len; At += 6.2f * Rng.FRandRange(0.6f, 1.4f))
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (Rng.FRand() > 0.62f * RD) continue;
+				FVector D;
+				const float OffM = Hwm + 0.9f + FMath::Pow(Rng.FRand(), 1.55f) * 21.f;
+				const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-2.5f, 2.5f), &D, Side * OffM);
+				const int32 Idx = Pick(CumRock);
+				if (Place(GFH_Rocks[Idx], RockXf[Idx], P.X, P.Y, 150.f))
+				{
+					++NearRocks;
+					if (Rng.FRand() < 0.28f) // satellite boulders around the first one
+					{
+						const int32 Extra = Rng.RandRange(1, 3);
+						for (int32 E = 0; E < Extra; ++E)
+						{
+							const int32 J = Pick(CumRock);
+							const float Ang = Rng.FRandRange(0.f, 6.2832f), Dist = Rng.FRandRange(140.f, 420.f) * GFH_Rocks[Idx].MinSc;
+							Place(GFH_Rocks[J], RockXf[J], P.X + FMath::Cos(Ang) * Dist, P.Y + FMath::Sin(Ang) * Dist, 150.f);
+						}
+					}
+				}
+			}
+		}
+
+		// ---- B. roadside desert plants (clustered 1-3) ----------------------------------------------------------
+		for (float At = Rng.FRandRange(0.f, 4.5f); At < Len; At += 4.5f * Rng.FRandRange(0.6f, 1.4f))
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (Rng.FRand() > 0.60f * PD) continue;
+				FVector D;
+				const float OffM = Hwm + 1.4f + FMath::Pow(Rng.FRand(), 1.35f) * 27.f;
+				const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-2.f, 2.f), &D, Side * OffM);
+				const int32 Idx = Pick(CumPlant);
+				if (Place(GFH_Plants[Idx], PlantXf[Idx], P.X, P.Y, 170.f))
+				{
+					++NearPlants;
+					if (Rng.FRand() < 0.34f)
+					{
+						const int32 Extra = Rng.RandRange(1, 2);
+						for (int32 E = 0; E < Extra; ++E)
+						{
+							const int32 J = Pick(CumPlant);
+							const float Ang = Rng.FRandRange(0.f, 6.2832f), Dist = Rng.FRandRange(110.f, 360.f);
+							Place(GFH_Plants[J], PlantXf[J], P.X + FMath::Cos(Ang) * Dist, P.Y + FMath::Sin(Ang) * Dist, 170.f);
+						}
+					}
+				}
+			}
+		}
+
+		// ---- C. ground cover: small stones / leaves / succulents / flowers right on the shoulders ---------------
+		for (float At = Rng.FRandRange(0.f, 2.4f); At < Len; At += 2.6f * Rng.FRandRange(0.6f, 1.5f))
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (Rng.FRand() > 0.42f * FMath::Max(RD, PD)) continue;
+				FVector D;
+				const float OffM = Hwm + 0.9f + FMath::Pow(Rng.FRand(), 1.3f) * 9.5f;
+				const FVector P = RS.PosAt(Stage, At, &D, Side * OffM);
+				const int32 Idx = Pick(CumClut);
+				if (Place(GFH_Clutter[Idx], ClutXf[Idx], P.X, P.Y, 110.f)) ++Clutters;
+			}
+		}
+
+		// ---- D. wide desert band: boulders, cliffs, big plants out to ~110 m (vistas / hillsides) --------------
+		for (float At = Rng.FRandRange(0.f, 10.f); At < Len; At += 10.5f * Rng.FRandRange(0.65f, 1.4f))
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (Rng.FRand() > 0.62f) continue;
+				FVector D;
+				const float OffM = Hwm + 13.f + FMath::Pow(Rng.FRand(), 1.25f) * 100.f;
+				const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-4.f, 4.f), &D, Side * OffM);
+				const float Kind = Rng.FRand();
+				bool bDone = false;
+				if (Kind < 0.07f) // cliff outcrop (canyon / mountain / maze stages get more)
+				{
+					const bool bHill = (Stage == 2 || Stage == 6 || Stage == 7);
+					if (bHill || Rng.FRand() < 0.45f)
+					{
+						const int32 CIdx = (Rng.FRand() < (bHill ? 0.72f : 0.9f)) ? 0 : 1;
+						if (Place(GFH_Cliffs[CIdx], CliffXf[CIdx], P.X, P.Y, 600.f)) { ++CliffN; ++WideN; bDone = true; }
+					}
+				}
+				if (!bDone && Kind < 0.56f)
+				{
+					const int32 Idx = Pick(CumRock);
+					if (Place(GFH_Rocks[Idx], RockXf[Idx], P.X, P.Y, 240.f)) { ++NearRocks; ++WideN; bDone = true; }
+				}
+				if (!bDone)
+				{
+					const int32 Idx = Pick(CumPlant);
+					if (Place(GFH_Plants[Idx], PlantXf[Idx], P.X, P.Y, 260.f)) { ++NearPlants; ++WideN; bDone = true; }
+				}
+			}
+		}
+
+		// ---- E. outpost item clusters: 2 camps per stage + small stacks at both stage gates ----------------------
+		for (int32 Camp = 0; Camp < 2; ++Camp)
+		{
+			FVector D;
+			const int32 Side = Rng.FRand() < 0.5f ? -1 : 1;
+			const float At = Rng.FRandRange(Len * 0.12f, Len * 0.88f);
+			const float OffM = Hwm + Rng.FRandRange(8.f, 17.f);
+			const FVector P = RS.PosAt(Stage, At, &D, Side * OffM);
+			const int32 Count = Rng.RandRange(2, 4);
+			for (int32 I = 0; I < Count; ++I)
+			{
+				const int32 Idx = Pick(CumItem);
+				const float Ang = Rng.FRandRange(0.f, 6.2832f), Dist = Rng.FRandRange(40.f, 190.f);
+				if (Place(GFH_Items[Idx], ItemXf[Idx], P.X + FMath::Cos(Ang) * Dist, P.Y + FMath::Sin(Ang) * Dist, 300.f)) ++ItemN;
+			}
+		}
+		for (int32 Gate = 0; Gate < 2; ++Gate)
+		{
+			FVector D;
+			const int32 Side = Rng.FRand() < 0.5f ? -1 : 1;
+			const float At = Gate == 0 ? Rng.FRandRange(3.f, 9.f) : Len - Rng.FRandRange(3.f, 9.f);
+			const float OffM = Hwm + Rng.FRandRange(5.f, 10.f);
+			const FVector P = RS.PosAt(Stage, At, &D, Side * OffM);
+			const int32 Count = Rng.RandRange(1, 2);
+			for (int32 I = 0; I < Count; ++I)
+			{
+				const int32 Idx = Pick(CumItem);
+				const float Ang = Rng.FRandRange(0.f, 6.2832f), Dist = Rng.FRandRange(30.f, 130.f);
+				if (Place(GFH_Items[Idx], ItemXf[Idx], P.X + FMath::Cos(Ang) * Dist, P.Y + FMath::Sin(Ang) * Dist, 380.f)) ++ItemN;
+			}
+		}
+	}
+
+	// ---- spawn HISM batches --------------------------------------------------------------------------------------
+	int32 Comps = 0, Inst = 0, CompRocks = 0, CompPlants = 0, CompItems = 0, CompCliffs = 0;
+	auto SpawnBucket = [&](const FFHScatterDef& Df, const TArray<FTransform>& Xf, bool bShadow)
+	{
+		if (Xf.Num() == 0) return;
+		if (SpawnFHScatter(Df.Mesh, Xf, Df.TexCount, Df.bFoliage, Df.CullCm, bShadow)) { ++Comps; Inst += Xf.Num(); }
+	};
+	for (int32 I = 0; I < NRock; ++I) { CompRocks += RockXf[I].Num(); SpawnBucket(GFH_Rocks[I], RockXf[I], true); }
+	for (int32 I = 0; I < NCliff; ++I) { CompCliffs += CliffXf[I].Num(); SpawnBucket(GFH_Cliffs[I], CliffXf[I], true); }
+	for (int32 I = 0; I < NPlant; ++I) { CompPlants += PlantXf[I].Num(); SpawnBucket(GFH_Plants[I], PlantXf[I], true); }
+	for (int32 I = 0; I < NClut; ++I) SpawnBucket(GFH_Clutter[I], ClutXf[I], false); // tiny ground cover: no shadow cost
+	for (int32 I = 0; I < NItem; ++I) { CompItems += ItemXf[I].Num(); SpawnBucket(GFH_Items[I], ItemXf[I], true); }
+	UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] HISM comps=%d instances=%d (rocks=%d cliffs=%d plants=%d clutter=%d items=%d) time=%.2fs"),
+		Comps, Inst, CompRocks, CompCliffs, CompPlants, Clutters, CompItems, FPlatformTime::Seconds() - T0);
 }

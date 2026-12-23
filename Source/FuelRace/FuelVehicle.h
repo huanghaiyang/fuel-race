@@ -77,6 +77,7 @@ public:
 	float GetBoostFraction() const { return MaxBoost > 0.f ? FMath::Clamp(BoostMeter / MaxBoost, 0.f, 1.f) : 0.f; }
 	FVector GetWheelContactWorld(int32 Index) const;
 	FVector GetWheelWorldLocation(int32 Index) const;
+	bool IsWheelGrounded(int32 Index) const { return Index >= 0 && Index < 4 && bWheelContact[Index]; }
 	FVector GetChassisWorldPosM() const { return PosM; }
 	bool IsGroundedAny() const { return NumGrounded > 0; }
 	bool IsBoostingNow() const { return bBoosting; }

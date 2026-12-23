@@ -1991,6 +1991,18 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 				UE_LOG(LogTemp, Display, TEXT("[FuelRace] PROFILE_GPU requested #%d"), AutoShotIdx);
 			}
 		}
+		// P11 QA: optional driving screenshots (`FR_PERF_SHOTS=1`) to inspect wheel dust trails / scatter while moving.
+		// Env-gated so the plain perf metric path stays untouched (no screenshot hitch in the timing window).
+		if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PERF_SHOTS")).IsEmpty())
+		{
+			static float PerfShotNext = 2.6f;
+			static int32 PerfShotN = 0;
+			if (PerfShotN < 4 && AutoStageTime >= PerfShotNext)
+			{
+				TakeShot(FString::Printf(TEXT("PERF_drive%d"), ++PerfShotN));
+				PerfShotNext = AutoStageTime + 1.7f;
+			}
+		}
 		if (AutoStageTime >= FMath::Max(5.f, AutoRaceCaptureTime))
 		{
 			const float AvgMs = AutoStatA / FMath::Max(1.f, AutoStatB);

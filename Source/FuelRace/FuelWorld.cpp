@@ -965,9 +965,11 @@ void AFuelWorld::BuildWeatherFX()
 void AFuelWorld::BuildPuffPools()
 {
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	// P0: pooled dust / flare puffs use the soft radial sprite material (T_SoftPuff, alpha = texture.R * opacity) so they
-	// fade out at the edges instead of reading as hard translucent spheres; falls back to the old flat particle master.
-	UMaterialInterface* SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftSprite.M_SoftSprite"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	// P0/P11: pooled dust / flare puffs are engine spheres, so they use the rim-feathered M_SoftPuffBall
+	// (Opacity = Tex.R * Opacity * saturate(N.V)^RimPower) — no hard sphere silhouette, reads as a soft dust ball.
+	// Falls back to M_SoftSprite then to the old particle master.
+	UMaterialInterface* SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftPuffBall.M_SoftPuffBall"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!SoftMaster) SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftSprite.M_SoftSprite"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UTexture* SoftTex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_SoftPuff.T_SoftPuff"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!ParticleMaster) ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
 	UMaterialInterface* PuffMaster = SoftMaster ? SoftMaster : ParticleMaster.Get();
@@ -1010,9 +1012,10 @@ void AFuelWorld::BuildPuffPools()
 		return ISM;
 	};
 
-	const int32 DustCount = 128, FlareCount = 144;
+	const int32 DustCount = 384, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
-	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), MakeMID(FLinearColor(0.62f, 0.46f, 0.30f), 0.30f), DustCount);
+	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
+	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.85f), DustCount);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
@@ -1469,14 +1472,103 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		P.Vel.Z += 40.f * Dt;
 		const float T = P.Age / P.Life;
 		float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T)) * 0.78f;
-		// P0: near-camera fade - a puff that drifts inside ~6 m of the lens shrinks away instead of blanketing the screen.
+		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
+		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
+		const bool bDustPool = (&Pool == &DustPool);
+		const float FadeStart = bDustPool ? 300.f : 750.f;
+		const float FadeEnd = bDustPool ? 70.f : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
-		if (CamDist < 750.f) Size *= FMath::Clamp((CamDist - 180.f) / 570.f, 0.f, 1.f);
+		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		const float Fade = (T > 0.72f) ? FMath::Max(0.02f, 1.f - (T - 0.72f) / 0.28f) : 1.f;
 		const float S = (Size / 100.f) * Fade;
 		Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));
 	}
 	ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
+}
+
+void AFuelWorld::UpdateWheelDustTrails(float Dt)
+{
+	if (Dt <= 0.f || DustPool.Num() == 0 || !GetWorld()) return;
+	// Sinai surface response SS1..SS10: coastal, dunes, canyon, coral coast, wadi, salt pan, mountain, maze, gravel, city.
+	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };
+	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
+	struct FTrailVeh { AFuelVehicle* V; float Rate; float Inten; float Size; };
+	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
+	float TotalRate = 0.f;
+	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+	{
+		AFuelVehicle* V = *It;
+		if (!V) continue;
+		const float Spd = V->GetVelocityM().Size(); // m/s
+		if (Spd < 3.f) continue;                    // < ~11 km/h: no rooster tail
+		if (!V->IsWheelGrounded(2) && !V->IsWheelGrounded(3)) continue; // rear axle airborne
+		// keep the pool for cars near the camera (far AI cars must not eat the 384 slots)
+		if (FVector::DistSquared(V->GetActorLocation(), LastCamPos) > FMath::Square(65000.f)) continue;
+		int32 Sg = 0; float Dcm = 0.f;
+		const FVector C0 = V->GetWheelContactWorld(V->IsWheelGrounded(2) ? 2 : 3);
+		FFuelTerrain::SinaiNearest(C0.X, C0.Y, Sg, Dcm);
+		const bool bSinai = FFuelTerrain::IsSinaiX(C0.X);
+		Sg = FMath::Clamp(Sg, 0, 9);
+		const float Inten = bSinai ? SurfInten[Sg] : 0.80f;
+		const float SizeK = bSinai ? SurfSize[Sg] : 0.95f;
+		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);        // 0 .. ~94 km/h
+		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f); // lateral slide (m/s)
+		// open-source style particle emission budget: f(speed, drift, surface); AI cars kick up a little less
+		const float Rate = (20.f + 42.f * SpeedF + 45.f * SlipF) * Inten * (V->IsAIDriven() ? 0.6f : 1.f);
+		Trail.Add({ V, Rate, Inten, SizeK });
+		TotalRate += Rate;
+	}
+	// QA diag (`FR_DUST_LOG=1`): how many cars emit, emission budget and live puffs.
+	{
+		static float DustLogAcc = 0.f;
+		if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_DUST_LOG")).IsEmpty())
+		{
+			DustLogAcc += Dt;
+			if (DustLogAcc >= 0.5f)
+			{
+				int32 NearCnt = 0, Active = 0; float MinAge = 1e9f; FVector YP = FVector::ZeroVector; float YSz = 0.f, YD = 0.f;
+				for (const FPuff& P : DustPool) if (P.bActive) { ++Active; const float D = FVector::Dist(P.Pos, LastCamPos); if (D < 1500.f) ++NearCnt; if (P.Age < MinAge) { MinAge = P.Age; YP = P.Pos; YSz = P.StartSize; YD = D; } }
+				UE_LOG(LogTemp, Display, TEXT("[FR-DUST] trail=%d active=%d near15m=%d young age=%.2f startSz=%.0f camDist=%.0f"), Trail.Num(), Active, NearCnt, MinAge, YSz, YD);
+				DustLogAcc = 0.f;
+			}
+		}
+	}
+	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; return; }
+	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt, 12.f); // cap the burst after a long frame hitch
+	while (WheelDustAccum >= 1.f)
+	{
+		WheelDustAccum -= 1.f;
+		float Pick = FMath::FRand() * TotalRate;
+		int32 Sel = Trail.Num() - 1;
+		for (int32 I = 0; I < Trail.Num(); ++I) { Pick -= Trail[I].Rate; if (Pick <= 0.f) { Sel = I; break; } }
+		const FTrailVeh& E = Trail[Sel];
+		AFuelVehicle* V = E.V;
+		const float Spd = V->GetVelocityM().Size();
+		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);
+		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
+		// alternate rear wheels; fall back to the other side / last contact if one wheel is light
+		int32 Wheel = 2 + (WheelDustWheel++ & 1);
+		if (!V->IsWheelGrounded(Wheel)) Wheel = (Wheel == 2) ? 3 : 2;
+		if (!V->IsWheelGrounded(Wheel)) Wheel = V->IsWheelGrounded(2) ? 2 : 3;
+		const FVector C = V->GetWheelContactWorld(Wheel);
+		const FVector Vcm = V->GetVelocityM() * 100.f;
+		const FVector FwdCm = V->GetForward2D() * 100.f;
+		const FVector Right2D = V->GetRight2D();
+		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
+		const float SizeM = E.Size * (0.85f + 0.35f * SpeedF + 0.25f * SlipF);
+		const float StartSz = FMath::FRandRange(72.f, 115.f) * SizeM;
+		const float EndSz = StartSz * FMath::FRandRange(3.2f, 5.0f);
+		const float Life = FMath::Lerp(1.15f, 2.10f, SpeedF) * FMath::FRandRange(0.85f, 1.2f);
+		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(24.f, 62.f));
+		// A fraction of the car velocity (trail hangs in the air behind the car) + rearward ejecta + rooster-tail lift + side fan + wind shear
+		const float SideFan = FMath::FRandRange(-1.f, 1.f) * (55.f + 70.f * SlipF);
+		const FVector PuffVel = Vcm * FMath::FRandRange(0.10f, 0.22f)
+			- FwdCm * FMath::FRandRange(40.f, 120.f) * (0.6f + 0.5f * SpeedF)
+			+ Right2D * (LatV * 0.35f + SideFan)
+			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(130.f, 290.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
+			+ FVector(CurWindX, CurWindY, 0.f) * 0.35f;
+		SpawnDustPuff(C + Jit, PuffVel, Life, StartSz, EndSz);
+	}
 }
 
 void AFuelWorld::SetFlarePositions(const TArray<FVector>& Positions)
@@ -1572,6 +1664,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	UpdateWheelDustTrails(Dt);
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
 	UpdateKnockables(Dt);
