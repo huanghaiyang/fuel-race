@@ -12,6 +12,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/Font.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -273,6 +274,24 @@ AFuelWorld::AFuelWorld()
 	PostProcess = CreateDefaultSubobject<UPostProcessComponent>(TEXT("PostProcess"));
 	PostProcess->SetupAttachment(SceneRoot);
 	PostProcess->bUnbound = true;
+
+	// P10: volumetric cloud deck (engine sample material, physically lit by SunLight + SkyAtmosphere). Defaults are the
+	// desert fair-weather deck; UpdateWeatherVisuals re-tints / thickens it per weather and time of day.
+	CloudLayer = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("CloudLayer"));
+	CloudLayer->SetupAttachment(SceneRoot);
+	CloudLayer->SetMobility(EComponentMobility::Movable);
+	CloudLayer->LayerBottomAltitude = 4.2f;      // km - keeps the deck well above the 1.2 km dunes / 2 km mesas
+	CloudLayer->LayerHeight = 5.5f;              // km
+	CloudLayer->TracingMaxDistance = 32.f;       // km - clouds only exist in the top band of the sky; saves samples
+	CloudLayer->TracingStartMaxDistance = 250.f;
+	CloudLayer->ShadowTracingDistance = 2.5f;    // km - short shadow rays (gives the self-shadowed cloud relief)
+	CloudLayer->bUsePerSampleAtmosphericLightTransmittance = true; // orange / red clouds at sunset + blue night clouds
+	CloudLayer->SkyLightCloudBottomOcclusion = 0.45f;
+	CloudLayer->ViewSampleCountScale = 0.45f;    // perf: half the 96 base view samples still resolves the deck cleanly
+	CloudLayer->ShadowViewSampleCountScale = 0.5f;
+	CloudLayer->SetReflectionViewSampleCountScale(0.25f);       // cloud reflections: low sample scale (sky/water only)
+	CloudLayer->SetShadowReflectionViewSampleCountScale(0.25f);
+	CloudLayer->StopTracingTransmittanceThreshold = 0.002f;
 }
 
 void AFuelWorld::BeginPlay()
@@ -509,11 +528,13 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_AmbientOcclusionIntensity = true; S.AmbientOcclusionIntensity = 0.68f;
 	S.bOverride_AmbientOcclusionRadius = true; S.AmbientOcclusionRadius = 120.f;
 	S.bOverride_AmbientOcclusionQuality = true; S.AmbientOcclusionQuality = 100.f;
-	S.bOverride_LumenSceneDetail = true; S.LumenSceneDetail = 2.0f;
-	S.bOverride_LumenSceneLightingQuality = true; S.LumenSceneLightingQuality = 1.5f;
+	// P10 perf: Lumen quality multipliers back to the engine default (1.0). The 1.5-2.0 bumps doubled final-gather and
+	// reflection trace resolution (4x the rays) for detail TSR + the desert albedo never resolves; card detail stays 1.0.
+	S.bOverride_LumenSceneDetail = true; S.LumenSceneDetail = 1.0f;
+	S.bOverride_LumenSceneLightingQuality = true; S.LumenSceneLightingQuality = 1.0f;
 	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 32000.f;
-	S.bOverride_LumenFinalGatherQuality = true; S.LumenFinalGatherQuality = 2.0f;
-	S.bOverride_LumenReflectionQuality = true; S.LumenReflectionQuality = 1.5f;
+	S.bOverride_LumenFinalGatherQuality = true; S.LumenFinalGatherQuality = 1.0f;
+	S.bOverride_LumenReflectionQuality = true; S.LumenReflectionQuality = 1.0f;
 
 	// ---- P4 desert heat shimmer: full-screen post-process blendable (M_HeatHaze), weight fixed at 1 and effect
 	// amount driven per frame through its "Strength" scalar (0 at night / rain -> identity pass-through).
@@ -542,6 +563,25 @@ void AFuelWorld::BuildLighting()
 	else
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[FR-WIND] MPC_FuelWind missing - terrain sand flow disabled"));
+	}
+
+	// ---- P10 volumetric cloud deck: engine-provided "Simple Volumetric Cloud" sample material --------------------
+	// /Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst (Epic's engine content, Volume-domain material with
+	// Cloud_GlobalCoverage / Cloud_GlobalDensity / Cloud_AlbedoColor / StormClouds parameters). Wrapped in a MID so
+	// UpdateWeatherVisuals can drive cloud amount + colour from the 24h weather state; lighting is physical
+	// (SunLight + SkyAtmosphere transmittance), so sunset / night / storm colours follow automatically.
+	CloudMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+	if (CloudMat && CloudLayer)
+	{
+		CloudMID = UMaterialInstanceDynamic::Create(CloudMat, this);
+		CloudLayer->SetMaterial(CloudMID);
+		CloudLayer->SetVisibility(true);
+		UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] VolumetricCloud bound: %s (bottom %.1f km, height %.1f km, trace %.0f km, viewScale %.2f)"),
+			*CloudMat->GetName(), CloudLayer->LayerBottomAltitude, CloudLayer->LayerHeight, CloudLayer->TracingMaxDistance, CloudLayer->ViewSampleCountScale);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] VolumetricCloud material missing (%s) - cloud deck disabled"), CloudMat ? TEXT("no component") : TEXT("asset not found"));
 	}
 }
 
@@ -992,6 +1032,8 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.FogDensity = 0.0022f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f;
 		P.MieScale = 0.5f; P.RayleighScale = 1.35f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
 		P.WindX = 80.f; P.WindY = 40.f;
+		// P10 fair-weather deck: scattered high cumulus, bright warm-white
+		P.CloudCoverage = -0.28f; P.CloudDensity = 0.0075f; P.CloudAlbedo = FLinearColor(0.985f, 0.975f, 0.955f, 0.5f); P.CloudStorm = 0.f;
 		break;
 	case EFuelWeather::Sandstorm:
 		P.SunIntensity = 5.4f; P.SunColor = FLinearColor(1.f, 0.76f, 0.52f); P.SunPitch = -34.f; P.SunYaw = -45.f;
@@ -999,6 +1041,8 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.FogDensity = 0.060f; P.FogColor = FLinearColor(0.60f, 0.43f, 0.27f); P.FogFalloff = 0.085f;
 		P.MieScale = 2.6f; P.RayleighScale = 1.1f; P.ExposureBias = 0.35f; P.HeadlightFactor = 0.85f; P.Grip = 0.92f;
 		P.WindX = 2200.f; P.WindY = 650.f;
+		// P10 haboob: thick rolling dust-laden cloud deck, ochre-brown
+		P.CloudCoverage = 0.30f; P.CloudDensity = 0.020f; P.CloudAlbedo = FLinearColor(0.78f, 0.585f, 0.40f, 0.55f); P.CloudStorm = 0.f;
 		break;
 	case EFuelWeather::Thunder:
 		P.SunIntensity = 1.5f; P.SunColor = FLinearColor(0.55f, 0.68f, 0.95f); P.SunPitch = -52.f; P.SunYaw = -35.f;
@@ -1006,6 +1050,8 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.FogDensity = 0.042f; P.FogColor = FLinearColor(0.115f, 0.145f, 0.185f); P.FogFalloff = 0.12f;
 		P.MieScale = 2.8f; P.RayleighScale = 0.7f; P.ExposureBias = 0.65f; P.HeadlightFactor = 1.0f; P.Grip = 0.82f;
 		P.WindX = 500.f; P.WindY = 220.f;
+		// P10 cumulonimbus: near-overcast dark slate anvil deck with the material's storm cell layer enabled
+		P.CloudCoverage = 0.78f; P.CloudDensity = 0.034f; P.CloudAlbedo = FLinearColor(0.36f, 0.39f, 0.47f, 0.62f); P.CloudStorm = 1.f;
 		break;
 	case EFuelWeather::Blizzard:
 		P.SunIntensity = 2.4f; P.SunColor = FLinearColor(0.78f, 0.88f, 1.f); P.SunPitch = -33.f; P.SunYaw = 25.f;
@@ -1013,6 +1059,8 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.FogDensity = 0.09f; P.FogColor = FLinearColor(0.66f, 0.77f, 0.9f); P.FogFalloff = 0.075f;
 		P.MieScale = 3.6f; P.RayleighScale = 1.2f; P.ExposureBias = 0.7f; P.HeadlightFactor = 1.0f; P.Grip = 0.72f;
 		P.WindX = -850.f; P.WindY = 450.f;
+		// P10 whiteout: solid cold snow deck
+		P.CloudCoverage = 0.95f; P.CloudDensity = 0.046f; P.CloudAlbedo = FLinearColor(0.84f, 0.89f, 0.97f, 0.50f); P.CloudStorm = 0.f;
 		break;
 	}
 	return P;
@@ -1032,6 +1080,10 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 		CurGrip = TgtParams.Grip;
 		CurWindX = TgtParams.WindX;
 		CurWindY = TgtParams.WindY;
+		CurCloudCoverage = TgtParams.CloudCoverage;
+		CurCloudDensity = TgtParams.CloudDensity;
+		CurCloudAlbedo = TgtParams.CloudAlbedo;
+		CurCloudStorm = TgtParams.CloudStorm;
 		if (SkyLight) SkyLight->RecaptureSky();
 	}
 	LightningTimer = 2.2f;
@@ -1100,6 +1152,11 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurParams.Grip = FMath::Lerp(CurParams.Grip, TgtParams.Grip, A);
 	CurParams.WindX = FMath::Lerp(CurParams.WindX, TgtParams.WindX, A);
 	CurParams.WindY = FMath::Lerp(CurParams.WindY, TgtParams.WindY, A);
+	// P10 cloud deck look cross-fade (same front-rolling-in timing as the rest of the weather)
+	CurCloudCoverage = FMath::Lerp(CurCloudCoverage, TgtParams.CloudCoverage, A);
+	CurCloudDensity = FMath::Lerp(CurCloudDensity, TgtParams.CloudDensity, A);
+	CurCloudAlbedo = FMath::Lerp(CurCloudAlbedo, TgtParams.CloudAlbedo, A);
+	CurCloudStorm = FMath::Lerp(CurCloudStorm, TgtParams.CloudStorm, A);
 
 	// ---- 24h solar geometry: Sinai 29.5N, December declination -21 deg (sunrise ~06:45, sunset ~17:00 local) ----
 	FVector SD;
@@ -1163,8 +1220,10 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// QA hook: FR_HEAT_BOOST env var amplifies the shimmer (e.g. 3.0) so its refraction is easy to verify in stills.
 	static const float HeatBoost = []() { const FString V = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_HEAT_BOOST")); return V.IsEmpty() ? 1.f : FMath::Clamp(FCString::Atof(*V), 0.f, 8.f); }();
 	const float NoonHot = FMath::SmoothStep(10.f, 38.f, ElevDeg);
-	if (TargetWeather == EFuelWeather::Clear) CurHeatHazeStrength = DayF * FMath::Lerp(0.62f, 1.0f, NoonHot) * HeatBoost;
-	else if (TargetWeather == EFuelWeather::Sandstorm) CurHeatHazeStrength = DayF * 0.16f * HeatBoost;
+	// P10: gentler shimmer (the P4 noon strength + 0.24 % screen-space UV offset refracted the whole mid-ground into a
+	// wobbling blur; the material amplitude was halved as well, so the noon peak is ~28 % of what it was).
+	if (TargetWeather == EFuelWeather::Clear) CurHeatHazeStrength = DayF * FMath::Lerp(0.42f, 0.62f, NoonHot) * HeatBoost;
+	else if (TargetWeather == EFuelWeather::Sandstorm) CurHeatHazeStrength = DayF * 0.10f * HeatBoost;
 	else CurHeatHazeStrength = 0.f;
 
 	CurFogDensity = CurFogDensityFinal;
@@ -1249,6 +1308,24 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	if (HeatHazeMID)
 	{
 		HeatHazeMID->SetScalarParameterValue(TEXT("Strength"), CurHeatHazeStrength);
+	}
+
+	// ---- P10 volumetric cloud deck: weather coverage / density / albedo, tinted by the 24h clock ----------------------
+	// Cloud_AlbedoColor is the material's single scattering albedo: white deck at noon, amber-gold under the low sun,
+	// cool blue-grey at night, dusty ochre in a sandstorm, slate in a thunderhead, cold white in a blizzard. The deck is
+	// lit physically by SunLight + SkyAtmosphere so it also receives the lightning flash in Thunder weather.
+	if (CloudMID)
+	{
+		FLinearColor CA = CurCloudAlbedo;
+		CA = FMath::Lerp(CA, FLinearColor(1.0f, 0.70f, 0.46f, CA.A), GoldF * 0.55f);       // golden hour warmth
+		CA = FMath::Lerp(CA, FLinearColor(0.30f, 0.37f, 0.55f, CA.A), NightF * 0.80f);      // moonlit night deck
+		CA = FMath::Lerp(CA, FLinearColor(0.88f, 0.92f, 1.0f, CA.A), FMath::Clamp(Flash / 24.f, 0.f, 0.75f));
+		// the deck also thins slightly at night so the moon / stars keep some contrast
+		const float Cover = FMath::Lerp(CurCloudCoverage, CurCloudCoverage - 0.10f, NightF);
+		CloudMID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Cover);
+		CloudMID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), CurCloudDensity);
+		CloudMID->SetScalarParameterValue(TEXT("StormClouds"), FMath::Clamp(CurCloudStorm, 0.f, 1.f));
+		CloudMID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), CA);
 	}
 
 	// ---- P6 wind-driven terrain flow (MPC_FuelWind) ------------------------------------------------------------------

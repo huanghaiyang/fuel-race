@@ -61,8 +61,10 @@ float r2 = sin(uv.x * 149.0 - t * 3.9 + sin(uv.y * 57.0 + t * 2.3) * 2.4 + 1.7);
 float wob = c1 * 0.40 + c2 * 0.22 + r1 * 0.22 + r2 * 0.16;
 float up = sin(uv.y * 63.0 - t * 4.4 + sin(uv.x * 37.0 + t * 1.5) * 2.1);
 float2 off;
-off.x = wob * 0.0024 * m;
-off.y = (up * 0.55 + c2 * 0.45) * 0.0011 * m;
+// P10: refraction amplitude halved (0.0024 / 0.0011 -> 0.0011 / 0.0005 screen UV, i.e. <= ~1 px at 1080p at full
+// strength) so the shimmer reads as a faint heat wobble on the far ground instead of melting the mid-ground.
+off.x = wob * 0.0011 * m;
+off.y = (up * 0.55 + c2 * 0.45) * 0.0005 * m;
 return off;
 """
 

@@ -299,7 +299,7 @@ float gustN = 0.50 + 0.90 * (FR_GradN2D(float2(gPos * 0.045 - WindPhase * 1.10, 
 float gust = smoothstep(0.30, 0.85, gustN);
 float windAmp = 1.0 + 0.55 * (gust - 0.45) * ws;
 float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
-float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
+float medV = saturate(1.0 - (Depth - 9000.0) / 30000.0);
 float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
 float flatNz = saturate((Nz - 0.90) / 0.08);
 float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
@@ -363,11 +363,14 @@ float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 albedo = lerp(albedo, rockCol, slope);
 // P3: ripple shading - crests a touch brighter / warmer, troughs cooler, strongest on low slopes
 float ripT = saturate(ripH * 0.5 + 0.5);
-albedo *= 1.0 + sandW * (1.0 - slope) * (0.20 * ripH);
-albedo *= lerp(float3(0.93, 0.92, 0.90), float3(1.09, 1.05, 0.98), ripT * sandW * (1.0 - slope));
-// P6: gust sheets sweep light / shade bands across the sand; saltation filaments add fine bright hopping grains.
-albedo *= 1.0 + sandW * (1.0 - slope) * 0.30 * (gust - 0.45) * ws;
-albedo += streakW * sandW * (1.0 - slope) * float3(0.62, 0.52, 0.36) * (0.80 + 0.50 * ripH);
+// P10: ripple contrast calmed down (troughs were crushing to near-black between crests): the albedo band is +/-3 %,
+// the cross-wind normal tilt is ~half (see NORMAL_ROCK), so ripples read as soft sand relief, not dark corduroy.
+albedo *= 1.0 + sandW * (1.0 - slope) * (0.08 * ripH);
+albedo *= lerp(float3(0.975, 0.965, 0.950), float3(1.040, 1.022, 0.990), ripT * sandW * (1.0 - slope));
+// P6/P10: gust sheets sweep light / shade bands across the sand; saltation filaments add fine warm hopping grains
+// (P10: grain highlight dimmed to a warm glint - the old 0.62/0.52/0.36 x 0.85 additive term bleached the sand white).
+albedo *= 1.0 + sandW * (1.0 - slope) * 0.10 * (gust - 0.45) * ws;
+albedo += streakW * sandW * (1.0 - slope) * float3(0.30, 0.245, 0.165) * (0.70 + 0.30 * ripH);
 return float4(albedo, slope);
 '''
 
@@ -419,7 +422,7 @@ float gLat = dot(pm, rP);
 float tW = WindPhase * 0.35;
 float2 rp = float2(gPos - WindPhase * 0.80, gLat);
 float fineV = saturate(1.0 - (Depth - 1800.0) / 3600.0);
-float medV = saturate(1.0 - (Depth - 14000.0) / 42000.0);
+float medV = saturate(1.0 - (Depth - 9000.0) / 30000.0);
 float farV = saturate(1.0 - (Depth - 50000.0) / 130000.0);
 float flatNz = saturate((Nz - 0.90) / 0.08);
 float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
@@ -452,7 +455,8 @@ float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
 // P3/P6: add the ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y); rP is the live across-wind normal
-n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.90);
+// P10: tilt scale 0.90 -> 0.46 (the steep lee faces of the 0.44 m ripples were shading to black at low sun)
+n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
 n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
 return n * 0.5 + 0.5;
 '''
@@ -503,7 +507,8 @@ float n3 = FR_GradN2D(float2(q.x * 0.42, q.y * 0.8) + float2(5.2, 2.6), tW * 0.6
 veil *= 0.30 + 0.70 * smoothstep(0.35, 0.75, n3);
 float visE = saturate(1.0 - (Depth - 6500.0) / 62000.0);
 float e = veil * visE * sandW * (0.16 + 0.62 * saturate(WindStrength)) * WindLight;
-return float3(1.0, 0.84, 0.62) * e * 0.52;
+// P10: warm amber spindrift at ~1/3 of the old emissive strength (the additive white veil washed the sand out to white).
+return float3(1.0, 0.74, 0.46) * e * 0.17;
 '''
 
 

@@ -16,6 +16,8 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "UnrealClient.h"
+#include "RHI.h"
+#include "DynamicRHI.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
 #include "GameFramework/HUD.h"
@@ -1953,7 +1955,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			AutoEvent = 0;
 			StartEvent(0);
 			AutoStage = 1; AutoShotIdx = 0;
-			AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f;
+			AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
 			return;
 		}
 		if (Flow != EFuelFlow::Racing || !Player || !World) return;
@@ -1972,12 +1974,28 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			return;
 		}
 		AutoStageTime += Dt;
-		AutoStatA += Dt * 1000.f;
+		// P10: measure the RAW frame delta (UWorld delta, not the 50 ms gameplay-clamped Dt). The old metric saturated at
+		// 50.00 ms / 20.0 fps whenever the frame took longer, which hid every change in the slow (>50 ms) regime.
+		const float RawDt = GetWorld() ? GetWorld()->GetDeltaSeconds() : Dt;
+		AutoStatA += RawDt * 1000.f;
 		AutoStatB += 1.f;
+		AutoPhaseTime += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()); // GPU frame time (last completed frame)
+		// P10 QA-only: env FR_PROFILE_GPU=1 → fire the engine's ProfileGPU table ~3 s into the perf window (needs WITH_PROFILEGPU).
+		if (AutoShotIdx < 2 && AutoStageTime >= 3.0f + 0.5f * AutoShotIdx)
+		{
+			++AutoShotIdx;
+			if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROFILE_GPU")).IsEmpty())
+			{
+				GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] PROFILE_GPU requested #%d"), AutoShotIdx);
+			}
+		}
 		if (AutoStageTime >= FMath::Max(5.f, AutoRaceCaptureTime))
 		{
 			const float AvgMs = AutoStatA / FMath::Max(1.f, AutoStatB);
-			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF avg=%.2f ms (%.1f fps) frames=%.0f window=%.1fs mode=perf"), AvgMs, 1000.f / FMath::Max(0.001f, AvgMs), AutoStatB, AutoStageTime);
+			const float GpuMs = AutoPhaseTime / FMath::Max(1.f, AutoStatB);
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF avg=%.2f ms (%.1f fps) gpu=%.2f ms cpu=%.2f ms frames=%.0f window=%.1fs mode=perf raw=1"),
+				AvgMs, 1000.f / FMath::Max(0.001f, AvgMs), GpuMs, AvgMs - GpuMs, AutoStatB, AutoStageTime);
 			ExitAutoDemo();
 		}
 		return;

@@ -14,6 +14,7 @@ class USkyLightComponent;
 class USkyAtmosphereComponent;
 class UExponentialHeightFogComponent;
 class UPostProcessComponent;
+class UVolumetricCloudComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
@@ -158,6 +159,11 @@ protected:
 	UPROPERTY() TObjectPtr<USkyAtmosphereComponent> SkyAtmosphere;
 	UPROPERTY() TObjectPtr<UExponentialHeightFogComponent> HeightFog;
 	UPROPERTY() TObjectPtr<UPostProcessComponent> PostProcess;
+	// P10: volumetric cloud deck (engine sample material /Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst).
+	// Per-weather coverage / density / albedo tint / storm layer are written every frame from UpdateWeatherVisuals.
+	UPROPERTY() TObjectPtr<UVolumetricCloudComponent> CloudLayer;
+	UPROPERTY() TObjectPtr<UMaterialInterface> CloudMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CloudMID;
 	// P4: post-process heat-haze blendable (M_HeatHaze MID) attached to the unbound FUEL post process volume.
 	UPROPERTY() TObjectPtr<UMaterialInterface> HeatHazeMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
@@ -203,6 +209,11 @@ private:
 		float Grip = 1.f;
 		float WindX = 0.f;
 		float WindY = 0.f;
+		// P10: volumetric cloud deck look (engine m_SimpleVolumetricCloud_Inst parameters).
+		float CloudCoverage = -0.30f;                       // Cloud_GlobalCoverage bias (-1 = empty sky .. +1 = overcast)
+		float CloudDensity = 0.008f;                        // Cloud_GlobalDensity (extinction per km)
+		FLinearColor CloudAlbedo = FLinearColor(0.98f, 0.98f, 0.98f, 0.5f); // Cloud_AlbedoColor (alpha = absorption tint)
+		float CloudStorm = 0.f;                             // StormClouds scalar (dark anvil + lightning cells)
 	};
 
 	struct FPuff
@@ -332,6 +343,11 @@ private:
 	float CurSecondFogFinal = 0.0007f;
 	FLinearColor CurDirInscatterFinal = FLinearColor(0.85f, 0.72f, 0.55f);
 	float CurHeatHazeStrength = 0.f;
+	// P10 volumetric cloud state (cross-faded with the weather like the rest of FWeatherParams, tinted by clock).
+	float CurCloudCoverage = -0.30f;
+	float CurCloudDensity = 0.008f;
+	FLinearColor CurCloudAlbedo = FLinearColor(0.98f, 0.98f, 0.98f, 0.5f);
+	float CurCloudStorm = 0.f;
 	// P6 wind shader state: integrated advection distance (metres) handed to the material, gust envelope clock, level.
 	float WindPhaseM = 0.f;
 	float WindGustT = 0.f;

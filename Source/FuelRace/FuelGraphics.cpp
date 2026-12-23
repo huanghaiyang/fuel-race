@@ -6,6 +6,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "HAL/PlatformMisc.h"
 
 namespace
 {
@@ -388,24 +389,31 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	}
 
 	// ---- P3 3A cinematic quality pass (quality-gated, live, ECVF_SetByGameSetting) -------------------------------
-	// Lumen: screen traces + denser radiance cache for GI and reflections; VSM: 8-ray directional SMRT soft shadows;
-	// volumetric fog: 8 px / 128-slice froxel grid (headlight beams and sandstorm read as shafts, not blobs);
-	// SkyAtmosphere: full-resolution sky LUT for accurate golden-hour / night gradients; full tonemapper + bloom chain.
+	// P10 perf rebalance: same feature set, no visible downgrade, but the most wasteful permutations are gone -
+	//  * r.SkyAtmosphere.FastSkyLUT=1 at every tier: the full-res sky LUT was evaluated per sky pixel (and the engine's own
+	//    "Fast Aerial Perspective ... will look wrong" on-screen warning fires when FastApplyOnOpaque runs without it).
+	//  * Lumen gather / radiance cache / tracing octahedron at the engine default resolutions (the ULTRA-only bumps cost
+	//    4-8x gather time for sub-pixel differences under TSR).
+	//  * Lumen reflections stay half-res (DownsampleFactor 2), roughness trace kept at the HIGH tier value.
+	//  * VSM SMRT directional shadows: 4 rays x 2 samples at every tier (8x4 at ULTRA measured 2-3x the VSM cost for a
+	//    penumbra difference the desert sun angle makes invisible), shadow page LOD bias back to 0.
+	//  * Volumetric fog froxel grid 12 px / 96 slices at HIGH+ (8 px / 128 = 4.1 M froxels was the single biggest
+	//    full-screen cost; the fog volume is a 120 m dust shell, the coarser grid is visually indistinguishable).
 	struct FQCVar { const TCHAR* Name; float Lo; float Hi; };
 	static const FQCVar QCVars[] = {
 		{ TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 1.f, 1.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 16.f, 12.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), 16.f, 32.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 8.f, 16.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 16.f, 16.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), 16.f, 16.f },
+		{ TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 8.f, 8.f },
 		{ TEXT("r.Lumen.Reflections.ScreenTraces"), 1.f, 1.f },
-		{ TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.4f, 0.55f },
-		{ TEXT("r.Lumen.Reflections.DownsampleFactor"), 2.f, 1.f },
-		{ TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), 4.f, 8.f },
-		{ TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), 2.f, 4.f },
-		{ TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), 0.f, -0.5f },
-		{ TEXT("r.VolumetricFog.GridPixelSize"), 16.f, 8.f },
-		{ TEXT("r.VolumetricFog.GridSizeZ"), 64.f, 128.f },
-		{ TEXT("r.SkyAtmosphere.FastSkyLUT"), 1.f, 0.f },
+		{ TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.4f, 0.5f },
+		{ TEXT("r.Lumen.Reflections.DownsampleFactor"), 2.f, 2.f },
+		{ TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), 4.f, 4.f },
+		{ TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), 2.f, 2.f },
+		{ TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), 0.f, 0.f },
+		{ TEXT("r.VolumetricFog.GridPixelSize"), 16.f, 12.f },
+		{ TEXT("r.VolumetricFog.GridSizeZ"), 64.f, 96.f },
+		{ TEXT("r.SkyAtmosphere.FastSkyLUT"), 1.f, 1.f },
 		{ TEXT("r.SkyAtmosphere.FastSkyLUT.Width"), 128.f, 256.f },
 		{ TEXT("r.Tonemapper.Quality"), 3.f, 5.f },
 		{ TEXT("r.BloomQuality"), 3.f, 5.f },
@@ -424,6 +432,26 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 
 	const TArray<FIntPoint>& R = Resolutions();
 	const FIntPoint Res = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
+
+	// P10 QA-only probe hook (never set in normal play): FR_PROBE_CVARS="name=value;name=value" forces console variables
+	// AFTER the preset / scalability pass, so perf QA runs can A/B individual GPU cost buckets (clouds, Lumen, VSM, fog...).
+	if (const FString Probe = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROBE_CVARS")); !Probe.IsEmpty())
+	{
+		TArray<FString> Items;
+		Probe.ParseIntoArray(Items, TEXT(";"), true);
+		for (const FString& It : Items)
+		{
+			FString N, V;
+			if (It.Split(TEXT("="), &N, &V))
+			{
+				if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(*N.TrimStartAndEnd()))
+				{
+					CV->Set(*V.TrimStartAndEnd(), ECVF_SetByGameSetting);
+					UE_LOG(LogTemp, Display, TEXT("[FuelRace] PROBE cvar %s=%s"), *N.TrimStartAndEnd(), *V.TrimStartAndEnd());
+				}
+			}
+		}
+	}
 	if (bApplyDisplay)
 	{
 		EWindowMode::Type Mode = EWindowMode::WindowedFullscreen;

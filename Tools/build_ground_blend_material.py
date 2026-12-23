@@ -147,7 +147,9 @@ float gustN = 0.50 + 0.90 * (FR_GradN2D(float2(gPos * 0.045 - WindPhase * 1.10, 
                    + 0.60 * (FR_GradN2D(float2(gPos * 0.014 - WindPhase * 0.42, gLat * 0.008 - 1.9), tW) - 0.5);
 float gust = smoothstep(0.30, 0.85, gustN);
 float3 a = Albedo;
-a *= 1.0 + flatNz * 0.30 * (gust - 0.45) * ws;
+// P10: same de-bleaching as M_SinaiTerrain - gust sweep / ripple band / saltation grain are now subtle warm modulation
+// (the old 0.30 gust / 0.14 ripple / 0.62x0.85 additive streak bleached the near sand to white in stills).
+a *= 1.0 + flatNz * 0.10 * (gust - 0.45) * ws;
 // open-source ripple field (FR_Sand, across-wind advected by WindPhase) as moving light bands on the photo sand
 float2 rp = float2(gPos - WindPhase * 0.80, gLat);
 float windAmp = 1.0 + 0.55 * (gust - 0.45) * ws;
@@ -157,13 +159,13 @@ float fFine = 0.0, fMed = 0.0;
 if (fineV > 0.002) fFine = (FR_Sand(rp, tW) - 0.42) * 2.0;
 if (Depth < 14000.0) fMed = (FR_Sand(rp * 0.16 + float2(17.0, 9.0), tW + 0.8) - 0.42) * 2.0;
 float ripH = ripAmp * (fineV * fFine + 0.75 * fMed);
-a *= 1.0 + flatNz * 0.14 * ripH;
+a *= 1.0 + flatNz * 0.07 * ripH;
 // saltation filaments: anisotropic gradient noise (cells ~17x longer along wind), advected ~4.5x faster than creep
 float saltN = FR_GradN2D(float2(gPos * 0.16 - WindPhase * 3.6, gLat * 2.7), tW * 2.0);
 float saltN2 = FR_GradN2D(float2(gPos * 0.08 - WindPhase * 3.6 + 3.3, gLat * 6.5 + 1.2), tW * 2.0);
 float streak = pow(saturate((0.65 * saltN + 0.35 * saltN2 - 0.50) / 0.30), 3.0);
 float streakW = streak * saturate(1.0 - (Depth - 2400.0) / 5200.0) * saturate(wEx * 6.0) * saturate(0.25 + wEx * (0.45 + 0.90 * gust));
-a += streakW * flatNz * float3(0.62, 0.52, 0.36) * 0.85;
+a += streakW * flatNz * float3(0.30, 0.245, 0.165) * 0.60;
 // spindrift veil: anisotropic gradient noise stretched downwind (same mask as the terrain emissive node)
 float2 q = float2(gPos * 0.085 - WindPhase * 1.15, gLat * 0.42);
 float n1 = FR_GradN2D(q, tW);
@@ -337,8 +339,9 @@ def main():
         wf_rgb = mask_rgba(mat, wf, True, True, True, False, -260, 1040)
         MEL.connect_material_property(wf_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
         wf_a = mask_rgba(mat, wf, False, False, False, True, -260, 1160)
-        em_mul = mul(mat, vec_const(mat, (1.0, 0.84, 0.62), -560, 1240), wf_a, -100, 1200)
-        em_sc = mul(mat, em_mul, const(mat, 0.50, -100, 1300), 60, 1240)
+        # P10: warm amber spindrift at ~1/3 of the old emissive strength (the additive white veil washed the near sand out)
+        em_mul = mul(mat, vec_const(mat, (1.0, 0.74, 0.46), -560, 1240), wf_a, -100, 1200)
+        em_sc = mul(mat, em_mul, const(mat, 0.17, -100, 1300), 60, 1240)
         MEL.connect_material_property(em_sc, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
         log('wind flow wired: MPC_FuelWind -> gust sweep + saltation streaks + spindrift emissive')
     else:
