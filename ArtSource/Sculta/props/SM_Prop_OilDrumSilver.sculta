@@ -1,0 +1,10 @@
+# SM_Prop_OilDrumSilver — galvanised steel utility drum 0.30 m OD / 0.37 m tall: rolled bottom and top rims, two swaged ribs, recessed lid with twin bungs and wire bail handles (ref sheet 8).
+_drum = revolve([(0.0000,0.0000),(0.1400,0.0000),(0.1520,0.0060),(0.1520,0.0220),(0.1460,0.0320),(0.1460,0.1260),(0.1530,0.1320),(0.1550,0.1460),(0.1530,0.1600),(0.1460,0.1660),(0.1460,0.2360),(0.1530,0.2420),(0.1550,0.2560),(0.1530,0.2700),(0.1460,0.2760),(0.1460,0.3360),(0.1530,0.3440),(0.1570,0.3560),(0.1540,0.3700),(0.1460,0.3760),(0.1400,0.3600),(0.1360,0.3480),(0.1050,0.3460),(0.0000,0.3460)], segs=64) | smooth(38) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bung1 = cyl(0.032, 0.018, segs=28) | bevel(top_rim, 0.004, segs=1) | move(-0.060, 0.030, 0.354) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_b1r = torus(0.024, 0.0035, segs=28, rings=8) | move(-0.060, 0.030, 0.363) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bung2 = cyl(0.019, 0.015, segs=24) | bevel(top_rim, 0.003, segs=1) | move(0.060, 0.036, 0.352) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_ear0 = box(0.022, 0.050, 0.040, at=(-0.150, 0.0, 0.292)) | bevel(all, 0.005, segs=1) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bail0 = tube([(-0.156,-0.020,0.296),(-0.184,-0.026,0.318),(-0.194,0.0,0.312),(-0.184,0.026,0.318),(-0.156,0.020,0.296)], 0.0055) | smooth(50) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_ear1 = box(0.022, 0.050, 0.040, at=(0.150, 0.0, 0.292)) | bevel(all, 0.005, segs=1) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bail1 = tube([(0.156,-0.020,0.296),(0.184,-0.026,0.318),(0.194,0.0,0.312),(0.184,0.026,0.318),(0.156,0.020,0.296)], 0.0055) | smooth(50) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+SM_Prop_OilDrumSilver = [_drum, _bung1, _b1r, _bung2, _ear0, _bail0, _ear1, _bail1] | unwrap(45, 0.01) | align(z, min, 0)

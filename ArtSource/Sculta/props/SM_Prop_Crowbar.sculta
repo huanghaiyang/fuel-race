@@ -1,0 +1,7 @@
+# SM_Prop_Crowbar — black oxide hex steel wrecking bar 0.65 m: offset chisel tip and curved gooseneck claw (ref sheet 7).
+_shaft = cyl(0.0135, 0.560, segs=6) | rot(0, 90, 0) | move(-0.005, 0.0, 0.018) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+_chisel = extrude2d([(-0.350,0.002),(-0.280,0.002),(-0.280,0.030),(-0.306,0.030),(-0.350,0.020)], -0.0135, 0.0135) | rot(90, 0, 0) | smooth(30) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+_hook = sweep([(0.0108,0.0062),(0.0000,0.0125),(-0.0108,0.0062),(-0.0108,-0.0063),(-0.0000,-0.0125),(0.0108,-0.0063),(0.0108,0.0062)], [(0.2500,0.0000,0.0180),(0.2920,0.0000,0.0220),(0.3220,0.0000,0.0400),(0.3360,0.0000,0.0640),(0.3320,0.0000,0.0900),(0.3220,0.0000,0.1040)]) | smooth(35) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+_clawA = box(0.040, 0.009, 0.030) | bevel(all, 0.002, segs=1) | rot(0, 16, 0) | move(0.314, 0.008, 0.116) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+_clawB = box(0.040, 0.009, 0.030) | bevel(all, 0.002, segs=1) | rot(0, 16, 0) | move(0.314, -0.008, 0.116) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+SM_Prop_Crowbar = [_shaft, _chisel, _hook, _clawA, _clawB] | unwrap(45, 0.01) | align(z, min, 0)

@@ -1,0 +1,13 @@
+# SM_Prop_TireGauge — dial tyre pressure gauge: knurled black body, white dial with 12 ticks and red needle, brass chuck stem and steel probe (ref sheet 6).
+_body = cyl(0.056, 0.034, segs=48) | bevel(top_rim, 0.007, segs=2) | smooth(40) | move(0.0, 0.0, 0.017) | mat("PlasticBlack", color=(0.045, 0.045, 0.050), metallic=0.00, roughness=0.55)
+_knurl = box(0.020, 0.022, 0.035, at=(0.0, 0.0, 0.0175)) | radial(46, r=0.056) | mat("PlasticBlack", color=(0.045, 0.045, 0.050), metallic=0.00, roughness=0.55)
+_face = cyl(0.047, 0.006, segs=48) | move(0.0, 0.0, 0.036) | mat("PaintWhite", color=(0.860, 0.860, 0.830), metallic=0.00, roughness=0.45)
+_bezel = torus(0.051, 0.0048, segs=48, rings=10) | move(0.0, 0.0, 0.039) | mat("PlasticBlack", color=(0.045, 0.045, 0.050), metallic=0.00, roughness=0.55)
+_ticks = box(0.011, 0.0032, 0.002, at=(0.0, 0.0, 0.0395)) | radial(12, r=0.036) | mat("PaintBlack", color=(0.035, 0.035, 0.040), metallic=0.30, roughness=0.60)
+_needle = box(0.050, 0.006, 0.003, at=(0.020, 0.0, 0.041)) | rot(0, 0, 38.0) | mat("PaintRed", color=(0.720, 0.060, 0.050), metallic=0.00, roughness=0.45)
+_hub = cyl(0.0085, 0.007, segs=16) | move(0.0, 0.0, 0.042) | mat("Brass", color=(0.750, 0.580, 0.220), metallic=0.90, roughness=0.32)
+_stem = revolve([(0.0,0.0),(0.019,0.0),(0.019,0.012),(0.0135,0.014),(0.0135,0.030),(0.017,0.032),(0.017,0.046),(0.011,0.048),(0.011,0.072),(0.0,0.072)], segs=28) | smooth(35) | rot(0, 90, 0) | move(0.042, 0.0, 0.017) | mat("Brass", color=(0.750, 0.580, 0.220), metallic=0.90, roughness=0.32)
+_probe = cyl(0.0046, 0.0780, segs=14) | rot(0, 90.0, 0.0) | move(0.1510, 0.0000, 0.0170) | smooth(40) | mat("SteelSilver", color=(0.780, 0.790, 0.800), metallic=0.92, roughness=0.30)
+_clipA = box(0.028, 0.007, 0.024) | bevel(all, 0.002, segs=1) | rot(0, 0, 18) | move(0.128, 0.010, 0.017) | mat("Brass", color=(0.750, 0.580, 0.220), metallic=0.90, roughness=0.32)
+_clipB = box(0.028, 0.007, 0.024) | bevel(all, 0.002, segs=1) | rot(0, 0, -18) | move(0.128, -0.010, 0.017) | mat("Brass", color=(0.750, 0.580, 0.220), metallic=0.90, roughness=0.32)
+SM_Prop_TireGauge = [_body, _knurl, _face, _bezel, _ticks, _needle, _hub, _stem, _probe, _clipA, _clipB] | unwrap(45, 0.01) | align(z, min, 0)

@@ -1,0 +1,8 @@
+# SM_Prop_WebbingRoll — coiled white woven polyester webbing strap 45 mm wide with loose tail and concentric wrap rings (ref sheet 7).
+_roll = revolve([(0.036,0.000),(0.088,0.000),(0.094,0.004),(0.094,0.038),(0.090,0.043),(0.040,0.043),(0.036,0.039),(0.036,0.004),(0.036,0.000)], segs=56) | smooth(40) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+_ring0 = torus(0.050, 0.0018, segs=48, rings=8) | move(0.0, 0.0, 0.0435) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+_ring1 = torus(0.065, 0.0018, segs=48, rings=8) | move(0.0, 0.0, 0.0435) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+_ring2 = torus(0.080, 0.0018, segs=48, rings=8) | move(0.0, 0.0, 0.0435) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+_tail = box(0.130, 0.044, 0.0038) | rot(0, -4, 2) | move(0.156, 0.0, 0.026) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+_tip = box(0.040, 0.044, 0.0042) | rot(0, 8, 3) | move(0.214, 0.001, 0.032) | mat("FabricWhite", color=(0.880, 0.870, 0.830), metallic=0.00, roughness=0.85)
+SM_Prop_WebbingRoll = [_roll, _ring0, _ring1, _ring2, _tail, _tip] | unwrap(45, 0.01) | align(z, min, 0)

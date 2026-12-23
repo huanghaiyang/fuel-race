@@ -1,0 +1,7 @@
+# SM_Prop_TapeRollYellow — thick yellow woven cloth tape roll 210 mm OD with cardboard core and layered wrap rings (ref sheet 8).
+_tape = revolve([(0.038,0.000),(0.102,0.000),(0.105,0.003),(0.105,0.057),(0.102,0.060),(0.038,0.060),(0.038,0.000)], segs=64) | smooth(40) | mat("FabricTapeYellow", color=(0.860, 0.680, 0.070), metallic=0.00, roughness=0.60)
+_ring0 = torus(0.058, 0.0016, segs=56, rings=8) | move(0.0, 0.0, 0.0605) | mat("RubberYellow", color=(0.900, 0.720, 0.050), metallic=0.00, roughness=0.55)
+_ring1 = torus(0.074, 0.0016, segs=56, rings=8) | move(0.0, 0.0, 0.0605) | mat("RubberYellow", color=(0.900, 0.720, 0.050), metallic=0.00, roughness=0.55)
+_ring2 = torus(0.090, 0.0016, segs=56, rings=8) | move(0.0, 0.0, 0.0605) | mat("RubberYellow", color=(0.900, 0.720, 0.050), metallic=0.00, roughness=0.55)
+_core = pipe(0.038, 0.032, 0.064, segs=48) | move(0.0, 0.0, 0.032) | mat("Cardboard", color=(0.620, 0.500, 0.340), metallic=0.00, roughness=0.90)
+SM_Prop_TapeRollYellow = [_tape, _ring0, _ring1, _ring2, _core] | unwrap(45, 0.01) | align(z, min, 0)

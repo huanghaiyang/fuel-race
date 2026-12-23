@@ -1,0 +1,12 @@
+# SM_Prop_WBeamGuardrail — blue painted W-beam guardrail section 2.0 m on galvanised C-post with base plate, blockout and bolts (ref sheet 1).
+_beam = sweep([(0.0200,0.1550),(0.0200,0.1180),(0.0750,0.0820),(0.0750,0.0500),(0.0280,0.0000),(0.0750,-0.0500),(0.0750,-0.0820),(0.0200,-0.1180),(0.0200,-0.1550),(0.0040,-0.1550),(0.0040,-0.1180),(0.0590,-0.0820),(0.0590,-0.0500),(0.0120,0.0000),(0.0590,0.0500),(0.0590,0.0820),(0.0040,0.1180),(0.0040,0.1550)], [(0.0,0.0,0.50),(2.0,0.0,0.50)]) | smooth(30) | mat("SteelBlue", color=(0.100, 0.300, 0.600), metallic=0.35, roughness=0.45)
+_post = box(0.105, 0.055, 0.780, at=(1.0, -0.092, 0.390)) | bevel(vertical, 0.010, segs=2) | smooth(35) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_fl1 = box(0.030, 0.012, 0.780, at=(0.940, -0.062, 0.390)) | smooth(35) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_fl2 = box(0.030, 0.012, 0.780, at=(1.060, -0.062, 0.390)) | smooth(35) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bplate = box(0.230, 0.170, 0.016, at=(1.0, -0.092, 0.008)) | bevel(vertical, 0.006, segs=1) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_block = box(0.210, 0.046, 0.250, at=(1.0, -0.039, 0.500)) | bevel(vertical, 0.006, segs=1) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bb0 = cyl(0.016, 0.022, segs=14) | rot(90, 0, 0) | move(0.935, 0.080, 0.500) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bn0 = cyl(0.018, 0.026, segs=6) | move(0.935, -0.120, 0.030) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bb1 = cyl(0.016, 0.022, segs=14) | rot(90, 0, 0) | move(1.065, 0.080, 0.500) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+_bn1 = cyl(0.018, 0.026, segs=6) | move(1.065, -0.120, 0.030) | mat("SteelGalv", color=(0.600, 0.620, 0.640), metallic=0.90, roughness=0.38)
+SM_Prop_WBeamGuardrail = [_beam, _post, _fl1, _fl2, _bplate, _block, _bb0, _bn0, _bb1, _bn1] | unwrap(45, 0.01) | align(z, min, 0)

@@ -1,0 +1,7 @@
+# SM_Prop_OldTire — worn off-road tyre lying flat, scalloped tread lugs and raised sidewall rings, 0.63 m OD (ref sheet 0).
+_body = revolve([(0.1970,0.0120),(0.2400,0.0000),(0.2900,0.0060),(0.2920,0.0280),(0.3050,0.0600),(0.3100,0.1000),(0.3080,0.1170),(0.2980,0.1800),(0.2650,0.2040),(0.2400,0.2120),(0.1850,0.1900),(0.1790,0.1484),(0.1790,0.0636),(0.1970,0.0120)], segs=64) | smooth(50) | mat("RubberTire", color=(0.048, 0.047, 0.043), metallic=0.00, roughness=0.90)
+_lug = box(0.026, 0.034, 0.150, at=(0.0, 0.0, 0.106)) | bevel(all, 0.006, segs=1) | smooth(40) | radial(38, r=0.305) | mat("RubberTire", color=(0.048, 0.047, 0.043), metallic=0.00, roughness=0.90)
+_lug2 = box(0.024, 0.030, 0.150, at=(0.0, 0.0, 0.106)) | bevel(all, 0.006, segs=1) | smooth(40) | rot(0, 0, 4.7) | radial(38, r=0.305) | mat("RubberTire", color=(0.048, 0.047, 0.043), metallic=0.00, roughness=0.90)
+_sw1 = torus(0.262, 0.0055, segs=64, rings=10) | move(0.0, 0.0, 0.212) | mat("RubberTire", color=(0.048, 0.047, 0.043), metallic=0.00, roughness=0.90)
+_sw2 = torus(0.262, 0.0055, segs=64, rings=10) | move(0.0, 0.0, 0.003) | mat("RubberTire", color=(0.048, 0.047, 0.043), metallic=0.00, roughness=0.90)
+SM_Prop_OldTire = [_body, _lug, _lug2, _sw1, _sw2] | unwrap(45, 0.01) | align(z, min, 0)
