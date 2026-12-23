@@ -480,9 +480,10 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	AFuelGameMode* GM = W ? W->GetAuthGameMode<AFuelGameMode>() : nullptr;
 	if (!GM) return;
 
-	// P5: the loading screen owns the frame -- input is locked until the world/resources are ready
-	// (the pending action starts automatically from AFuelGameMode::FinishLoading()).
-	if (GM->Flow == EFuelFlow::Loading)
+	// P5/P7: the loading screen owns the frame -- input is locked until the world/resources are ready
+	// (the pending action starts automatically from AFuelGameMode::FinishLoading(); the start countdown is armed only
+	// after the entry gate passed: resources compiled + streamed + grid view rendered).
+	if (GM->Flow == EFuelFlow::Loading || GM->IsCountdownWarmup())
 	{
 		Pad.Poll(FMath::Clamp(DeltaTime, 0.0005f, 0.1f));
 		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
@@ -719,8 +720,10 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		DrawLoading(P, GM);
 		break;
 	case EFuelFlow::Countdown:
-		DrawRaceHud(P, GM);
-		DrawCountdown(P, GM);
+		// P7: while the entry gate is still draining the start-grid view, the loading screen stays on top and the
+		// 3-2-1 countdown is NOT shown (it only begins once bCountdownArmed == true).
+		if (GM->IsCountdownWarmup()) DrawLoading(P, GM);
+		else { DrawRaceHud(P, GM); DrawCountdown(P, GM); }
 		break;
 	case EFuelFlow::Racing:
 		DrawRaceHud(P, GM);
@@ -742,7 +745,7 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 #if !UE_BUILD_SHIPPING
 	// Dev QA grid readout: the id (A1..S20) of the 100 m cell the car is in, drawn small under the stage header so
 	// every screenshot self-identifies without any world-space text blocking the view.
-	if (GM->World && GM->World->IsDevGridVisible() && GM->Player && (GM->Flow == EFuelFlow::Racing || GM->Flow == EFuelFlow::Countdown || GM->Flow == EFuelFlow::FreeRide))
+	if (GM->World && GM->World->IsDevGridVisible() && GM->World->IsWorldBuilt() && GM->Player && (GM->Flow == EFuelFlow::Racing || (GM->Flow == EFuelFlow::Countdown && GM->IsCountdownArmed()) || GM->Flow == EFuelFlow::FreeRide))
 	{
 		const FVector CarCm = GM->Player->GetActorLocation();
 		const FString Info = FString::Printf(TEXT("[DEV GRID] CELL %s   X=%.0f m  Y=%.0f m   (FuelGrid 0 hides)"),
@@ -841,16 +844,16 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Tile(X + 6.f, 388.f, 420.f, 3.f, HC::Orange);
 
 	FString Dest;
-	if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::Event)
+	if (GM->LoadHudTarget == AFuelGameMode::EFuelLoadTarget::Event)
 	{
 		const int32 EI = FMath::Clamp(GM->EventIndex, 0, FFuelEvents::Count() - 1);
 		Dest = FFuelLoc::Tf(TEXT("ENTERING  //  %s"), *FFuelLoc::T(FFuelEvents::Get(EI).Name));
 	}
-	else if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::FreeRide)
+	else if (GM->LoadHudTarget == AFuelGameMode::EFuelLoadTarget::FreeRide)
 	{
 		Dest = FFuelLoc::T(TEXT("ENTERING  //  FREE RIDE  ·  PRIME RIDGE"));
 	}
-	else if (GM->LoadTarget == AFuelGameMode::EFuelLoadTarget::Garage)
+	else if (GM->LoadHudTarget == AFuelGameMode::EFuelLoadTarget::Garage)
 	{
 		Dest = FFuelLoc::T(TEXT("ENTERING  //  GARAGE SHOWROOM"));
 	}
@@ -862,7 +865,9 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	const float BarX = X, BarW = W - 2.f * X, BarY = H - 152.f;
 	const float Pct = FMath::Clamp(GM->LoadShownProgress, 0.f, 1.f);
-	const bool bReady = Pct >= 0.97f;
+	// P7: the green READY caption only lights up when the strict entry gate reports every async job drained and the
+	// render settle is running (no more "READY" while 60+ compile jobs are still pending).
+	const bool bReady = Pct >= 0.97f && GM->IsEntryResourcesReady();
 	P.Panel(BarX - 26.f, BarY - 78.f, BarW + 52.f, 158.f, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.4f, 5.f, HC::Orange);
 
 	// spinner (left of the stage caption) + caption
@@ -870,7 +875,8 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Ring(SpX, SpY, 10.f, WithA(HC::Paper, 0.16f), 3.f, 20, 0.f, PI * 2.f);
 	const float A0 = T * 5.0f;
 	P.Ring(SpX, SpY, 10.f, bReady ? HC::Green : HC::Orange, 3.2f, 10, A0, A0 + 2.1f);
-	const FString Caption = bReady ? FFuelLoc::T(TEXT("READY  //  ENTERING")) : FString::Printf(TEXT("LOADING  //  %s"), *GM->LoadStageText);
+	const FString Caption = bReady ? FFuelLoc::T(TEXT("READY  //  ENTERING"))
+		: FString::Printf(TEXT("%s  //  %s"), (GM->Flow == EFuelFlow::Loading && GM->LoadShownProgress < 0.90f) ? TEXT("LOADING") : TEXT("FINALIZING"), *GM->LoadStageText);
 	P.Text(Caption, BarX + 30.f, BarY - 53.f, 17.f, bReady ? HC::Green : HC::Paper, 6);
 	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Pct * 100.f)), BarX + BarW, BarY - 62.f, 40.f, bReady ? HC::Green : HC::Orange, 4, 2, 2.f, 0.6f);
 

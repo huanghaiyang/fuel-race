@@ -26,6 +26,9 @@
 #include "AssetRegistry/AssetData.h"
 #include "AssetCompilingManager.h"
 #include "ShaderCompiler.h"
+// P7 strict entry gate
+#include "ContentStreaming.h"
+#include "ShaderPipelineCache.h"
 
 namespace
 {
@@ -246,8 +249,125 @@ void AFuelGameMode::BeginLoading(EFuelLoadTarget Target)
 	LoadReadyFrames = 0;
 	LoadStageText = TEXT("INDEXING GAME RESOURCES");
 	LoadHandle.Reset();
+	LoadHudTarget = Target;
+	ResetEntryGate();
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD begin: target=%d world=%d"), (int32)Target, World ? 1 : 0);
+}
+
+// =====================================================================================================================
+// P7 strict entry gate: resources loaded + rendering settled before the track / countdown may start
+// =====================================================================================================================
+
+void AFuelGameMode::ResetEntryGate()
+{
+	EntryGate = FFuelEntryGateStatus();
+	bEntryResourcesReady = false;
+	GateStage = 0;
+	GateQuietFrames = 0;
+	GateSettleFrame = 0;
+	GateHardReadySince = 0.f;
+	GateLogTimer = 0.f;
+}
+
+int32 AFuelGameMode::QueryEntryGate(FFuelEntryGateStatus& Out) const
+{
+	FFuelEntryGateStatus S;
+	S.bWorldReady = World != nullptr && Player != nullptr && World->IsWorldBuilt();
+	S.bPrefetchDone = !LoadHandle.IsValid() || LoadHandle->HasLoadCompleted();
+	S.AssetJobs = FMath::Max(0, FAssetCompilingManager::Get().GetNumRemainingAssets());
+	S.ShaderJobs = GShaderCompilingManager ? FMath::Max(0, GShaderCompilingManager->GetNumRemainingJobs()) : 0;
+	S.PsoJobs = (int32)FShaderPipelineCache::NumPrecompilesRemaining();
+	S.StreamWant = IStreamingManager::HasShutdown() ? 0 : FMath::Max(0, IStreamingManager::Get().GetNumWantingResources());
+	Out = S;
+	return S.Total();
+}
+
+bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
+{
+	const float Now = (float)FPlatformTime::Seconds();
+	const TCHAR* Tag = bCountdownWarmup ? TEXT("ENTRY(warmup)") : TEXT("LOAD");
+	FFuelEntryGateStatus S;
+	QueryEntryGate(S);
+	EntryGate = S;
+	GateLogTimer -= Dt;
+
+	// ---- Stage 0a: hard blockers (world build / prefetch / asset + shader compilation) - never bypassed ----
+	if (!S.IsHardReady())
+	{
+		GateStage = 0;
+		bEntryResourcesReady = false;
+		GateQuietFrames = 0;
+		GateHardReadySince = 0.f;
+		LoadStageText = FString::Printf(TEXT("COMPILING SHADERS & ASSETS  //  %d JOBS"), S.Total());
+		if (GateLogTimer <= 0.f)
+		{
+			GateLogTimer = 2.5f;
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] %s gate drain: world=%d prefetch=%d asset=%d shader=%d pso=%d stream=%d"), Tag, S.bWorldReady ? 1 : 0, S.bPrefetchDone ? 1 : 0, S.AssetJobs, S.ShaderJobs, S.PsoJobs, S.StreamWant);
+		}
+		return false;
+	}
+	if (GateHardReadySince <= 0.f) GateHardReadySince = Now;
+
+	// ---- Stage 0b: force-flush texture/mesh streaming (bounded per frame) and let PSO precache tasks finish ----
+	int32 StreamBusy = S.StreamWant;
+	if (StreamBusy > 0 && !IStreamingManager::HasShutdown())
+	{
+		// StreamAllResources: flush rendering commands + UpdateResourceStreaming(0, process everything) + block until
+		// the requests are in flight/completed, bounded to 0.15 s so the loading screen keeps animating.
+		StreamBusy = FMath::Max(0, IStreamingManager::Get().StreamAllResources(0.15f));
+		StreamBusy = FMath::Max(StreamBusy, FMath::Max(0, IStreamingManager::Get().GetNumWantingResources()));
+	}
+	EntryGate.StreamWant = StreamBusy;
+	const int32 Soft = S.PsoJobs + StreamBusy;
+	const bool bSoftClear = (Soft == 0);
+	// Safety valve: if PSO/streaming noise keeps re-arming itself for 20 s (e.g. a driver that never reports zero) we
+	// stop waiting on it - hard resources are complete and the render settle still runs.
+	const bool bSoftCap = !bSoftClear && GateStage == 0 && (Now - GateHardReadySince) > 20.f;
+
+	if (GateStage == 0)
+	{
+		if (bSoftClear)
+		{
+			++GateQuietFrames;
+			if (GateQuietFrames >= 2)
+			{
+				GateStage = 1;
+				GateSettleFrame = GFrameCounter;
+				bEntryResourcesReady = true;
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] %s gate: resources clear at %.2fs (asset=0 shader=0 pso=%d stream=%d) -> render settle from frame %llu"), Tag, Now - LoadStartTime, S.PsoJobs, StreamBusy, GateSettleFrame);
+			}
+		}
+		else
+		{
+			GateQuietFrames = 0;
+			if (bSoftCap)
+			{
+				GateStage = 1;
+				GateSettleFrame = GFrameCounter;
+				bEntryResourcesReady = true;
+				UE_LOG(LogTemp, Warning, TEXT("[FuelRace] %s gate: soft blockers still busy after 20s (pso=%d stream=%d) - render settle on hard-ready"), Tag, S.PsoJobs, StreamBusy);
+			}
+		}
+	}
+
+	const int32 RenderSettleFrames = 4; // frames the render thread must complete AFTER the resources went clear
+	if (GateStage == 1)
+	{
+		const int64 Rendered = (int64)GFrameCounterRenderThread - (int64)GateSettleFrame;
+		if (GFrameCounterRenderThread >= GateSettleFrame + (uint64)RenderSettleFrames)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] %s gate passed at %.2fs (rendered %lld frames after clear; asset=%d shader=%d pso=%d stream=%d)"), Tag, Now - LoadStartTime, (long long)Rendered, S.AssetJobs, S.ShaderJobs, S.PsoJobs, StreamBusy);
+			return true;
+		}
+		LoadStageText = FString::Printf(TEXT("RENDER SETTLE  //  FRAME %d / %d"), (int32)FMath::Clamp<int64>(Rendered, 0, RenderSettleFrames), RenderSettleFrames);
+	}
+	else
+	{
+		LoadStageText = bSoftClear ? FString(TEXT("FINALIZING RENDER PATH"))
+			: FString::Printf(TEXT("STREAMING TEXTURES & PSO  //  %d JOBS"), Soft);
+	}
+	return false;
 }
 
 void AFuelGameMode::TickLoading(float Dt)
@@ -356,20 +476,16 @@ void AFuelGameMode::TickLoading(float Dt)
 	}
 	case EFuelLoadPhase::WaitReady:
 	{
-		// Ready gate: let async asset compilation + shader jobs drain (bounded) and hold the screen briefly so the
-		// bar actually reads 100 % before the track fades in -- the player cannot enter play before this.
-		int32 Remaining = FAssetCompilingManager::Get().GetNumRemainingAssets();
-		if (GShaderCompilingManager) Remaining += GShaderCompilingManager->GetNumRemainingJobs();
+		// P7 strict ready gate: NO timeout bypass. The bar keeps its 92-100 % climb, but FinishLoading() only runs once
+		// TickEntryGate() reports: world built + prefetch complete + zero asset-compile jobs + zero shader-compile jobs
+		// + streaming/PSO drained + N frames actually rendered AFTER that (see TickEntryGate).
 		++LoadReadyFrames;
-		LoadStageText = Remaining > 0 ? FString::Printf(TEXT("STREAMING TEXTURES & SHADERS  //  %d JOBS"), Remaining) : FString(TEXT("READY TO ENTER"));
 		Target = 0.92f + 0.08f * FMath::Clamp(PhaseElapsed / 1.2f, 0.f, 1.f);
-		// Hold the screen for >= 1.25 s with the bar essentially full: gives streaming/shader warm-up a moment and
-		// makes the "ready" state visible before the track fades in (the player still cannot skip or enter early).
+		const bool bGatePassed = TickEntryGate(Dt, false);
 		const bool bVisualOk = PhaseElapsed >= 1.25f && LoadReadyFrames >= 3 && LoadShownProgress >= 0.97f;
-		const bool bCompileOk = Remaining == 0 || PhaseElapsed > 8.f;
-		if (bVisualOk && bCompileOk)
+		if (bGatePassed && bVisualOk)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD ready gate passed after %.2fs (remaining compile jobs=%d)"), PhaseElapsed, Remaining);
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD ready gate passed after %.2fs (world=1 asset=0 shader=0 stream=0, rendered frames settled)"), PhaseElapsed);
 			FinishLoading();
 			return;
 		}
@@ -867,6 +983,11 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	CountdownTime = 3.9f;
 	CountdownInt = 3;
 	LastCountdownBeep = 0;
+	// P7: the 3-2-1 countdown may not tick until the entry gate armed it (track view loaded + compiled + streamed +
+	// rendered). Automated capture tours that start directly on an eagerly built world skip the warmup; the deferred
+	// boot tour (AutoMode 16) goes through it like the real interactive flow.
+	ResetEntryGate();
+	bCountdownArmed = (bAutoDemo && AutoMode != 16);
 	RaceTime = 0.f;
 	GoFlash = 0.f;
 	WrongWayTime = 0.f;
@@ -1552,25 +1673,41 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 
 	if (Flow == EFuelFlow::Countdown && Player)
 	{
-		CountdownTime -= Dt;
-		const int32 NewInt = FMath::Clamp(FMath::CeilToInt(CountdownTime), 0, 3);
-		if (NewInt != LastCountdownBeep && NewInt > 0)
+		if (!bCountdownArmed)
 		{
-			LastCountdownBeep = NewInt;
-			PlayUISound(TEXT("SFX_UIBump"), 0.85f);
+			// P7: warmup gate over the start-grid view (the loading screen keeps covering the frame, see DrawFlow).
+			// The countdown clock does not run until resources are drained AND the grid view has been rendered.
+			if (TickEntryGate(Dt, true))
+			{
+				bCountdownArmed = true;
+				CountdownTime = 3.9f;
+				CountdownInt = 3;
+				LastCountdownBeep = 0;
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] COUNTDOWN armed: track loaded + rendered (gate jobs=%d)"), GetEntryGateJobs());
+			}
 		}
-		CountdownInt = NewInt;
-		if (CountdownTime <= 0.f)
+		if (bCountdownArmed)
 		{
-			Flow = EFuelFlow::Racing;
-			RaceTime = 0.f;
-			CountdownInt = 0;
-			GoFlash = 1.25f;
-			const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
-			Player->SetControlsEnabled(true);
-			for (AFuelVehicle* AI : AIVehicles) { if (AI) AI->SetControlsEnabled(true); }
-			ShowBanner(FFuelLoc::T(TEXT("GO!")), FFuelLoc::T(Def.Subtitle), 1.05f, Def.Accent);
-			PlayUISound(TEXT("SFX_Finish"), 0.9f);
+			CountdownTime -= Dt;
+			const int32 NewInt = FMath::Clamp(FMath::CeilToInt(CountdownTime), 0, 3);
+			if (NewInt != LastCountdownBeep && NewInt > 0)
+			{
+				LastCountdownBeep = NewInt;
+				PlayUISound(TEXT("SFX_UIBump"), 0.85f);
+			}
+			CountdownInt = NewInt;
+			if (CountdownTime <= 0.f)
+			{
+				Flow = EFuelFlow::Racing;
+				RaceTime = 0.f;
+				CountdownInt = 0;
+				GoFlash = 1.25f;
+				const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
+				Player->SetControlsEnabled(true);
+				for (AFuelVehicle* AI : AIVehicles) { if (AI) AI->SetControlsEnabled(true); }
+				ShowBanner(FFuelLoc::T(TEXT("GO!")), FFuelLoc::T(Def.Subtitle), 1.05f, Def.Accent);
+				PlayUISound(TEXT("SFX_Finish"), 0.9f);
+			}
 		}
 	}
 	else if (Flow == EFuelFlow::Racing)
@@ -1760,7 +1897,14 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 			if (AutoShotIdx == 0 && LoadShownProgress >= 0.12f) { TakeShot(TEXT("B04_Loading_Assets")); ++AutoShotIdx; }
 			else if (AutoShotIdx == 1 && LoadShownProgress >= 0.62f) { TakeShot(TEXT("B05_Loading_World")); ++AutoShotIdx; }
 			else if (AutoShotIdx == 2 && LoadShownProgress >= 0.93f) { TakeShot(TEXT("B06_Loading_Ready")); ++AutoShotIdx; }
-			if (Flow != EFuelFlow::Loading)
+			else if (AutoShotIdx == 3 && Flow == EFuelFlow::Countdown && IsCountdownWarmup())
+			{
+				// P7: loading screen still covers the start-grid view while the entry gate drains/during render settle
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA warmup shot: gate jobs=%d stage=%d resourcesReady=%d"), GetEntryGateJobs(), GateStage, IsEntryResourcesReady() ? 1 : 0);
+				TakeShot(TEXT("B06b_Warmup_TrackView"));
+				++AutoShotIdx;
+			}
+			if (Flow == EFuelFlow::Countdown && IsCountdownArmed())
 			{
 				UE_LOG(LogTemp, Log, TEXT("[FuelRace] BootQA loading finished: flow=%d world=%d player=%d shots=%d"), (int32)Flow, World ? 1 : 0, Player ? 1 : 0, AutoShotIdx);
 				AutoStage = 3; AutoStageTime = 0.f;

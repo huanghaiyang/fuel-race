@@ -16,7 +16,10 @@ public class FuelRace : ModuleRules
 			"Slate",
 			"SlateCore",
 			"ApplicationCore",
-			"AssetRegistry"
+			"AssetRegistry",
+			// P7 strict entry gate: FShaderPipelineCache::NumPrecompilesRemaining (RenderCore) + PSO precache (RHI)
+			"RenderCore",
+			"RHI"
 		});
 	}
 }

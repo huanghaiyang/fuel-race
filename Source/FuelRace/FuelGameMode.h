@@ -13,6 +13,23 @@ class UFuelSaveGame;
 class USoundBase;
 struct FStreamableHandle;
 
+// P7 strict entry gate snapshot: every async job that still blocks entering play (asset compile, shader compile,
+// PSO precache, texture/mesh streaming requests) plus world / prefetch state. Hard jobs (asset + shader compilation,
+// world, prefetch) are NEVER bypassed; soft jobs (PSO precache + streaming) are flushed actively with StreamAllResources.
+struct FFuelEntryGateStatus
+{
+	int32 AssetJobs = 0;     // FAssetCompilingManager::GetNumRemainingAssets()
+	int32 ShaderJobs = 0;    // GShaderCompilingManager->GetNumRemainingJobs()
+	int32 PsoJobs = 0;       // FShaderPipelineCache::NumPrecompilesRemaining() (file-cache tasks + on-demand PSO precache)
+	int32 StreamWant = 0;    // IStreamingManager::GetNumWantingResources()
+	bool bWorldReady = false;
+	bool bPrefetchDone = false;
+	int32 HardJobs() const { return AssetJobs + ShaderJobs; }
+	int32 SoftJobs() const { return PsoJobs + StreamWant; }
+	int32 Total() const { return HardJobs() + SoftJobs(); }
+	bool IsHardReady() const { return bWorldReady && bPrefetchDone && HardJobs() == 0; }
+};
+
 UENUM(BlueprintType)
 enum class EFuelPage : uint8
 {
@@ -168,6 +185,7 @@ public:
 	int32 LoadReadyFrames = 0;
 	FString LoadStageText;          // caption under the progress bar
 	TSharedPtr<FStreamableHandle> LoadHandle;
+	EFuelLoadTarget LoadHudTarget = EFuelLoadTarget::None; // destination shown on the loading screen (kept through warmup)
 	bool IsLoading() const { return Flow == EFuelFlow::Loading; }
 	bool IsWorldLoaded() const { return World != nullptr && Player != nullptr; }
 	/** Kick off the loading pipeline towards Target (event, free ride or garage showcase). */
@@ -178,6 +196,19 @@ public:
 	void FinishLoading();
 	/** Spawns the player + AI vehicles and puts the showroom camera on the hub showcase. */
 	void SpawnShowcaseActors();
+
+	// ---- P7 strict entry gate (no timeout bypass) --------------------------------------------------------------
+	// Entering play / starting the start countdown requires: the world is built, the async prefetch finished, there are
+	// zero asset-compile and zero shader-compile jobs, the streaming manager + PSO precache are drained (flushed
+	// actively), AND the render thread has presented several frames AFTER that point. The gate runs twice: WaitReady
+	// (loading screen over the hub showcase) and again as the Countdown warmup (loading screen stays up over the START
+	// GRID view until it has been rendered; only then is the 3-2-1 countdown armed).
+	FFuelEntryGateStatus EntryGate;        // latest snapshot (HUD reads EntryGate.Total())
+	bool IsCountdownWarmup() const { return Flow == EFuelFlow::Countdown && Player != nullptr && !bCountdownArmed; }
+	bool IsCountdownArmed() const { return bCountdownArmed; }
+	/** True once hard + soft jobs are clear and the settle frames are being rendered (loading HUD turns green). */
+	bool IsEntryResourcesReady() const { return bEntryResourcesReady; }
+	int32 GetEntryGateJobs() const { return EntryGate.Total(); }
 
 	// Automated capture / QA tour
 	bool bAutoDemo = false;
@@ -233,6 +264,20 @@ private:
 	void TickAutoDemo(float Dt);
 	void TakeShot(const FString& Name);
 	void ExitAutoDemo();
+
+	// P7 entry gate state
+	bool bCountdownArmed = false;      // start countdown allowed to tick (armed by TickEntryGate)
+	bool bEntryResourcesReady = false; // hard + soft jobs clear, render settle in progress / done
+	int32 GateStage = 0;               // 0 = drain jobs + flush streaming, 1 = wait for rendered frames
+	int32 GateQuietFrames = 0;         // consecutive frames with zero blockers
+	uint64 GateSettleFrame = 0;        // GFrameCounter snapshot when the render-settle window started
+	float GateHardReadySince = 0.f;    // FPlatformTime::Seconds() when hard jobs first reached zero
+	float GateLogTimer = 0.f;
+	void ResetEntryGate();
+	/** Fills Out with the current blocker snapshot; returns the total number of outstanding jobs. */
+	int32 QueryEntryGate(FFuelEntryGateStatus& Out) const;
+	/** Per-frame gate pump. Returns true when entry may proceed (resources + streaming clear + render settled). */
+	bool TickEntryGate(float Dt, bool bCountdownWarmup);
 
 	bool bSaveDirty = false;
 	float HudBlink = 0.f;

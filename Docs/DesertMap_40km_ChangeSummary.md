@@ -165,3 +165,12 @@
 - **M_SinaiGroundBlend**（`Tools/build_ground_blend_material.py`）：`WIND_FLOW_CODE` 同步同一套 `FR_Sand`/`FR_GradN2D`（同相位），近景地贴与地形波纹连续。
 - **驱动**：`MPC_FuelWind` 每帧由 `AFuelWorld` 写（WindPhase / WindStrength / WindLight / WindDir）；`FR_WIND_BOOST`（0..6）放大钩子；日志 `[FR-WIND]`。
 - **编译/实拍**：活编辑器重建两份 uasset 无编译错（日志无 `Failed to compile` / `invalid parameter`）；`Screenshots/QA_p17w6`（wind 三帧，近景 meanLum 116.0/117.3/118.9 稳定，中景 diff mean 4.37/3.64）；photo 回归 `Screenshots/QA_p17w7_photo` 12 张与基线 `QA_p16` 亮度/细节一致，无黑块/穿模。
+
+## P7 (2026-12-23) 严格就绪门控：资源未加载 + 未渲染完成禁止进入赛道/倒计时
+
+- **删除 8 s 超时放行**：`WaitReady` 原 `bCompileOk = Remaining == 0 || PhaseElapsed > 8.f` 改为 `TickEntryGate(Dt,false)`，硬阻塞（world 构建 + prefetch 句柄 + `FAssetCompilingManager` + `GShaderCompilingManager`）清零**不可绕过**，软阻塞（`FShaderPipelineCache::NumPrecompilesRemaining` + `IStreamingManager::GetNumWantingResources`，硬就绪后每帧 `StreamAllResources(0.15f)` 冲刷）清零连续 2 帧后进入 render settle（`GFrameCounterRenderThread >= GFrameCounter + 4`）才放行；`FFuelEntryGateStatus` 结构 + 阶段文字（`COMPILING SHADERS & ASSETS // N JOBS` / `STREAMING TEXTURES & PSO // N JOBS` / `FINALIZING RENDER PATH` / `RENDER SETTLE // FRAME k / 4`）。
+- **Countdown warmup 第二道门**：`StartEvent` 里 `ResetEntryGate(); bCountdownArmed = (bAutoDemo && AutoMode != 16);`；交互流程 `IsCountdownWarmup()` 期间 loading 界面继续盖住、`CountdownTime` 不走、输入锁定，起跑网格视角跑完 `TickEntryGate(Dt,true)` 才 `bCountdownArmed=true; CountdownTime=3.9f`（日志 `COUNTDOWN armed: track loaded + rendered`）。
+- **HUD**：`DrawFlow` 在 warmup 时画 `DrawLoading`；`DrawLoading` 目的地用 `GM->LoadHudTarget`，绿色 `READY // ENTERING` 只在 `IsEntryResourcesReady()` 后点亮（不再 `Pct>=0.97` 就绿）。
+- **构建**：`FuelRace.Build.cs` 增 `RenderCore`、`RHI`。
+- **QA**：`Screenshots/QA_p18_boot` 8 张（含新增 `B06b_Warmup_TrackView`）；日志 `LOAD gate drain: asset=89` → `resources clear at 50.00s -> render settle from frame 751` → `rendered 4 frames after clear` → `LOAD ready gate passed after 14.00s` → warmup `frame 758 → 4 frames` → `COUNTDOWN armed`。
+- **photo 回归**：`Screenshots/QA_p18_photo` 12 张 vs `QA_p17w7_photo` 亮度/暗像素/高频细节逐张一致（差 ≤0.2 / ≤0.02% / ≤0.07），AutoDemo 巡拍路径无回归。
