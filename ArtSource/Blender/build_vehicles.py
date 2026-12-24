@@ -411,11 +411,54 @@ def build_wheel(name, R, W, Rr, lugs, lug_h, lug_w_frac, lug_len, spokes, spoke_
     return B.finalize(weighted=False)
 
 
+class PartProxy:
+    """P16: routes Builder calls into named part builders so each vehicle is authored as separate,
+    swappable parts (exported as SM_<Car>_<Slot>.fbx) while the combined mesh is still produced for
+    the shared world-space box-UV PBR atlas bake + preview renders."""
+
+    def __init__(self, name, hd=True):
+        self.name = name
+        self.hd = hd
+        self.parts = []
+        self.by_slot = {}
+        self.cur = None
+
+    def part(self, slot):
+        if slot not in self.by_slot:
+            b = Builder('%s_%s' % (self.name, slot), hd=self.hd)
+            self.by_slot[slot] = b
+            self.parts.append((slot, b))
+        self.cur = self.by_slot[slot]
+        return self.cur
+
+    def __getattr__(self, item):
+        return getattr(self.cur, item)
+
+    def finalize(self, weighted=True):
+        cb = Builder(self.name, hd=self.hd)
+        for slot, b in self.parts:
+            off = len(cb.verts)
+            cb.verts.extend(b.verts)
+            cb.faces.extend([tuple(off + i for i in f) for f in b.faces])
+            cb.fmat.extend(b.fmat)
+            cb.fsmooth.extend(b.fsmooth)
+        return cb.finalize(weighted=weighted)
+
+    def finalize_parts(self, weighted=True):
+        out = []
+        for slot, b in self.parts:
+            if not b.faces:
+                continue
+            out.append((slot, b.finalize(weighted=weighted)))
+        return out
+
+
 # ============================================================================
 #  DUNE REAPER - Baja Trophy Truck
 # ============================================================================
 def build_dune_reaper():
-    B = Builder('SM_DuneReaper', hd=True)
+    B = PartProxy('SM_DuneReaper', hd=True)
+    B.part('Chassis')
     FA, RA, TH, R = 1.55, -1.50, 0.92, 0.46
 
     # --- ladder frame & skid plates ---
@@ -433,6 +476,7 @@ def build_dune_reaper():
         for k in range(5):
             bolt(B, (0.62 + k * 0.33, s * 0.46, -0.300 - (0.62 + k * 0.33 - 1.32) * 0.10), (0, 0, -1), 0.014, 0.012, 'Chrome')
 
+    B.part('Body')
     # --- main bodywork: nose + hood + cab lower ---
     B.ring_loft_hd([
         (2.14, 0.58, 0.52, 0.115, 0.42, 0.05, 0.06),
@@ -450,26 +494,28 @@ def build_dune_reaper():
         B.box(center=(-0.15, s * 1.0, 0.78), size=(1.45, 0.02, 0.035), mat='Trim', bevel=0.006)
         rivets(B, (0.48, s * 0.995, 0.08), (-0.80, s * 0.995, 0.08), 11, (0, s, 0), r=0.009)
 
-    # --- front fascia ---
-    B.box(center=(2.125, 0, 0.255), size=(0.075, 1.02, 0.25), mat='Black', bevel=0.02, rot=(0, 0.06, 0))
+    # --- front fascia (P16: reworked - grille, round lamps and markers no longer intersect) ---
+    B.part('FrontEnd')
+    B.box(center=(2.128, 0, 0.232), size=(0.075, 0.74, 0.215), mat='Black', bevel=0.02, rot=(0, 0.05, 0))
     # HD grille: 6 horizontal slats + 7 vertical dividers + surround bolts
-    for z in (0.165, 0.20, 0.235, 0.27, 0.305, 0.34):
-        B.box(center=(2.166, 0, z), size=(0.024, 0.94, 0.022), mat='Chrome', bevel=0.008, rot=(0, 0.06, 0))
-    for y in (-0.36, -0.24, -0.12, 0.0, 0.12, 0.24, 0.36):
-        B.box(center=(2.169, y, 0.253), size=(0.02, 0.02, 0.21), mat='Trim', bevel=0.006, rot=(0, 0.06, 0))
-    for y in (-0.47, 0.47):
-        bolt(B, (2.172, y, 0.36), (1, 0, 0), 0.012, 0.010, 'Chrome')
-        bolt(B, (2.172, y, 0.15), (1, 0, 0), 0.012, 0.010, 'Chrome')
-    # LED headlight pods with chrome bezels, reflector cones, ring bolts
-    for y in (-0.43, -0.145, 0.145, 0.43):
-        B.cyl(P(2.075, y, 0.36), P(2.135, y, 0.36), 0.112, 'Trim', segs=28)
-        B.cyl(P(2.10, y, 0.36), P(2.155, y, 0.36), 0.098, 'Chrome', segs=28)
-        B.cyl(P(2.152, y, 0.36), P(2.178, y, 0.36), 0.080, 'Chrome', r1=0.060, segs=28)
-        B.cyl(P(2.172, y, 0.36), P(2.205, y, 0.36), 0.072, 'Headlight', segs=28)
-        ring_bolts(B, (2.156, y, 0.36), (1, 0, 0), 0.089, 8, r=0.0065, h=0.006, mat='Chrome', washer=False)
-    # amber corner markers
+    for z in (0.150, 0.180, 0.210, 0.240, 0.270, 0.300):
+        B.box(center=(2.170, 0, z), size=(0.024, 0.70, 0.020), mat='Chrome', bevel=0.007, rot=(0, 0.05, 0))
+    for y in (-0.27, -0.18, -0.09, 0.0, 0.09, 0.18, 0.27):
+        B.box(center=(2.172, y, 0.226), size=(0.02, 0.02, 0.175), mat='Trim', bevel=0.006, rot=(0, 0.05, 0))
+    for y in (-0.35, 0.35):
+        bolt(B, (2.176, y, 0.318), (1, 0, 0), 0.012, 0.010, 'Chrome')
+        bolt(B, (2.176, y, 0.140), (1, 0, 0), 0.012, 0.010, 'Chrome')
+    # round LED headlights in chrome bezels set into the fascia flanks (clear of the grille)
+    for y in (-0.485, 0.485):
+        B.cyl(P(2.055, y, 0.268), P(2.125, y, 0.268), 0.106, 'Trim', segs=28)
+        B.cyl(P(2.085, y, 0.268), P(2.150, y, 0.268), 0.093, 'Chrome', segs=28)
+        B.cyl(P(2.147, y, 0.268), P(2.174, y, 0.268), 0.077, 'Chrome', r1=0.058, segs=28)
+        B.cyl(P(2.168, y, 0.268), P(2.200, y, 0.268), 0.069, 'Headlight', segs=28)
+        ring_bolts(B, (2.151, y, 0.268), (1, 0, 0), 0.085, 8, r=0.0065, h=0.006, mat='Chrome', washer=False)
+    # amber corner markers flush on the nose corners
     for s in (-1, 1):
-        B.box(center=(2.05, s * 0.66, 0.36), size=(0.07, 0.13, 0.05), mat='Tail', bevel=0.012, rot=(0, 0, s * 0.35))
+        B.box(center=(2.10, s * 0.545, 0.278), size=(0.07, 0.06, 0.13), mat='Tail', bevel=0.012, rot=(0, 0, s * 0.32))
+    B.part('Body')
     # hood scoop + intake mouth (HD shell)
     B.ring_loft_hd([
         (1.78, 0.20, 0.14, 0.515, 0.585, 0.03, 0.03),
@@ -520,6 +566,7 @@ def build_dune_reaper():
         for (sx, sz) in ((RA + 0.36, 0.56), (RA - 0.36, 0.56), (RA, 0.70)):
             B.tube([(sx, s * 0.95, sz), (sx, s * 1.12, sz + 0.03)], 0.016, 'Trim', sides=8)
 
+    B.part('Cabin')
     # --- greenhouse (glass block + painted structure) ---
     B.ring_loft_hd([
         (0.56, 0.90, 0.82, 0.90, 0.955, 0.03, 0.02),
@@ -559,6 +606,7 @@ def build_dune_reaper():
         B.tube([(0.575, y, 0.965), (0.36, y + 0.25, 1.16)], 0.012, 'Trim', sides=8)
         B.tube([(0.37, y + 0.23, 1.155), (0.33, y + 0.34, 1.235)], 0.008, 'Black', sides=8)
 
+    B.part('Accessory')
     # --- roof light bar (HD LED pods) ---
     B.tube([(0.20, -0.66, 1.585), (0.20, 0.66, 1.585)], 0.032, 'Chrome', sides=10)
     for y in (-0.60, -0.40, -0.20, 0.0, 0.20, 0.40, 0.60):
@@ -587,6 +635,7 @@ def build_dune_reaper():
         B.sphere((-0.80, s * 0.62, 2.25), 0.011, 'Chrome', subdiv=1)
         B.sphere((-0.64, s * 0.68, 2.05), 0.011, 'Chrome', subdiv=1)
 
+    B.part('Body')
     # --- doors: handles, hinges, grab bars, rock sliders (no graphics geometry) ---
     for s in (-1, 1):
         B.box(center=(-0.62, s * 1.005, 0.82), size=(0.16, 0.035, 0.045), mat='Chrome', bevel=0.015)
@@ -599,6 +648,7 @@ def build_dune_reaper():
         B.tube([(-0.05, s * 1.0, 0.86), (-0.95, s * 1.0, 0.86)], 0.014, 'Trim', sides=8)
         clamp(B, (-0.05, s * 1.0, 0.86), (1, 0, 0), 0.016, 0.022, 'Trim')
         clamp(B, (-0.95, s * 1.0, 0.86), (1, 0, 0), 0.016, 0.022, 'Trim')
+        B.part('Chassis')
         # rock slider side steps
         B.tube([(0.62, s * 1.02, -0.22), (-0.88, s * 1.02, -0.22)], 0.055, 'Cage', sides=10)
         for x in (0.35, -0.25, -0.80):
@@ -610,6 +660,7 @@ def build_dune_reaper():
         for x in (0.27, 0.43, -0.23, -0.07, -0.63, -0.47):
             bolt(B, (x, s * 1.02, -0.16), (0, 0, 1), 0.010, 0.010, 'Chrome')
 
+    B.part('Deck')
     # --- rear bed cage & cargo ---
     B.box(center=(-1.56, 0, 0.32), size=(1.06, 1.48, 0.06), mat='Trim', bevel=0.02)
     for y in (-0.25, 0.0, 0.25):
@@ -668,6 +719,7 @@ def build_dune_reaper():
         bolt(B, (-1.47, ys, 1.10), (0, 0, 1), 0.010, 0.009, 'Chrome')
         bar_between(B, (-1.31, ys, 0.945), (-1.31, ys + 0.52, 0.945), 0.06, 0.018, 'Secondary', bevel=0.005) if False else None
 
+    B.part('Body')
     # tailgate
     B.box(center=(-2.105, 0, 0.57), size=(0.075, 1.72, 0.44), mat='Paint', bevel=0.035)
     for s in (-1, 1):
@@ -682,21 +734,26 @@ def build_dune_reaper():
         for x in (-1.14, -2.0):
             B.tube([(x, s * 0.86, 0.365), (x, s * 0.835, 0.405), (x, s * 0.845, 0.35)], 0.011, 'Trim', sides=8, closed=True)
 
+    B.part('FrontEnd')
     # --- bumpers, bull bar, exhausts ---
     B.box(center=(2.235, 0, 0.09), size=(0.13, 1.66, 0.15), mat='Trim', bevel=0.035)
-    B.tube([(2.23, -0.55, 0.14), (2.19, -0.49, 0.50), (2.19, 0.49, 0.50), (2.23, 0.55, 0.14)], 0.036, 'Cage', sides=10)
-    B.tube([(2.19, -0.49, 0.50), (2.19, 0.0, 0.31), (2.19, 0.49, 0.50)], 0.028, 'Cage', sides=8)
-    for y in (-0.49, 0.49):
-        clamp(B, (2.19, y, 0.50), (0, 1, 0), 0.036, 0.04, 'Trim')
-        clamp(B, (2.215, y, 0.30), (0, 0, 1), 0.036, 0.04, 'Trim')
+    # wide bull-bar hoop framing the fascia (P16: moved outboard, dropped the cross bar that cut through the grille)
+    B.tube([(2.245, -0.68, 0.10), (2.215, -0.64, 0.54), (2.215, 0.64, 0.54), (2.245, 0.68, 0.10)], 0.036, 'Cage', sides=10)
+    for y in (-0.64, 0.64):
+        clamp(B, (2.215, y, 0.54), (0, 1, 0), 0.036, 0.04, 'Trim')
+        clamp(B, (2.228, y * 1.027, 0.35), (0, 0, 1), 0.036, 0.04, 'Trim')
     for s in (-1, 1):
         B.box(center=(2.22, s * 0.72, 0.10), size=(0.09, 0.09, 0.18), mat='Chrome', bevel=0.025)
+        # bumper fog lamps
+        B.cyl(P(2.27, s * 0.26, 0.09), P(2.305, s * 0.26, 0.09), 0.052, 'Trim', segs=22)
+        B.cyl(P(2.30, s * 0.26, 0.09), P(2.318, s * 0.26, 0.09), 0.040, 'Headlight', segs=22)
         B.tube([(2.16, s * 0.30, -0.06), (2.25, s * 0.30, -0.11), (2.27, s * 0.30, -0.02)], 0.028, 'Chrome', sides=10)
         bolt(B, (2.30, s * 0.72, 0.10), (1, 0, 0), 0.014, 0.012, 'Chrome')
         # shackles
         B.tube([(2.275, s * 0.52, 0.115), (2.325, s * 0.52, 0.085), (2.35, s * 0.52, 0.0), (2.31, s * 0.52, -0.045), (2.265, s * 0.52, -0.005)],
                0.016, 'Chrome', sides=10, closed=True)
         B.cyl(P(2.255, s * 0.52, 0.085), P(2.285, s * 0.52, 0.085), 0.022, 'Trim', segs=14)
+    B.part('RearEnd')
     B.box(center=(-2.18, 0, 0.08), size=(0.13, 1.86, 0.17), mat='Trim', bevel=0.035)
     for s in (-1, 1):
         B.cyl(P(-2.17, s * 0.46, 0.02), P(-2.27, s * 0.46, 0.0), 0.062, 'Chrome', segs=16)
@@ -710,6 +767,7 @@ def build_dune_reaper():
     B.box(center=(-2.26, 0, -0.03), size=(0.16, 0.09, 0.08), mat='Trim', bevel=0.015)
     B.tube([(-2.27, 0, -0.03), (-2.35, 0, -0.03)], 0.026, 'Chrome', sides=10)
     B.sphere((-2.38, 0, -0.02), 0.044, 'Chrome', subdiv=2)
+    B.part('Chassis')
     # side exit exhausts behind cab + heat shield clamps
     for s in (-1, 1):
         B.tube([(0.30, s * 0.50, -0.22), (-0.84, s * 0.54, -0.22), (-1.00, s * 0.78, -0.12), (-1.10, s * 1.03, 0.0)],
@@ -719,6 +777,7 @@ def build_dune_reaper():
             clamp(B, (px, s * 0.512 + (px + 0.3) * s * 0.008, -0.22), (1, 0, 0), 0.053, 0.032, 'Trim')
         B.cyl(P(-1.10, s * 1.035, 0.005), P(-1.115, s * 1.055, 0.012), 0.044, 'Black', segs=16)
 
+    B.part('Suspension')
     # --- suspension & drivetrain (HD: rod ends, twin shocks, brake lines) ---
     for (ax, front) in ((FA, True), (RA, False)):
         for s in (-1, 1):
@@ -748,6 +807,7 @@ def build_dune_reaper():
             B.tube([P(ax + 0.05, s * 0.50, 0.24), P(ax + 0.10, s * 0.76, -0.20)], 0.014, 'Secondary', sides=8)
             # brake line along the lower arm
             B.tube([P(ax - 0.12, s * 0.50, -0.04), P(ax - 0.04, s * 0.62, -0.11), P(ax + 0.03, s * 0.74, -0.15)], 0.008, 'Chrome', sides=8)
+    B.part('Chassis')
     # axles / half shafts / diffs
     B.tube([P(RA, -0.76, -0.04), P(RA + 0.02, 0.0, -0.08), P(RA, 0.76, -0.04)], 0.05, 'Trim', sides=10)
     B.sphere(P(RA + 0.02, 0, -0.08), 0.155, 'Accent', subdiv=3, scale=(1.0, 1.1, 0.9))
@@ -775,15 +835,15 @@ def build_dune_reaper():
         for k in range(9):
             bolt(B, (-1.9 + k * 0.48, s * 0.44, -0.14), (0, 0, 1), 0.012, 0.010, 'Chrome')
 
-    obj = B.finalize(weighted=True)
-    return obj
+    return B
 
 
 # ============================================================================
 #  RIDGE BREAKER - Rally Raid 4x4
 # ============================================================================
 def build_ridge_breaker():
-    B = Builder('SM_RidgeBreaker', hd=True)
+    B = PartProxy('SM_RidgeBreaker', hd=True)
+    B.part('Chassis')
     FA, RA, TH, R = 1.62, -1.58, 0.98, 0.50
 
     # --- chassis rails & skid plates ---
@@ -801,6 +861,7 @@ def build_ridge_breaker():
         for k in range(9):
             bolt(B, (-1.9 + k * 0.48, s * 0.46, -0.175), (0, 0, 1), 0.012, 0.010, 'Chrome')
 
+    B.part('Body')
     # --- main body shell: boxy rally-raid wagon ---
     B.ring_loft_hd([
         (2.24, 0.80, 0.72, 0.02, 0.62, 0.07, 0.08),
@@ -815,6 +876,7 @@ def build_ridge_breaker():
         (-2.26, 0.84, 0.78, 0.02, 0.94, 0.06, 0.10),
     ], 'Paint', ring_pts=56, sub=4)
 
+    B.part('Cabin')
     # greenhouse glass block + roof panel
     B.ring_loft_hd([
         (0.74, 0.96, 0.90, 1.06, 1.115, 0.04, 0.03),
@@ -864,6 +926,7 @@ def build_ridge_breaker():
         B.box(center=(0.62, s * 1.20, 1.24), size=(0.11, 0.18, 0.15), mat='Secondary', bevel=0.035)
         B.box(center=(0.56, s * 1.20, 1.24), size=(0.015, 0.15, 0.115), mat='Chrome', bevel=0.006)
         bolt(B, (0.62, s * 1.20, 1.32), (0, 0, 1), 0.008, 0.007, 'Chrome')
+        B.part('Chassis')
         # rock slider / side step
         B.tube([(0.85, s * 1.06, -0.24), (-1.05, s * 1.06, -0.24)], 0.06, 'Cage', sides=10)
         B.box(center=(-0.10, s * 1.075, -0.20), size=(1.75, 0.20, 0.035), mat='Trim', bevel=0.012)
@@ -876,6 +939,7 @@ def build_ridge_breaker():
         for x in (-0.8, -0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6):
             bolt(B, (x, s * 1.075, -0.171), (0, 0, 1), 0.008, 0.007, 'Chrome')
 
+    B.part('Body')
     # --- front fenders ---
     for s in (-1, 1):
         y0, y1 = (0.64, 1.20) if s > 0 else (-1.20, -0.64)
@@ -906,7 +970,8 @@ def build_ridge_breaker():
         for dy in (-0.13, 0.13):
             bolt(B, (RA - 0.74, s * 1.05 + dy, -0.02), (-1, 0, 0), 0.009, 0.008, 'Trim')
 
-    # --- front end: grille, headlights, bumper, winch ---
+    B.part('FrontEnd')
+    # --- front end: grille, headlights, bumper, winch, bull bar (P16: layered clear of each other) ---
     B.box(center=(2.17, 0, 0.44), size=(0.08, 1.10, 0.40), mat='Black', bevel=0.03, rot=(0, 0.05, 0))
     for k in range(6):
         B.box(center=(2.215, 0, 0.285 + k * 0.062), size=(0.035, 1.02, 0.032), mat='Chrome', bevel=0.012, rot=(0, 0.05, 0))
@@ -928,49 +993,48 @@ def build_ridge_breaker():
             B.tube([(2.288, s * 0.72 + gy, 0.50 - 0.088), (2.288, s * 0.72 + gy, 0.50 + 0.088)], 0.008, 'Trim', sides=8)
         B.box(center=(2.215, s * 0.70, 0.245), size=(0.07, 0.22, 0.055), mat='Tail', bevel=0.018)
         B.box(center=(2.09, s * 0.945, 0.47), size=(0.06, 0.07, 0.18), mat='Tail', bevel=0.018, rot=(0, 0, s * 0.15))
-    # front bumper + bull bar + clamps + bolts
-    B.box(center=(2.33, 0, 0.30), size=(0.20, 1.86, 0.22), mat='Trim', bevel=0.05)
-    B.box(center=(2.34, 0, 0.10), size=(0.26, 1.30, 0.06), mat='Chrome', bevel=0.02)
-    B.tube([(2.43, -0.60, 0.38), (2.40, -0.44, 0.86), (2.40, 0.44, 0.86), (2.43, 0.60, 0.38)], 0.045, 'Cage', sides=10)
-    B.tube([(2.40, -0.44, 0.86), (2.44, 0, 0.62), (2.40, 0.44, 0.86)], 0.036, 'Cage', sides=8)
-    for y in (-0.44, 0.44):
-        clamp(B, (2.40, y, 0.86), (0, 1, 0), 0.045, 0.045, 'Trim')
-        B.sphere((2.40, y, 0.86), 0.052, 'Cage', subdiv=2)
-        B.sphere((2.438, y * 1.32, 0.38), 0.05, 'Cage', subdiv=2)
-    for s in (-1, 1):
-        B.tube([(2.42, s * 0.33, 0.38), (2.41, s * 0.33, 0.80)], 0.036, 'Cage', sides=8)
-        clamp(B, (2.44, 0.09, 0.62), (0, 1, 1), 0.036, 0.04, 'Trim')
-        clamp(B, (2.44, -0.09, 0.62), (0, -1, 1), 0.036, 0.04, 'Trim')
-        B.box(center=(2.43, s * 0.76, 0.30), size=(0.07, 0.14, 0.22), mat='Tail', bevel=0.02)
-        B.tube([(2.37, s * 0.42, 0.05), (2.47, s * 0.42, -0.02), (2.49, s * 0.42, 0.10)], 0.03, 'Chrome', sides=10)
-        # D-ring shackles on bumper
-        B.tube([(2.44, s * 0.86, 0.34), (2.49, s * 0.86, 0.30), (2.51, s * 0.86, 0.22), (2.47, s * 0.86, 0.17), (2.42, s * 0.86, 0.21)],
-               0.018, 'Chrome', sides=10, closed=True)
-        for dz in (-0.07, 0.07):
-            bolt(B, (2.432, s * 0.86, 0.30 + dz), (1, 0, 0), 0.014, 0.012, 'Chrome')
-    # winch with wrapped rope, fairlead rollers, hook
-    B.cyl(P(2.30, -0.22, 0.42), P(2.30, 0.22, 0.42), 0.085, 'Chrome', segs=22)
+    # heavy front bumper beam sitting below the grille line
+    B.box(center=(2.35, 0, 0.215), size=(0.18, 1.86, 0.19), mat='Trim', bevel=0.05)
+    B.box(center=(2.355, 0, 0.085), size=(0.24, 1.30, 0.06), mat='Chrome', bevel=0.02)
+    # winch cradle on top of the bumper beam, drum clear of the grille
+    B.box(center=(2.345, 0, 0.325), size=(0.20, 0.58, 0.03), mat='Chrome', bevel=0.012)
+    B.cyl(P(2.335, -0.22, 0.42), P(2.335, 0.22, 0.42), 0.085, 'Chrome', segs=22)
     for k in range(9):
         yy = -0.19 + k * 0.0475
-        B.cyl(P(2.30, yy - 0.015, 0.42), P(2.30, yy + 0.015, 0.42), 0.094, 'Trim', segs=24)
+        B.cyl(P(2.335, yy - 0.015, 0.42), P(2.335, yy + 0.015, 0.42), 0.094, 'Trim', segs=24)
     for y in (-0.24, 0.24):
-        B.box(center=(2.30, y, 0.42), size=(0.22, 0.05, 0.24), mat='Secondary', bevel=0.025)
+        B.box(center=(2.335, y, 0.42), size=(0.22, 0.05, 0.24), mat='Secondary', bevel=0.025)
         for dz in (-0.085, 0.085):
-            bolt(B, (2.30, y + (0.026 if y > 0 else -0.026), 0.42 + dz), (0, 1 if y > 0 else -1, 0), 0.012, 0.010, 'Chrome')
-    B.box(center=(2.372, 0, 0.42), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
-    B.box(center=(2.372, 0, 0.52), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
-    B.box(center=(2.372, 0, 0.32), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
+            bolt(B, (2.335, y + (0.026 if y > 0 else -0.026), 0.42 + dz), (0, 1 if y > 0 else -1, 0), 0.012, 0.010, 'Chrome')
+    # fairlead rollers + frame at the front edge of the cradle
+    B.box(center=(2.432, 0, 0.42), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
+    B.box(center=(2.432, 0, 0.52), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
+    B.box(center=(2.432, 0, 0.32), size=(0.03, 0.16, 0.03), mat='Trim', bevel=0.008)
     for gy in (-0.062, 0.062):
-        B.cyl(P(2.375, gy, 0.32), P(2.375, gy, 0.52), 0.022, 'Chrome', segs=16)
+        B.cyl(P(2.438, gy, 0.32), P(2.438, gy, 0.52), 0.022, 'Chrome', segs=16)
     for gz in (0.325, 0.515):
-        B.cyl(P(2.375, -0.075, gz), P(2.375, 0.075, gz), 0.022, 'Chrome', segs=16)
-    B.tube([(2.33, 0, 0.42), (2.42, 0, 0.42), (2.445, 0, 0.36), (2.44, 0.01, 0.31), (2.40, 0.02, 0.30), (2.39, 0.02, 0.335)],
+        B.cyl(P(2.438, -0.075, gz), P(2.438, 0.075, gz), 0.022, 'Chrome', segs=16)
+    B.tube([(2.395, 0, 0.42), (2.455, 0, 0.42), (2.475, 0, 0.36), (2.47, 0.01, 0.31), (2.44, 0.02, 0.30), (2.43, 0.02, 0.335)],
            0.011, 'Chrome', sides=10)
-    # fairlead frame bolts
     for dy in (-0.075, 0.075):
         for dz in (-0.10, 0.10):
-            bolt(B, (2.372, dy, 0.42 + dz), (1, 0, 0), 0.010, 0.009, 'Chrome')
+            bolt(B, (2.432, dy, 0.42 + dz), (1, 0, 0), 0.010, 0.009, 'Chrome')
+    # bull bar hoop ahead of the winch, braced back onto the bumper beam
+    B.tube([(2.40, -0.66, 0.20), (2.50, -0.62, 0.86), (2.50, 0.62, 0.86), (2.40, 0.66, 0.20)], 0.045, 'Cage', sides=10)
+    for y in (-0.62, 0.62):
+        B.sphere((2.50, y, 0.86), 0.052, 'Cage', subdiv=2)
+        clamp(B, (2.50, y, 0.86), (0, 1, 0), 0.045, 0.045, 'Trim')
+        B.tube([(2.49, y * 0.99, 0.56), (2.41, y * 1.02, 0.32)], 0.032, 'Cage', sides=8)
+    for s in (-1, 1):
+        B.box(center=(2.425, s * 0.80, 0.245), size=(0.045, 0.14, 0.065), mat='Tail', bevel=0.018)
+        B.tube([(2.39, s * 0.42, 0.06), (2.47, s * 0.42, -0.02), (2.49, s * 0.42, 0.10)], 0.03, 'Chrome', sides=10)
+        # D-ring shackles on bumper
+        B.tube([(2.445, s * 0.86, 0.26), (2.50, s * 0.86, 0.22), (2.52, s * 0.86, 0.14), (2.48, s * 0.86, 0.09), (2.43, s * 0.86, 0.13)],
+               0.018, 'Chrome', sides=10, closed=True)
+        for dz in (-0.07, 0.07):
+            bolt(B, (2.44, s * 0.86, 0.22 + dz), (1, 0, 0), 0.014, 0.012, 'Chrome')
 
+    B.part('Body')
     # --- hood details ---
     B.ring_loft_hd([
         (1.86, 0.46, 0.36, 0.985, 1.04, 0.03, 0.04),
@@ -996,6 +1060,7 @@ def build_ridge_breaker():
         B.tube([(0.59, y + 0.26, 1.41), (0.54, y + 0.37, 1.51)], 0.009, 'Black', sides=8)
         B.cyl(P(0.795, y - 0.09, 1.095), P(0.795, y, 1.095), 0.016, 'Trim', segs=12, smooth=False)
 
+    B.part('Accessory')
     # --- roof rack (HD: clamps, gussets, eyelets) ---
     for s in (-1, 1):
         B.tube([(0.26, s * 0.70, 1.90), (-1.45, s * 0.70, 1.90)], 0.038, 'Cage', sides=10)
@@ -1047,6 +1112,7 @@ def build_ridge_breaker():
     B.cyl(P(-1.42, -0.62, 1.90), P(-1.42, -0.62, 1.93), 0.026, 'Chrome', segs=14)
     B.sphere((-1.52, -0.66, 2.50), 0.013, 'Chrome', subdiv=1)
 
+    B.part('Cabin')
     # --- A-pillar snorkel (right side = +Y) ---
     B.tube([(0.78, 1.04, 0.95), (0.78, 1.07, 1.35), (0.62, 1.03, 1.78), (0.56, 1.01, 1.93)], 0.055, 'Trim', sides=12)
     B.box(center=(0.57, 1.01, 1.99), size=(0.20, 0.12, 0.13), mat='Secondary', bevel=0.035)
@@ -1058,6 +1124,7 @@ def build_ridge_breaker():
     B.box(center=(0.78, 1.04, 1.03), size=(0.16, 0.06, 0.10), mat='Trim', bevel=0.015)
     bolt(B, (0.78, 1.072, 1.03), (0, 1, 0), 0.012, 0.010, 'Chrome')
 
+    B.part('RearEnd')
     # --- rear end: tail lights, spare wheel, roof spoiler, bumper ---
     for s in (-1, 1):
         B.box(center=(-2.20, s * 0.80, 0.66), size=(0.055, 0.20, 0.42), mat='Tail', bevel=0.025)
@@ -1085,9 +1152,11 @@ def build_ridge_breaker():
     B.box(center=(-2.225, 0.05, 0.40), size=(0.05, 0.16, 0.10), mat='Chrome', bevel=0.015)
     for dy in (-0.055, 0.055):
         bolt(B, (-2.25, 0.05 + dy, 0.40), (-1, 0, 0), 0.011, 0.010, 'Chrome')
+    B.part('Body')
     # tailgate hinges + handle
     for y in (-0.5, 0.9):
         B.cyl(P(-2.17, y, 0.86), P(-2.19, y, 0.86), 0.03, 'Chrome', segs=16)
+    B.part('Cabin')
     # rear roof spoiler + bolts + high-stop light
     B.box(center=(-1.88, 0, 1.88), size=(0.42, 1.72, 0.075), mat='Secondary', bevel=0.03, rot=(0, 0.22, 0))
     for s in (-1, 1):
@@ -1102,14 +1171,18 @@ def build_ridge_breaker():
     for dx, dy in ((-0.18, -0.19), (0.18, -0.19), (-0.18, 0.19), (0.18, 0.19)):
         bolt(B, (-0.30 + dx, dy, 1.915), (0, 0, 1), 0.009, 0.008, 'Chrome')
 
-    # rear side ladder (left = -Y) with clamps
+    B.part('Body')
+    # rear side ladder (left = -Y) leaning with the greenhouse tumblehome (P16: top meets the roof rail instead of floating)
     for x in (-1.50, -1.24):
-        B.tube([(x, -1.035, 1.02), (x, -1.0, 1.86)], 0.025, 'Cage', sides=8)
+        B.tube([(x, -1.075, 0.94), (x, -0.855, 1.79)], 0.025, 'Cage', sides=8)
     for k in range(5):
-        z = 1.14 + k * 0.16
-        B.tube([(-1.50, -1.03 + k * 0.008, z), (-1.24, -1.03 + k * 0.008, z)], 0.02, 'Cage', sides=8)
-    for (px, pz) in ((-1.50, 1.06), (-1.24, 1.06), (-1.50, 1.84), (-1.24, 1.84)):
-        clamp(B, (px, -1.035, pz), (0, 0, 1), 0.026, 0.03, 'Trim')
+        t = (k + 0.5) / 5.0
+        z = 0.98 + t * 0.76
+        y = -1.075 + t * 0.22
+        B.tube([(-1.50, y, z), (-1.24, y, z)], 0.02, 'Cage', sides=8)
+    for (px, pz) in ((-1.50, 0.98), (-1.24, 0.98)):
+        clamp(B, (px, -1.07, pz), (0, 0, 1), 0.026, 0.03, 'Trim')
+    B.part('Chassis')
     # side exhaust (left side) with perforated heat shield + clamp
     B.cyl(P(-0.72, -1.04, -0.14), P(-0.72, -1.24, -0.14), 0.07, 'Chrome', segs=18)
     B.cyl(P(-0.72, -1.24, -0.14), P(-0.72, -1.265, -0.14), 0.055, 'Black', segs=16)
@@ -1118,6 +1191,7 @@ def build_ridge_breaker():
         B.box(center=(-0.84 + k * 0.08, -1.13, -0.052), size=(0.05, 0.16, 0.008), mat='Trim', bevel=0.002)
     clamp(B, (-0.72, -1.065, -0.14), (0, 1, 0), 0.072, 0.03, 'Trim')
 
+    B.part('Suspension')
     # --- suspension & axles (HD) ---
     for (ax, front) in ((FA, True), (RA, False)):
         for s in (-1, 1):
@@ -1140,6 +1214,7 @@ def build_ridge_breaker():
             coilover(B, P(ax + (0.30 if front else -0.31), s * 0.58, 0.55), P(ax + 0.04, s * 0.81, -0.14), 'Secondary', 'Chrome',
                      r=0.028, spring_r=0.052, turns=9, wire=0.011)
             B.tube([P(ax - 0.14, s * 0.52, -0.06), P(ax - 0.05, s * 0.66, -0.12), P(ax + 0.03, s * 0.79, -0.16)], 0.009, 'Chrome', sides=8)
+    B.part('Chassis')
     B.tube([P(FA, -0.80, -0.04), P(FA + 0.02, 0, -0.08), P(FA, 0.80, -0.04)], 0.055, 'Trim', sides=10)
     B.sphere(P(FA + 0.02, 0, -0.08), 0.16, 'Accent', subdiv=3, scale=(1.0, 1.05, 0.9))
     ring_bolts(B, (FA + 0.18, 0, -0.08), (1, 0, 0), 0.07, 12, r=0.010, h=0.009, mat='Chrome', phase=0.2)
@@ -1153,21 +1228,22 @@ def build_ridge_breaker():
         for ux in (0.38, -0.92):
             B.sphere((ux, s * 0.36, -0.30), 0.075, 'Trim', subdiv=2)
     B.box(center=(FA - 0.18, 0, -0.20), size=(0.11, 0.92, 0.065), mat='Chrome', bevel=0.018)
+    B.part('Body')
     # fuel filler on rear quarter (HD cap)
     B.cyl(P(-1.55, 1.05, 0.92), P(-1.55, 1.085, 0.92), 0.085, 'Chrome', segs=24)
     B.cyl(P(-1.55, 1.085, 0.92), P(-1.55, 1.095, 0.92), 0.058, 'Secondary', segs=24)
     ring_bolts(B, (-1.55, 1.087, 0.92), (0, 1, 0), 0.071, 8, r=0.007, h=0.006, mat='Trim', washer=False)
     B.box(center=(-1.55, 1.100, 0.92), size=(0.09, 0.015, 0.02), mat='Chrome', bevel=0.005)
 
-    obj = B.finalize(weighted=True)
-    return obj
+    return B
 
 
 # ============================================================================
 #  SAND VIPER - Mid-engine Dune Buggy
 # ============================================================================
 def build_sand_viper():
-    B = Builder('SM_SandViper', hd=True)
+    B = PartProxy('SM_SandViper', hd=True)
+    B.part('Chassis')
     FA, RA, TH, R = 1.35, -1.30, 0.86, 0.44
 
     # --- tubular space frame ---
@@ -1212,6 +1288,7 @@ def build_sand_viper():
             B.box(center=(gx + 0.07, s * 0.46, gz + 0.05), size=(0.08, 0.02, 0.07), mat='Trim', bevel=0.008)
             bolt(B, (gx + 0.07, s * 0.472, gz + 0.05), (0, s, 0), 0.010, 0.009, 'Chrome')
 
+    B.part('Body')
     # --- nose cone / front bodywork (HD shell) ---
     B.ring_loft_hd([
         (2.00, 0.16, 0.10, -0.02, 0.09, 0.03, 0.02),
@@ -1221,6 +1298,7 @@ def build_sand_viper():
         (0.88, 0.72, 0.62, -0.16, 0.58, 0.06, 0.10),
         (0.66, 0.74, 0.66, -0.16, 0.64, 0.06, 0.10),
     ], 'Paint', ring_pts=56, sub=4)
+    B.part('FrontEnd')
     # front splitter / canards + bolts
     B.box(center=(1.90, 0, -0.085), size=(0.72, 1.36, 0.04), mat='Carbon', bevel=0.02, rot=(0, 0.08, 0))
     B.box(center=(2.16, 0, -0.055), size=(0.18, 1.28, 0.035), mat='Carbon', bevel=0.015, rot=(0, 0.10, 0))
@@ -1236,6 +1314,7 @@ def build_sand_viper():
         B.box(center=(1.93, s * 0.80, 0.095), size=(0.15, 0.19, 0.022), mat='Carbon', bevel=0.01, rot=(s * 0.25, 0.22, s * 0.35))
         for dx in (-0.05, 0.05):
             bolt(B, (1.99 + dx, s * 0.72, 0.036), (0, 0, 1), 0.008, 0.007, 'Chrome')
+    B.part('Body')
     # front nostrils / cooling ducts (louvered)
     for s in (-1, 1):
         louver(B, (1.67, s * 0.255, 0.345), (0.30, 0.22, 0.03), 5, rot=(0, 0.325, 0), tilt=0.5)
@@ -1265,9 +1344,11 @@ def build_sand_viper():
         B.arch(cx=FA, cz=0.0, r_in=0.505, r_out=0.52, y0=y0 * 0.88, y1=y1 * 0.93, a0=-10, a1=190, mat='Black', steps=22, taper=0.05)
         B.arch(cx=FA, cz=0.0, r_in=0.515, r_out=0.615, y0=y0, y1=y1, a0=-10, a1=190, mat='Paint', steps=26, taper=0.36)
         arc_bolts(B, FA, 0.0, 0.565, s * 0.885, -4, 184, 14, n_dir=(0, s, 0), r=0.009, h=0.008, mat='Trim')
-        for (sx, sz) in ((FA + 0.26, 0.33), (FA - 0.26, 0.35)):
-            B.tube([(sx, s * 0.68, sz), (sx, s * 0.855, sz + 0.02)], 0.014, 'Carbon', sides=8)
+        # fender stays root into the nose shell and meet the arch crown (P16: no floating ends)
+        for (sx, sz) in ((FA + 0.26, 0.497), (FA - 0.26, 0.497)):
+            B.tube([(sx, s * 0.40, sz - 0.06), (sx, s * 0.875, sz + 0.01)], 0.014, 'Carbon', sides=8)
 
+    B.part('Cabin')
     # --- cockpit canopy (HD glass + frame) ---
     B.ring_loft_hd([
         (0.76, 0.56, 0.52, 0.42, 0.50, 0.03, 0.03),
@@ -1283,22 +1364,22 @@ def build_sand_viper():
         for (gx, gz, gy) in ((0.52, 0.93, 0.40), (0.05, 1.085, 0.375), (-0.42, 1.055, 0.385), (-0.68, 0.84, 0.40)):
             B.sphere((gx, s * gy, gz), 0.04, 'Carbon', subdiv=2)
         clamp(B, (0.29, s * 0.388, 1.01), (-0.47, s * -0.025, 0.155), 0.034, 0.035, 'Trim')
-        # canopy hinge + latch handle + gas strut ball
-        B.box(center=(0.10, s * 0.575, 0.72), size=(0.38, 0.03, 0.035), mat='Chrome', bevel=0.012)
-        B.box(center=(0.32, s * 0.575, 0.50), size=(0.075, 0.035, 0.06), mat='Trim', bevel=0.015)
-        bolt(B, (0.32, s * 0.594, 0.50), (0, s, 0), 0.010, 0.009, 'Chrome')
-        bolt(B, (0.20, s * 0.594, 0.72), (0, s, 0), 0.009, 0.008, 'Chrome')
-        bolt(B, (0.0, s * 0.594, 0.72), (0, s, 0), 0.009, 0.008, 'Chrome')
-        B.sphere((0.46, s * 0.60, 0.84), 0.022, 'Chrome', subdiv=1)
-        # A pillar mirrors / cameras
-        B.tube([(0.64, s * 0.58, 0.76), (0.68, s * 0.80, 0.78)], 0.02, 'Carbon', sides=8)
+        # canopy hinge + latch handle + gas strut ball (P16: seated on the canopy skin)
+        B.box(center=(0.10, s * 0.515, 0.70), size=(0.38, 0.03, 0.035), mat='Chrome', bevel=0.012)
+        B.box(center=(0.32, s * 0.565, 0.50), size=(0.075, 0.035, 0.06), mat='Trim', bevel=0.015)
+        bolt(B, (0.32, s * 0.583, 0.50), (0, s, 0), 0.010, 0.009, 'Chrome')
+        bolt(B, (0.20, s * 0.533, 0.70), (0, s, 0), 0.009, 0.008, 'Chrome')
+        bolt(B, (0.0, s * 0.533, 0.70), (0, s, 0), 0.009, 0.008, 'Chrome')
+        B.sphere((0.46, s * 0.565, 0.80), 0.022, 'Chrome', subdiv=1)
+        # A pillar mirrors / cameras (P16: arm starts on the canopy frame)
+        B.tube([(0.62, s * 0.46, 0.74), (0.68, s * 0.80, 0.78)], 0.02, 'Carbon', sides=8)
         B.box(center=(0.70, s * 0.84, 0.79), size=(0.09, 0.11, 0.085), mat='Paint', bevel=0.03)
         B.box(center=(0.648, s * 0.84, 0.79), size=(0.012, 0.085, 0.065), mat='Chrome', bevel=0.005)
     B.tube([(0.05, 0, 1.10), (-0.42, 0, 1.075)], 0.028, 'Carbon', sides=8)
     # single central wiper + pivot
     B.cyl(P(0.765, 0, 0.505), P(0.80, 0, 0.505), 0.018, 'Trim', segs=12, smooth=False)
-    B.tube([(0.785, 0.0, 0.52), (0.63, 0.13, 0.84), (0.56, 0.19, 0.90)], 0.011, 'Trim', sides=8)
-    B.tube([(0.57, 0.20, 0.905), (0.43, 0.30, 0.975)], 0.008, 'Black', sides=8)
+    B.tube([(0.785, 0.0, 0.515), (0.655, 0.095, 0.72), (0.565, 0.15, 0.86)], 0.011, 'Trim', sides=8)
+    B.tube([(0.565, 0.155, 0.865), (0.455, 0.235, 0.985)], 0.008, 'Black', sides=8)
     # roof scoop (HD shell) + intake mesh + rivets
     B.ring_loft_hd([
         (0.34, 0.14, 0.10, 0.955, 1.00, 0.025, 0.025),
@@ -1312,6 +1393,7 @@ def build_sand_viper():
     for s in (-1, 1):
         rivets(B, (0.26, s * 0.155, 1.07), (-0.50, s * 0.152, 1.06), 7, (0, s * 0.6, 0.8), r=0.008, mat='Trim')
 
+    B.part('Body')
     # --- side pods with intakes (no graphics geometry) ---
     for s in (-1, 1):
         yc = s * 0.69
@@ -1340,13 +1422,14 @@ def build_sand_viper():
         for k in range(4):
             bolt(B, (-0.5 + k * 0.30, s * 0.845, 0.248), (0, s, 0), 0.010, 0.008, 'Chrome')
 
-    # --- rear fenders ---
+    # --- rear fenders (P16: inner lip tucked onto the engine cover) ---
     for s in (-1, 1):
-        y0, y1 = (0.55, 1.06) if s > 0 else (-1.06, -0.55)
+        y0, y1 = (0.46, 1.06) if s > 0 else (-1.06, -0.46)
         B.arch(cx=RA, cz=0.0, r_in=0.49, r_out=0.505, y0=y0 * 0.88, y1=y1 * 0.93, a0=0, a1=180, mat='Black', steps=22, taper=0.05)
         B.arch(cx=RA, cz=0.0, r_in=0.50, r_out=0.62, y0=y0, y1=y1, a0=0, a1=180, mat='Paint', steps=26, taper=0.32)
         arc_bolts(B, RA, 0.0, 0.57, s * 0.915, 4, 176, 14, n_dir=(0, s, 0), r=0.009, h=0.008, mat='Trim')
 
+    B.part('Deck')
     # --- engine bay & exhaust ---
     B.ring_loft_hd([
         (-0.72, 0.48, 0.44, 0.52, 0.72, 0.03, 0.04),
@@ -1398,6 +1481,7 @@ def build_sand_viper():
         B.cyl(P(-1.60, s * 0.56, 0.36), P(-1.63, s * 0.565, 0.36), 0.032, 'Black', segs=16)
         ring_bolts(B, (-1.60, s * 0.545, 0.36), (0, s, 0), 0.040, 6, r=0.007, h=0.006, mat='Trim', washer=False)
 
+    B.part('Accessory')
     # --- rear wing (multi-element, endplate fasteners) ---
     B.box(center=(-1.76, 0, 1.17), size=(0.46, 1.70, 0.055), mat='Carbon', bevel=0.025, rot=(0, 0.16, 0))
     B.box(center=(-1.93, 0, 1.22), size=(0.10, 1.70, 0.035), mat='Paint', bevel=0.015, rot=(0, 0.42, 0))
@@ -1411,10 +1495,10 @@ def build_sand_viper():
             bolt(B, (bx, s * 0.894, 1.04 + (bx + 1.82) * 0.1), (0, s, 0), 0.011, 0.009, 'Chrome')
         for bx in (-1.62, -1.95):
             B.box(center=(bx, s * 0.858, 1.175 + (bx + 1.82) * 0.1), size=(0.06, 0.03, 0.10), mat='Chrome', bevel=0.01)
-        # wing pylons (swan neck)
-        B.tube([(-1.68, s * 0.42, 0.92), (-1.74, s * 0.42, 1.18), (-1.72, s * 0.42, 1.26), (-1.60, s * 0.42, 1.22)], 0.04, 'Cage', sides=10)
-        B.tube([(-1.35, s * 0.40, 0.74), (-1.70, s * 0.42, 0.96)], 0.036, 'Cage', sides=10)
-        B.sphere((-1.70, s * 0.42, 0.96), 0.048, 'Cage', subdiv=2)
+        # wing pylons (swan neck) rooted on the engine cover top (P16: no longer floating in mid-air)
+        B.tube([(-1.42, s * 0.30, 0.58), (-1.62, s * 0.40, 0.92), (-1.74, s * 0.42, 1.18), (-1.72, s * 0.42, 1.26), (-1.60, s * 0.42, 1.22)], 0.04, 'Cage', sides=10)
+        B.sphere((-1.42, s * 0.30, 0.58), 0.056, 'Cage', subdiv=2)
+        B.sphere((-1.62, s * 0.40, 0.92), 0.048, 'Cage', subdiv=2)
         B.box(center=(-1.74, s * 0.42, 1.245), size=(0.10, 0.03, 0.08), mat='Chrome', bevel=0.01)
         bolt(B, (-1.74, s * 0.438, 1.26), (0, s, 0), 0.010, 0.009, 'Chrome')
         # gurney flap ribs
@@ -1424,6 +1508,7 @@ def build_sand_viper():
     for gy in (-0.60, 0.60, 0.0):
         B.box(center=(-1.78, gy, 1.20), size=(0.34, 0.014, 0.07), mat='Carbon', bevel=0.005, rot=(0, 0.16, 0))
 
+    B.part('RearEnd')
     # --- rear diffuser + bumper ---
     B.box(center=(-1.72, 0, 0.11), size=(0.42, 1.28, 0.045), mat='Carbon', bevel=0.02, rot=(0, -0.30, 0))
     for y in (-0.52, -0.26, 0.0, 0.26, 0.52):
@@ -1443,6 +1528,7 @@ def build_sand_viper():
     B.tube([(-1.74, 0.0, 0.30), (-1.84, 0.0, 0.30), (-1.86, 0.0, 0.26), (-1.82, 0.0, 0.23), (-1.78, 0.0, 0.26)],
            0.014, 'Accent', sides=10, closed=True)
 
+    B.part('Suspension')
     # --- suspension (HD: rod ends, twin shocks, brake lines) ---
     for (ax, front) in ((FA, True), (RA, False)):
         for s in (-1, 1):
@@ -1466,6 +1552,7 @@ def build_sand_viper():
             B.tube([P(ax - 0.10, s * 0.42, -0.08), P(ax - 0.03, s * 0.56, -0.10), P(ax + 0.02, s * 0.70, -0.13)], 0.007, 'Chrome', sides=8)
             # pushrod
             B.tube([P(ax, s * 0.72, -0.12), P(ax + (0.30 if front else -0.26), s * 0.42, 0.16)], 0.018, 'Chrome', sides=8)
+    B.part('Chassis')
     # front steering rack + rear half shafts
     B.box(center=(FA - 0.14, 0, -0.17), size=(0.08, 0.80, 0.055), mat='Chrome', bevel=0.015)
     B.tube([P(FA, -0.72, -0.04), P(FA - 0.06, 0, -0.11), P(FA, 0.72, -0.04)], 0.03, 'Chrome', sides=10)
@@ -1474,14 +1561,14 @@ def build_sand_viper():
     for s in (-1, 1):
         bolt(B, (RA + 0.152, s * 0.06, 0.04), (1, 0, 0), 0.014, 0.012, 'Chrome')
         bolt(B, (RA - 0.152, s * 0.06, 0.04), (-1, 0, 0), 0.014, 0.012, 'Chrome')
+    B.part('FrontEnd')
     # front crash structure + tow loop
     B.tube([(2.02, -0.20, -0.06), (2.28, 0, -0.04), (2.02, 0.20, -0.06)], 0.03, 'Carbon', sides=10)
     B.tube([(2.20, 0.0, -0.01), (2.27, 0.0, 0.01), (2.28, 0.0, 0.05), (2.23, 0.0, 0.065), (2.20, 0.0, 0.03)],
            0.013, 'Accent', sides=10, closed=True)
     B.box(center=(2.19, 0, -0.045), size=(0.08, 0.10, 0.03), mat='Trim', bevel=0.01)
 
-    obj = B.finalize(weighted=True)
-    return obj
+    return B
 
 
 # ============================================================================
@@ -1563,39 +1650,50 @@ def main():
     ]
     wheels = [w for _, w in wheel_specs]
 
-    # --- bodies ---
-    cars = [
+    # --- bodies: built part-by-part (PartProxy); combined mesh is used for the atlas bake + previews ---
+    proxies = [
         ('DuneReaper', build_dune_reaper(), dict(ground_z=-0.46, focal=58, distance=11.2, target=(0.0, 0.0, 0.10))),
         ('RidgeBreaker', build_ridge_breaker(), dict(ground_z=-0.50, focal=58, distance=12.2, target=(0.0, 0.0, 0.20))),
         ('SandViper', build_sand_viper(), dict(ground_z=-0.44, focal=58, distance=10.8, target=(0.0, 0.0, 0.12))),
     ]
+    cars = []
+    for ckey, proxy, rinfo in proxies:
+        parts = proxy.finalize_parts(weighted=True)
+        combined = proxy.finalize(weighted=True)
+        cars.append((ckey, combined, rinfo, parts))
     print('[FuelRace] geometry built in %.1fs' % (time.time() - t0))
+    for ckey, _obj, _ri, parts in cars:
+        print('[FuelRace] %s parts: %s' % (ckey, ', '.join('%s(%d faces)' % (s, len(p.data.polygons)) for s, p in parts)))
 
     # --- box-projected UVs must exist BEFORE FBX export (bake re-applies them idempotently) ---
     wviews = vt.wheel_views(2048)
     for _wkey, w in wheel_specs:
         vt.apply_box_uv(w, wviews)
-    for _ckey, obj, _rinfo in cars:
+    for _ckey, obj, _rinfo, _parts in cars:
         vt.apply_box_uv(obj, vt.car_views(4096))
 
     # --- export FBX (before any preview material swapping) ---
     for wkey, w in wheel_specs:
         export_fbx(w, os.path.join(MESH_DIR, w.name + '.fbx'))
-    for ckey, obj, rinfo in cars:
+    cviews = vt.car_views(4096)
+    for ckey, obj, rinfo, parts in cars:
         export_fbx(obj, os.path.join(MESH_DIR, obj.name + '.fbx'))
+        for slot, pobj in parts:
+            vt.apply_box_uv(pobj, cviews)   # world-space box UVs -> identical atlas mapping as the combined bake
+            export_fbx(pobj, os.path.join(MESH_DIR, pobj.name + '.fbx'))
 
     # --- bake PBR textures ---
     if do_bake:
         t1 = time.time()
         for wkey, w in wheel_specs:
             vt.bake_wheel(w, wkey, WHEEL_CFG[wkey], WHEEL_TEX_DIR, dict(atlas=2048))
-        for ckey, obj, rinfo in cars:
+        for ckey, obj, rinfo, _parts in cars:
             vt.bake_car(obj, ckey, LIVERIES[ckey], TEX_DIR, CAR_CFG[ckey])
         print('[FuelRace] textures baked in %.1fs' % (time.time() - t1))
 
     # --- preview renders (with baked PBR livery 0) ---
     if do_render:
-        for ckey, obj, rinfo in cars:
+        for ckey, obj, rinfo, _parts in cars:
             bcp = os.path.join(TEX_DIR, 'T_Car%s_BC_0.png' % ckey)
             if os.path.exists(bcp):
                 prev = _apply_preview(obj, (bcp, os.path.join(TEX_DIR, 'T_Car%s_N.png' % ckey),
