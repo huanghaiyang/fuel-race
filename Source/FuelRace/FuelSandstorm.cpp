@@ -63,6 +63,7 @@ void UFuelSandstormComponent::UpdateEngine(float Dt, const FVector& CamPosCm, co
 			if (EngineActor)
 			{
 				EngineActor->InitProduction(CamPosCm, CamFwdW, WindCmS);
+				EngineActor->SetTornadoMode(TornadoMode);
 				EngineActor->UpdateProduction(CamPosCm, CamFwdW, WindCmS, Fade);
 			}
 			bStormLatched = true;
@@ -85,6 +86,12 @@ void UFuelSandstormComponent::UpdateEngine(float Dt, const FVector& CamPosCm, co
 			}
 		}
 	}
+}
+
+void UFuelSandstormComponent::SetTornadoMode(int32 Mode)
+{
+	TornadoMode = FMath::Clamp(Mode, 0, 2);
+	if (EngineActor) EngineActor->SetTornadoMode(TornadoMode);
 }
 
 FVector UFuelSandstormComponent::GetVehicleWindAccelM(const FVector& PosCm) const

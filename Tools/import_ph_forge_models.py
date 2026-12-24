@@ -101,12 +101,12 @@ def mul(mat, a, b, x, y):
 def tex_param(mat, pname, tex, sampler, x, y):
     e = expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, x, y)
     e.set_editor_property('parameter_name', pname)
-    if tex:
-        e.set_editor_property('texture', tex)
     try:
         e.set_editor_property('sampler_type', sampler)
     except Exception as ex:
         log('sampler %s: %s' % (pname, ex))
+    if tex:
+        e.set_editor_property('texture', tex)
     return e
 
 
@@ -128,7 +128,7 @@ def build_foliage_material(default_alpha):
     MEL.connect_material_expressions(uvm, '', tex, 'UVs')
     tint = vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -760, 40)
     bc = mul(m, tex, tint, -420, -110)
-    MEL.connect_material_property(bc, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    # (P12: base colour is wired after the AO cavity multiply further down)
     nrm_default = EAL.load_asset('/Engine/EngineMaterials/DefaultNormal')
     if nrm_default is None:
         nrm_default = EAL.load_asset(BASE + '/Textures/T_FH_Boulder01_diff_N')
@@ -141,9 +141,47 @@ def build_foliage_material(default_alpha):
     MEL.connect_material_expressions(uvm, '', alp, 'UVs')
     MEL.connect_material_property(alp, 'R', unreal.MaterialProperty.MP_OPACITY_MASK)
     rg = scalar_param(m, 'Roughness', 0.85, -760, 220)
-    MEL.connect_material_property(rg, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    sp = const(m, 0.22, -420, 250)
-    MEL.connect_material_property(sp, '', unreal.MaterialProperty.MP_SPECULAR)
+    # P12: real per-model ARM map (R = roughness, G = AO, B = metallic; T_FH_*_diff_arm) replaces the 0.85 constant;
+    # flat fallback T_Sinai_Flat_R (R 0.88, AO 1, metal 0) for models without an arm map.
+    rt = tex_param(m, 'RoughTex', EAL.load_asset(BASE + '/Textures/T_Sinai_Flat_R'),
+                   unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -760, 900)
+    MEL.connect_material_expressions(uvm, '', rt, 'UVs')
+    rch = expr(m, unreal.MaterialExpressionComponentMask, -520, 860)
+    rch.set_editor_property('r', True); rch.set_editor_property('g', False)
+    rch.set_editor_property('b', False); rch.set_editor_property('a', False)
+    MEL.connect_material_expressions(rt, '', rch, '')
+    gch = expr(m, unreal.MaterialExpressionComponentMask, -520, 940)
+    gch.set_editor_property('r', False); gch.set_editor_property('g', True)
+    gch.set_editor_property('b', False); gch.set_editor_property('a', False)
+    MEL.connect_material_expressions(rt, '', gch, '')
+    bch = expr(m, unreal.MaterialExpressionComponentMask, -520, 1020)
+    bch.set_editor_property('r', False); bch.set_editor_property('g', False)
+    bch.set_editor_property('b', True); bch.set_editor_property('a', False)
+    MEL.connect_material_expressions(rt, '', bch, '')
+    rough_mul = scalar_param(m, 'RoughMul', 1.0, -520, 1100)
+    r0 = mul(m, rch, rough_mul, -340, 860)
+    rsat = expr(m, unreal.MaterialExpressionSaturate, -200, 860)
+    MEL.connect_material_expressions(r0, '', rsat, '')
+    MEL.connect_material_property(rsat, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    ao_str = scalar_param(m, 'AOStrength', 1.0, -520, 1180)
+    one = const(m, 1.0, -520, 1260)
+    ao_lerp = expr(m, unreal.MaterialExpressionLinearInterpolate, -340, 1140)
+    MEL.connect_material_expressions(one, '', ao_lerp, 'A')
+    MEL.connect_material_expressions(gch, '', ao_lerp, 'B')
+    MEL.connect_material_expressions(ao_str, '', ao_lerp, 'Alpha')
+    MEL.connect_material_property(ao_lerp, '', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    ao_cav = scalar_param(m, 'AOCavity', 0.38, -520, 1340)
+    cav = expr(m, unreal.MaterialExpressionLinearInterpolate, -340, 1300)
+    MEL.connect_material_expressions(one, '', cav, 'A')
+    MEL.connect_material_expressions(gch, '', cav, 'B')
+    MEL.connect_material_expressions(ao_cav, '', cav, 'Alpha')
+    bc_cav = mul(m, bc, cav, -120, -110)
+    MEL.connect_material_property(bc_cav, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    _ = rg  # kept as a parameter so any legacy MID that sets Roughness stays valid
+    met_mul = scalar_param(m, 'MetalMul', 1.0, -520, 1420)
+    mt = mul(m, bch, met_mul, -340, 1420)
+    MEL.connect_material_property(mt, '', unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(scalar_param(m, 'Specular', 0.30, -420, 250), '', unreal.MaterialProperty.MP_SPECULAR)
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh'):
         try:
             m.set_editor_property(prop, True)
@@ -164,6 +202,12 @@ def main():
         ids = set(only.split(','))
         recs = [r for r in recs if r['id'] in ids]
     log('manifest models=%d' % len(recs))
+
+    # P12 material-only refresh (no mesh / texture re-import): FR_PHFH_MAT_ONLY=1
+    if os.environ.get('FR_PHFH_MAT_ONLY'):
+        build_foliage_material(EAL.load_asset(BASE + '/Textures/T_FH_WildRooibosBush_diff_alpha'))
+        log('MAT-ONLY done')
+        return
 
     # 1) textures -------------------------------------------------------------
     tex_count = 0

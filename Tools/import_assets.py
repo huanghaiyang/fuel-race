@@ -33,6 +33,11 @@ def step(name, fn):
 def import_meshes():
     src_dir = os.path.join(RAW, 'Meshes')
     files = sorted(f for f in os.listdir(src_dir) if f.lower().endswith('.fbx'))
+    # Optional subset filter (comma separated name substrings): FR_IMPORT_MESH_FILTER=SM_DuneReaper,SM_Wheel_
+    mesh_filter = [s.strip().lower() for s in os.environ.get('FR_IMPORT_MESH_FILTER', '').split(',') if s.strip()]
+    if mesh_filter:
+        files = [f for f in files if any(s in f.lower() for s in mesh_filter)]
+        log('MESH filter %s -> %d files' % (','.join(mesh_filter), len(files)))
     for fn in files:
         name = os.path.splitext(fn)[0]
         task = unreal.AssetImportTask()
@@ -115,6 +120,11 @@ def import_textures():
             if fn.lower().endswith('.png'):
                 files.append(os.path.join(base, fn))
     files.sort()
+    # Optional subset filter (comma separated path substrings, e.g. FR_TEXTURE_FILTER=Textures/Vehicles,Textures/Wheels)
+    tex_filter = [s.strip().replace('\\', '/').lower() for s in os.environ.get('FR_TEXTURE_FILTER', '').split(',') if s.strip()]
+    if tex_filter:
+        files = [fp for fp in files if any(s in fp.replace('\\', '/').lower() for s in tex_filter)]
+        log('TEXTURE filter %s -> %d files' % (','.join(tex_filter), len(files)))
     tasks = []
     for fp in files:
         fn = os.path.basename(fp)

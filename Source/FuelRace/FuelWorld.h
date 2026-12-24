@@ -61,6 +61,9 @@ public:
 	/** Runs build step Step (0-based, once each, in ascending order). Blocking: heavy steps can take seconds. */
 	void RunBuildStep(int32 Step);
 	void SetWeather(EFuelWeather InWeather, bool bInstant);
+	/** P16 pre-event environment override: cloud coverage bias (-0.4..+0.5), wind multiplier (0.5..1.5) and tornado mode
+	 *  (0 OFF / 1 STANDARD / 2 STRONG). Persists across later SetWeather calls (the bias is re-applied to the target). */
+	void SetEnvOverride(float InCloudBias, float InWindScale, int32 InTornadoMode);
 	void ShowRoute(int32 EventIdx);
 	void SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVisible);
 	void SetCachesVisible(bool bVisible);
@@ -167,6 +170,9 @@ protected:
 	// P4: post-process heat-haze blendable (M_HeatHaze MID) attached to the unbound FUEL post process volume.
 	UPROPERTY() TObjectPtr<UMaterialInterface> HeatHazeMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
+	// P14: night-sky starfield post-process blendable (M_FuelStars MID; Night + camera basis written every frame).
+	UPROPERTY() TObjectPtr<UMaterialInterface> StarMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> StarMID;
 	// P6: wind-driven sand-flow shader driver (MPC_FuelWind, sampled by M_SinaiTerrain for ripple creep / gust sheets /
 	// saltation streaks / spindrift). Written every frame in UpdateWeatherVisuals from the weather wind vector.
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> WindMPC;
@@ -320,6 +326,10 @@ private:
 	int32 WheelDustWheel = 0;
 
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
+	// P16 pre-event environment override (see SetEnvOverride): cloud coverage bias, wind multiplier, tornado mode.
+	float EnvCloudBias = 0.f;
+	float EnvWindScale = 1.f;
+	int32 EnvTornadoMode = 1;
 	// ---- 24h clock + weather schedule state ----
 	float TimeOfDayHours = 8.5f;       // game hours [0,24)
 	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)

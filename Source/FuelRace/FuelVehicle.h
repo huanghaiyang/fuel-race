@@ -44,6 +44,14 @@ public:
 	void SetPlayerTuning(float InFOV, float InSteerSens, bool bInAssist) { TunedFOV = FMath::Clamp(InFOV, 60.f, 110.f); TunedSens = FMath::Clamp(InSteerSens, 0.4f, 1.6f); bAssist = bInAssist; }
 	/** P1: garage upgrades (0..3 each) -> engine / tyres / nitro multipliers. */
 	void SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv);
+	/** P16: manual garage tuning (live). Passing nullptr (or all defaults) restores the stock setup. */
+	void SetTuning(const FVehicleTuning& InTuning);
+	/** P16: modular part-pack state (fuel: lightweight aero pack hides the accessory mesh and drops 18 kg). */
+	void SetPartsConfig(int32 InAeroOption);
+	/** P16: number of modular part components currently assembled (0 when falling back to the combined mesh). */
+	int32 GetPartComponentCount() const { return PartMeshes.Num(); }
+	/** P16: true when this vehicle was assembled from the modular part meshes (SM_<Car>_<Slot>). */
+	bool IsPartAssembled() const { return bPartAssembled; }
 	/** P1: vehicle-to-vehicle bump: push velocity along DirXY, kick yaw and shake the camera. */
 	void ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick = 0.f);
 	/** P0: hard positional separation from another car (metres, XY only). Keeps capsules from interpenetrating. */
@@ -126,6 +134,10 @@ public:
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> RootScene;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> BodyMesh;
+	// P16: modular part assembly. BodyRoot carries the body-mesh + part components so the ride-height tuning
+	// (and the spring rest-length preview) can move the whole body without touching the wheels.
+	UPROPERTY() TObjectPtr<USceneComponent> BodyRoot;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PartMeshes;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WheelMeshes;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> FlameMeshes;
 	UPROPERTY() TObjectPtr<UCameraComponent> CameraComp;
@@ -150,6 +162,8 @@ private:
 	void SetupAudio();
 	void UpdateHeadlights();
 	float SpecFrontSafe() const;
+	/** P16: effective spring rest length after the ride-height tuning offset (metres). */
+	float EffRestLength() const { return GetSpec().RestLength + Tuning.RideHeightCm * 0.01f; }
 
 	// Configuration
 	int32 VehicleType = 0;
@@ -217,6 +231,11 @@ private:
 	int32 UpgEngine = 0;
 	int32 UpgTires = 0;
 	int32 UpgNitro = 0;
+	// P16 tuning / modular parts state
+	FVehicleTuning Tuning;
+	int32 AeroPackOption = 0;
+	bool bPartAssembled = false;
+	void UpdateBodyHeight();
 	float Damage = 0.f;
 	float ShowroomTime = 0.f;
 	FVector SmoothedCamPos = FVector::ZeroVector;

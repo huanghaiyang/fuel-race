@@ -39,6 +39,9 @@ enum class EFuelPage : uint8
 	Locations,
 	Events,
 	Garage,
+	Tune,
+	Parts,
+	EventEnv,
 	Pause,
 	Results,
 	Options
@@ -121,6 +124,42 @@ public:
 	int32 GarageUpgradeSlot = 0;     // 0 engine, 1 tyres, 2 nitro
 	float StageStartRaceTime = 0.f;
 	float CarContactCooldown = 0.f;
+
+	// ---- P16: garage tuning workshop / parts bin / pre-event environment setup ----
+	int32 TuneSlider = 0;            // selected tuning slider (FuelTune::ESlider)
+	int32 PartsSlot = 0;             // selected part slot (FuelParts::ESlot)
+	int32 EnvRow = 0;                // selected row on the Event Setup screen (0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 RESET, 6 START)
+	/** Decoded physical tuning of Vehicle from the saved sliders (+ equipped aero pack). */
+	FVehicleTuning GetTuningFor(int32 Vehicle) const;
+	int32 GetPartOption(int32 Vehicle, int32 Slot) const;
+	void SetPartOption(int32 Vehicle, int32 Slot, int32 Option);
+	/** Push the saved tuning / part pack / upgrade levels of GarageVehicle onto the showroom vehicle (live preview). */
+	void ApplyGarageSetupToShowroom();
+	/** Adjust the selected tuning slider by Delta (normalised 0..1). */
+	void AdjustTuneSlider(float Delta);
+	/** Apply the tuning preset to the garage vehicle (PresetIdx 0..2, or cycle when bCycle). */
+	void ApplyTunePreset(int32 PresetIdx, bool bCycle = false);
+	/** Restore stock tuning (all sliders 0.5) for the garage vehicle. */
+	void ResetGarageTuning();
+	/** Cycle a part slot option (left/right). */
+	void CyclePartOption(int32 Slot, int32 Dir);
+	/** Confirm on a part slot: buy the next upgrade level (Engine/Tires/Nitro) or toggle the option. */
+	void ConfirmPartSlot(int32 Slot);
+	/** P16: pre-event environment override (reads the saved Event Setup values). */
+	FFuelEventEnv BuildEventEnv() const;
+	/** Event's signature start hour (08:24 morning for the Sinai rally, sunrise / noon / golden hour for the others). */
+	float GetEventDefaultHour(int32 EventIdx) const;
+	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 RESET, 6 START. */
+	static int32 EnvRowCount() { return 7; }
+	/** Left/right on a row (Dir = -1 / +1). First edit switches the setup to the custom override. */
+	void AdjustEnvRow(int32 Row, int32 Dir);
+	/** Confirm on a row: cycle the value (rows 0..4), reset to the event signature (row 5) or start the event (row 6). */
+	void ConfirmEnvRow(int32 Row);
+	/** Push the saved Event Setup to the world (live menu preview / before the countdown). */
+	void ApplyEventEnvPreview(bool bInstant);
+	/** Page-specific keys: 0 = T (Tune workshop from Garage / Event Setup from Events), 1 = P (Parts bin),
+	 *  2 = Tab (cycle preset / option), 3 = R (reset tuning / reset environment). */
+	void MenuAuxKey(int32 Key);
 
 	float GetDifficultyScale() const;
 	int32 GetUpgradeLevel(int32 Vehicle, int32 Slot) const;
@@ -226,6 +265,9 @@ public:
 	// Sinai tour capture state (AutoMode 3 = autopilot drive, AutoMode 4 = teleport photo tour)
 	int32 AutoLastSeq = 0;
 	float AutoPendingShotTimer = 0.f;
+	// Debug: `-AutoShotEvery=<sec>` in AutoMode 1 takes a periodic screenshot while autopilot drives (0 = off).
+	float AutoShotEvery = 0.f;
+	float AutoShotEveryTimer = 0.f;
 	FString AutoPendingShotName;
 	float AutoStartDelay = 0.f;
 	float AutoDiagTimer = 0.f;
@@ -264,6 +306,28 @@ private:
 	void FinishRacer(AFuelVehicle* V);
 	void FinishRaceForPlayer();
 	void TickAutoDemo(float Dt);
+	// P17: TickAutoDemo is a dispatcher; each -AutoMode lives in its own helper (FuelAutoDemo*.cpp)
+	void AutoDemoGarage2(float Dt);
+	void AutoDemoBoot(float Dt);
+	void AutoDemoMenuTour(float Dt);
+	void AutoDemoUI(float Dt);
+	void AutoDemoHud(float Dt);
+	void AutoDemoRace(float Dt);
+	void AutoDemoFreeRide(float Dt);
+	void AutoDemoSinai(float Dt);
+	void AutoDemoPitch(float Dt);
+	void AutoDemoHit(float Dt);
+	void AutoDemoDayCycle(float Dt);
+	void AutoDemoWind(float Dt);
+	void AutoDemoPhoto(float Dt);
+	void AutoDemoCol(float Dt);
+	void AutoDemoCell(float Dt);
+	void AutoDemoPerf(float Dt);
+	void AutoDemoOverview(float Dt);
+	void AutoDemoProps(float Dt);
+	void AutoDemoStorm(float Dt);
+	void AutoDemoSandbox(float Dt);
+	void AutoDemoDefault(float Dt);
 	void TakeShot(const FString& Name);
 	void ExitAutoDemo();
 

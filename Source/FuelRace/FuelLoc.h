@@ -20,7 +20,10 @@ namespace FFuelLoc
 		NumLanguages = 2
 	};
 
-	/** Language implied by the engine culture (zh* -> Chinese, everything else -> English). */
+	/** P17: the game ships in Simplified Chinese: a fresh profile (or one that never picked a language) uses this. */
+	int32 DefaultLanguage();
+
+	/** Language implied by the engine culture (zh* -> Chinese, everything else -> English). Kept for diagnostics / -Lang fallback. */
 	int32 DetectSystemLanguage();
 
 	/** Reads -Lang=en / -Lang=zh (also accepts en-US, english, zh-CN, zh-Hans, chinese, cn). Returns -1 when not given. */

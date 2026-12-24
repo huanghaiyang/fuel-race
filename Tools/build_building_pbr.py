@@ -236,6 +236,8 @@ def build_material():
     MEL.connect_material_expressions(ao_str, '', ao_lerp, 'Alpha')
     base_ao = _binop(m, unreal.MaterialExpressionMultiply, base_t, '', ao_lerp, '', -420, -420)
     MEL.connect_material_property(base_ao, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    # P12: also feed the AO map into the Ambient Occlusion pin (indirect light) - it was only mixed into base colour
+    MEL.connect_material_property(ao_lerp, '', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
 
     r_mul = _scalar_param(m, 'RoughMul', 1.0, -1020, 660)
     r0 = _binop(m, unreal.MaterialExpressionMultiply, t_r, 'R', r_mul, '', -660, 180)
@@ -267,6 +269,9 @@ def build_material():
 
 
 def main():
+    if os.environ.get('FR_BLD_MAT_ONLY'):
+        step('build_material', build_material)
+        return
     step('import_meshes', import_meshes)
     step('import_textures', import_textures)
     step('build_material', build_material)

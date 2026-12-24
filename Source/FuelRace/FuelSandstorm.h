@@ -42,6 +42,9 @@ public:
 	int32 GetActiveTornadoCount() const;
 	FString GetMetricsLine() const;
 	void LogMetrics(const TCHAR* Tag) const;
+	/** P16: pre-event tornado option — 0 OFF, 1 STANDARD, 2 STRONG. Applies to the live funnel and future storms. */
+	void SetTornadoMode(int32 Mode);
+	int32 GetTornadoMode() const { return TornadoMode; }
 
 private:
 	UPROPERTY() TObjectPtr<AFuelWorld> OwnerWorld;
@@ -49,6 +52,7 @@ private:
 
 	bool bBuilt = false;
 	bool bStormLatched = false;
+	int32 TornadoMode = 1;
 	float StormAlpha = 0.f;
 	float DensityScale = 1.f;
 	float QualityCheckAccum = 0.f;

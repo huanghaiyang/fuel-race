@@ -59,6 +59,10 @@ private:
 	void DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawCelestial(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM);
+	// P16: garage tuning workshop / parts bin / pre-event environment setup screens
+	void DrawTune(FFuelHudPainter& P, AFuelGameMode* GM);
+	void DrawParts(FFuelHudPainter& P, AFuelGameMode* GM);
+	void DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* GM);

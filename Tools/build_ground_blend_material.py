@@ -54,12 +54,12 @@ def mul(mat, a, b, x, y):
 def tex_param(mat, pname, tex, sampler, x, y):
     e = expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, x, y)
     e.set_editor_property('parameter_name', pname)
-    if tex:
-        e.set_editor_property('texture', tex)
     try:
         e.set_editor_property('sampler_type', sampler)
     except Exception as ex:
         log('sampler %s: %s' % (pname, ex))
+    if tex:
+        e.set_editor_property('texture', tex)
     return e
 
 
@@ -264,7 +264,19 @@ def main():
     gt = tex_param(mat, 'Tex', salt, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -760, -220)
     MEL.connect_material_expressions(guvm, '', gt, 'UVs')
     gtint = vec_param(mat, 'Tint', (1.0, 1.0, 1.0, 1.0), -760, 40)
-    gmul = mul(mat, gt, gtint, -420, -110)
+    # P13: crack / void fill (same as M_SinaiGround): a = 0 are the dark seams -> fill with warm sand
+    # (pin 'A' of the Tex sample: a ComponentMask on the default float3 RGB output can not read alpha)
+    t_inv = expr(mat, unreal.MaterialExpressionOneMinus, -620, -140)
+    MEL.connect_material_expressions(gt, 'A', t_inv, '')
+    vf = scalar_param(mat, 'VoidFill', 0.85, -760, -80)
+    t_amt = mul(mat, t_inv, vf, -480, -140)
+    vcol = vec_param(mat, 'VoidColor', (0.60, 0.48, 0.32, 1.0), -620, -250)
+    gt_rgb = mask_rgba(mat, gt, True, True, True, False, -620, -340)
+    gt_fill = expr(mat, unreal.MaterialExpressionLinearInterpolate, -340, -220)
+    MEL.connect_material_expressions(gt_rgb, '', gt_fill, 'A')
+    MEL.connect_material_expressions(vcol, '', gt_fill, 'B')
+    MEL.connect_material_expressions(t_amt, '', gt_fill, 'Alpha')
+    gmul = mul(mat, gt_fill, gtint, -420, -110)
     # Distance detail fade: beyond FadeStart..FadeEnd (cm) the photo detail dissolves into the texture's own average
     # linear colour (FarColor) and a flat up normal. Grazing far ground can not resolve 4K texels anyway (aniso 16
     # caps out) so the sheet reads as smooth sand that matches the terrain instead of striped smear.
@@ -286,6 +298,37 @@ def main():
     MEL.connect_material_expressions(gmul, '', blerp, 'A')
     MEL.connect_material_expressions(farcol, '', blerp, 'B')
     MEL.connect_material_expressions(fsat, '', blerp, 'Alpha')
+    # P12 packed PBR map (same UV tiling as albedo): R = roughness, G = AO, B = metallic
+    salt_r = EAL.load_asset(BASE + '/Textures/T_Sinai_SaltPan_R')
+    flat_r = EAL.load_asset(BASE + '/Textures/T_Sinai_Flat_R')
+    rt = tex_param(mat, 'RoughTex', salt_r if salt_r else flat_r,
+                   unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -760, 760)
+    MEL.connect_material_expressions(guvm, '', rt, 'UVs')
+    r_ch = mask_rgba(mat, rt, True, False, False, False, -600, 700)
+    g_ch = mask_rgba(mat, rt, False, True, False, False, -600, 780)
+    b_ch = mask_rgba(mat, rt, False, False, True, False, -600, 860)
+    rough_mul = scalar_param(mat, 'RoughMul', 1.0, -600, 940)
+    rm = mul(mat, r_ch, rough_mul, -420, 700)
+    rsat = expr(mat, unreal.MaterialExpressionSaturate, -260, 700)
+    MEL.connect_material_expressions(rm, '', rsat, '')
+    MEL.connect_material_property(rsat, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    ao_str = scalar_param(mat, 'AOStrength', 0.60, -420, 840)
+    one = const(mat, 1.0, -420, 940)
+    ao_lerp = expr(mat, unreal.MaterialExpressionLinearInterpolate, -260, 840)
+    MEL.connect_material_expressions(one, '', ao_lerp, 'A')
+    MEL.connect_material_expressions(g_ch, '', ao_lerp, 'B')
+    MEL.connect_material_expressions(ao_str, '', ao_lerp, 'Alpha')
+    MEL.connect_material_property(ao_lerp, '', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    ao_cav = scalar_param(mat, 'AOCavity', 0.10, -420, 1060)
+    cav = expr(mat, unreal.MaterialExpressionLinearInterpolate, -260, 1000)
+    MEL.connect_material_expressions(one, '', cav, 'A')
+    MEL.connect_material_expressions(g_ch, '', cav, 'B')
+    MEL.connect_material_expressions(ao_cav, '', cav, 'Alpha')
+    bc_cav = mul(mat, blerp, cav, -60, -160)
+    met_mul = scalar_param(mat, 'MetalMul', 1.0, -420, 1140)
+    bm = mul(mat, b_ch, met_mul, -260, 1140)
+    MEL.connect_material_property(bm, '', unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(scalar_param(mat, 'Specular', 0.30, -420, 1240), '', unreal.MaterialProperty.MP_SPECULAR)
     # P6: BaseColor is wired at the end of the graph through the wind-flow custom node (straight from blerp if the
     # wind collection is missing).
     gn = tex_param(mat, 'NormalTex', salt_n if salt_n else flat_n, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -760, 440)
@@ -297,9 +340,8 @@ def main():
     MEL.connect_material_expressions(upv, '', nlerp, 'B')
     MEL.connect_material_expressions(fsat, '', nlerp, 'Alpha')
     MEL.connect_material_property(nlerp, '', unreal.MaterialProperty.MP_NORMAL)
-    grg = scalar_param(mat, 'Roughness', 0.90, -760, 220)
-    MEL.connect_material_property(grg, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(const(mat, 0.2, -420, 250), '', unreal.MaterialProperty.MP_SPECULAR)
+    # P12: roughness / AO / metallic now come from RoughTex (was: scalar Roughness 0.90, no AO)
+    _ = scalar_param(mat, 'Roughness', 0.90, -760, 220)  # back-compat param, unused by the graph
 
     # opacity = vertex alpha (feather ramp written by BuildOverlays) x distance dissolve (P3): past AlphaStartCm the sheet
     # itself fades out over AlphaSpanCm so the layered terrain material (procedural ripples + photo layers) takes over
@@ -333,7 +375,7 @@ def main():
         nws2 = expr(mat, unreal.MaterialExpressionVertexNormalWS, -1120, 1440)
         wf = add_custom(mat, WIND_FLOW_CODE,
                         ['WorldPos', 'NormalWS', 'Depth', 'Albedo', 'WindPhase', 'WindStrength', 'WindLight', 'WindDir'],
-                        [('WorldPos', wp2), ('NormalWS', nws2), ('Depth', depth), ('Albedo', blerp), ('WindPhase', w_phase),
+                        [('WorldPos', wp2), ('NormalWS', nws2), ('Depth', depth), ('Albedo', bc_cav), ('WindPhase', w_phase),
                          ('WindStrength', w_strength), ('WindLight', w_light), ('WindDir', w_dir)],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT4, -560, 1080, preamble=SAND_PREAMBLE)
         wf_rgb = mask_rgba(mat, wf, True, True, True, False, -260, 1040)
@@ -346,7 +388,7 @@ def main():
         log('wind flow wired: MPC_FuelWind -> gust sweep + saltation streaks + spindrift emissive')
     else:
         log('MPC_FuelWind missing - ground sheets stay static')
-        MEL.connect_material_property(blerp, '', unreal.MaterialProperty.MP_BASE_COLOR)
+        MEL.connect_material_property(bc_cav, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):
         try:

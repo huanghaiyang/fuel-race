@@ -219,3 +219,111 @@ namespace FFuelText
 	// "SS3 · ROCK CANYON" style stage label for the Sinai event (clamped 0..9).
 	FString StageName(int32 StageIdx);
 }
+
+// ============================================================================================
+// P16: Vehicle tuning (garage setup), modular part slots, and pre-event environment setup
+// ============================================================================================
+struct FVehicleTuning;
+namespace FuelTune
+{
+	constexpr int32 NumSliders = 8;
+	constexpr float DefaultNorm = 0.5f;
+
+	enum ESlider
+	{
+		Power = 0,     // EngineAccel multiplier            0.85 .. 1.15
+		TopSpeed,      // TopSpeed multiplier (final drive) 0.92 .. 1.08
+		Grip,          // tyre grip multiplier              0.85 .. 1.15
+		Steering,      // steering lock / handling          0.85 .. 1.15
+		RideHeight,    // rest length offset                -3.0 .. +3.0 cm
+		SpringRate,    // spring rate multiplier            0.80 .. 1.30
+		AntiRoll,      // anti-roll bar multiplier          0.70 .. 1.40
+		Boost,         // nitro boost multiplier            0.85 .. 1.15
+		Count
+	};
+
+	/** Normalised slider value (0..1, 0.5 = stock) -> physical value: a multiplier, or cm for RideHeight. */
+	float ValueFromNorm(int32 Idx, float Norm);
+	/** Normalised slider value (0..1) -> signed display ratio (-1..+1) around the stock centre. */
+	float DeltaFromNorm(int32 Idx, float Norm);
+	/** Normalised slider value -> percentage shown in the UI (e.g. 1.07 -> "107%", RideHeight -> "+1.5 cm"). */
+	FString FormatNorm(int32 Idx, float Norm);
+	/** Localised slider row name. */
+	FString SliderName(int32 Idx);
+
+	int32 PresetCount();
+	FString PresetName(int32 PresetIdx);
+	/** Normalised values for one preset (8 entries). */
+	void PresetValues(int32 PresetIdx, float Out[NumSliders]);
+	/** True when the 8 normalised values equal a preset's values. */
+	int32 MatchPreset(const float* Norms);
+
+	/** Decodes the 8 normalised sliders + equipped aero pack option into physical modifiers. */
+	FVehicleTuning DecodeTuning(const float* Norms, int32 AeroOption);
+	/** Resizes / clamps the persisted tuning (3 x 8) and part option (3 x 6) arrays. */
+	void NormalizeTuningArrays(TArray<float>& VehicleTune, TArray<int32>& VehicleParts, int32 VehicleCount);
+}
+
+/** Physical modifiers decoded from the garage tuning sliders (+ equipped part packs). */
+struct FVehicleTuning
+{
+	float Power = 1.f;
+	float TopSpeed = 1.f;
+	float Grip = 1.f;
+	float Steering = 1.f;
+	float RideHeightCm = 0.f;
+	float SpringRate = 1.f;
+	float AntiRoll = 1.f;
+	float Boost = 1.f;
+	// derived
+	float SpringCDamp = 1.f;
+	float MassScale = 1.f;
+};
+
+namespace FuelParts
+{
+	enum ESlot
+	{
+		Engine = 0,     // stock engine (level = upgrade lv)
+		Tires,          // stock tyres (level = upgrade lv)
+		Nitro,          // stock nitrous (level = upgrade lv)
+		Suspension,     // factory long-travel kit
+		AeroKit,        // roof kit / wing: 0 = stock pack, 1 = lightweight (stripped, -18 kg)
+		BodyKit,        // factory bodywork (reserved for future body kits)
+		Count
+	};
+
+	int32 OptionCount(int32 Slot);
+	FString SlotName(int32 Slot);
+	FString OptionName(int32 Slot, int32 Option);
+	FString OptionDesc(int32 Slot, int32 Option);
+	/** True when the slot maps to an existing upgrade track (Engine/Tires/Nitro) and can be levelled in the garage. */
+	int32 UpgradeTrackForSlot(int32 Slot);
+
+	/** Modular part mesh slots loaded per vehicle (SM_<Car>_<Slot>). Must mirror the Blender PartProxy slots. */
+	int32 MeshSlotCount();
+	const TCHAR* MeshSlotName(int32 MeshSlotIndex);
+	/** Index of the removable accessory slot inside MeshSlotCount() (hide it for the lightweight aero pack). */
+	int32 AccessoryMeshSlot();
+}
+
+/** P16: pre-event environment override edited on the Event Setup screen (persisted in the save game). */
+struct FFuelEventEnv
+{
+	bool bCustom = false;          // false: follow the event's signature hour & weather
+	float Hour = 8.4f;             // 0..24
+	EFuelWeather Weather = EFuelWeather::Clear;
+	float CloudBias = 0.f;         // -0.4 .. +0.5 added to the weather's cloud coverage
+	float WindScale = 1.f;         // 0.5 .. 1.5
+	int32 Tornado = 1;             // 0 off, 1 standard, 2 strong
+};
+
+namespace FuelEnv
+{
+	int32 TornadoModeCount();
+	FString TornadoModeName(int32 Mode);
+	/** "08:24" style clock text for the Event Setup row. */
+	FString FormatHour(float Hour);
+	/** Localised day-phase label (DAWN / MORNING / MIDDAY / AFTERNOON / DUSK / NIGHT). */
+	FString PhaseName(float Hour);
+}

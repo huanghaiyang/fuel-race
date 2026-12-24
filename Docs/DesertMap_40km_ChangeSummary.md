@@ -239,3 +239,215 @@
 - 编译：`FuelRaceEditor Win64 Development` 多次成功（修 `Printf("%s", FString::Printf(...).RightChop(6))` 需 `*FString`、`const float Size` 改非 const）。
 - `Tools/run_qa.ps1 -Mode photo -Tag phforge` → `phforge2` → `phforge3` → `phforge4` → `phforge5`（12 张/次）：`[FR-FHSCATTER] HISM comps=52 instances=22269`，无 `Failed to compile` / `Missing FH scatter mesh` / `Missing Sinai textured`；SS01–SS10 路带消失、路灯与橙红 `SM_Scrub` 团块消失，FH 岩石/灌木/枯枝/物品贴地、随机朝向、尺度正常（SS08 近景枯枝/灌木 alpha 边缘干净）。
 - `Tools/run_qa.ps1 -Mode perf -Tag dust*`（`FR_PERF_SHOTS=1`，`PERF_drive1..4`）：双后轮软边沙色烟尘，随速度/滑移增强；`[FR-DUST] active≈100–125, near15m≈9–19`。
+
+
+## P12 (2026-12-23) AO / Roughness 贴图真正生效（地形 + 地面材质 + 散布模型 + 建筑）
+
+- **根因**：`M_SinaiTerrain` 的 `_NR.a`(AO) 从未接入 `MP_AMBIENT_OCCLUSION`，`MP_SPECULAR` 常量 0.22 且各层 roughness 挤在 0.78–0.96 → 视觉上 AO/rough 无感；`M_SinaiGround` / `M_SinaiGroundBlend` / `M_SinaiFoliage` 只有标量 `Roughness`，无 rough 贴图、无 AO、无 metallic；52 个 Poly Haven FH 模型的 `*_arm`（R=AO,G=Rough,B=Metal）贴在库里有但没导入；旧 `_R` 的 AO 偏暗、void 像素 roughness=0。
+- **数据**：`Tools/build_ground_pbr_maps.py` 增加 `normalize_ao()`（p2→0.30, p90→0.98）、`shape_roughness()`（void 像素按 opacity 回拉，按类扩对比）；`_R.png` B 通道改 metallic=0；重跑 25 ground + 10 road → 重打包 14 albedo RGBA + 9 `_NR`。新增 `Tools/prep_fh_arm_maps.py`：从 52 条 manifest 的 gltf 配对生成 55 张 `T_FH_*_arm.png`（R=rough, G=normalize_ao(arm.r), B=metal）+ `T_Sinai_Flat_R.png`。
+- **导入**：`import_ground_rough.py` 重导 36 张 `_R`、`_NR` 重导 9 张、新增 `Tools/import_fh_arm.py` 导入 55 张 `_arm`（均 TC_MASKS / linear）。
+- **材质**：
+  - `M_SinaiTerrain`（`Tools/upgrade_terrain_material.py`）：`PBR_*` Custom 同时算 rough（`_NR.b` + `RSEC` 次层均值）与 AO（`_NR.a` + `AOSEC`，逐层按混合权重插值，岩石用 `nrTop.a/nrSide.a`）；`mr_r → MP_ROUGHNESS`、`mr_g → MP_AMBIENT_OCCLUSION`、`bc_cav = out_rgb * lerp(1, ao, AOCavity=0.38) → MP_BASE_COLOR`；`MP_SPECULAR` 改 ScalarParameter `Specular=0.30`；新参数 `AOStrength=1.0`、`AOCavity=0.38`。
+  - `Tools/build_ground_material.py`（新建）/ `build_ground_blend_material.py`：新增 `RoughTex`（`SAMPLERTYPE_MASKS`，默认 `T_Sinai_SaltPan_R` / `T_Sinai_Flat_R`）、`RoughMul / AOStrength / AOCavity / MetalMul / Specular`；R→Roughness、G→AmbientOcclusion、cavity 乘入 albedo、B→Metallic。注意 `TextureSampleParameter2D` 必须先设 `sampler_type=SAMPLERTYPE_MASKS` 再设 `texture`，否则构建瞬间会报 `Sampler type is Linear Color, should be Masks`（最终资产重新编译保存已通过，运行时日志 0 错误）。
+  - `Tools/import_ph_forge_models.py` 的 `M_SinaiFoliage` 同样接入 `RoughTex`（`T_FH_*_arm`）；`FR_PHFH_MAT_ONLY=1` 只重建材质。
+  - `Tools/build_building_pbr.py`：`ao_lerp` 补接 `MP_AMBIENT_OCCLUSION`；`FR_BLD_MAT_ONLY=1` 只重建材质。
+- **C++**：`FuelSinaiMap.cpp::MakeSurfaceMID` 按 `<Tex>_R` 或 `<Tex>_arm` 自动加载并设 `RoughTex`；`SpawnFHScatter` foliage 分支设 `TexName_arm`；`FuelSandbox.cpp` 的 `SandMID`/`StoneMID` 分别设 `T_PH_DuneSand_R` / `T_PH_Rubble_R`。`FuelRaceEditor Win64 Development` 编译成功。
+- **验证**：`run_qa.ps1 -Mode photo -Tag p12` → `Screenshots/QA_p12/` 12 张，运行日志 0 `Failed to compile`；均值亮度对比 `QA_phforge5` 略降 3–10（AO/cavity 生效），暗部占比持平（无发黑回归）；SS02 沙丘波纹、SS03 峡谷、SS07 山坡砾石、SS09 砾石坡均无黑块。
+
+
+## P13 (2026-12-24) 修复“西奈第一赛道第二段之后，地面贴图发黑”
+
+- **根因（两条叠加）**
+  1. **路肩 Overlay 条带暴露**：P11 停用赛道条带（`bRoadRibbonEnabled=false`）后，`BuildOverlays()` 里 9 条赛段路肩条带（`AddStrips`，SS2–SS10）原本压在路带下面的内列（`InnerM = RoadHalfM + 1.75 m`）直接暴露；它用的 `T_PH_CanyonFloor / T_Sinai_WadiMud / T_Sinai_GravelField / T_PH_CoastSand` 等照片贴图比 P1 重新调过色的地形亮暗不一致（实测比邻接地形暗 20–25%，且更偏红褐），而 `M_SinaiGroundBlend` 没有 void/裂纹填沙，alpha=0 的缝隙像素接近纯黑 → 从 SS2 末 / SS3 起看到“大块褐色板 + 黑色裂纹”，实测格 AB7 (7000,13700) mean≈115、dark≈14–16%，AC8 同。
+  2. **P12 的 AO 强度过头**：`_NR.a` / `_R.g` 的扫描 AO 均值 0.72–0.89（整面烘焙遮蔽，非纯缝隙遮蔽），按 `AOStrength=1.0 / AOCavity=0.38` 乘进 albedo 后沙丘/海岸/盐盘层比 SS1 干净底沙暗 10–28%（Dune 层 AO 均值 0.719、p5=0.322，形成颗粒暗斑）。
+- **修复**
+  - `Source/FuelRace/FuelSinaiMap.cpp::BuildOverlays`：`static constexpr bool bStageVergeSheets = false;` 包住 9 条 `AddStrips(...)` 调用 → SS2–SS10 路肩条带停用（代码 + 贴图资源全保留，改回 `true` 即恢复）；保留 SS1 startpad（`ovr|startpad`，`T_Sinai_GravelField`）与 SS10 人行道（`ovr|sidewalk`，`T_Sinai_CityPaving`）。地面完全由已整形的赛道走廊地形 + `M_SinaiTerrain` 分层材质承担。
+  - `Tools/build_ground_material.py` / `Tools/build_ground_blend_material.py`：新增 void 填沙 —— `Tex` 采样 `'A'` 引脚（coverage，注意不能用 ComponentMask 从默认 float3 RGB 输出取 alpha）→ OneMinus → ×`VoidFill`(0.85) → 与原 albedo 在 `VoidColor`(0.60,0.48,0.32) 间 lerp；`AOStrength 1.0→0.60`、`AOCavity 0.38→0.10`。
+  - `Tools/upgrade_terrain_material.py`：`AOStrength 1.0→0.65`、`AOCavity 0.38→0.12`（AO 保留为缝隙信号：MP_AMBIENT_OCCLUSION 间接光 + 轻量 cavity）。
+  - `Source/FuelRace/FuelGameMode.cpp/.h`：调试参数 `-AutoShotEvery=<sec>`（`AutoMode=race` 时每 N 秒截 `Drive_NN.png` 并打 `DRIVESHOT t= seq= pos= cell=`）。
+  - 材质重建 runner `.tmp/pf/run_p13_mats.py`（不入库）：依次 exec 三个材质脚本，并对 `M_SinaiGround / M_SinaiGroundBlend` 的 `RoughTex` 再做一次 MASKS 强制 + recompile + save。
+- **验证（2026-12-24）**
+  - 编译：`FuelRaceEditor Win64 Development` 成功；三材质重建成功，运行日志 0 `Failed to compile`。
+  - Cell jump（修复前 → 后）：AB7 mean 115→159.5（dark 15%→2.70%）、AC8 116→162.7（2.77%）；SS2 起点 W5 176.2/3.00、SS2 中段 Z6 131.8/3.08（密波纹沙丘，无黑斑）、SS3 中段 AE10 148.7/2.87。截图 `Screenshots/QA_p13a|QA_p13_AC8|QA_p13_Z6|QA_p13_W5|QA_p13_AE10/`。
+  - Drive：`run_qa.ps1 -Mode race -Tag p13drive -TimeoutSec 300 -Extra "-AutoRaceTime=250 -AutoShotEvery=4"` → 41 张 `Drive_*.png`，跑完 SS1 + SS2 至 X6（t=166 s），全部 dark<3%，无红褐板/无黑斑。
+  - Photo：`-Mode photo -Tag p13photo` 12 张，各阶段比 P12 基线亮度 +3~+12、dark% 持平（SS03 峡谷 16% 为崖壁阴影，与基线一致）；SS01 起点砾石台、SS10 石板路无黑缝。`Screenshots/QA_p13photo/`。
+  - 打包：`RunUAT BuildCookRun -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -archive -archivedirectory=D:\sgames\fuel-race\Build` 成功（`Build\Windows` 12-24 新版，含 P11–P13）；为此 `FuelGameMode.cpp::QueryEntryGate` 里 `FStaticMeshCompilingManager / FTextureCompilingManager` 包进 `#if WITH_EDITOR`（Shipping 下是 editor-only 类，之前 Shipping 编译失败）。打包版冒烟 `-AutoDemo -AutoMode=cell -Cell=AB7` → `Screenshots/QA_p13pack/Cell_AB7.png` mean 161.0 dark 2.85%，正常。
+
+
+## P14 (2026-12-24) 去地面以上摆件 + 低洼散布 / 去 SS3 薄壳岩石与 SS10 黑色边条 / 夜空星星 / 龙卷风远离车辆、减半转速、全图游走
+
+- **去掉赛道上的地面以上物体**
+  - `FuelSinaiMap.cpp::BuildProps()` 开头 `static constexpr bool bSinaiTrackPropsEnabled = false;` 早退（龙门架 / 赛段门 / 看板 / 看台 / 旗杆+布料旗 / 沙丘标 / 水马 / 帐篷 / 轮胎 / 棕榈 / 城市街区 / 清真寺 / 营地 / 地标 / 巨石 / 台地 / 石柱 / PolyHaven 悬崖 / 多赛事门架）；`BuildScultaProps()` 保持弃用；`BuildDecor()` 只调用 `BuildDesertScatter()`。
+  - `BuildOverlays()` 里 SS10 终点大道的路缘石 + 人行道板（`AddSidewalk(9, ...)`，`bSinaiSidewalks=false` 停用）：两块浅褐长条在沙丘脊上来回起伏，背光面在地面投出纯黑条带，也是“SS3 之后地面发黑”的可见来源之一，已随摆件一起退场。
+  - SS3 旁薄壳未闭合岩石 `SM_FH_NamaqualandCliff01/02` 不再使用（`GFH_Cliffs` 弃用）；旧版 PolyForge 随机接受式散布整体移除。
+- **仅在低洼处密集摆放植物与碎石（沿低洼形状），特别洼处成片棕榈树**（`BuildDesertScatter` 重写）
+  - 低洼度 `HollowDepthCm(X,Y) = 0.55*(28 m 环均值 - h) + 0.45*(72 m 环均值 - h)`（8 方向 × 8 采样，`h < 60 cm` 海域排除）；粗筛 `RoughHollowCm` 4 采样 < 150 cm 跳过。
+  - 每赛段沿走廊 `Off = Hw + 5.5 m .. Hw + 118 m` coarse 8.4 m × 9.2 m 扫描 → 2×2 抖动细测，候选 `D >= 240 cm`，权重 `W = clamp((D-240)/420, 0.02, 1)`，`Score = ln(U)/W` 指数赛 → 每赛段按分数降序取 `BudgetCells=1150` 个点 + `BudgetGroves=45` 个深点（`D >= 520 cm`）。
+  - `FillHollow` 每点 1–4 个：植物 0.40 / 小卵石 0.28（`SmallRockIdx={0,3,4,8,9}`）/ clutter 0.18 / 大石 0.14（`AllRockIdx={0,1,2,3,4,5,8,9}`）；`PlantPalmGrove` 每深点 3–7 棵 `SM_Sinai_Palm`（半径 4.2–8.6 m、离路 >= Hw+420、坡度 < 110 cm、Z-12 cm、scale 0.82–1.28）。
+  - `Place()`：footprint 最低点落地、Sink 埋土、随机 Yaw + Pitch/Roll（朝向不重复）、`SinaiNearest` 离路校验；palms 注册 52 cm 圆柱碰撞（`RegisterISMColliders`）。全局上限 `CapPlants=12000 / CapRocks=6000 / CapClut=11000 / CapPalm=1300`。
+  - 日志：`[FR-FHSCATTER] P14 hollow scatter: HISM comps=40 instances=11068 (rocks=4337 plants=4227 clutter=2504 palms=1300 groves=308) lowCells=77075 taken=10063 cands=151034 time=1.41s`。
+- **黑夜不过黑 + 能看到星星**
+  - 新材质 `M_FuelStars`（`Tools/build_stars_material.py`，MD_POST_PROCESS / BL_SCENE_COLOR_BEFORE_BLOOM；SceneTexture PostProcessInput0 RGB + `StarField` HLSL 加星：NDC→世界射线、`SceneDepth > 3e6 cm` 天空掩码、地平线消光、立方体面 46 格哈希星点（幅度/闪烁/色温）+ 银河带辉光；Add 节点 float4+float3 编译问题用 ComponentMask 取 RGB 解决）。`FuelWorld` 新增 `StarMat/StarMID`，加入 `PostProcess->Settings.WeightedBlendables`（weight 1）。
+  - `UpdateWeatherVisuals`：`StarNight = NightF*(1-0.82*CloudOcc)*(bStormyW?0.04:(bOvercastW?0.20:1))`，`CloudOcc=clamp((CurCloudCoverage+0.30)*1.35,0,1)`；`UpdateParticles` 每帧写相机基向量 `CamFwd/CamRight/CamUp` + `TanH/TanV` 给星星材质。
+  - 夜间照明：天光底色 `0.055→0.30`、曝光压暗 `NightF*2.1→0.60`、`MoonI 0.16→0.85*NightF`、大气残余 `0.18→0.38*NightF`；`NightSkyColor(0.34,0.46,0.86)`、`NightFog(0.044,0.058,0.108)`。实拍夜晚可读：地面月光蓝、车头灯照常、星空/银河清晰。
+  - `FuelGameMode.cpp`：`-StartHour=<h>` 命令行覆盖事件起始小时（夜间 QA 入口）。
+- **龙卷风：离车 >= 1 km 生成 / 转速减半 / 全图自由游走 / 屏幕风沙去掉白条带**
+  - `FuelSandbox.h/.cpp`：`TornadoBirthDur=18 s`、`TornadoSpinScale=0.5`、`TornadoRoamYaw`、`TwisterDtAccum`。
+  - `InitTornadoSchedule`：可玩地图内离相机 `>= 1.05 km` 生成（前 12 次在行车方向 ±72° 锥形 1.3–2.2 km，其余全图随机，排除 `h<90 cm` 海域，失败回退 1.4 km 前方）；随机游走朝向、`TornadoSpeed = 650–950 cm/s`；日志 `[FR-SANDBOX] tornado #%d forms %.0f m from camera (>=1 km), heading ... spin x0.50, free roam speed ...`。
+  - `UpdateProdFollow`：状态 0 → 出生 18 s 长大；状态 1 → 自由漫游（yaw 双正弦慢摆 + 地图边界/离车 < 950 m 排斥转向，限速 `0.42 rad/s`，不追车）；沙床 `RollSandTo` 只在龙卷风距 patch < 4200 cm 时以 0.5 倍牵引。
+  - 转速减半落点：`UpdateFunnelMesh` / `UpdateFunnelRopes` / `UpdateTwisterAxis` / `TwisterFlowAt` / `StepTwister`（两处）/ 地裙 / `StepWindAndFlux`（`Gamma = TornadoGamma*TornadoSpinScale`）。
+  - `Tick`：`TornadoCamDist >= 260000 cm` 时风铃/面纱以 ~12 Hz（`TwisterDtAccum >= 0.08`）更新，其余每帧；`StreakISM/StoneISM` 每帧。
+  - 屏幕风沙：`InitAmbientStorm` 条纹 `Len 55–210 cm*(0.75+0.5*Seed)`、`Wid 3.5–11*(0.6+0.6*Seed)`、`ZBias Lerp(12,240,Pow(Seed,2))`；`StreakMID` `BaseColor=(0.40,0.27,0.155)`、`Opacity=0.20`、`Gain=0.85`；`StepAmbientStorm` 每条按相机距离平方淡出 `NearFade = clamp((dist-90)/450,0,1)^2` 乘到 Len/Wid；`ApplyStormFade` Opacity `0.20*F`。
+  - QA 专用：`-SbTwisterNear=<metres>`（仅沙盒 `InitSandbox`，把演示龙卷风拉到相机前方 60–900 m 供检查漏斗网格；生产风暴仍保持 >=1 km 形成下限）。
+- **验证（2026-12-24）**
+  - 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`；`M_FuelStars` commandlet 构建成功，运行日志 0 `Failed to compile`。
+  - Photo 白天 `-Mode photo -Tag p14day2` 12 张（`Screenshots/QA_p14day2/`）：SS01–SS10 赛道人工摆件全无、SS10 无黑色长条板；SS07 低洼碎石、SS08 棕榈林 + 碎石/灌木丛、SS09 沙丘碎石；无黑块。
+  - Night photo `-Mode photo -Tag p14night -StartHour=23`：`SS02_Dunes.png` 可见星空/银河（修前同为该 tag 时是白天 08:34，`-StartHour` 覆盖生效）；Night race `-Mode 0(默认流程) -Tag p14nrace -Extra "-StartHour=23"`（`Screenshots/QA_p14nrace/04..07_Race_Action.png`）：mean 53–67、dark 25–31%（修前 photo 夜 mean 14 / dark 80%），月光沙面可读、车灯/尾灯正常。
+  - Storm `-Mode storm -Tag p14storm`（`Screenshots/QA_p14storm/` 7 张）：日志 `tornado #1 forms 1325 m from camera (>=1 km), heading 31 deg, spin x0.50, free roam speed 708 cm/s`，`ambient storm streaks=1700 stones=220`；画面无白色条带，屏幕风沙为低对比褐色薄雾；1.3 km 外漏斗被沙暴雾遮住（符合“不刻意贴近车辆”）。
+  - Sandbox `-Mode sandbox -Tag p14sb -Extra "-SbTwisterNear=380"`（`Screenshots/QA_p14sb/` 6 张）：380 m 处漏斗拉升/收腰形态正常，`tornado fully formed at t=18s`（转速 x0.50 下）。
+  - Sinai tour `-Mode sinai -Tag p14tour`：10 段巡航油门（自动驾驶员均速 ~44 km/h）540 s 只跑到 seq=1 sample 168/577，`Sinai tour timeout`；该模式仅产出 `SS01_Start.png`、`SS02_Stage.png`，路线中后段的“无黑块”依据 photo 12 张 + P13b 8 格 cell 扫描（AF11/AG12/AJ15/AL18/AK21/AH25/AG29/AL34，mean 108–166，dark 2.9–4.1%）。
+
+## P15 — 游戏内 UI 视觉重做：玻璃卡片 / 圆角胶囊 / 渐变仪表 (2026-12-24)
+
+- **范围**：`Source/FuelRace/FuelPlayerController.cpp`（全部 Canvas HUD 仍是纯 C++ 绘制，无新资产）、`FuelLoc.cpp`（补 8 个按键标签键）、`FuelGameMode.cpp`（新增 `-AutoMode=hud` QA 机位）。
+- **新增绘制原语**（`struct FFuelHudPainter`，一次 `FCanvasTriangleItem` 批量提交三角带，无逐条 Line）：
+  - `RoundPath / RoundFill / RoundStroke`：圆角矩形路径（顺时针屏幕坐标，4×6 段圆角）、中心扇形双色渐变填充（纵/横）、等宽描边（顶亮底暗的玻璃光泽）。
+  - `SoftShadow`（4 层外扩圆角描边做柔和投影）、`GlassCard`（投影 + 深墨纵向渐变玻璃 + 顶部亮 1.3px 高光描边 + 可选 accent 竖条）、`CapsuleBar`（胶囊进度条：凹槽轨道 + 双色渐变填充 + 顶部高光 + 端头辉光）、`ArcBand`（带颜色渐变的粗圆弧带，可选圆头端帽）、`Poly / Diamond / Glow`（三角扇多边形 / 菱形节点 / 三层叠圆径向辉光）、`Tracked()`（短标签加宽字距，中文同样生效）。
+  - `Panel()` 统一升级为圆角玻璃卡（垂直渐变 + 投影 + 圆角描边 + 圆角 accent 竖条）——标题/赛事/地点/车库/选项全部菜单一次换皮。
+- **比赛 HUD（`DrawRaceHud`）**：
+  - 顶部进度改 `CapsuleBar` 胶囊 + 菱形赛段节点（已通过与未通过两种尺寸/亮度）。
+  - 左上玻璃卡：`P4 / 4` 62px 名次 + 竖分隔线 + `EVENT 01 // …` / 赛段名 27px Black / `STAGE x / y · CHECKPOINT x / y · 路面`；非开放赛显示 `LAP x / y`。空气时间/漂移改为卡下圆角胶囊提示。
+  - 中上计时玻璃卡 392×92（ELAPSED 宽字距小标题、46px 大计时、BEST / GOLD 行、底部 accent 短条）。
+  - 右上天气卡 304×86：`DrawWeatherIcon` 程序化图标（晴=太阳盘+8 芒、沙暴=三道风弧、雷暴=云+双楔闪电、暴雪=六芒雪花）+ 天气名 + `GRIP xx%` + 胶囊抓地条。
+  - 左下小地图：玻璃卡 + 点阵网格 + 内描线；路线按 `NearestSampleIndex` 分「已走 accent 3.2px / 未走纸白 2.4px」并带墨色底托；进度头珍珠 + 辉光；AI 点带描边；下一检查点 `Glow + 脉冲 Ring + 菱形`；起点菱形；玩家改为白边橙芯三角箭头 + 脉冲辉光；地图留 7% 边距不再贴边裁切。
+  - 右下仪表盘 372×414/378：顶部路面胶囊芯片（+ FPS/Ms），270° 粗弧轨道 + 渐变值弧 + 发光圆头 + 红区外环标记；刻度 0–240（10 一细刻、20 一粗刻、40 一数字），细指针压在数字下；中央 60px 数字速度 + KM/H；氮气胶囊条（%）；损伤条；氮气加速时整卡青色描边 + 顶部 `NITRO` 胶囊。
+  - 底部提示改玻璃药丸容器 + 圆角键帽胶囊（键盘 7 项 / 手柄 8 项自动切换，含宽度测量居中）。
+  - 检查点闪烁由四条 5px 平条改为四边向内渐隐的 accent 辉光；WRONG WAY 改玻璃卡 + 红色脉冲描边 + 三角警示牌。
+- **倒计时 / 横幅**：玻璃圆盘 + 270°→360° 渐变进度弧（圆头 + 辉光）、`GET READY` 深色玻璃药丸（accent 描边 + 菱形端饰）、数字 186px 带弹入缩放；横幅改圆角玻璃卡 + 顶部 / 两侧 accent 线 + 菱形端饰 + 淡入上浮。
+- **自由骑 HUD**：左上标题竖条 + `OPEN WORLD` 50px；`FUEL CACHES` 玻璃卡（12 格胶囊 pip，已收集橙色带高光）；90 秒冲刺卡（胶囊倒计时条）；天气卡带 `V / VIEW 切换天气` 副注；底部图例加天气项。
+- **暂停 / 结算**：换 `GlassCard` + 圆角选中行（accent 竖条 + 菱形）；结算面板改圆角玻璃卡，奖牌条/奖牌门槛/奖金/排名行/遥测面板全部圆角化，信息与本地化键不变。
+- **本地化**：`FuelLoc.cpp` `GZhTable` 新增 `THROTTLE 油门 / BRAKE 刹车 / STEER 转向 / DRIFT 漂移 / CAMERA 视角 / RECOVER 复位 / PAUSE 暂停 / MENU 菜单`。
+- **QA 新入口**：`-AutoDemo -AutoMode=hud`（`FuelGameMode.cpp` `AutoMode=19`）：按相位抓 `HUD01_Countdown`（倒计时）、`HUD02_GoBanner`（GO! 横幅）、`HUD03_Racing`、`HUD04_CheckpointFlash`（强制 CheckpointFlash=0.95）、`HUD05_Results`（调用 `FinishRaceForPlayer()` 进结算）。
+- **验证（2026-12-24）**：
+  - 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`。
+  - `-Mode hud -Tag p15hud`（英文）5 张：`Screenshots/QA_p15hud/HUD01..05`，countdown 圆盘/进度弧/GET READY 药丸、GO! 横幅、竞速 HUD（速度表、小地图边距、图例药丸）、检查点边辉光、结算卡全部正常（mean 174/139/174/173/78）。
+  - `-Mode hud -Tag p15hudzh -Extra "-Lang=zh"`：中文 `Screenshots/QA_p15hudzh/` 中文字距、图例中文标签（油门/转向/漂移/氮气/视角/复位/暂停）、加速时青色描边 + `氮气` 胶囊均正常无溢出。
+  - `-Mode ui -Tag p15ui`：`UI07_FreeRide_GamepadDrive`（自由骑卡/冲刺卡/图例 9 项）、`UI09`（倒计时 + 手柄图例）、`UI11`（暂停卡）正常。
+  - `-Mode 0 -Tag p15menu`：标题 / 车库 / 赛事 / 比赛实拍；`Panel()` 升级后菜单卡片圆角玻璃化，与 HUD 风格统一。
+- **打包（2026-12-24）**：Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（`Build\Windows\FuelRace.exe` 14:29）；打包版冒烟 `FuelRace.exe -AutoDemo -AutoMode=hud -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p15pack` exit 0 → `HUD01..05` 5 张，`HUD03_Racing.png` mean 174.3 dark 0.39%（中文 HUD：名次卡 / 已用时 / 晴朗天空天气卡 / 分段小地图 / 渐变仪表 183 km/h + 氮气 54% / 中文键帽图例），`HUD05_Results.png` mean 80.0 正常。
+
+## P16 车辆按零件重建 + 调校/车库 + 赛前环境设置（2026-12-24）
+
+### 1. Blender：按零件重建 + 不合理设计修复
+- `ArtSource/Blender/build_vehicles.py`：新增 `PartProxy`（`B.part('...')` 分件标记），三台车按 8 个槽位拆分：`Chassis / Suspension / Body / FrontEnd / Cabin / Deck / RearEnd / Accessory`（RidgeBreaker 无 Deck，共 7 件）。每个分件导出 `RawAssets/Meshes/SM_<Car>_<Slot>.fbx`，合并网格 `SM_<Car>.fbx` 作为兜底，二者共用同一套 4K 世界空间盒投影图集（`T_Car*_BC_0..3 / N / ORM / E`）与 `T_Wheel*`。
+- 修复 9 处不合理设计：DuneReaper 前脸改为窄格栅 + 两侧圆灯 + 角标灯、前杠雾灯、去掉 V 形牛栏横杆、引擎盖进气罩归位、侧梯/侧管贴合车身；RidgeBreaker 爬梯贴合车身倾角、车顶架居中、绞盘安装到前杠；SandViper 尾翼立柱落在发动机盖、后视镜贴合、前唇收窄等。
+- 全量构建（烘焙 4K 图集 + 预览）1138.8 s；面数：Dune 119056 / Ridge 132912 / Viper 98112；分件：Dune 8 / Ridge 7 / Viper 8。预览图 `ArtSource/Renders/Preview_{DuneReaper,RidgeBreaker,SandViper}.png` 已复核：无穿模/悬空支架，前脸与尾翼结构合理。
+- `Tools/import_assets.py`：`import_meshes` / `import_textures` 增加可选子集过滤环境变量 `FR_IMPORT_MESH_FILTER`、`FR_TEXTURE_FILTER`（不设时行为与之前一致）。导入 29 个 FBX（24 分件 + 3 合并 + 3 轮毂）与 30 张贴图（21 车辆 + 9 轮毂）。
+
+### 2. 调校 / 零件数据模型与物理接入
+- `FuelTypes.h/.cpp`：`FuelTune`（8 滑杆 `Power / TopSpeed / Grip / Steering / RideHeight / SpringRate / AntiRoll / Boost`，0.5 = 原厂，`DecodeTuning` 派生 `SpringCDamp / MassScale`）；3 个预设 `BALANCED / DUNE SPRINT / ROCK RAID`；`FVehicleTuning`；`NormalizeTuningArrays`。`FuelParts`：6 个槽位（Engine / Tires / Nitro / Suspension / AeroKit / BodyKit），`AeroKit` 有 2 个选项（`STOCK RALLY PACK`、`LIGHTWEIGHT PACK`：去掉车顶套件、-18 kg、MassScale 0.982），其余槽位预留升级等级与后续定制入口。
+- `FuelSaveGame.h`：存档新增 `VehicleTune[] / VehicleParts[] / bEnvCustom / EnvHour / EnvWeather / EnvCloudBias / EnvWindScale / EnvTornado`。
+- `FuelVehicle.h/.cpp`：新增 `BodyRoot` 与 `PartMeshes`；`ApplyAppearance` 按 `SM_<Car>_<Slot>` 逐件创建 `UStaticMeshComponent` 组装（≥3 件即 `bPartAssembled`，隐藏合并网格；`AeroKit == LIGHTWEIGHT` 时隐藏 `Accessory` 分件；缺分件回退合并网格）。`SetTuning / SetPartsConfig / EffRestLength / UpdateBodyHeight`；`SimulateStep` 顶部按调校替换质量、加速度、极速、操控、抓地、悬挂、抗倾参数；`UpdateVisuals / UpdateAudio` 同步调校后的极速与抓地；PlaceOnGround/Reset 使用调校后的悬挂自由长。`FR_NO_PARTS=1` 为 QA A/B 开关（强制合并网格，不参与正式逻辑）。
+- `FuelWorld / FuelSandbox / FuelSandstorm`：新增 `SetEnvOverride(CloudBias, WindScale, TornadoMode)`：`TgtParams.CloudCoverage += CloudBias`（clamp ±0.95）、`WindX/WindY *= WindScale`、龙卷风 0=OFF / 1=STANDARD / 2=STRONG（高度/半径/核心 ×1.3，吸力 ×1.69）。
+
+### 3. 车库 UI：调校工坊 / 零件库 / 赛事环境设置
+- `FuelGameMode`：`EFuelPage` 新增 `Tune / Parts / EventEnv`；`GetTuningFor / GetPartOption / SetPartOption / ApplyGarageSetupToShowroom / AdjustTuneSlider / ApplyTunePreset / ResetGarageTuning / CyclePartOption / ConfirmPartSlot / BuildEventEnv / AdjustEnvRow / ConfirmEnvRow / ApplyEventEnvPreview / MenuAuxKey`；车库与调校实时预览（`ConfigureShowroom` 末尾应用调校与套件）；`StartEvent / StartFreeRide` 下发 `SetTuning` 与 `SetPartsConfig`，`StartEvent` 用 `BuildEventEnv()`（自定义环境或赛事默认签名，`-StartHour=` 仍最高优先）并 `World->SetEnvOverride(...)`，日志 `[FuelRace] Event env: ...`。
+- `FuelPlayerController`：`DrawTune`（左侧车辆卡 + 当前预设 + 9 项参数总览条，右侧 8 条滑杆 + 中心刻度 + 拇指 + 数值/相对原厂百分比）、`DrawParts`（左侧 8 个模块在线状态点 + Active Aero Pack + Credits，右侧 2×3 槽位卡：槽名/选项/描述/升级等级条与价格或 OPTION n/m）、`DrawEventEnv`（左侧赛事卡 + 赛事签名 + 自定义状态 + 发车环境预览，右侧 7 行：TIME / WEATHER / CLOUD COVER / WIND / TORNADO / RESET ENVIRONMENT / START RACE）。
+- 键位（键盘）：车库 `T` 调校工坊、`P` 零件库；赛事页 `T` 赛事环境设置；调校页 `W/S` 选滑杆、`A/D ±0.05`、`Tab` 切预设、`R` 复位、`Enter/Esc` 返回；零件页 `W/S` 选槽、`A/D` 换选项、`Enter` 装备、`Esc` 返回；环境页 `W/S` 选行、`A/D` 调整（首次修改从赛事签名播种自定义）、`Enter` 循环/重置/开赛、`R` 重置、`Esc` 返回。手柄 `Y` 进入调校/赛事环境页。
+- 车库底栏图例补 `T TUNE` / `P PARTS`，赛事页图例补 `T EVENT SETUP`；修复调校偏差文本双加号（`++90%` → `+90%`）。
+- `FuelLoc.cpp`：`GZhTable` 追加约 90 条中文词条（调校工坊 / 零件库 / 赛事环境设置 / 滑杆名 / 预设名 / 零件名 / 提示）。
+- `AutoMode 20`（`-AutoMode=garage2`）：Event Setup（默认 → 自定义 17.1h + Sandstorm + cloud +10% + wind 120% + Tornado STRONG）→ Tune（预设 DUNE SPRINT + RideHeight -0.10 + Power +0.10）→ Parts（AeroKit → LIGHTWEIGHT PACK）→ 回 Event Setup 按 START → 实拍 G14/G15。
+
+### 4. 验证（2026-12-24）
+- 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`。
+- `-Mode garage2 -Tag p16c` → `Screenshots/QA_p16c/` 15 张：`G01_Locations / G02_Events / G03_EventSetup_EventDefault / G04_EventSetup_Custom / G05_EventSetup_StrongTornado / G06_Garage_Stock / G07_Tune_Stock / G08_Tune_PresetDuneSprint / G09_Tune_Adjusted / G10_Parts_Bin / G11_Parts_Lightweight / G12_Garage_LightweightPack / G13_EventSetup_ReadyToStart / G14_Race_EnvApplied / G15_Race_EnvApplied_2`。
+  - 日志：`Garage2QA start: partAssembled=1 partComponents=8`；`Garage2QA start race: tuning power=1.13 top=1.06 grip=0.95 steer=1.04 ride=-1.9cm spring=1.13 arb=1.04 boost=1.12 mass=0.982 aero=1 env(custom=1 hour=17.10 weather=1 cloud=+0.1 wind=1.2 tornado=2)`；`Event env: custom=1 hour=17.10 weather=1 cloudBias=0.10 wind=1.20 tornado=2`；`Garage2QA race start: hour=17.17 weather=1 sunElev=-0.0`。
+  - 实拍：G06 车库 8 分件组装车（车顶灯排/绞盘/侧梯正常）；G07-G09 调校滑杆与偏差（`+90% / +70% / -30%` 等）正常；G10-G11 零件库 8 模块在线 + LIGHTWEIGHT PACK；G12 车顶套件隐藏；G14/G15 以 17:06 沙暴 + STRONG 龙卷风发车，玩家车为轻量化套件（无车顶灯排），HUD 天气 `SANDSTORM`。
+  - 修复：AutoMode 20 确认开赛后把 `AutoShotIdx/AutoStageTime` 交还给赛道抓拍分支，恢复 G14/G15 输出。
+- `-Mode race -Tag p16race` 4 张（`Auto_Race_01..04`）回归正常：分件车在赛道实拍无缺件/漂浮，最高 172 km/h 行驶正常。
+- `-Mode perf`：本机同时段负载波动大（同配置 47–92 ms 均出现过），交替 A/B（分件 vs `FR_NO_PARTS=1` 合并网格）无稳定差异（84.3 vs 91.6 ms / 65.3 vs 46.8 ms），不构成性能回归证据。
+- **打包（2026-12-24）**：Shipping BuildCookRun → BUILD SUCCESSFUL（Build\Windows\FuelRace.exe 16:31）；打包版冒烟 `FuelRace.exe -AutoDemo -AutoMode=garage2 -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p16pack` → 15 张 G01..G15 全部产出，中文 HUD 正常，G14 以 17:09 沙尘暴 + 轻量化套件（无车顶灯排）发车，27 FPS / 36.5 ms。
+## P17 — 游戏内默认简体中文 + C++ 源码按模块功能拆分（2026-12-24）
+
+### 1. 默认简体中文（不依赖系统语言 / 旧存档）
+- `FuelLoc.h / FuelLoc.cpp（+ FuelLocTable.h / FuelLocFormat.cpp）`：新增 `FFuelLoc::DefaultLanguage()` 返回 `ZH`；`GCurrentLanguage` 初始值改为 `ZH`（拆分前任何代码路径尚未调用 `SetLanguage` 时 HUD 也是中文）；`DetectSystemLanguage()` 保留仅作诊断，不再参与启动决策。
+- `FuelSaveGame.h`：`Language` 默认值 `1`（简体中文）；新增 `bool bLangChosen = false` —— 只有玩家在 Options › Language 行显式切换过才置 true。
+- `FuelGraphics.cpp`：`EnsureValid()` 中 `Language < 0` 回填 `DefaultLanguage()`；`AdjustRow(RowLanguage)` 翻转语言后写入 `S->bLangChosen = true`（并仍即时 `FFuelLoc::SetLanguage`）。
+- `FuelGameMode.cpp::BeginPlay`：语言优先级 = `-Lang=en|zh` 命令行 → `Save->bLangChosen` 时用存档值 → 否则 `DefaultLanguage()`（简体中文）。删除 AutoDemo 巡检强制英文分支；日志新增 `chosen=`：`[FuelRace] Language: 简体中文 (cmd=-1 profile=0 chosen=0)`。
+- 结果：新存档、旧存档（旧版 `Language=0` 但无 `bLangChosen`）、系统非中文环境、所有 AutoDemo 巡检默认全部简体中文；`-Lang=en` 仍可强制英文。
+
+### 2. 源码按模块 / 功能拆分（29 文件 → 71 文件，最大单文件 3645 → 918 行）
+同一 UCLASS 的成员函数分散到多个 `.cpp`（UHT 不变，头文件保持类声明），共享的匿名命名空间辅助代码提升为内部头文件（`Fuel*Internal.h`），内有函数局部静态单例的辅助函数改为命名命名空间 + `inline`，保证高度场 / 赛道存储 / 几何缓存仍是进程级单例。
+
+| 原文件（行数） | 拆分后文件（行数） |
+|---|---|
+| `FuelPlayerController.cpp` (3084) | `FuelHudInternal.h` (772, FFuelHudPainter + 共享 HUD 原语) · `FuelPlayerController.cpp` (124, 入口/DrawFuelHUD/DrawLegend) · `FuelPlayerInput.cpp` (273, PlayerTick/手柄反馈/Dev 格点) · `FuelHudScreens.cpp` (569, 标题/加载/主菜单/地点/赛事/天体) · `FuelHudGarage.cpp` (660, 车库/调校/零件/赛前环境/选项) · `FuelHudRace.cpp` (796, 小地图/速度表/倒计时/横幅/赛中/自由骑/暂停/结算) |
+| `FuelGameMode.cpp` (3781) | `FuelGameModeLocal.h` (17) · `FuelGameMode.cpp` (710, 生命周期/世界构建/加载门控/展厅) · `FuelGameModeMenu.cpp` (524, 菜单输入/暂停/选项/辅助键) · `FuelGameModeRace.cpp` (724, 赛事与自由骑流程/检查点/结算) · `FuelGameModeGarage.cpp` (243, 升级/调校/零件) · `FuelGameModeEnv.cpp` (159, 赛前环境) · `FuelGameModeAutoDemo.cpp` (183, AutoDemo 分发 + TakeShot/ExitAutoDemo) · `FuelAutoDemoMenu.cpp` (432, Mode 20/16/15/5/19) · `FuelAutoDemoDrive.cpp` (664, Mode 1/2/3/6/7/14/17) · `FuelAutoDemoMisc.cpp` (778, Mode 4/8/11/12/13/18/9/10 + 旧版默认巡游) —— 20 个 `if (AutoMode == N)` 分支各自成为 `AutoDemoXxx(float Dt)` 成员函数（声明加在 `FuelGameMode.h`） |
+| `FuelSinaiMap.cpp` (3206) | `FuelSinaiInternal.h` (77) · `FuelSinaiMap.cpp` (186, actor/路线采样/开关) · `FuelSinaiTerrain.cpp` (495, 地形/走廊细节/远景/海面) · `FuelSinaiRoad.cpp` (300, 路面带/材质 MID/实时车辙) · `FuelSinaiOverlay.cpp` (465, 叠加层/Dev 网格与标签) · `FuelSinaiProps.cpp` (918, ISM 生成器 + 龙门架/广告牌 BuildProps + 道具 ISM) · `FuelSinaiFlags.cpp` (285, 布料旗帜) · `FuelSinaiScatter.cpp` (647, Sculta/低洼散布表与放置) |
+| `FuelWorld.cpp` (2387) | `FuelWorldInternal.h` (181) · `FuelWorld.cpp` (382, 核心/Tick/路线) · `FuelWorldAtmosphere.cpp` (588, 光照/天气/昼夜) · `FuelWorldMaterials.cpp` (330, 调色板/PBR MID/道具工厂) · `FuelWorldParticles.cpp` (375, 尘/焰粒子/车轮尘尾/缓存) · `FuelWorldCollision.cpp` (679, 碰撞体/可撞飞/车辆碰撞) |
+| `FuelSandbox.cpp` (2092) | `FuelSandboxInternal.h` (17) · `FuelSandbox.cpp` (311, 核心/Tick/指标) · `FuelSandboxFunnel.cpp` (429, 漏斗网格与尘索) · `FuelSandboxTornado.cpp` (391, 龙卷风计划/轴/强度) · `FuelSandboxWind.cpp` (575, 风场/环境风暴/沙通量) · `FuelSandboxFluid.cpp` (414, 沙床/流体步进/体素上传) |
+| `FuelTypes.cpp` (1806) | `FuelTypesInternal.h` (815, 命名空间 `FuelTypesLocal`：地形噪声/几何缓存/高度场，inline 保证单例) · `FuelTypes.cpp` (308, 地形采样接口) · `FuelTypesTerrain.cpp` (149, 分层权重/网格名/最近赛段/地表名) · `FuelTypesData.cpp` (297, 赛段/赛事/车辆/文本表) · `FuelTypesTuning.cpp` (262, FuelTune/FuelParts/FuelEnv) |
+| `FuelVehicle.cpp` (1615) | `FuelVehicleInternal.h` (59, VehicleLocal) · `FuelVehicle.cpp` (502, 构造/外观/分件组装/调校配置) · `FuelVehicleControl.cpp` (289, 放置/开关/AI·玩家·脚本输入) · `FuelVehiclePhysics.cpp` (616, SimulateStep/Tick) · `FuelVehiclePresentation.cpp` (214, 轮/车身视觉/相机/大灯/音频) |
+| `FuelGraphics.cpp` (916) | `FuelGraphicsInternal.h` (128) · `FuelGraphics.cpp` (550, 选项模型/默认值/校验/应用/预设) · `FuelGraphicsText.cpp` (251, 各行标签/提示/数值/仪表/cvar) |
+| `FuelLoc.cpp` (689) | `FuelLocTable.h` (514, `FuelLocData::GZhTable`) · `FuelLoc.cpp` (94, 语言 API/ DefaultLanguage) · `FuelLocFormat.cpp` (103, FormatRuntime) |
+
+- 拆分期间修复一处真实缺陷：`FuelTypesInternal.h` 最初沿用匿名命名空间 + `inline`，导致 `Store()` / `SinaiField()` / `SinaiGeomFor()` 的静态单例每 TU 各一份，`FFuelTerrain::TrackMaskAt()` 读到空赛道表越界崩溃（garage2 开赛 9 秒断言 `Array index out of bounds: 0 into an array of size 0`）。改为命名命名空间 `FuelTypesLocal`（inline 外部链接，全进程一份）+ 文件尾 `using namespace FuelTypesLocal;` 后崩溃消失，`TrackMaskAt` 正常。
+
+### 3. 验证（2026-12-24）
+- 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`（每拆一个文件即编译一次，共 9 次成功）。
+- `-Mode garage2 -Tag p17a` → `Screenshots/QA_p17a/` 15 张（G01..G15）：日志 `Language: 简体中文 (cmd=-1 profile=0 chosen=0)`（旧存档 Language=0 仍显示中文）、`Garage2QA start: partAssembled=1 partComponents=8`、`Garage2QA race start: hour=17.17 weather=1 sunElev=-0.0`；实拍 G06 车库 / G14 发车 HUD 全中文，分件车、热浪、天空、速度表正常。
+- `-Mode race -Tag p17b` → `Screenshots/QA_p17b/Auto_Race_01..04.png` 4 张无报错（AutoMode 1 不再被强制英文，HUD 为中文）。
+- `-Mode boot -Tag p17c -Extra "-Lang=en"` → `Screenshots/QA_p17c/` 8 张：`Language: ENGLISH (cmd=0 profile=0 chosen=0)` 证明命令行覆盖有效；日志 `BootQA start: world=0 player=0` → `loading started` → `loading finished: flow=1 world=1 player=1`，延迟加载链路正常。
+
+### 4. 补充（Shipping 打包验证 + Unity 构建修复）
+- Shipping `BuildCookRun` 首次失败原因：UBT 的 Unity 构建把 `FuelAutoDemoMenu/Drive/Misc/GameModeAutoDemo.cpp` 合并进同一 TU，4 份重复的匿名命名空间 `FAutoPadPress / FAutoPadHold / BuildAutoUiPad` 触发 C2011 重定义（Development 单文件编译不暴露）。修复：抽出 `FuelAutoDemoPad.h`（命名命名空间 `FuelAutoPad` + `inline BuildAutoUiPad`，`-AutoMode=ui` 调用改为 `FuelAutoPad::BuildAutoUiPad`），4 个 cpp 改为 `#include "FuelAutoDemoPad.h"`，重复块删除。
+- 最终规模：72 个文件（48 cpp + 24 h），最大单文件 918 行；AutoDemo 拆分后 `FuelGameModeAutoDemo.cpp` 83 行（TakeShot/ExitAutoDemo/分发）、`FuelAutoDemoPad.h` 108 行、`FuelAutoDemoMenu.cpp` 332 行、`FuelAutoDemoDrive.cpp` 564 行、`FuelAutoDemoMisc.cpp` 678 行。
+- **打包（2026-12-24 17:44）**：Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（`Build\Windows\FuelRace.exe`）；打包版冒烟 `FuelRace.exe -AutoDemo -AutoMode=garage2 -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p17pack` → 15 张 `G01..G15` 全部产出并正常退出；实拍 G06 车库页为全新存档（信用点 5,200）默认即简体中文，确认打包版默认中文生效。
+
+## P18 (2026-12-24) 地表贴图自然过渡：噪声侵蚀 + 砾石过渡带 + 权重锐化 + 层内高度覆盖混合
+
+### 0. 问题
+用户提问“有什么技术能够实现地表不同贴图之间的自然过渡”后确认实施。现状：`M_SinaiTerrain` 的 7 层权重来自 2049² 世界空间 splat（`SinaiSplatA/B.png`），层与层之间是**线性 lerp**，两层各 50% 的地方会混成一片“糊状”中间色，边界形状完全由 20 m 分辨率的 splat 像素决定（块状/锯齿），且同一层的两张贴图（主/副）之间也是固定正弦 `selBase` 硬切。采样器已占 27/32，不能新增贴图。
+
+自然过渡的三条原则：**边界形状自然**（噪声打散，不能是 splat 像素轮廓）、**混合方式自然**（高度/覆盖混合而不是 50/50 线性插值，中间要有过渡材质）、**混完观感一致**（albedo / normal / roughness+AO / emissive 四路使用同一份权重，不能颜色混了法线没混）。
+
+### 1. 实现（全部在 `Tools\upgrade_terrain_material.py`，由 UE Python commandlet 重建 `Content\FuelRace\Materials\M_SinaiTerrain.uasset`）
+不新增任何贴图/采样器；`P18_TRANSITION` 代码块通过 `p18_inject()` 以唯一锚点 `float wBase = saturate(1.0 - cov);` 注入 4 个 `MaterialExpressionCustom` 节点（`ALBEDO_HEAD` / `NORMAL_HEAD` / `PBR_HEAD` / `EMISSIVE_SPINDRIFT`），四个节点执行完全相同的权重后处理后再各取所需：
+
+1. **多尺度噪声侵蚀（边界形状自然）**：复用 P6 已移植的开源梯度噪声 `FR_GradN2D`（Shane “Desert Sand”, Shadertoy Xs33Df，`SAND_PREAMBLE`）3 个八度（约 140 m / 24 m / 5 m 波长）生成带符号扰动 `E0/E1/E2`，7 层权重各自加上不同符号组合的扰动后 `saturate`（`Erode=0.62`）。单层主导区域侵蚀后仍接近纯层（随后被锐化压掉），只在两层权重接近的地方把边界“咬”成不规则形状。
+2. **沙↔岩砾石过渡带（混合方式自然）**：`sandM=wDune+wCoast+wSalt`，`rockM=wCanyon+wWadi+wRubble`，`apronBand = smoothstep(1 - |sandM-rockM|*1.90) * saturate((sandM+rockM)*2.2)`，再由 `E2/E1` 噪声打散 `apron = apronBand * Apron(0.85) * saturate(0.55+1.25*E2+0.55*E1)`；`wGravel += apron`，其余 6 层 `*= (1 - 0.70*apron)`。即沙/岩交界处先铺一层真实砾石贴图（有厚度感、有碎屑细节），而不是沙和岩直接 50/50 对插。
+3. **权重对比锐化（消除糊状中间态）**：8 个权重（含 `wBase`）统一 `pow(w, Sharp=2.20)` 后除以总和重归一。50/50 的“糊带”被压窄成清晰的过渡带，锐化后的边界位置仍由 splat×侵蚀噪声决定（有机形状），不会产生硬直线。
+4. **层内主/副贴图按覆盖率 alpha 做高度覆盖混合**：`ALBEDO_LAYER` 中 `selH = saturate(selL + (opS - opP) * OpBlend)`，`lc = lerp(lcP, lcS, selH)`，`crev = saturate(1.0 - lerp(opP, opS, selH))`（`OpBlend=0.60`；`opP/opS` 为该层主/副贴图 alpha 通道/固定值，沙层 alpha≈1 时为 no-op）。副贴图（裂纹盐壳、细砾等）只在主贴图“覆盖度低”的位置露出来，以高度/覆盖关系自然嵌在主贴图纹理里。
+5. **统一 PBR**：四个节点共享同一权重块（同一 `Erode/Sharp/Apron` 标量参数 + 同一 `splat` 采样），albedo 变色、法线、roughness/AO/cavity、emissive 流沙权重逐像素一致。
+
+新增 4 个材质标量参数（默认值即最终调优值）：`Erode=0.62`（-1520）、`Sharp=2.20`（-1460）、`Apron=0.85`（-1400）、`OpBlend=0.60`（-1340）。首次构建用较温和的 0.42/1.55/0.62/0.45 实拍差异过弱（SS06 仅 18% 像素变化），调强为现值后重建。
+
+### 2. QA 辅助（`Source\FuelRace\FuelGameModeRace.cpp`）
+- `StartEvent` 新增 `-StartWeather=<0..3>` 命令行覆盖（Clear/Sandstorm/Thunder/Blizzard），与既有 `-StartHour=` 配合让 photo 巡检在白天晴天（`-Extra "-StartHour=11 -StartWeather=0"`）拍摄，避免默认 17:19 黄昏沙暴太暗看不清过渡。
+
+### 3. 验证（2026-12-24）
+- 材质 commandlet 重建 `M_SinaiTerrain.uasset`（105359 → 122992 B）；`p18_inspect.py`：57 expressions，BaseColor/Normal/Roughness/Emissive/AO/Specular 全部连接，4 个 Custom 节点均含 P18 块，参数 Erode 0.62 / Sharp 2.2 / Apron 0.85 / OpBlend 0.6。
+- Photo 巡检 A/B（`QA_p18base_day` 旧材质 vs `QA_p18mat3` 新材质，均 `-StartHour=11 -StartWeather=0`，1920×1080 各 12 张，地面带 25%–85% 行像素差）：
+
+| 镜头 | mean\|Δ\| | >10 像素占比 | 目检结论 |
+|---|---|---|---|
+| SS03_Canyon | 5.4 | 11.6% | 旧版大片“浅色沙斑 + 赭色裂土”的破碎斑驳收敛为较均一的赭色裂土地面，浅色只保留为细条痕与远景过渡，边界不再像撕纸 |
+| SS06_SaltFlat | 10.9 | 41.1% | 变化最大：旧版灰绿糊状盐原 → 新版清晰的蓝灰色多边形盐壳裂块 + 亮色沙脉（层内高度覆盖混合生效），裂纹自洽嵌合 |
+| SS08_Maze | 10.5 | 39.8% | 沙纹更清晰锐利，暗色流纹带层次保留，无噪点/闪烁 |
+| SS04_Coast | 14.9 | 51.2% | 有风纹沙与平滑沙的边界形状更清晰，色调保持 |
+| SS05/SS07/SS09 | 6–10.5 | 16–34% | 沙面更干净、宏观明暗变化略强，无回归 |
+| SS10_City/Finish | 2.5–3.5 | <4% | 城市/终点基本不变（非地形材质主导） |
+
+- 亮度保持：A/B 裁剪均值差 SS03 -1.7% / SS06 +1.4% / SS07 +1.1% / SS08 -5.7%（SS08 为阴影侧略暗，目检无发黑）。
+- 40 km 俯视巡检 `QA_p18ov`（`-Mode overview`，`-StartHour=11 -StartWeather=0`）5 张（Overview_Coast/Erg/RouteFootprint、DuneRidge_SS02_Air/SS08_Air）全部正常渲染，无默认网格材质。
+- 格子跳转 `QA_p18c_ag7` / `QA_p18c_ai6`（splat 统计的 Canyon+Rubble+Dune 多层混合格）正常渲染。
+- 观察：重建材质后的首次 `-game` 运行（`QA_p18mat2`）地形曾整体显示引擎默认网格材质，同一资产原样重跑（`QA_p18mat3`）即恢复正常，资产 inspect 健康；判为重建后首次运行的着色器编译/DDC 瞬态。Shipping cook 会预编译材质，待打包冒烟复核。
+
+### 4. 已知边界
+- 只改了**权重后处理**和**层内主/副贴图混合**，7 层各自的平均色相没有大改（P1 rebalance 保持），因此该改动的可见收益集中在“边界形状 + 层内细节 + 过渡带材质”，不是整张地图换色。
+- 采样器未新增，若后续要引入 RVT/Macro Variation 贴图需先清理现有采样器占用（27/32）。
+
+### 5. 打包验证（2026-12-24 18:54）
+- Shipping `BuildCookRun` → `BUILD SUCCESSFUL`；`Build\Windows\FuelRace.exe` 18:54。
+- Cook 日志：`M_SinaiTerrain` 在 `PCD3D_SM6` 编译成功（工程 `DefaultEngine.ini` 仅目标 DX12 + `D3D12TargetedShaderFormats=+PCD3D_SM6 -PCD3D_SM5`）。同日志有一条 `Failed to compile Material ... PCD3D_SM5 ... Default Material will be used`（`X4510: maximum ps_5_0 sampler register index (16) exceeded`）：材质 27 张贴图采样器超过 D3D11 ps_5_0 的 16 个采样器寄存器上限，**仅影响不被本工程目标化的 DX11/SM5 回退路径**（DX12/SM6 正常），属 P12 以来采样器累积的既有边界，非 P18 引入（P18 未增采样器）。
+- 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=garage2 -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p18pack` → 15 张 `G01..G15`，进程 exit code 0；G14/G15 发车实拍地面为 P18 新材质（与 P17 打包版同镜头对比：地面细节更清晰，无默认网格材质，无发黑）。

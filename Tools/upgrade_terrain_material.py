@@ -243,9 +243,11 @@ LAYERS = [
     ('Rubble', 'T_PH_Rubble',      'T_PH_Rubble2',        19.0, 16.0, (0.560, 0.495, 0.395), 1.72),
 ]
 
-# P10: mean roughness of each layer's SECONDARY texture, measured from RawAssets/Textures/Sinai/<tex>_R.png (Poly Haven
-# CC0 Rough lifted to dry-desert values). Primary layers read the real Rough map from their <tex>_NR.b channel.
-RSEC = {'Dune': 0.83, 'Coast': 0.92, 'Canyon': 0.88, 'Wadi': 0.67, 'Salt': 0.87, 'Gravel': 0.79, 'Rubble': 0.77}
+# P10/P12: mean roughness and AO of each layer's SECONDARY texture, measured from RawAssets/Textures/Sinai/<tex>_R.png
+# (Poly Haven CC0 Rough/AO, P12 contrast-normalised). Primary layers read the real Rough (b) and AO (a) maps from
+# their <tex>_NR channel.
+RSEC = {'Dune': 0.83, 'Coast': 0.92, 'Canyon': 0.83, 'Wadi': 0.65, 'Salt': 0.86, 'Gravel': 0.78, 'Rubble': 0.75}
+AOSEC = {'Dune': 0.80, 'Coast': 0.74, 'Canyon': 0.81, 'Wadi': 0.77, 'Salt': 0.84, 'Gravel': 0.78, 'Rubble': 0.76}
 
 ALBEDO_HEAD = r'''
 float3 P = WorldPos;                     // world cm
@@ -363,10 +365,14 @@ float3 lcS = lerp(aS.rgb, aS2.rgb, fmL);
 float selL = selBase * (1.0 - 0.55 * farMix);
 float opP = lerp(aP.a, aP2.a, fmL);
 float opS = lerp(aS.a, aS2.a, fmL);
-lc = lerp(lcP, lcS, selL);
+// P18 height / coverage blend between the two photos of this layer: the opaque texel (solid stone, crust, ripple
+// crest) pushes the void texel (crack, crevice) out locally, so the pair mixes per-texel instead of a uniform 50/50
+// wash; on sand layers (alpha ~ 1 everywhere) this is a no-op and selH == selL.
+float selH = saturate(selL + (opS - opP) * OpBlend);
+lc = lerp(lcP, lcS, selH);
 // P10 crevice fill: opacity 0 = void between stones / inside cracks. Fill those with sunlit sand instead of letting
 // the baked photo shadows read as near-black slabs; faded on steep faces (loose sand cannot sit there).
-float crev = saturate(1.0 - lerp(opP, opS, selL));
+float crev = saturate(1.0 - lerp(opP, opS, selH));
 lc = lerp(lc, sandFill, crev * VoidFill * saturate((Nz - 0.30) * 2.2));
 lc = lerp(lc, float3({tr}, {tg}, {tb}), farA);
 lc *= macro * {g};
@@ -487,11 +493,11 @@ n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
 return n * 0.5 + 0.5;
 '''
 
-# P10 roughness: the old constant RoughSand/RoughRock lerp is replaced by real per-layer Roughness maps (Poly Haven
-# CC0 Rough lifted to dry-desert values) packed into the <tex>_NR.b channel (R=normalX, G=normalY, B=roughness, A=AO)
-# of the textures the normal node already samples, so it costs zero extra samplers. Secondary layer roughness uses the
-# mean of its own _R map (measured from RawAssets/Textures/Sinai/<tex>_R.png). Weights mirror albedo / normal exactly.
-ROUGH_HEAD = r'''
+# P10 roughness / P12 AO: per-layer Roughness (b) and AO (a) maps out of the <tex>_NR textures the normal node
+# already samples (zero extra samplers, sampler budget stays 27/32). P12: AO was packed but never wired - it now
+# feeds MP_AMBIENT_OCCLUSION (indirect light occlusion) and a cavity term on base colour (visible in direct sun),
+# and the roughness output shares the same float4 custom node (R=rough, G=AO, B=cavity albedo multiplier).
+PBR_HEAD = r'''
 float3 P = WorldPos;
 float2 pm = P.xy * 0.01;
 float lx = (P.x - 2200000.0) * 0.01;
@@ -518,24 +524,33 @@ wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
-float rr = wBase * Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0).b;
+float4 gNR = Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0);
+float rr = wBase * gNR.b;
+float ao = wBase * gNR.a;
 '''
 
-ROUGH_LAYER = r'''
+PBR_LAYER = r'''
 {{
-float rp = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt}).b;
-rr = lerp(rr, lerp(rp, {rs}, selBase), {w});
+float4 nrp = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt});
+rr = lerp(rr, lerp(nrp.b, {rs}, selBase), {w});
+ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
 }}
 '''
 
-ROUGH_ROCK = r'''
+PBR_ROCK = r'''
 float invT = 1.0 / max(RockTile, 1.0);
-float rTop = Texture2DSample(RockNObj, RockNObjSampler, pm * invT).b;
-float rSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT)).b;
-float rRock = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
+float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pm * invT);
+float4 nrSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT));
+float rockSide = saturate((1.0 - Nz) * 2.2);
+float rRock = lerp(nrTop.b, nrSide.b, rockSide);
+float aRock = lerp(nrTop.a, nrSide.a, rockSide);
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 rr = lerp(rr, rRock, slope);
-return saturate(rr);
+ao = lerp(ao, aRock, slope);
+ao = saturate(ao);
+float aoOut = saturate(lerp(1.0, ao, AOStrength));
+float cav = saturate(lerp(1.0, ao, AOCavity));
+return float4(saturate(rr), aoOut, cav, 1.0);
 '''
 
 
@@ -589,6 +604,63 @@ return float3(1.0, 0.74, 0.46) * e * 0.17;
 '''
 
 
+# ====================================================================================================================
+# P18 natural layer transitions — shared weight post-process injected into every custom node that recomputes the
+# layer partition (albedo / normal / roughness+AO / spindrift), so the four nodes stay bit-identical in weights.
+#   1) fractal boundary erosion: 3 octaves of the open-source gradient noise FR_GradN2D (Shane "Desert Sand", see
+#      SAND_PREAMBLE) evaluated in weight space (~140 m / 24 m / 5 m cells). The 2049^2 splat has ~20 m texels and
+#      40-80 m linear ramps; per-layer signed offsets push every layer front independently -> interlocking, lobed
+#      seam with islets instead of a straight blurry band (works below the splat resolution, zero extra samplers).
+#   2) gravel transition apron: wherever the sand family (dune/coast/salt) meets the rock family (canyon/wadi/
+#      rubble) a gravel band is inserted, so the seam reads A -> gravel -> B (weathered intermediate) instead of
+#      sand dissolving straight into rock. Peaks at a 50/50 balance and is modulated by the fine noise octaves.
+#   3) contrast + renormalise: power curve Sharp narrows the wide 50/50 zones into crisp 2-5 m seams (the fractal
+#      erosion supplies the detail), then all 8 weights incl. wBase are renormalised to sum to exactly 1.
+# Tunables are material scalar parameters so QA can A/B them without touching the code.
+# ====================================================================================================================
+P18_TRANSITION = r'''
+// ---- P18 natural layer transitions (shared by albedo / normal / PBR / emissive custom nodes) ----
+float E0 = FR_GradN2D(pm * 0.0071 + float2(3.7, 11.3), 0.0) - 0.5;
+float E1 = FR_GradN2D(pm * 0.0410 + float2(17.1, 2.9), 0.0) - 0.5;
+float E2 = FR_GradN2D(pm * 0.1900 + float2(9.4, 5.6), 0.0) - 0.5;
+wDune   = saturate(wDune   + ( E0 * 0.66 - E1 * 0.50 + E2 * 0.40) * Erode);
+wCoast  = saturate(wCoast  + (-E0 * 0.52 + E1 * 0.62 - E2 * 0.32) * Erode);
+wCanyon = saturate(wCanyon + ( E0 * 0.38 + E1 * 0.58 + E2 * 0.42) * Erode);
+wWadi   = saturate(wWadi   + (-E0 * 0.58 - E1 * 0.36 + E2 * 0.52) * Erode);
+wSalt   = saturate(wSalt   + ( E0 * 0.32 - E1 * 0.55 - E2 * 0.36) * Erode);
+wGravel = saturate(wGravel + (-E0 * 0.42 + E1 * 0.34 + E2 * 0.58) * Erode);
+wRubble = saturate(wRubble + ( E0 * 0.48 - E1 * 0.28 + E2 * 0.62) * Erode);
+float sandM = wDune + wCoast + wSalt;
+float rockM = wCanyon + wWadi + wRubble;
+float apronBand = saturate(1.0 - abs(sandM - rockM) * 1.90) * saturate((sandM + rockM) * 2.2);
+apronBand = apronBand * apronBand * (3.0 - 2.0 * apronBand);
+float apron = apronBand * Apron * saturate(0.55 + 1.25 * E2 + 0.55 * E1);
+wGravel = saturate(wGravel + apron);
+float apronKeep = 1.0 - 0.70 * apron;
+wDune *= apronKeep; wCoast *= apronKeep; wSalt *= apronKeep;
+wCanyon *= apronKeep; wWadi *= apronKeep; wRubble *= apronKeep;
+wDune = pow(wDune, Sharp); wCoast = pow(wCoast, Sharp); wCanyon = pow(wCanyon, Sharp);
+wWadi = pow(wWadi, Sharp); wSalt = pow(wSalt, Sharp); wGravel = pow(wGravel, Sharp);
+wRubble = pow(wRubble, Sharp); wBase = pow(wBase, Sharp);
+float wT18 = wDune + wCoast + wCanyon + wWadi + wSalt + wGravel + wRubble + wBase;
+float wI18 = 1.0 / max(wT18, 1e-4);
+wDune *= wI18; wCoast *= wI18; wCanyon *= wI18; wWadi *= wI18; wSalt *= wI18;
+wGravel *= wI18; wRubble *= wI18; wBase *= wI18;
+'''
+
+
+def p18_inject(src, label):
+    anchor = 'float wBase = saturate(1.0 - cov);'
+    assert src.count(anchor) == 1, 'P18 anchor mismatch in ' + label
+    return src.replace(anchor, anchor + P18_TRANSITION)
+
+
+ALBEDO_HEAD = p18_inject(ALBEDO_HEAD, 'ALBEDO_HEAD')
+NORMAL_HEAD = p18_inject(NORMAL_HEAD, 'NORMAL_HEAD')
+PBR_HEAD = p18_inject(PBR_HEAD, 'PBR_HEAD')
+EMISSIVE_SPINDRIFT = p18_inject(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
+
+
 def main():
     names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'SinaiSplatA', 'SinaiSplatB']
     for L in LAYERS:
@@ -636,6 +708,11 @@ def main():
     p_rsharp = scalar_param(mat, 'RockSharp', 3.6, -2600, -460)
     p_rbias = scalar_param(mat, 'RockBias', 0.34, -2600, -360)
     p_voidfill = scalar_param(mat, 'VoidFill', 0.82, -2600, -260)
+    # P18 natural-transition tunables (shared by all four custom nodes; see P18_TRANSITION)
+    p_erode = scalar_param(mat, 'Erode', 0.62, -2600, -1520)
+    p_sharp = scalar_param(mat, 'Sharp', 2.20, -2600, -1460)
+    p_apron = scalar_param(mat, 'Apron', 0.85, -2600, -1400)
+    p_opblend = scalar_param(mat, 'OpBlend', 0.60, -2600, -1340)
 
     wp = expr(mat, unreal.MaterialExpressionWorldPosition, -2600, 120)
     try:
@@ -682,11 +759,12 @@ def main():
                   ('RockBias', p_rbias), ('Depth', depth_node)]
     alb_inputs += [nm for nm, _ in wind_in]
     alb_conns += wind_in
+    alb_inputs += ['OpBlend', 'Erode', 'Sharp', 'Apron']
+    alb_conns += [('OpBlend', p_opblend), ('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
     log('alb_inputs=%d %s' % (len(alb_inputs), alb_inputs))
     custom = add_custom(mat, alb_code, alb_inputs, alb_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -1500, -320, preamble=SAND_PREAMBLE)
     out_rgb = mask_rgba(mat, custom, True, True, True, False, -1100, -420)
     out_slope = mask_rgba(mat, custom, False, False, False, True, -1100, -240)
-    MEL.connect_material_property(out_rgb, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
     # P10 combined normal-xy + roughness + AO maps (<tex>_NR, RGBA linear). One node per texture, shared by the normal
     # node (rg -> tangent normal) and the roughness node (b -> roughness), so the sampler budget stays at 27 / 32.
@@ -711,6 +789,8 @@ def main():
     nrm_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
     nrm_inputs += [nm for nm, _ in wind_in]
     nrm_conns += wind_in
+    nrm_inputs += ['Erode', 'Sharp', 'Apron']
+    nrm_conns += [('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
     log('nrm_inputs=%d %s' % (len(nrm_inputs), nrm_inputs))
     custom_n = add_custom(mat, nrm_code, nrm_inputs, nrm_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 520, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_n, '', unreal.MaterialProperty.MP_NORMAL)
@@ -719,26 +799,49 @@ def main():
     em_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'Depth', 'WindPhase', 'WindStrength', 'WindLight', 'WindDir']
     em_conns = [('WorldPos', wp), ('NormalWS', nws), ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
                 ('Depth', depth_node), ('WindPhase', w_phase), ('WindStrength', w_strength), ('WindLight', w_light),
-                ('WindDir', w_dir)]
+                ('WindDir', w_dir), ('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
+    em_inputs += ['Erode', 'Sharp', 'Apron']
     log('em_inputs=%d %s' % (len(em_inputs), em_inputs))
     custom_e = add_custom(mat, EMISSIVE_SPINDRIFT, em_inputs, em_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 900, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_e, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-    # P10 per-layer roughness: reads the <tex>_NR.b Roughness channel with the exact albedo/normal layer weights
-    rgh_code = ROUGH_HEAD
+    # P10/P12 per-layer roughness + AO: reads the <tex>_NR .b Roughness / .a AO channels with the exact albedo/normal
+    # layer weights. One float4 custom node drives Roughness (R), Ambient Occlusion (G) and the AO cavity term on the
+    # base colour (B) so the packed AO map is finally used by the renderer.
+    # P13: the scanned AO maps ship with means 0.72-0.89 (whole-surface baked occlusion, not crevice-only). At full
+    # strength they darkened the dune / coast / salt layers 10-28 % on top of their photo albedo -> SS2+ read as dirty
+    # dark-brown next to SS1's clean base sand. AO is kept as a crevice signal instead: AOStrength 0.65 (indirect),
+    # AOCavity 0.12 (albedo) instead of 1.0 / 0.38.
+    p_ao_str = scalar_param(mat, 'AOStrength', 0.65, -2600, -1380)
+    p_ao_cav = scalar_param(mat, 'AOCavity', 0.12, -2600, -1320)
+    rgh_code = PBR_HEAD
     for nm, tp, ts, pt, st, tint, gain in LAYERS:
-        rgh_code += ROUGH_LAYER.format(p=tp, pt='%.2f' % pt, rs='%.2f' % RSEC[nm], w='w' + nm)
-    rgh_code += ROUGH_ROCK
+        rgh_code += PBR_LAYER.format(p=tp, pt='%.2f' % pt, rs='%.2f' % RSEC[nm], aos='%.2f' % AOSEC[nm], w='w' + nm)
+    rgh_code += PBR_ROCK
     rgh_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj'] + [tn + 'NObj' for tn in prim_order]
     rgh_conns = [('WorldPos', wp), ('NormalWS', nws), ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
                  ('GrainNObj', grain_nr), ('RockNObj', rock_nr)]
     rgh_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
-    rgh_inputs += ['RockTile', 'RockSharp', 'RockBias']
-    rgh_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias)]
+    rgh_inputs += ['RockTile', 'RockSharp', 'RockBias', 'AOStrength', 'AOCavity']
+    rgh_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias),
+                  ('AOStrength', p_ao_str), ('AOCavity', p_ao_cav)]
+    rgh_inputs += ['Erode', 'Sharp', 'Apron']
+    rgh_conns += [('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
     log('rgh_inputs=%d %s' % (len(rgh_inputs), rgh_inputs))
-    custom_r = add_custom(mat, rgh_code, rgh_inputs, rgh_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT1, -900, 1320, preamble=SAND_PREAMBLE)
-    MEL.connect_material_property(custom_r, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(const(mat, 0.22, -640, 1480), '', unreal.MaterialProperty.MP_SPECULAR)
+    custom_r = add_custom(mat, rgh_code, rgh_inputs, rgh_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -900, 1320, preamble=SAND_PREAMBLE)
+    mr_r = mask_rgba(mat, custom_r, True, False, False, False, -560, 1240)
+    mr_g = mask_rgba(mat, custom_r, False, True, False, False, -560, 1320)
+    mr_b = mask_rgba(mat, custom_r, False, False, True, False, -560, 1400)
+    MEL.connect_material_property(mr_r, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(mr_g, '', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    bc_cav = expr(mat, unreal.MaterialExpressionMultiply, -560, -420)
+    MEL.connect_material_expressions(out_rgb, '', bc_cav, 'A')
+    MEL.connect_material_expressions(mr_b, '', bc_cav, 'B')
+    MEL.connect_material_property(bc_cav, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    # P12: specular 0.22 -> 0.30 parameter (sandy dielectric F0 ~0.024) so the roughness maps actually produce a
+    # visible sun gloss / clearcoat on salt crust, mud and rock faces
+    p_spec = scalar_param(mat, 'Specular', 0.30, -640, 1480)
+    MEL.connect_material_property(p_spec, '', unreal.MaterialProperty.MP_SPECULAR)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):
         try:

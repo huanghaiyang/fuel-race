@@ -45,8 +45,11 @@ public:
 	UPROPERTY() int32 VSync = 1;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
 	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)
-	// UI language (see FuelLoc.h): -1 = follow the system locale, 0 = English, 1 = Simplified Chinese
-	UPROPERTY() int32 Language = -1;
+	// UI language (see FuelLoc.h): 0 = English, 1 = Simplified Chinese (default). P17: the game defaults to
+	// Simplified Chinese; the saved value is only honoured once the player has explicitly picked a language
+	// in Options (bLangChosen), so legacy profiles that never made that choice (or were stamped by QA tours) stay ZH.
+	UPROPERTY() int32 Language = 1;
+	UPROPERTY() bool bLangChosen = false;
 
 	// ----- P1: driving / gameplay options (also edited from the Options screen) -----
 	UPROPERTY() float FOV = 82.f;              // camera field of view, 70..100
@@ -62,4 +65,17 @@ public:
 	UPROPERTY() TArray<int32> Upgrades;        // 3 vehicles x 3 parts (engine / tyres / nitro), level 0..3
 	UPROPERTY() int32 FreeRideSprintBest = 0;  // most caches secured in a single 90 s free-ride sprint
 	UPROPERTY() float MusicVolume = 0.8f;
+
+	// ----- P16: garage tuning, modular part packs and pre-event environment setup -----
+	// Normalised tuning sliders: 3 vehicles x FuelTune::NumSliders entries, 0.5 = stock centre.
+	UPROPERTY() TArray<float> VehicleTune;
+	// Equipped part option index per FuelParts slot: 3 vehicles x FuelParts::Count entries (0 = stock).
+	UPROPERTY() TArray<int32> VehicleParts;
+	// Pre-event environment override edited on the Event Setup screen (follows the event signature when bEnvCustom = false).
+	UPROPERTY() bool bEnvCustom = false;
+	UPROPERTY() float EnvHour = 8.4f;
+	UPROPERTY() int32 EnvWeather = 0;
+	UPROPERTY() float EnvCloudBias = 0.f;
+	UPROPERTY() float EnvWindScale = 1.f;
+	UPROPERTY() int32 EnvTornado = 1;
 };

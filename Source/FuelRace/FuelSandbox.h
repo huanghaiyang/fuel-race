@@ -40,6 +40,9 @@ public:
 	/** Production engine entry: storm cell anchored ahead of the camera and continuously following the player. */
 	void InitProduction(const FVector& CamLoc, const FVector& CamFwd, const FVector& WindCmS);
 
+	/** P16: pre-event environment option — 0 = no tornado this session, 1 = standard (default), 2 = strong (1.3x). */
+	void SetTornadoMode(int32 Mode);
+
 	/** Called every frame by UFuelSandstormComponent: camera, weather wind, global storm fade (0..1). */
 	void UpdateProduction(const FVector& CamLoc, const FVector& CamFwd, const FVector& WindCmS, float Fade);
 
@@ -119,6 +122,14 @@ float TornadoAngStart = 0.3f, TornadoAngHold = 0.45f;
 float TornadoSpawnDist = 33000.f, TornadoHoldDist = 11500.f;
 float TornadoApproachDur = 12.5f, TornadoHoldDur = 17.f, TornadoRecedeDur = 12.f;
 bool bTornadoDone = false;
+	// P16: pre-event environment option (0 = off, 1 = standard, 2 = strong)
+	int32 TornadoMode = 1;
+	// P14 (user): tornado forms >= 1 km from the car (never near it), spins at HALF speed and then roams the whole
+	// map on its own (meander heading; map rim + car proximity are repulsors, nothing attracts it to the vehicle).
+	float TornadoBirthDur = 18.f;       // grow-in duration at the spot where it formed
+	float TornadoSpinScale = 0.5f;      // halves every rotational term (particles, shell scroll, ropes, Lamb-Oseen wind, saltation)
+	float TornadoRoamYaw = 0.f;         // current roaming heading (rad)
+	float TwisterDtAccum = 0.f;         // accumulator for the far-distance (~12 Hz) twister LOD
 	// Stable-fluids gust field (Stam 1999, see ThirdParty/StableFluids.h): advected eddies sampled by BaseWindAt
 	FuelThirdParty::FFuelStableFluids2D WindField;
 	float WindFieldAccum = 0.f;

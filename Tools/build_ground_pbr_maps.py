@@ -97,6 +97,34 @@ def coverage_from_albedo(albedo_path, size, cls):
     return op_im
 
 
+def normalize_ao(ao):
+    """P12: remap each scan's AO to a usable cavity map (open surface -> ~0.98, crevices -> ~0.30).
+    Several Poly Haven AO scans are globally dark (aerial_sand median 0.36, p90 0.48), so plugging them raw into
+    the material would dim the whole layer. Percentile stretch keeps their local crevice detail."""
+    a = np.asarray(ao, np.float32) / 255.0
+    p2, p90 = float(np.percentile(a, 2)), float(np.percentile(a, 90))
+    if p90 - p2 < 0.03:
+        return np.asarray(ao, np.float32)  # flat map (255) -> leave untouched
+    t = np.clip((a - p2) / (p90 - p2), 0.0, 1.0)
+    n = 0.30 + 0.68 * (t * t * (3.0 - 2.0 * t))
+    return n * 255.0
+
+
+def shape_roughness(r, op_f, cls, mean_solid):
+    """P12: make the roughness map actually read on the desert ground.
+    1) void pixels (coverage 0) carry undefined roughness (often 0 in Poly Haven scans) -> relax them to the solid
+       mean so a crevice that the terrain shader fills with sand is not a mirror-shiny pixel;
+    2) expand contrast around the solid mean (the raw scan is nearly flat: std 0.02-0.06) and clamp to a dry-desert
+       range per class so salt/mud/rock catch glancing sun while sand stays matte."""
+    relax = np.clip(op_f / 0.35, 0.0, 1.0)
+    relax = relax * relax * (3.0 - 2.0 * relax)
+    r = mean_solid + (r - mean_solid) * relax
+    gain = 1.35 if cls == 'sand' else 1.90
+    r = mean_solid + (r - mean_solid) * gain
+    lo, hi = (0.78, 0.98) if cls == 'sand' else (0.45, 0.98)
+    return np.clip(r, lo, hi)
+
+
 def build_one(name, ph_id, size, cls, lift):
     albedo_path = os.path.join(OUT, name + '.png')
     if not os.path.exists(albedo_path):
@@ -140,15 +168,22 @@ def build_one(name, ph_id, size, cls, lift):
         r_im = Image.fromarray((rr * 255.0 + 0.5).astype(np.uint8), 'L').resize((w, h), Image.BICUBIC)
         r = np.asarray(r_im, np.float32) / 255.0
 
-    r8 = (np.clip(r, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-    ao8 = np.clip(ao, 0, 255).astype(np.uint8)
     op_im = coverage_from_albedo(albedo_path, (w, h), cls)
     op8 = np.asarray(op_im, np.uint8)
-    b8 = np.full((h, w), 255, np.uint8)
+    op_f = op8.astype(np.float32) / 255.0
+    solid = op_f > 0.5
+    mean_solid = float(r[solid].mean()) if bool(solid.any()) else float(r.mean())
+    r = shape_roughness(r, op_f, cls, mean_solid)
+    ao_n = normalize_ao(np.asarray(ao, np.float32))
+
+    r8 = (np.clip(r, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    ao8 = np.clip(ao_n + 0.5, 0, 255).astype(np.uint8)
+    b8 = np.zeros((h, w), np.uint8)  # P12: B = metallic (ground is dielectric; FH ARM maps carry metal here)
     rgba = np.dstack([r8, ao8, b8, op8])
     Image.fromarray(rgba, 'RGBA').save(os.path.join(OUT, name + '_R.png'), optimize=False)
-    print('%-24s -> %s_R.png %dx%d  rough mean=%.3f  op mean=%.3f' % (
-        name, name, w, h, float(r.mean()), float(op8.mean()) / 255.0), flush=True)
+    print('%-24s -> %s_R.png %dx%d  rough mean=%.3f sd=%.3f  ao mean=%.3f  op mean=%.3f' % (
+        name, name, w, h, float(r.mean()), float(r.std()), float(ao_n.mean()) / 255.0,
+        float(op8.mean()) / 255.0), flush=True)
     return True
 
 
@@ -190,10 +225,14 @@ def build_road(k):
     if k in (1, 2, 4, 6, 8):
         # sandy tracks: cracks / ruts are not voids, keep them solid
         op_im = Image.new('L', size, 255)
+    op8 = np.asarray(op_im, np.uint8)
+    op_f = op8.astype(np.float32) / 255.0
+    solid = op_f > 0.5
+    mean_solid = float(r[solid].mean()) if bool(solid.any()) else float(r.mean())
+    r = shape_roughness(r, op_f, 'sand' if k in (1, 2, 4, 6, 8) else 'void', mean_solid)
     r8 = (r * 255.0 + 0.5).astype(np.uint8)
     ao8 = np.full((h, w), 255, np.uint8)
-    b8 = np.full((h, w), 255, np.uint8)
-    op8 = np.asarray(op_im, np.uint8)
+    b8 = np.zeros((h, w), np.uint8)
     Image.fromarray(np.dstack([r8, ao8, b8, op8]), 'RGBA').save(os.path.join(OUT, name + '_R.png'), optimize=False)
     print('%-24s -> %s_R.png %dx%d  rough mean=%.3f  op mean=%.3f' % (
         name, name, w, h, float(r.mean()), float(op8.mean()) / 255.0), flush=True)
