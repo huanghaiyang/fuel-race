@@ -839,3 +839,15 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 
 - `pack.ps1` → `PACK_EXIT=0 / BUILD SUCCESSFUL`，产物 `Build\Windows\FuelRace.exe`（17:17）。
 - 冒烟：`FuelRace.exe -AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p21pack -StartHour=11 -StartWeather=0` → 12 张 `SS01..SS10`，exit 0。目检 `SS08_Maze`：低洼处 FH 岩石为暖棕/砂岩色、灌木绿色可见，不再是黑色剪影；无缺材质/默认网格。
+
+### P22 — 路线重设计 / 削平修复 / 路线印痕 / 外部谷地树林 / 大规模散布 / Nanite 隐身与性能回归（2026-12-25）
+
+- 路线：4 场 desert event 重定（A* 地形感知），E0 10 gates/52.1 km、E1 10 gates/55.6 km、E2 4 gates/22.1 km、E3 8 gates/49.5 km；`routes_new.json` → `sinai_events.py` + `FuelTypesInternal.h` 同步。
+- 削平修复：`compose_sinai_height.py`（over_clip / land 掩码 / 按 themes 主题）→ 新 `SinaiHeight.bin`（1.40..1274.17 m）+ `SinaiSplatA/B.png` 重导。
+- 印痕：`FuelSinaiRuts.cpp` 10 条交错弯曲印痕（`[FR-RUTS] event=0 ruts=10 verts=263097 tris=350556 routeLen=52110m mat=1`）+ 新材质 `M_RouteRuts`。
+- 棕榈树：删 `SM_Sinai_Palm`；外部树 `SM_FH_IslandTree01/02/03` + `SM_FH_TreeSmall02`，`PlantTreeGrove`（hollow≥520 + ValleyDepth(450m 环)≥90 + 斜率<22% + 离线≥520）→ trees=567 / groves=329。
+- 散布：`BuildDesertScatter` 重写 5 阶段 → `HISM comps=50 instances=41390 (rocks=8946 plants=5969 clutter=6415 grass=19493 trees=567)`。
+- **Nanite 隐身修复**：`r.Nanite.ProjectEnabled=False` 而 35 个网格（28 FH + 7 PH）开着 Nanite → 无 LOD0 渲染数据不可见；`NANITE_MIN_TRIS` 改 10^9，`.tmp/pf/disable_all_nanite.py` 在完整编辑器内关 Nanite 重建保存；扫描 `nanite_on=0`。
+- **性能**：`-Mode perf`：P21 37.34 ms → 关 Nanite 后 40.42 ms → 减面（28 个重模型 16k 上限 + 4 棵树 30k；FH 总三角 5.43M→0.80M）后 **37.67 ms (26.5 fps) gpu=33.93 cpu=3.74**；重导后首次 99.53 ms 为 DDC 预热，复测恢复。
+- 截图/日志：`Screenshots/QA_p22tree1d/Cell_A1.png`（grove 1 实拍：绿色树冠不浮空）、`QA_p22day3`（11:00 晴 10 张）、`QA_p22final`（默认沙暴 12 张）、`QA_p22perf5`；`.tmp/pf/build.log`、`import_fh_p22c.log`、`phfbx_p22c.log`、`disable_all_nanite.log`。
+- 已知边界：无棕榈树外部资源（岛树替代）；E0/E1 南海岸 3 km 重叠；E0 SS3 单点 grade 0.79。

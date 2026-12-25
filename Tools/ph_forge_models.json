@@ -230,6 +230,38 @@
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\crystalline_iceplant\\1k_gltf\\crystalline_iceplant_1k.gltf"
  },
  {
+  "id": "dandelion_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Dandelion01",
+  "tex": "T_FH_Dandelion01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Dandelion01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Dandelion01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Dandelion01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "dandelion_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 54764,
+  "width_m": 0.22,
+  "height_m": 0.17,
+  "depth_m": 0.258,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Dandelion01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\dandelion_01\\2k_gltf\\dandelion_01_2k.gltf"
+ },
+ {
   "id": "dead_quiver_branch_01",
   "res": "1k",
   "kind": "plant",
@@ -415,11 +447,10 @@
   "height_m": 2.072,
   "depth_m": 4.563,
   "alpha_modes": [
-   "OPAQUE",
-   "BLEND"
+   "OPAQUE"
   ],
-  "alpha_map": true,
-  "alpha_tex": "T_FH_DideltaSpinosa_diff_alpha",
+  "alpha_map": false,
+  "alpha_tex": "",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\didelta_spinosa\\2k_gltf\\didelta_spinosa_2k.gltf"
  },
  {
@@ -544,11 +575,10 @@
   "height_m": 1.627,
   "depth_m": 2.105,
   "alpha_modes": [
-   "OPAQUE",
-   "BLEND"
+   "OPAQUE"
   ],
-  "alpha_map": true,
-  "alpha_tex": "T_FH_FlowerGazania_diff_alpha",
+  "alpha_map": false,
+  "alpha_tex": "",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_gazania\\1k_gltf\\flower_gazania_1k.gltf"
  },
  {
@@ -646,6 +676,261 @@
   "alpha_map": true,
   "alpha_tex": "T_FH_FlowerUrsinia_diff_alpha",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_ursinia\\1k_gltf\\flower_ursinia_1k.gltf"
+ },
+ {
+  "id": "grass_bermuda_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_GrassBermuda01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 941,
+  "width_m": 0.105,
+  "height_m": 0.159,
+  "depth_m": 0.135,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf"
+ },
+ {
+  "id": "grass_medium_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassMedium01",
+  "tex": "T_FH_GrassMedium01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_GrassMedium01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassMedium01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassMedium01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "grass_medium_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 24730,
+  "width_m": 0.317,
+  "height_m": 0.343,
+  "depth_m": 0.327,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_GrassMedium01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_medium_01\\2k_gltf\\grass_medium_01_2k.gltf"
+ },
+ {
+  "id": "grass_medium_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassMedium02",
+  "tex": "T_FH_GrassMedium02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_GrassMedium02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassMedium02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassMedium02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "grass_medium_02",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 7842,
+  "width_m": 0.356,
+  "height_m": 0.405,
+  "depth_m": 0.433,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_GrassMedium02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_medium_02\\2k_gltf\\grass_medium_02_2k.gltf"
+ },
+ {
+  "id": "island_tree_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_IslandTree01",
+  "tex": "T_FH_IslandTree01_diff",
+  "tex_count": 3,
+  "texs": [
+   {
+    "tex": "T_FH_IslandTree01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree01_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff1_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree01_diff2",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff2.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree01_diff2_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "island_tree_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "island_tree_01_leaves",
+    "alpha": "BLEND",
+    "slot": 1
+   },
+   {
+    "name": "island_tree_01_branches",
+    "alpha": "OPAQUE",
+    "slot": 2
+   }
+  ],
+  "tris": 1599403,
+  "width_m": 4.755,
+  "height_m": 5.027,
+  "depth_m": 4.818,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\island_tree_01\\2k_gltf\\island_tree_01_2k.gltf"
+ },
+ {
+  "id": "island_tree_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_IslandTree02",
+  "tex": "T_FH_IslandTree02_diff",
+  "tex_count": 3,
+  "texs": [
+   {
+    "tex": "T_FH_IslandTree02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree02_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff1_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree02_diff2",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff2.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree02_diff2_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "island_tree_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "island_tree_02_leaves",
+    "alpha": "BLEND",
+    "slot": 1
+   },
+   {
+    "name": "island_tree_02_branches",
+    "alpha": "OPAQUE",
+    "slot": 2
+   }
+  ],
+  "tris": 1072213,
+  "width_m": 4.208,
+  "height_m": 3.407,
+  "depth_m": 4.071,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\island_tree_02\\2k_gltf\\island_tree_02_2k.gltf"
+ },
+ {
+  "id": "island_tree_03",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_IslandTree03",
+  "tex": "T_FH_IslandTree03_diff",
+  "tex_count": 3,
+  "texs": [
+   {
+    "tex": "T_FH_IslandTree03_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree03_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff1_N.png"
+   },
+   {
+    "tex": "T_FH_IslandTree03_diff2",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff2.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_IslandTree03_diff2_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "island_tree_03",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "island_tree_03_leaves",
+    "alpha": "BLEND",
+    "slot": 1
+   },
+   {
+    "name": "island_tree_03_branches",
+    "alpha": "OPAQUE",
+    "slot": 2
+   }
+  ],
+  "tris": 2085320,
+  "width_m": 2.972,
+  "height_m": 2.615,
+  "depth_m": 2.913,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\island_tree_03\\2k_gltf\\island_tree_03_2k.gltf"
  },
  {
   "id": "leipoldtia_schultzei",
@@ -1138,11 +1423,10 @@
   "height_m": 1.469,
   "depth_m": 0.881,
   "alpha_modes": [
-   "OPAQUE",
-   "BLEND"
+   "OPAQUE"
   ],
-  "alpha_map": true,
-  "alpha_tex": "T_FH_QuiverTree02_diff_alpha",
+  "alpha_map": false,
+  "alpha_tex": "",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\quiver_tree_02\\2k_gltf\\quiver_tree_02_2k.gltf"
  },
  {
@@ -1488,6 +1772,38 @@
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_03\\2k_gltf\\shrub_03_2k.gltf"
  },
  {
+  "id": "shrub_04",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub04",
+  "tex": "T_FH_Shrub04_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub04_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub04_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub04_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_04",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 27327,
+  "width_m": 0.584,
+  "height_m": 0.219,
+  "depth_m": 0.146,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub04_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_04\\2k_gltf\\shrub_04_2k.gltf"
+ },
+ {
   "id": "stone_01",
   "res": "2k",
   "kind": "rock",
@@ -1520,6 +1836,59 @@
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\stone_01\\2k_gltf\\stone_01_2k.gltf"
  },
  {
+  "id": "tree_small_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_TreeSmall02",
+  "tex": "T_FH_TreeSmall02_diff",
+  "tex_count": 3,
+  "texs": [
+   {
+    "tex": "T_FH_TreeSmall02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff_N.png"
+   },
+   {
+    "tex": "T_FH_TreeSmall02_diff1",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff1.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff1_N.png"
+   },
+   {
+    "tex": "T_FH_TreeSmall02_diff2",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff2.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeSmall02_diff2_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "tree_small_02_branches",
+    "alpha": "OPAQUE",
+    "slot": 0
+   },
+   {
+    "name": "tree_small_02_leaves",
+    "alpha": "BLEND",
+    "slot": 1
+   },
+   {
+    "name": "tree_small_02_trunk",
+    "alpha": "OPAQUE",
+    "slot": 2
+   }
+  ],
+  "tris": 2062487,
+  "width_m": 2.917,
+  "height_m": 4.557,
+  "depth_m": 4.292,
+  "alpha_modes": [
+   "BLEND",
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\tree_small_02\\2k_gltf\\tree_small_02_2k.gltf"
+ },
+ {
   "id": "tree_stump_01",
   "res": "2k",
   "kind": "plant",
@@ -1550,6 +1919,38 @@
   "alpha_map": false,
   "alpha_tex": "",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\tree_stump_01\\2k_gltf\\tree_stump_01_2k.gltf"
+ },
+ {
+  "id": "weed_plant_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_WeedPlant02",
+  "tex": "T_FH_WeedPlant02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_WeedPlant02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WeedPlant02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_WeedPlant02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "weed_plant_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 11116,
+  "width_m": 0.219,
+  "height_m": 0.075,
+  "depth_m": 0.291,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_WeedPlant02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\weed_plant_02\\2k_gltf\\weed_plant_02_2k.gltf"
  },
  {
   "id": "wild_rooibos_bush",

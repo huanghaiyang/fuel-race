@@ -102,6 +102,13 @@ AFuelSinaiMap::AFuelSinaiMap()
 	TireTrackMesh->SetMobility(EComponentMobility::Movable);
 	TireTrackMesh->SetCastShadow(false);
 	TireTrackMesh->bUseAsyncCooking = false;
+	// P22: static procedural route ruts (印痕) — ~10 weaving wheel scars per event, one mesh section per rut.
+	RutsMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RouteRutsMesh"));
+	RutsMesh->SetupAttachment(SceneRoot);
+	RutsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RutsMesh->SetMobility(EComponentMobility::Movable);
+	RutsMesh->SetCastShadow(false);
+	RutsMesh->bUseAsyncCooking = false;
 #if !UE_BUILD_SHIPPING
 	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
 	DevGridMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("DevGridMesh"));
@@ -171,6 +178,7 @@ void AFuelSinaiMap::SetRoadVisible(bool bVisible)
 {
 	// P11: no ribbon -> never show RoadMesh (empty anyway); tyre tracks still clear when hidden.
 	if (RoadMesh) RoadMesh->SetVisibility(bVisible && bRoadRibbonEnabled);
+	if (RutsMesh) RutsMesh->SetVisibility(bVisible);
 	if (!bVisible) ClearTireTracks();
 }
 

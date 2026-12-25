@@ -51,13 +51,24 @@ def noise_img(cells, seed):
     return np.asarray(Image.fromarray(g, mode='F').resize((N, N), Image.BICUBIC), np.float32)
 
 
+def latest_build_dir(tile_id):
+    """P22: Gaea.Swarm writes a new numbered sub-folder (001, 002, ...) per run. Use the LATEST build:
+    the old hard-coded '001' was a stale run built from an earlier tile input, which flattened the high tiles
+    (e.g. r0_c2 450 m -> 104 m) and made the 0.65-erosion blend shave mountain peaks."""
+    base = os.path.join(GAEA_BUILD, 'SinaiTile_' + tile_id)
+    subs = sorted([d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)) and d.isdigit()], key=int)
+    if not subs:
+        raise RuntimeError('no Gaea build folder under ' + base)
+    return os.path.join(base, subs[-1])
+
+
 def stitch_channel(name, decode):
     acc = np.zeros((N, N), np.float32)
     wsum = np.zeros((N, N), np.float32)
     meta = json.load(open(os.path.join(TILE_DIR, 'tile_meta.json'), encoding='utf-8'))
     for t in meta['tiles']:
         x0, y0, x1, y1 = t['crop_px_global']
-        p = os.path.join(GAEA_BUILD, 'SinaiTile_' + t['id'], '001', name + '_Out.png')
+        p = os.path.join(latest_build_dir(t['id']), name + '_Out.png')
         im = Image.open(p)
         a = np.asarray(im, np.float32) / 65535.0
         if a.shape != (y1 - y0, x1 - x0):
@@ -87,6 +98,12 @@ def main():
 
     print('stitching Gaea tiles (16 tiles, cosine feather overlap)...', flush=True)
     ero = stitch_channel('TileEroded', lambda a: a * DEM_NORM_MAX_M)
+    # P22: the Gaea tile inputs were clipped at DEM_NORM_MAX_M (1200 m) before erosion, so a peak above 1200 m was
+    # eroded as a flat plateau; lift the erosion result by the same overflow so the 0.65 blend keeps the real summit.
+    over_clip = dem > (DEM_NORM_MAX_M - 1.0)
+    if np.any(over_clip):
+        ero[over_clip] += (dem[over_clip] - DEM_NORM_MAX_M)
+        print('erosion overflow compensation on %d px (max dem %.1f m)' % (int(over_clip.sum()), float(dem.max())), flush=True)
     ridges = stitch_channel('TileRidges', lambda a: a)
     dunes = stitch_channel('TileDunes', lambda a: a)
     print('stitched: ero mean %.2f, ridge mean/std %.3f/%.3f, dune mean/std %.3f/%.3f' % (
@@ -103,6 +120,17 @@ def main():
     pts, st = ev_pts[0]
     all_pts = np.concatenate([ev_pts[e][0] for e in EV9], 0).astype(np.float32)
     all_st = np.concatenate([ev_pts[e][1] for e in EV9]).astype(np.int16)
+    # P22: per-sample surface theme code (each event carries a per-stage theme list in sinai_events.EVENTS)
+    TH_CODES = {'dune': 0, 'coast': 1, 'canyon': 2, 'wadi': 3, 'salt': 4, 'gravel': 5, 'rubble': 6, 'city': 7}
+    th_list = []
+    th_code_list = []
+    for e in EV9:
+        p_e, s_e = ev_pts[e]
+        th_e = EVENTS[e].get('themes') or ['dune'] * (int(s_e.max()) + 1)
+        th_list.append(np.array(th_e)[np.clip(s_e, 0, len(th_e) - 1)])
+        th_code_list.append(np.array([TH_CODES.get(t, 0) for t in th_e], np.int16)[np.clip(s_e, 0, len(th_e) - 1)])
+    all_th = np.concatenate(th_list)
+    all_thc = np.concatenate(th_code_list)
     tree = cKDTree(all_pts)
     for e in EV9:
         lens, tot = stage_lengths_m(e)
@@ -111,16 +139,17 @@ def main():
     print('route samples total', len(all_pts), 'stages', np.unique(st), flush=True)
     Dall = np.empty((N, N), np.float32)
     Sidx = np.empty((N, N), np.int16)
+    Thidx = np.empty((N, N), np.int16)
     flat_xy = np.stack([lx.repeat(N, 0).ravel(), ly.repeat(N, 1).ravel()], 1)
     for k in range(0, len(flat_xy), 1 << 21):
         d, i = tree.query(flat_xy[k:k + (1 << 21)], workers=-1)
         Dall.ravel()[k:k + (1 << 21)] = d.astype(np.float32)
         ii = i
-        # stage class comes from whichever event owns the nearest sample (counts are per-event)
-        lens_n = np.array([len(ev_pts[e][0]) for e in EV9])
+        # stage / theme class comes from whichever event owns the nearest sample (counts are per-event)
         cat = np.concatenate([ev_pts[e][1] for e in EV9]).astype(np.int16)
         Sidx.ravel()[k:k + (1 << 21)] = cat[ii]
-    land = raw_land | (Dall < 120.0)
+        Thidx.ravel()[k:k + (1 << 21)] = all_thc[ii]
+    land = raw_land | (Dall < 60.0)
     land = gaussian_filter(land.astype(np.float32), 1.2) > 0.5
     dist_land = distance_transform_edt(land).astype(np.float32) * STEP     # distance to sea for land px
     dist_sea = distance_transform_edt(~land).astype(np.float32) * STEP    # distance to shore for sea px
@@ -138,11 +167,13 @@ def main():
     n_reg = noise_img(75, 4414)
 
     lowland = ss(120.0, 12.0, dem) * ss(0.16, 0.05, slope_dem)
-    near_dune = ((Sidx == 1) | (Sidx == 7)).astype(np.float32)
+    near_dune = (Thidx == 0).astype(np.float32)
+    near_avoid = ((Thidx == 4) | (Thidx == 7)).astype(np.float32)   # salt / city themed stages
     near_dune = gaussian_filter(near_dune, 5.0)
+    near_avoid = gaussian_filter(near_avoid, 5.0)
     dune_mask = np.clip(lowland * (0.30 + 0.70 * n_lo) * ss(260.0, 40.0, dist_land) + 0.75 * near_dune, 0.0, 1.0)
-    # avoid smoothing the salt pan / city core: dunes fade near stages 5,9
-    dune_mask *= (1.0 - 0.85 * ss(480.0, 160.0, Dall) * ((Sidx == 5) | (Sidx == 9)).astype(np.float32))
+    # avoid smoothing the salt pan / city core around salt + city themed stages
+    dune_mask *= (1.0 - 0.85 * ss(480.0, 160.0, Dall) * np.clip(near_avoid * 2.0, 0.0, 1.0))
     ridge_amp = (6.5 + 17.0 * near_dune) * dune_mask
     cres_amp = (4.5 + 8.0 * near_dune) * dune_mask
     dune_h = rn * ridge_amp + dn * cres_amp
@@ -230,23 +261,21 @@ def main():
         d, i = tree.query(flat2[k:k + (1 << 20)], workers=-1)
         D2.ravel()[k:k + (1 << 20)] = d.astype(np.float32)
         S2.ravel()[k:k + (1 << 20)] = all_st[i].astype(np.int16)
-    # per-stage exact distance for masks near the route, using small local kdtrees
-    def stage_dist(k):
-        # union of stage-k distance over every Sinai event (multi-event splat coverage)
-        tk = []
-        for e in EV9:
-            p_e, s_e = ev_pts[e]
-            m = s_e == k
-            if np.any(m):
-                tk.append(cKDTree(p_e[m]))
-        if not tk:
+    # P22: per-theme exact distance (union over every route sample of that theme across all events)
+    theme_idx = {}
+    for th_name in ('dune', 'coast', 'canyon', 'wadi', 'salt', 'gravel', 'rubble'):
+        idx = np.where(all_th == th_name)[0]
+        theme_idx[th_name] = cKDTree(all_pts[idx]) if len(idx) else None
+        print('theme %-7s samples %d' % (th_name, len(idx)), flush=True)
+
+    def theme_dist(th_name):
+        tk = theme_idx.get(th_name)
+        if tk is None:
             return np.full((SPLAT_N, SPLAT_N), 1e6, np.float32)
         out = np.full((SPLAT_N, SPLAT_N), 1e6, np.float32)
         for q in range(0, len(flat2), 1 << 20):
-            qq = flat2[q:q + (1 << 20)]
-            for tkk in tk:
-                d, _ = tkk.query(qq, workers=-1)
-                out.ravel()[q:q + (1 << 20)] = np.minimum(out.ravel()[q:q + (1 << 20)], d.astype(np.float32))
+            d, _ = tk.query(flat2[q:q + (1 << 20)], workers=-1)
+            out.ravel()[q:q + (1 << 20)] = d.astype(np.float32)
         return out
     dem2 = down(dem); land2 = down(land.astype(np.float32)) > 0.5
     dl2 = down(dist_land); slope2 = down(slope_dem); H2 = down(H)
@@ -256,22 +285,24 @@ def main():
     wy = (down(noise_img(70, 5523)) - 0.5) * 170.0 + (down(noise_img(260, 5524)) - 0.5) * 42.0
     def dwarp(d):
         return np.hypot(gx2 + wx - 0.0, gy2 + wy - 0.0) if False else d + (wx * 0.6 + wy * 0.4)
-    Ds = {k: stage_dist(k) for k in range(10)}
-    def smask(k, r0, r1):
-        return ss(r1, r0, Ds[k] + wx * 0.65 + wy * 0.35)
+    Dth = {th_name: theme_dist(th_name) for th_name in theme_idx}
+
+    def tmask(th_name, r0, r1):
+        return ss(r1, r0, Dth[th_name] + wx * 0.65 + wy * 0.35)
 
     w_deep = down(dune_mask)
     wDune = np.clip(w_deep * (0.72 + 0.28 * n_lo2) * ss(200.0, 30.0, dl2), 0, 1)
-    wDune = np.clip(np.maximum(wDune, np.maximum(smask(1, 40, 300) * (0.82 + 0.18 * n_mid2), smask(7, 40, 260) * (0.82 + 0.18 * n_mid2))), 0, 1)
-    wCoast = np.clip(ss(260.0, 15.0, dl2) * (0.70 + 0.30 * n_mid2) * land2 + smask(3, 20, 160), 0, 1)
-    wCanyon = np.clip(smask(2, 25, 240) * (0.75 + 0.25 * n_mid2) + 0.55 * ss(0.16, 0.30, slope2) * ss(55.0, 90.0, dem2) * (0.6 + 0.4 * n_lo2), 0, 1)
-    wWadi = np.clip(smask(4, 20, 190) * (0.78 + 0.22 * n_mid2), 0, 1)
-    wSalt = np.clip(smask(5, 30, 250) * (0.80 + 0.20 * n_mid2) +
+    wDune = np.clip(np.maximum(wDune, tmask('dune', 40, 300) * (0.82 + 0.18 * n_mid2)), 0, 1)
+    wCoast = np.clip(ss(260.0, 15.0, dl2) * (0.70 + 0.30 * n_mid2) * land2 + tmask('coast', 20, 160), 0, 1)
+    wCanyon = np.clip(tmask('canyon', 25, 240) * (0.75 + 0.25 * n_mid2) +
+                      0.55 * ss(0.16, 0.30, slope2) * ss(55.0, 90.0, dem2) * (0.6 + 0.4 * n_lo2), 0, 1)
+    wWadi = np.clip(tmask('wadi', 20, 190) * (0.78 + 0.22 * n_mid2), 0, 1)
+    wSalt = np.clip(tmask('salt', 30, 250) * (0.80 + 0.20 * n_mid2) +
                     0.65 * ss(0.05, 0.012, slope2) * np.exp(-(dl2 / 520.0) ** 2) * ss(5.0, 1.0, dem2) * (0.55 + 0.45 * n_reg2) * land2, 0, 1)
-    wGravel = np.clip(smask(8, 25, 230) * (0.75 + 0.25 * n_mid2) +
+    wGravel = np.clip(tmask('gravel', 25, 230) * (0.75 + 0.25 * n_mid2) +
                       ss(0.58, 0.78, n_reg2) * ss(110.0, 25.0, dem2) * ss(0.18, 0.08, slope2) * 0.35, 0, 1)
     wRubble = np.clip(ss(0.10, 0.25, slope2) * (0.60 + 0.40 * n_lo2) +
-                      smask(6, 25, 220) * (0.75 + 0.25 * n_mid2) * 0.85, 0, 1)
+                      tmask('rubble', 25, 220) * (0.75 + 0.25 * n_mid2) * 0.85, 0, 1)
     weights = [wDune, wCoast, wCanyon, wWadi, wSalt, wGravel, wRubble]
     ssum = np.sum(weights, axis=0)
     k = np.minimum(1.0, 0.94 / np.maximum(ssum, 1e-6))
@@ -315,6 +346,7 @@ def main():
         'statistics': {'dune_amp_max_m': float(np.abs(dune_h).max()), 'sea_depth_max_m': float(sea_depth.max())},
         'events': {str(e): {'name': EVENTS[e]['name'], 'stages': len(EVENTS[e]['gates']),
                             'controls_local_m': EVENTS[e]['ctrl'], 'gate_controls': EVENTS[e]['gates'],
+                            'stage_themes': EVENTS[e].get('themes'),
                             'corridor': corridor_stats.get(str(e), {})} for e in EV9},
         'corridor_policy': {'half_width_m': hw, 'blend_inner_m': hw + 10.0, 'blend_outer_m': hw + 72.0,
                             'longitudinal_smooth_m': 200, 'max_grade': 0.30, 'min_height_m': 2.2},

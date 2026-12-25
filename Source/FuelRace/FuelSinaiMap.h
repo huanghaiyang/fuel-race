@@ -82,6 +82,9 @@ protected:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RoadMesh;
 	// Live tyre tracks laid onto the road ribbon behind the player's wheels (ring buffer of quads).
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TireTrackMesh;
+	// P22: ~10 procedural route ruts (印痕) per event: weaving wheel scars that guide the racing line.
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutsMesh;
+	UPROPERTY() TObjectPtr<UMaterialInterface> RouteRutsMaster;
 	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
 	UPROPERTY() TArray<TObjectPtr<UTextRenderComponent>> DevGridLabels;
@@ -100,6 +103,7 @@ protected:
 	void BuildHorizonLand();
 	void BuildSea();
 	void BuildRoad();
+	void BuildRouteRuts(int32 EvIdx);
 	void InitTireTrackMesh();
 	void ClearTireTracks();
 	void UpdateTireTracks(float Dt);

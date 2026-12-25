@@ -535,3 +535,44 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 同机位 A/B（`QA_p20day/SS08_Maze.png` vs `QA_p21day/SS08_Maze.png`，同一裁剪区 3× 放大）：低洼处岩石由近黑剪影（RGB≈30,18,8）变为暖棕/砂岩色并可见贴图纹理（亮面≈160,130,88，与 P13 认可的大岩石亮面 159,107,58 同级），灌木恢复绿色，枯枝有木色。
 - `-Mode perf -Tag p21perf -Extra "-StartHour=11 -StartWeather=0"` → `PERF avg=37.34 ms (26.8 fps) gpu=33.94 ms cpu=3.41 ms`（P20 同机位 42.89 ms，无退化；新增仅一次标量乘法）。
 - 已知边界：暗面亮度受限于固定曝光（沙地 0.70 线性亮度）；若仍需更亮可调 `Tools/calibrate_fh_albedo.py` 目标值（rock 0.30→0.36 等）后重跑脚本并重新编译（AlbedoGain 表编译进 C++）。
+
+
+## P22 (2026-12-25) 路线重设计 / 地形削平修复 / 程序化路线印痕 / 外部谷地树林 / 大规模散布 + Nanite 隐身与性能回归修复
+
+### 1. 沙漠四场赛道路线重设计（不再笔直）
+- 地形感知 A*（代价含坡度、曲率、主题带）脚本 `.tmp/pf/rutil.py` / `make_routes.py`，结果 `.tmp/pf/routes_new.json` → 同步 `Tools/sinai_events.py`（含 themes）与 `Source/FuelRace/FuelTypesInternal.h`（ControlMeters / GateControls）。
+- 结果：E0 RALLY RAID 122 ctrl / 10 gates / 52.1 km / elev 1..352 m / 68°/km；E1 ENDURANCE 141 ctrl / 10 gates / 55.6 km / elev -1..648 m / 75°/km；E2 SPRINT 51 ctrl / 4 gates / 22.1 km / 43°/km；E3 KHAMSIN 119 ctrl / 8 gates / 49.5 km / elev 17..1192 m / 63°/km。C++ 事件 idx 0/3/4/5（`FFuelTracks::IsSinaiEvent`），`FFuelSinaiRouteSampler::Init(EvIdx)` 支持。
+- 已知残留（接受）：E0 末段与 E1 首段南海岸走廊约 3 km 重叠；E0 SS3 单点 grade 0.79。
+
+### 2. 地形过高被削平修复 + 主题 splat 重算
+- `Tools/compose_sinai_height.py`：`over_clip`（DEM > 1199 m 时抬升侵蚀量，不再把高峰削平）、`land = raw_land | (Dall < 60)`、`latest_build_dir()`、主题掩码按各 event themes 生成。
+- 产物：`Content/Data/SinaiHeight.bin`（FSHR v2 int32 cm，4097²，step 9.766 m，高度 1.40..1274.17 m，land mean 311.83 m）、`RawAssets/Textures/Sinai/SinaiSplatA/B.png`（2049² RGBA）→ `.tmp/pf/import_splats.py` 重导成功。
+
+### 3. 程序化路线印痕（约 10 条，交错弯曲、深浅不一）
+- 新文件 `Source/FuelRace/FuelSinaiRuts.cpp`：`AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)`，`FRandomStream(9100 + EvIdx*37)` 生成 10 条 `FRutDef`（中心摆动 ±0.45、幅度 0.22–0.95、三频正弦 900–1700 / 330–640 / 140–260 m、半宽 40–90 cm、强度 0.26–0.70、端部 26 m 渐隐、暗化 0.62–0.80）；沿路线 3.5 m 步长、横向 3 列顶点，贴地 `max(SinaiSheetZCm+2.8, SinaiCoarseMeshZCm+3.6, SinaiMeshHeightCm+3.2)`，顶点色 = ColorAt×Dark。
+- 新材质 `M_RouteRuts`（`Tools/build_route_ruts_material.py`：Translucent / SurfacePerPixel / 双轮辙高斯 u=0.28、0.72 σ0.085 + 床底高斯 u=0.5 σ0.34 + 沿程起伏 + VertexColor.A）。
+- 接入：`AFuelSinaiMap` 新成员 `RutsMesh`（NoCollision / NoShadow）；`SetRoadVisible` 同步显隐；`FuelSinaiRoad.cpp::BuildRoadForEvent` 在 `InitTireTrackMesh()` 之后调用。日志 `[FR-RUTS] event=0 ruts=10 sections=10 verts=263097 tris=350556 routeLen=52110m mat=1`。
+
+### 4. 删除内置棕榈树 → 外部 Poly Haven 树，且只放谷地
+- 删除 `Content/FuelRace/Meshes/SM_Sinai_Palm.uasset`、`RawAssets/Meshes/SM_Sinai_Palm.fbx`、`ArtSource/Renders/Preview_Sinai_Palm.png`；`FuelSinaiProps.cpp` 的 `SpawnISM(TEXT("SM_Sinai_Palm"), ...)` 行去掉（该段原本被 `bSinaiTrackPropsEnabled=false` 早退）。
+- Poly Haven / ambientCG / ShareTextures / Kenney 均无棕榈树模型 → 改用外部岛树/小树：`SM_FH_IslandTree01/02/03`（2.6–5.0 m）、`SM_FH_TreeSmall02`（4.5 m）；`GFH_Trees` 表，3 材质槽各一 MID（走 `M_SinaiGround` + `AlbedoGain`）。
+- 位置规则（`FuelSinaiScatter.cpp::PlantTreeGrove`）：hollow depth ≥ 520 cm + **`ValleyDepthCm`（450 m 环 8 向均值 − 点高）≥ 90 cm**（保证是谷地/盆地底而非山坡沟壑）+ 2.5 m 基线斜率 < 22% + 离任意路线中心 ≥ 520 cm + z ≥ 60 cm；每丛 3–7 棵，半径 4.2–8.6 m，随机 yaw、±2° 倾角、scale 0.85–1.15、按 Sink 下沉，树干注册圆柱碰撞体（`RegisterISMColliders(H, Xf, true, 46 cm, 1)`）。
+- 统计：`trees=567 groves=329`（ValleyDepth 门加之前为 690/380）。
+
+### 5. 大规模散布（`BuildDesertScatter` 5 阶段重写）
+- 上限 `CapGrass=25000, CapPlants=11000, CapRocks=10000, CapClut=11000, CapTree=1200`；`Place()` 9 点采样取最低点锚定减 Sink、z<30 海面排除、陡坡拒绝、yaw 随机 0..360、倾角按 Sink（≥0.10 用 11°，否则 4°）。
+- 阶段：① 走廊低洼（每 event/stage，8.4 m × 偏移 `Hwm+5.5..Hwm+118 m`，指数竞赛预算 380 cells，1–4 件随机 kind，D≥520 进树池 210）；② 路肩（±(Hwm+3.4..29.4 m)，220 m+55 m ValueNoise 成簇，0.60 草 / 0.20 小石 / 0.11 杂物 / 0.09 小植物，PhaseCap 7000/2600/2400/900）；③ 全图低谷 64 m 网格（hollow ≥ 70 cm → 清路 26 m → D≥160；lowPool 3200、deepPool 170 丛）；④ 沙坡草（h≥90、斜率 0.035..0.30、ValueNoise 150/40 m，cap 4200）；⑤ 深谷树林（`PlantTreeGrove`）。
+- 运行日志：`P22 scatter: HISM comps=50 instances=41390 (rocks=8946 plants=5969 clutter=6415 grass=19493 trees=567 groves=329) lowCells=298361 taken=12160 cands=555412 time≈3.5s`；`P22 phases: grass corridor=5329 shoulder=7000 lowland=2964 slope=4200 | plants=3520/900/1549 | rocks=3276/2600/1135 | clutter=2833/2400/1182`。
+- 新导入 FH 模型（P22 新增 10 个）：Dandelion01、GrassBermuda01、GrassMedium01/02、Shrub04、WeedPlant02、IslandTree01/02/03、TreeSmall02（`Tools/prep_ph_forge_models.py` 现 62 模型；`Tools/calibrate_fh_albedo.py` → `FuelFHAlbedoGain.inl` 73 行；`Tools/prep_fh_arm_maps.py` 73/73 + `T_Sinai_Flat_R.png`）。
+
+### 6. P22 收尾：Nanite 隐身 + 性能回归修复（2026-12-25 晚）
+- **树看不见的根因**：`Config/DefaultEngine.ini` 设了 `r.Nanite.ProjectEnabled=False`，而 `SM_FH_*` 有 28 个、`SM_PH_*` 有 7 个模型开着 Nanite → Nanite-only 网格没有 LOD0 渲染数据，整物体不渲染（cell 跳转到 grove 1 的 30 m 机位原本一片空沙）。`Tools/import_ph_forge_models.py` 的 `NANITE_MIN_TRIS`（原 50000）改为 `10**9`；`.tmp/pf/disable_all_nanite.py` 在完整编辑器（`UnrealEditor-Cmd ... -ExecutePythonScript=`）中把 35 个网格关掉 Nanite 并重建保存（注意：`-run=pythonscript` 命令模式下 `StaticMeshEditorSubsystem` 为 None，且 `set_editor_property` 不标脏，必须 `save_loaded_asset`）。
+- **性能修复**：强制关 Nanite 后 `-Mode perf` 为 40.42 ms（P21 基线 37.34 / 本 P22 初版 38.02），因 4 万实例的大模型改成 LOD0 全量绘制。`ArtSource/Blender/ph_forge_gltf2fbx.py` 的减面条件从“仅 plant”改为**所有模型**，上限可用环境变量 `PH_DECIMATE_MAX_TRIS` 覆盖；重跑 28 个最重 FH 模型（16k 上限：SandRocksSmall01 739469→15999、SearsiaBurchellii 616336→22434、DideltaSpinosa 416184→15999、LeipoldtiaSchultzei 385504→31007、SearsiaLucida 377192→16000、NamaqualandCliff02 194080→15998、BarkDebris01 193406→16000、Shrub01 156012→16000、QuiverTree01 150124→15999 …），4 棵树（原始 6.82M tris）减到 30k（TreeSmall02 42885）。FH 62 模型总计 **5.43M → 0.80M tris（6.8×）**。重导 `DONE meshes=28/28 textures=67`、树 `DONE meshes=4/4 textures=24`，扫描 `nanite_on=0`。
+- **结果**：`-Mode perf` → `PERF avg=37.67 ms (26.5 fps) gpu=33.93 cpu=3.74`，回到 P21 水平；重导后首次 perf 99.53 ms 属 DDC/着色器预热，复测恢复（记录备查）。
+- **实拍**：cell 跳 grove 1（世界 3539273,251981；`-CellOff=32862.73,-16980.19 -CellYaw=1`）→ `Screenshots/QA_p22tree1d/Cell_A1.png` 可见绿色树冠 + 枯干，落地不浮空；`QA_p22day3`（11:00 晴 10 张）与 `QA_p22final`（默认沙暴 12 张，本次随机 23:xx 夜间）无缺材质/默认网格。
+- 已知边界：无棕榈树外部资源（以岛树/小树替代）；E0/E1 南海岸 3 km 重叠；E0 SS3 单点 0.79 grade。
+
+### 7. 主要改动文件
+- 新增：`Source/FuelRace/FuelSinaiRuts.cpp`、`Tools/build_route_ruts_material.py`、`Content/FuelRace/Materials/M_RouteRuts.uasset`、10 个 `SM_FH_*` 模型 + 41 张 FH 贴图。
+- 修改：`FuelSinaiScatter.cpp`、`FuelSinaiMap.h/.cpp`、`FuelSinaiRoad.cpp`、`FuelSinaiProps.cpp`、`FuelTypesInternal.h`、`FuelFHAlbedoGain.inl`、`Tools/compose_sinai_height.py`、`Tools/import_ph_forge_models.py`、`Tools/prep_ph_forge_models.py`、`Tools/sinai_events.py`、`Tools/calibrate_fh_albedo.py`、`Tools/prep_fh_arm_maps.py`、`ArtSource/Blender/ph_forge_gltf2fbx.py`、`Content/Data/SinaiHeight.bin`、`SinaiSplatA/B`、35 个原 Nanite 网格（关 Nanite/减面）。
+- 删除：`SM_Sinai_Palm`（uasset/fbx/预览图）。

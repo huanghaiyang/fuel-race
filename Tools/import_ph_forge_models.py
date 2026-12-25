@@ -5,7 +5,7 @@ Pipeline (paired with Tools/prep_ph_forge_models.py + ArtSource/Blender/ph_forge
      T_FH_<Name>_diff[K]_N   (normal PNG, already DX-flipped)
      T_FH_<Name>_diff_alpha  (foliage opacity mask, linear)
   2. M_SinaiFoliage: two-sided, BLEND_MASKED, params Tex / NormalTex / AlphaTex / Tint / UVScale / Roughness
-  3. /Game/FuelRace/Meshes/SM_FH_<Name>  (FBX, Nanite for >= 50k tris, pivot = bottom-centre)
+  3. /Game/FuelRace/Meshes/SM_FH_<Name>  (FBX, classic LODs - project has Nanite disabled, pivot = bottom-centre)
 
 Run: UnrealEditor-Cmd.exe FuelRace.uproject -run=pythonscript -script=Tools/import_ph_forge_models.py -unattended -nosplash -AllowCommandletRendering
 """
@@ -23,7 +23,10 @@ EAL = unreal.EditorAssetLibrary
 MEL = unreal.MaterialEditingLibrary
 AT = unreal.AssetToolsHelpers.get_asset_tools()
 
-NANITE_MIN_TRIS = 50000
+# P22: the project runs with r.Nanite.ProjectEnabled=False (Config/DefaultEngine.ini), so a Nanite-only static
+# mesh produces NO fallback render data and draws nothing at all (the P22 valley trees were invisible because of
+# this).  Never build Nanite for imported FH models.
+NANITE_MIN_TRIS = 10 ** 9
 
 
 def log(m):

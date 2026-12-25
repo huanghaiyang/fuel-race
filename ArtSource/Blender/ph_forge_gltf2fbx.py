@@ -19,6 +19,7 @@ DST = os.path.join(ROOT, 'RawAssets', 'Meshes')
 REPORT = os.path.join(ROOT, '.tmp', 'pf', 'convert_report.json')
 os.makedirs(DST, exist_ok=True)
 os.makedirs(os.path.dirname(REPORT), exist_ok=True)
+DECIMATE_MAX_TRIS = int(os.environ.get('PH_DECIMATE_MAX_TRIS', '110000'))
 
 
 def bounds_world(obj):
@@ -55,6 +56,18 @@ def convert(rec):
     obj.data.name = name
     # re-apply transform so object matrix is identity, then move mesh so pivot = bottom-centre
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    # P22: photogrammetry assets can be 100k-2M tris each.  Anything above DECIMATE_MAX_TRIS is collapsed
+    # (keeps the silhouette + material slots, ~20x smaller FBX / cook time / GPU cost; P22 perf pass).
+    tris0 = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    if tris0 > DECIMATE_MAX_TRIS:
+        mod = obj.modifiers.new('Decimate', 'DECIMATE')
+        mod.decimate_type = 'COLLAPSE'
+        mod.ratio = float(DECIMATE_MAX_TRIS) / float(tris0)
+        mod.use_collapse_triangulate = True
+        bpy.context.view_layer.objects.active = obj
+        with bpy.context.temp_override(object=obj, active_object=obj, selected_objects=[obj]):
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        print('PHFBX decimate %s %d -> %d tris' % (name, tris0, sum(len(p.vertices) - 2 for p in obj.data.polygons)))
     mn, mx = bounds_world(obj)
     cx = (mn[0] + mx[0]) * 0.5
     cy = (mn[1] + mx[1]) * 0.5
@@ -93,6 +106,11 @@ def main():
     recs = json.load(open(MANIFEST, 'r', encoding='utf-8'))
     only = os.environ.get('PH_ONLY', '')
     out = []
+    if only and os.path.exists(REPORT):
+        try:
+            out = [r for r in json.load(open(REPORT, 'r', encoding='utf-8')) if r.get('id') not in set(only.split(','))]
+        except Exception:
+            out = []
     t0 = time.time()
     for rec in recs:
         if only and rec['id'] not in only.split(','):

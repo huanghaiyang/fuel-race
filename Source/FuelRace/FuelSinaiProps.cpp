@@ -811,7 +811,7 @@ void AFuelSinaiMap::BuildProps()
 		// Solid statics: thin round colliders for posts / trunks, oriented boxes for buildings, tents and rocks.
 		// P11: SM_Sinai_LampPost spawn removed along with the street-lamp rows above.
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Tent"), XTent, CityRock)) Host->RegisterISMColliders(M, XTent, false, 0.f, 1.f);
-		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Palm"), XPalm, PalmRock)) Host->RegisterISMColliders(M, XPalm, true, 52.f, 1.f);
+		// P22: the built-in SM_Sinai_Palm was removed (external Poly Haven trees now come from BuildDesertScatter).
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_A"), XBldA, CityRock)) Host->RegisterISMColliders(M, XBldA, false, 0.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_B"), XBldB, CityRock)) Host->RegisterISMColliders(M, XBldB, false, 0.f, 1.f);
 		if (UInstancedStaticMeshComponent* M = SpawnISM(TEXT("SM_Sinai_Building_C"), XBldC, CityRock)) Host->RegisterISMColliders(M, XBldC, false, 0.f, 1.f);
