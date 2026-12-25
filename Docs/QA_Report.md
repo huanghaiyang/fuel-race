@@ -834,3 +834,8 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 根因：非管线回归，而是 **Poly Haven 扫描 albedo 过暗 + 场景曝光锁定在亮沙（线性 0.70）**：55 张 `T_FH_*_diff` 线性平均亮度 0.02–0.29（植物黑底还拉低均值），叠加 `M_SinaiFoliage` 的 AOStrength=1.0 / AOCavity=0.38 后压成黑色剪影。材质图、贴图、网格经 dump 与时间戳核对均无损坏。
 - 修复：`Tools/calibrate_fh_albedo.py` 生成 55 行 `AlbedoGain` 表（`Source/FuelRace/FuelFHAlbedoGain.inl`，目标线性亮度：岩 0.30 / 植物 0.24 / 道具 0.28，含高光保护）；`M_SinaiGround` + `M_SinaiFoliage` 新增 `AlbedoGain` 标量参数（默认 1.0，不影响其它使用面），Foliage AO 默认放宽到 0.45 / 0.08；`FuelSinaiScatter.cpp::SpawnFHScatter` 为每个 FH MID 按贴图设 `AlbedoGain` 并覆盖 AOStrength 0.45、AOCavity 0.06–0.08；新 QA 模式 `-AutoMode=fhprobe`（AutoMode 22）。
 - 验证：编译 `Result: Succeeded`；`QA_p21probe`（6 张近景）、`QA_p21day`（11:00 晴 12 张）、`QA_p21photo`（默认 12 张）全部正常，`instances=11068` 不变；同机位 A/B：岩石由近黑剪影变为暖棕砂岩色并可见纹理，灌木回绿；`-Mode perf` 37.34 ms（P20 42.89 ms，无退化）。
+
+### P21 补充 — Shipping 重打包冒烟（2026-12-25 17:17）
+
+- `pack.ps1` → `PACK_EXIT=0 / BUILD SUCCESSFUL`，产物 `Build\Windows\FuelRace.exe`（17:17）。
+- 冒烟：`FuelRace.exe -AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p21pack -StartHour=11 -StartWeather=0` → 12 张 `SS01..SS10`，exit 0。目检 `SS08_Maze`：低洼处 FH 岩石为暖棕/砂岩色、灌木绿色可见，不再是黑色剪影；无缺材质/默认网格。
