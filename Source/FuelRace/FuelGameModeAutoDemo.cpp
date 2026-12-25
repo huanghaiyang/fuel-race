@@ -78,6 +78,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 4) { AutoDemoPhoto(Dt); return; }
 	if (AutoMode == 18) { AutoDemoProps(Dt); return; }
 	if (AutoMode == 19) { AutoDemoHud(Dt); return; }
+	if (AutoMode == 21) { AutoDemoSpray(Dt); return; }
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	AutoDemoDefault(Dt);
 }

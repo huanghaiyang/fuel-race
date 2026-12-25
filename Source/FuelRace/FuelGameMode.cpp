@@ -80,6 +80,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("props")) AutoMode = 18; // Sculta prop paddock close-up tour
 		else if (ModeStr == TEXT("hud")) AutoMode = 19; // P15 HUD redesign capture tour
 		else if (ModeStr == TEXT("garage2")) AutoMode = 20; // P16 tuning workshop + parts + event setup tour
+		else if (ModeStr == TEXT("spray")) AutoMode = 21; // P19 wheel roostertail: gravel + sand grain spray QA
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -136,7 +137,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else

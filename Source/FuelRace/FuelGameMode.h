@@ -291,6 +291,9 @@ public:
 	// AutoMode 13 (40 km map overview): free camera for scale/aerial capture.
 	UPROPERTY()
 	TObjectPtr<AActor> OverviewCam;
+	// AutoMode 21 (P19 wheel roostertail): low rear-quarter follow camera for the spray close-ups.
+	UPROPERTY()
+	TObjectPtr<AActor> SprayCam;
 
 private:
 	/** Legacy eager path (automated capture tours): spawn AFuelWorld (BeginPlay builds it) + vehicles + showroom. */
@@ -324,6 +327,7 @@ private:
 	void AutoDemoCell(float Dt);
 	void AutoDemoPerf(float Dt);
 	void AutoDemoOverview(float Dt);
+	void AutoDemoSpray(float Dt);
 	void AutoDemoProps(float Dt);
 	void AutoDemoStorm(float Dt);
 	void AutoDemoSandbox(float Dt);

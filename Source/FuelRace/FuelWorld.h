@@ -20,6 +20,7 @@ class UMaterialInterface;
 class UStaticMesh;
 class USoundBase;
 class UFuelSandstormComponent;
+class AFuelVehicle;
 
 /**
  * AFuelWorld — shared world services for the whole game:
@@ -102,6 +103,10 @@ public:
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
+	// P19 wheel roostertail: launch one ballistic gravel chunk / one motion-blurred sand grain from a grounded rear
+	// wheel (called by the pooled wheel-dust emitter in FuelWorldParticles.cpp; pools live in FuelWorldWheelSpray.cpp).
+	void EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
+	void EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
 	void SetFlarePositions(const TArray<FVector>& Positions);
 	/** Sandstorm engine diagnostics (QA): log the current particle / drift / timing metrics line. */
 	void LogSandstormMetrics(const FString& Tag) const;
@@ -233,6 +238,37 @@ private:
 		bool bActive = false;
 	};
 
+	// P19 wheel roostertail particles (FuelWorldWheelSpray.cpp) ------------------------------------------------
+	// Ballistic gravel chunk: real (decimated scanned) rock mesh, gravity + air drag + ground bounce + tumble.
+	struct FSprayGrit
+	{
+		FVector Pos = FVector::ZeroVector;   // world cm (geometric centre of the chunk)
+		FVector Vel = FVector::ZeroVector;   // cm/s
+		FVector AngAxis = FVector::UpVector; // world-space tumble axis
+		FQuat Rot = FQuat::Identity;
+		FVector Scale = FVector::OneVector;  // per-axis irregular proportions x base size multiplier
+		float AngSpeed = 0.f;                // rad/s
+		float Radius = 2.5f;                 // contact radius cm (half of the smallest extent)
+		float Age = 0.f;
+		float Life = 1.6f;
+		float GroundZ = 0.f;
+		uint8 Bounces = 0;
+		uint8 Variant = 0;                   // index into GritPools
+		bool bActive = false;
+	};
+	// Motion-blurred sand grain: camera-facing streak quad along its velocity (M_SandTwister, warm sun-lit sand).
+	struct FSprayGrain
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 0.3f;
+		float Len = 24.f;                    // streak length at birth (cm)
+		float Wid = 2.6f;                    // streak half-width units
+		float Seed = 0.f;
+		bool bActive = false;
+	};
+
 	/** Analytic collision primitive (world cm). Round = vertical cylinder (HalfExt.X = radius), otherwise an
 	 *  upright oriented box (HalfExt = local half extents, YawRad around Z). ZMin / ZMax bound the vertical span. */
 	struct FFuelCollider
@@ -302,6 +338,9 @@ private:
 	void BuildLighting();
 	void BuildWeatherFX();
 	void BuildPuffPools();
+	// P19 wheel roostertail (FuelWorldWheelSpray.cpp): gravel-chunk pools + sand-grain streak pool
+	void BuildWheelSprayPools();
+	void UpdateWheelSpray(float Dt);
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
 	// P11: rally wheel dust trail — pooled soft puffs emitted from grounded rear wheels (rate = speed x drift/slip x surface)
@@ -324,6 +363,23 @@ private:
 	// P11 wheel dust trail emission state
 	float WheelDustAccum = 0.f;
 	int32 WheelDustWheel = 0;
+	// P19 wheel roostertail pools (FuelWorldWheelSpray.cpp): 4 tumbling gravel-chunk ISMs + 1 sand-grain streak ISM
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> GritISMs;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> GritMIDs;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> GrainISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GrainMID;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DustPuffMID;
+	TArray<TArray<FSprayGrit>> GritPools;
+	TArray<TArray<FTransform>> GritXfs;
+	TArray<int32> GritCursor;
+	TArray<FSprayGrain> GrainPool;
+	TArray<FTransform> GrainXfs;
+	int32 GrainCursor = 0;
+	float WheelGritAccum = 0.f;
+	float WheelGrainAccum = 0.f;
+	int32 WheelGritWheel = 0;
+	int32 WheelGrainWheel = 0;
+	float GritDustCooldown = 0.f;
 
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
 	// P16 pre-event environment override (see SetEnvOverride): cloud coverage bias, wind multiplier, tornado mode.

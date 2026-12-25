@@ -768,3 +768,32 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 ### P18 补充 — Shipping 打包冒烟（2026-12-24 18:54）
 - `BuildCookRun` → `BUILD SUCCESSFUL`；cook 日志 `M_SinaiTerrain` 在 PCD3D_SM6 编译成功（工程只目标化 DX12/SM6）；`PCD3D_SM5` 报 `X4510 ps_5_0 sampler register index (16)` 超限（27 个采样器 > D3D11 16 寄存器，DX11 回退路径既有边界，非 P18 引入、不影响 DX12）。
 - 打包版 `FuelRace.exe -AutoDemo -AutoMode=garage2` → 15 张 `G01..G15`，exit 0；G14 发车实拍地面为新材质（与 `QA_p17pack` 同镜头对比细节更清晰，无默认网格材质）。
+
+## P19 — 车轮卷起沙石向后抛射（roostertail）三层粒子系统（2026-12-25）
+
+- 设计：`Source/FuelRace/FuelWorldWheelSpray.cpp`（新）与 `FuelWorldParticles.cpp::UpdateWheelDustTrails` 共用一套发射权重（速度 / 打滑 / 油门+氮气 / 地表类型），每辆车三套独立累加器：
+  1. **烟尘柱**：沿用 `DustPool`（Engine Sphere + `M_SoftPuffBall`，384 → 640 → **880** 槽）。速率 `(48+92·SpeedF+82·SlipF+56·PowF)·CarK`，初始尺寸 92–150 cm×SizeM、终态 ×4.0–5.8，向后 100–260 cm/s + 上抛 250–560 cm/s；**出生高度 = 球半径**（`StartSz·0.39`），否则被地面深度切割成硬边椭圆。
+  2. **砾石碎块**：4 个 ISM（`SM_Grit_01..04`，152/128/128/104 共 **512** 槽，`M_SinaiGround` MID + 扫描石 `T_FH_Stone01/Rock09/Rock07` 的 `_diff/_N/_arm`，Tint 0.98/0.88/0.74，UVScale 1.35，开投影）。速率 `(9+38·SpeedF+22·SlipF+26·PowF)·CarK`；继承车速 0.12–0.42 + 后向扇 ±(24°+14°·Slip) 300–800 cm/s + 上抛 300–760 cm/s；重力 980、空气阻力 `exp(-0.30dt)`、地形 `FFuelTerrain::HeightCm` 接触、2 次弹跳（恢复 0.30–0.44，水平 ×0.52）、角速度 8–24 rad/s、落地撞击尘团（0.045 s 冷却、<38 m）、末 0.25 s 缩小淡出。网格由 `ArtSource/Blender/build_grit_meshes.py` 从既有扫描石 `SM_FH_Stone01/Rock09/Rock07` collapse 降面（240/200/230/170 tris，pivot 居中）；`Tools/import_grit_meshes.py` 导入 `/Game/FuelRace/Meshes/SM_Grit_01..04`。
+  3. **沙粒飞溅 streak**：1 个 ISM（Engine Plane + `M_SandTwister`/`T_TwisterPuff`，**1200** 槽）。速率 `(110+540·SpeedF+175·SlipF+195·PowF)·CarK`；后向扇 ±(15°+11°·Slip)、360–1150 cm/s、上抛 230–820 cm/s、寿命 0.16–0.42 s、0.55g 轻重力 + 阻力 1.45；四边形长轴按速度方向投影并始终面向相机，长度 `clamp(Spd×0.012–0.023, 12–88 cm)`、宽 1.8–4.2 cm，`sqrt(sin(πT))` 包络，近相机 55–195 cm 淡出。
+- 着色随 24h 循环：沙粒（unlit）`BaseColor = 暖沙金(1.38,1.08,0.66) × Lerp(White,CurSunColor,0.45) × DayL(0.10–1.0) × StormL(clamp(1.10−0.32·CurCloudStorm,0.60,1.10))`，不透明度 0.34–0.70；烟尘 `BaseColor = (1.06,0.96,0.84) × Lerp(0.30,1.22,CurDayFactor) × clamp(1.08−0.22·CurCloudStorm,0.70,1.08)`，`DustPuffMID` Opacity 0.95（暖白粉末，比被卷起的黄沙更亮更淡以产生对比）。夜间两者均保底不发光过曝。
+- 接入：`AFuelWorld::Tick` 依序 `UpdateWheelDustTrails(Dt) → UpdateWheelSpray(Dt) → UpdatePuffPool(...)`；`BuildPuffPools()` 末尾调用 `BuildWheelSprayPools()`；日志 `[FR-DUST] … grit=x/512 grain=y/1200 rates=…`（`FR_DUST_LOG=1`），建档 `[FR-SPRAY] pools: gritISMs=4 gritSlots=512 grainISM=1 grainSlots=1200`。
+- QA 模式：`-AutoMode=spray`（21，注册名 `spray`）：阶段 0 `StartEvent(0)` 冻结；阶段 1 `Flow==Racing` 后传送 SS2 沙丘 0.16 处 autopilot 起步；阶段 2 追尾机位 4 张 `Spray_chase1..4`；阶段 3 切低机位左后 3/4 跟随相机 `SprayCam`（`-F·660−R·340+z175`，隐藏 HUD）并重新传送起步，6 张 `Spray_rear1..6`，结束打 `SPRAY QA done`。`AutoMode==21` 计入 ULTRA 循环预设。
+- 编译：`FuelRaceEditor Win64 Development` → `Result: Succeeded`。
+
+### P19 实拍调优（1920×1080，`-Extra "-StartHour=11 -StartWeather=0"`）
+
+| 轮次 | Tag | 关键参数 | FR-DUST 实测 | 目检结论 |
+|---|---|---|---|---|
+| 基线误拍 | `QA_spray1` | 默认时钟随机 → 17:13 沙尘暴 | — | 画面暗蓝，效果不可见；后续统一强制 11:00 晴天 |
+| 初版 | `QA_spray2` | 速率 126/53/715，烟尘 640 槽，沙粒 1.45/1.12/0.72 | 烟尘 ~230，砾石 ~80，沙粒 ~210 | 砾石清楚；沙粒过曝成白色羽毛状；尘柱过淡 |
+| 调参 1 | `QA_spray3` | 速率 143/67/796 | 240–270 / 80–103 / 207–227 | 砾石与沙粒数量上来，但沙粒仍白、尘柱弱 |
+| 调参 2 | `QA_spray4` | 速率 163/73/849，尘 92–150 cm 加大提亮，沙粒改 1.02/0.80/0.50 @0.52 | 292–345 / 85–127 / 61–338 | 尘柱变强但暴露**硬边椭圆**（球心低于半径被地面切割）；沙粒改色过头几乎不可见 |
+| 调参 3 | `QA_spray5` | 出生高度 = 球半径；沙粒 1.22/0.96/0.60 @0.60，1.4–3.6 cm 宽 | 297–300 / 88–111 / 310–326 | 硬边椭圆消失，尘柱软边自然；沙粒仍偏弱 |
+| **调参 4（终版）** | `QA_spray6` | 烟尘 880 槽、速率 48/92/82/56、上抛 250–560；沙粒 1.38/1.08/0.66 @0.70、12–88 cm×1.8–4.2 cm | 358–392/880 · 87–109/512 · 308–336/1200 · rates 198–214/73–81/849–906 | 追尾视角：双后轮软边暖白尘柱 + 带投影的深色砾石（弹跳/翻滚）+ 暖金沙粒 streak 三层清晰可辨；低机位：尘带贴地拖尾、砾石抛物线飞出；无硬边、无白羽；QA 内 FPS 25–27 @1080p（与 P11 仅尘柱时 23–24 持平） |
+
+- 目检样例：`Screenshots/QA_spray6/Spray_chase1|3|4.png`、`Spray_rear3|5.png`（另有 `.tmp/pf/view_spray6/crop_*.jpg` 4× 放大裁剪核对纹理/边缘）。
+- 回归：`-Mode photo -Tag p19reg`（默认随机环境）产出 12 张 `SS01..SS10` 全部正常，日志 `AutoDemo finished, exiting. shots=12`，无 Fatal/Ensure；`-Mode spray` 日志含 `SPRAY QA done`。
+- 已知边界：烟尘池 880 槽在 4 车全员高速漂移的极端场景可能先到先得（`DustPool` 环形覆盖，无崩溃）；砾石 512 槽单帧批量 `BatchUpdateInstancesTransforms` 全量上传，未在 `perf` 模式做 A/B（该模式在本机高负载下波动大，不作回归依据）。
+### P19 补充 — Shipping 打包冒烟（2026-12-25 10:41）
+- `BuildCookRun` → `BUILD SUCCESSFUL`（PACK_EXIT=0）；`Build\Windows\FuelRace.exe` 10:41。cook 日志仅既有的 `PCD3D_SM5` 采样器 `X4510` 警告（DX11 回退路径，工程只目标化 DX12/SM6，P18 已记录，非 P19 引入；P19 未新增材质与采样器，只是把已有 `M_SinaiGround`/`M_SandTwister`/`M_SoftPuffBall` 做成 MID）。
+- 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p19pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0。目检 `Spray_rear3`：双后轮尘带、深色砾石（带投影）、暖金沙粒三层与编辑器版一致，无缺材质/默认网格。

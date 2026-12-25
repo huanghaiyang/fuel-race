@@ -451,3 +451,32 @@
 - Shipping `BuildCookRun` → `BUILD SUCCESSFUL`；`Build\Windows\FuelRace.exe` 18:54。
 - Cook 日志：`M_SinaiTerrain` 在 `PCD3D_SM6` 编译成功（工程 `DefaultEngine.ini` 仅目标 DX12 + `D3D12TargetedShaderFormats=+PCD3D_SM6 -PCD3D_SM5`）。同日志有一条 `Failed to compile Material ... PCD3D_SM5 ... Default Material will be used`（`X4510: maximum ps_5_0 sampler register index (16) exceeded`）：材质 27 张贴图采样器超过 D3D11 ps_5_0 的 16 个采样器寄存器上限，**仅影响不被本工程目标化的 DX11/SM5 回退路径**（DX12/SM6 正常），属 P12 以来采样器累积的既有边界，非 P18 引入（P18 未增采样器）。
 - 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=garage2 -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p18pack` → 15 张 `G01..G15`，进程 exit code 0；G14/G15 发车实拍地面为 P18 新材质（与 P17 打包版同镜头对比：地面细节更清晰，无默认网格材质，无发黑）。
+
+## P19 (2026-12-25) 车轮卷起沙石向后甩（roostertail）：烟尘柱 + 砾石碎块 + 沙粒 streak
+
+### 0. 问题
+P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷起沙石向后甩”，效果要足够惊艳真实 —— 需要可辨认的**砾石碎块（带重量、弹跳、翻滚、投影）**、**沙粒飞溅（运动模糊感的细 streak）** 和 **被甩起的烟尘柱** 三层，并随速度 / 打滑 / 油门（氮气）/ 地表类型变化。
+
+### 1. 砾石网格（复用既有扫描石降面，不新建资产）
+- `ArtSource/Blender/build_grit_meshes.py`（新）：Blender 读 `RawAssets/Meshes/SM_FH_Stone01/Rock09/Rock07.fbx`（项目既有 Poly Haven 扫描石，5 万三角面级）→ triangulate + collapse decimate → 缩到真实砾石尺寸（3–10.5 cm）→ pivot 移 bbox 中心 → 平滑着色 → FBX 导出 `RawAssets/Meshes/SM_Grit_01..04.fbx`（240 / 200 / 230 / 170 tris）。
+- `Tools/import_grit_meshes.py`（新）：`UnrealEditor-Cmd` Python commandlet 导入 `/Game/FuelRace/Meshes/SM_Grit_01..04`（无材质 / 无 Nanite，日志核对原点与尺寸）。
+
+### 2. 代码
+- `Source/FuelRace/FuelWorldWheelSpray.cpp`（新）：
+  - `BuildWheelSprayPools()`：4 个砾石 ISM（槽数 152/128/128/104=512，`M_SinaiGround` MID + 对应扫描石 `_diff/_N/_arm`，Tint 0.98/0.88/0.74，UVScale 1.35，`CastShadow=true`，`SetBoundsScale(600)`）+ 1 个沙粒 ISM（Engine Plane + `M_SandTwister`/`T_TwisterPuff`，1200 槽，无投影）。全部为预分配 ISM 批量实例，运行时零 UObject 分配。
+  - `EmitWheelGrit()`：4 变体按 30/28/24/18% 抽取；尺寸 `Lerp(0.80,1.55,pow(rand,1.5))`（长尾出现拳头大石块）；初速 = 车速×0.12–0.42（惯性）+ 后向扇 ±(24°+14°·Slip) 300–800 cm/s + 上抛 300–760 cm/s；角速度 8–24 rad/s；寿命 1.15–2.05 s。
+  - `EmitWheelGrain()`：后向扇 ±(15°+11°·Slip)、360–1150 cm/s、上抛 230–820 cm/s、寿命 0.16–0.42 s；长度 `clamp(Spd×0.012–0.023, 12–88 cm)`、宽 1.8–4.2 cm。
+  - `UpdateWheelSpray(Dt)`：砾石 980 重力 + `exp(-0.30dt)` 阻力 → `FFuelTerrain::HeightCm` 地形接触 → 最多 2 次弹跳（恢复 0.30–0.44，水平×0.52，重取翻滚轴）+ 落地撞击尘团（0.045 s 冷却、<38 m）→ 滑动摩擦衰减 → 末 0.25 s 缩小淡出；沙粒 0.55g + 阻力 1.45，四边形长轴 = 速度在相机平面的投影、法线朝相机，`sqrt(sin(πT))` 包络，近相机 55–195 cm 淡出；**每帧随 24h 与天气调制两种 MID 的颜色/不透明度**（沙粒 暖沙金 1.38/1.08/0.66 × 日光色 × DayL × StormL，不透明度 0.34–0.70；烟尘 暖白 1.06/0.96/0.84 × L，比黄沙更亮更淡以产生对比，夜间保底不发白）。
+- `FuelWorldParticles.cpp`：`DustCount 384→640→880`；`DustPuffMID` Opacity 0.85→0.95；`UpdateWheelDustTrails` 三层独立累加器与权重抽取（`FTrailVeh` 增 GritRate / GrainRate），AI ×0.7、地表 `SurfInten/SurfSize` 沿用；**烟尘出生高度 = 球半径**（`StartSz·0.39`），修复深度测试把球体切成硬边椭圆；烟尘 92–150 cm、后向 100–260 + 上抛 250–560 cm/s；`[FR-DUST]` 日志增砾石/沙粒活跃数与正确总槽数 512。
+- `FuelWorld.h / FuelWorld.cpp`：前置声明、池成员/结构体声明、`Tick` 依序 `UpdateWheelDustTrails → UpdateWheelSpray → UpdatePuffPool`。
+- QA：`FuelGameMode.h/.cpp`、`FuelGameModeAutoDemo.cpp`、`FuelAutoDemoMisc.cpp` 新增 `AUTO 21`（注册名 `spray`，计入 ULTRA 预设）`AutoDemoSpray`：冻结开局 → SS2 沙丘 0.16 autopilot 起步 → 追尾 4 张 `Spray_chase1..4` → `SprayCam` 低机位左后 3/4 重新起步 6 张 `Spray_rear1..6`（隐 HUD）。
+
+### 3. 验证（2026-12-25）
+- 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`。
+- 实拍 6 轮（`-AutoMode=spray`，1920×1080，`-Extra "-StartHour=11 -StartWeather=0"`；`QA_spray1` 因默认环境为 17:13 沙尘暴作废）：`spray2→spray6` 逐轮调参表与 FR-DUST 数据见 `Docs/QA_Report.md` P19。终版 `QA_spray6`：烟尘 358–392/880、砾石 87–109/512、沙粒 308–336/1200，rates 198–214 / 73–81 / 849–906。
+- 终版目检（`Screenshots/QA_spray6/`）：`Spray_chase1|3|4` 双后轮软边暖白尘柱 + 带投影的深色砾石翻滚弹跳 + 暖金沙粒 streak；`Spray_rear3|5` 低机位尘带贴地拖尾、砾石抛物线飞出；无硬边椭圆、无白色羽毛状；QA 内 25–27 FPS @1080p（与 P19 前 23–24 持平）。
+- 回归：`-Mode photo -Tag p19reg` 12 张 `SS01..SS10` 正常，`AutoDemo finished, exiting. shots=12`。
+- 已知边界：烟尘池 880 槽在极端的 4 车高速漂移场景会环形复用；未在 `perf` 模式做 A/B（该模式在本机高负载下波动大）。
+### 4. 打包验证（2026-12-25 10:41）
+- Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（exit 0）；`Build\Windows\FuelRace.exe` 10:41。
+- 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p19pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0；目检 `Spray_rear3.png` 三层效果与编辑器版一致（尘带贴地拖尾 + 砾石带投影 + 暖金沙粒），无缺失资产。

@@ -676,3 +676,103 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 		break;
 	}
 }
+
+// P19 wheel roostertail QA (`-AutoDemo -AutoMode=spray`): autopilot drives the SS2 dune straight on full throttle.
+//   phase A (stage 2): stock chase camera — exactly what the player sees while driving
+//   phase B (stage 3): low rear-quarter follow camera (~7.2 m back, 1.9 m up, off to the left) — both rear wheels and
+//                      the whole gravel / grain fan in frame, HUD hidden
+// Add FR_DUST_LOG=1 in the environment to get [FR-DUST] live-particle counts in Saved/Logs/FuelRace.log.
+void AFuelGameMode::AutoDemoSpray(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		FVector Dir;
+		const FVector P = World->SinaiStagePointCm(1, 0.16f, &Dir);
+		Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+		Player->SetFrozen(false);
+		Player->SetAutoPilot(true);
+		Player->SetControlsEnabled(true);
+		Player->PlaceOnGround(P.X, P.Y, Dir, true);
+		Player->RaceSeq = 1;
+		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+		AutoStage = 2; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (!Player || !World) return;
+
+	if (AutoStage == 2)
+	{
+		AutoStageTime += Dt;
+		static const float ShotAtA[4] = { 1.7f, 3.1f, 4.5f, 5.9f };
+		if (AutoShotIdx < 4 && AutoStageTime >= ShotAtA[AutoShotIdx])
+		{
+			TakeShot(FString::Printf(TEXT("Spray_chase%d"), AutoShotIdx + 1));
+			++AutoShotIdx;
+		}
+		if (AutoStageTime >= 7.6f)
+		{
+			APlayerController* SPC = UGameplayStatics::GetPlayerController(this, 0);
+			if (!SprayCam)
+			{
+				FActorSpawnParameters SP;
+				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				SprayCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Player->GetActorLocation() + FVector(0.f, 0.f, 250.f), FRotator::ZeroRotator, SP);
+			}
+			if (SprayCam && SPC)
+			{
+				SPC->SetViewTarget(SprayCam);
+				if (AHUD* H = SPC->GetHUD()) H->bShowHUD = false;
+			}
+			// Second pass: put the car back on the launch point so the rear-quarter pass films the same grounded launch
+			FVector Dir2;
+			const FVector P2 = World->SinaiStagePointCm(1, 0.16f, &Dir2);
+			Dir2.Z = 0.f; Dir2 = Dir2.GetSafeNormal();
+			Player->PlaceOnGround(P2.X, P2.Y, Dir2, true);
+			Player->RaceSeq = 1;
+			Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+			AutoStage = 3; AutoStageTime = 0.f; AutoShotIdx = 0;
+		}
+		return;
+	}
+	if (AutoStage == 3 && SprayCam)
+	{
+		const FVector F = Player->GetForward2D();
+		const FVector R = Player->GetRight2D();
+		const FVector CarLoc = Player->GetActorLocation();
+		const FVector CamLoc = CarLoc - F * 660.f - R * 340.f + FVector(0.f, 0.f, 175.f);
+		const FRotator CamRot = (CarLoc + FVector(0.f, 0.f, 42.f) - CamLoc).Rotation();
+		SprayCam->SetActorLocationAndRotation(CamLoc, CamRot);
+		AutoStageTime += Dt;
+		static const float ShotAtB[6] = { 1.5f, 2.3f, 3.1f, 3.9f, 4.7f, 5.5f };
+		if (AutoShotIdx < 6 && AutoStageTime >= ShotAtB[AutoShotIdx])
+		{
+			TakeShot(FString::Printf(TEXT("Spray_rear%d"), AutoShotIdx + 1));
+			++AutoShotIdx;
+		}
+		if (AutoStageTime >= 6.4f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] SPRAY QA done shots=%d speed=%.1f kmh"), AutoShotIdx + 4, Player->GetSpeedKmh());
+			ExitAutoDemo();
+		}
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		// camera actor vanished -> bail out instead of hanging the QA run
+		ExitAutoDemo();
+	}
+}

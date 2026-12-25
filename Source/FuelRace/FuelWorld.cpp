@@ -376,6 +376,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 		}
 	}
 	UpdateWheelDustTrails(Dt);
+	UpdateWheelSpray(Dt);
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
 	UpdateKnockables(Dt);

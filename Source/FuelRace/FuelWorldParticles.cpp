@@ -85,15 +85,19 @@ void AFuelWorld::BuildPuffPools()
 		return ISM;
 	};
 
-	const int32 DustCount = 384, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
+	const int32 DustCount = 880, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
+	// P19: 384 -> 512 -> 640 so the denser roostertail plume + gravel impact puffs never starve each other
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
 	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
-	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.85f), DustCount);
+	DustPuffMID = MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.95f);
+	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), DustPuffMID, DustCount);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
 	for (int32 I = 0; I < DustCount; ++I) DustPoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	for (int32 I = 0; I < FlareCount; ++I) FlarePoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+	// P19: gravel-chunk pools (4 tumbling scanned-stone ISMs) + sand-grain streak pool (FuelWorldWheelSpray.cpp)
+	BuildWheelSprayPools();
 }
 
 void AFuelWorld::UpdateParticles(float Dt)
@@ -249,9 +253,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	// Sinai surface response SS1..SS10: coastal, dunes, canyon, coral coast, wadi, salt pan, mountain, maze, gravel, city.
 	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };
 	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
-	struct FTrailVeh { AFuelVehicle* V; float Rate; float Inten; float Size; };
+	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
+	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float Inten; float Size; };
 	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
-	float TotalRate = 0.f;
+	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f;
 	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
 	{
 		AFuelVehicle* V = *It;
@@ -270,10 +275,16 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SizeK = bSinai ? SurfSize[Sg] : 0.95f;
 		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);        // 0 .. ~94 km/h
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f); // lateral slide (m/s)
-		// open-source style particle emission budget: f(speed, drift, surface); AI cars kick up a little less
-		const float Rate = (20.f + 42.f * SpeedF + 45.f * SlipF) * Inten * (V->IsAIDriven() ? 0.6f : 1.f);
-		Trail.Add({ V, Rate, Inten, SizeK });
-		TotalRate += Rate;
+		// digging force: throttle (+ boost) is what actually rips the surface up (launch / corner exit), coasting is calmer
+		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
+		const float CarK = (V->IsAIDriven() ? 0.7f : 1.f) * Inten;
+		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
+		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
+		const float Rate = (48.f + 92.f * SpeedF + 82.f * SlipF + 56.f * PowF) * CarK;
+		const float GritRate = (9.f + 38.f * SpeedF + 22.f * SlipF + 26.f * PowF) * CarK;
+		const float GrainRate = (110.f + 540.f * SpeedF + 175.f * SlipF + 195.f * PowF) * CarK;
+		Trail.Add({ V, Rate, GritRate, GrainRate, Inten, SizeK });
+		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate;
 	}
 	// QA diag (`FR_DUST_LOG=1`): how many cars emit, emission budget and live puffs.
 	{
@@ -285,46 +296,97 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			{
 				int32 NearCnt = 0, Active = 0; float MinAge = 1e9f; FVector YP = FVector::ZeroVector; float YSz = 0.f, YD = 0.f;
 				for (const FPuff& P : DustPool) if (P.bActive) { ++Active; const float D = FVector::Dist(P.Pos, LastCamPos); if (D < 1500.f) ++NearCnt; if (P.Age < MinAge) { MinAge = P.Age; YP = P.Pos; YSz = P.StartSize; YD = D; } }
-				UE_LOG(LogTemp, Display, TEXT("[FR-DUST] trail=%d active=%d near15m=%d young age=%.2f startSz=%.0f camDist=%.0f"), Trail.Num(), Active, NearCnt, MinAge, YSz, YD);
+				int32 GritActive = 0, GrainActive = 0;
+				for (const TArray<FSprayGrit>& GP : GritPools) for (const FSprayGrit& G : GP) if (G.bActive) ++GritActive;
+				for (const FSprayGrain& S : GrainPool) if (S.bActive) ++GrainActive;
+				int32 GritSlots = 0;
+				for (const TArray<FSprayGrit>& GP : GritPools) GritSlots += GP.Num();
+				UE_LOG(LogTemp, Display, TEXT("[FR-DUST] trail=%d active=%d near15m=%d young age=%.2f startSz=%.0f camDist=%.0f | grit=%d/%d grain=%d/%d rates=%.0f/%.0f/%.0f"),
+					Trail.Num(), Active, NearCnt, MinAge, YSz, YD, GritActive, GritSlots, GrainActive, GrainPool.Num(), TotalRate, TotalGrit, TotalGrain);
 				DustLogAcc = 0.f;
 			}
 		}
 	}
-	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; return; }
+	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; return; }
+
+	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains)
+	auto PickTrail = [&Trail](int32 Layer) -> const FTrailVeh&
+	{
+		float Total = 0.f;
+		for (int32 I = 0; I < Trail.Num(); ++I) Total += (Layer == 0) ? Trail[I].Rate : (Layer == 1) ? Trail[I].GritRate : Trail[I].GrainRate;
+		float Pick = FMath::FRand() * Total;
+		for (int32 I = 0; I < Trail.Num(); ++I)
+		{
+			Pick -= (Layer == 0) ? Trail[I].Rate : (Layer == 1) ? Trail[I].GritRate : Trail[I].GrainRate;
+			if (Pick <= 0.f) return Trail[I];
+		}
+		return Trail.Last();
+	};
+	// alternate rear wheels; fall back to the other side / last contact if one wheel is light
+	auto PickWheel = [](AFuelVehicle* V, int32& Counter) -> int32
+	{
+		int32 Wheel = 2 + (Counter++ & 1);
+		if (!V->IsWheelGrounded(Wheel)) Wheel = (Wheel == 2) ? 3 : 2;
+		if (!V->IsWheelGrounded(Wheel)) Wheel = V->IsWheelGrounded(2) ? 2 : 3;
+		return Wheel;
+	};
+
+	// ---- layer 1: soft dust plume ----
 	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt, 12.f); // cap the burst after a long frame hitch
 	while (WheelDustAccum >= 1.f)
 	{
 		WheelDustAccum -= 1.f;
-		float Pick = FMath::FRand() * TotalRate;
-		int32 Sel = Trail.Num() - 1;
-		for (int32 I = 0; I < Trail.Num(); ++I) { Pick -= Trail[I].Rate; if (Pick <= 0.f) { Sel = I; break; } }
-		const FTrailVeh& E = Trail[Sel];
+		const FTrailVeh& E = PickTrail(0);
 		AFuelVehicle* V = E.V;
 		const float Spd = V->GetVelocityM().Size();
 		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
-		// alternate rear wheels; fall back to the other side / last contact if one wheel is light
-		int32 Wheel = 2 + (WheelDustWheel++ & 1);
-		if (!V->IsWheelGrounded(Wheel)) Wheel = (Wheel == 2) ? 3 : 2;
-		if (!V->IsWheelGrounded(Wheel)) Wheel = V->IsWheelGrounded(2) ? 2 : 3;
+		const int32 Wheel = PickWheel(V, WheelDustWheel);
 		const FVector C = V->GetWheelContactWorld(Wheel);
 		const FVector Vcm = V->GetVelocityM() * 100.f;
 		const FVector FwdCm = V->GetForward2D() * 100.f;
 		const FVector Right2D = V->GetRight2D();
 		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
 		const float SizeM = E.Size * (0.85f + 0.35f * SpeedF + 0.25f * SlipF);
-		const float StartSz = FMath::FRandRange(72.f, 115.f) * SizeM;
-		const float EndSz = StartSz * FMath::FRandRange(3.2f, 5.0f);
+		const float StartSz = FMath::FRandRange(92.f, 150.f) * SizeM;
+		const float EndSz = StartSz * FMath::FRandRange(4.0f, 5.8f);
 		const float Life = FMath::Lerp(1.15f, 2.10f, SpeedF) * FMath::FRandRange(0.85f, 1.2f);
-		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(24.f, 62.f));
-		// A fraction of the car velocity (trail hangs in the air behind the car) + rearward ejecta + rooster-tail lift + side fan + wind shear
+		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), 0.f);
+		// P19 pass 2: the puff is a depth-tested sphere — if its centre sits lower than its radius the sand slices it into a
+		// hard-edged ellipse. Spawn it a full radius above the contact point (displayed radius = 0.78 * StartSz * 0.5).
+		const float Lift = StartSz * 0.39f * FMath::FRandRange(0.92f, 1.10f);
+		// P19 roostertail: more of the plume is thrown backwards + upwards off the tread, not left flat on the ground
 		const float SideFan = FMath::FRandRange(-1.f, 1.f) * (55.f + 70.f * SlipF);
-		const FVector PuffVel = Vcm * FMath::FRandRange(0.10f, 0.22f)
-			- FwdCm * FMath::FRandRange(40.f, 120.f) * (0.6f + 0.5f * SpeedF)
+		const FVector PuffVel = Vcm * FMath::FRandRange(0.09f, 0.21f)
+			- FwdCm * FMath::FRandRange(100.f, 260.f) * (0.6f + 0.5f * SpeedF)
 			+ Right2D * (LatV * 0.35f + SideFan)
-			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(130.f, 290.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
+			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(250.f, 560.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
 			+ FVector(CurWindX, CurWindY, 0.f) * 0.35f;
-		SpawnDustPuff(C + Jit, PuffVel, Life, StartSz, EndSz);
+		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz);
+	}
+
+	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
+	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt, 8.f);
+	while (WheelGritAccum >= 1.f)
+	{
+		WheelGritAccum -= 1.f;
+		const FTrailVeh& E = PickTrail(1);
+		AFuelVehicle* V = E.V;
+		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
+		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
+		EmitWheelGrit(V, PickWheel(V, WheelGritWheel), E.Inten, E.Size, SpeedF, SlipF);
+	}
+
+	// ---- layer 3: motion-blurred sand grain streaks (FuelWorldWheelSpray.cpp) ----
+	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt, 140.f);
+	while (WheelGrainAccum >= 1.f)
+	{
+		WheelGrainAccum -= 1.f;
+		const FTrailVeh& E = PickTrail(2);
+		AFuelVehicle* V = E.V;
+		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
+		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
+		EmitWheelGrain(V, PickWheel(V, WheelGrainWheel), E.Inten, E.Size, SpeedF, SlipF);
 	}
 }
 
