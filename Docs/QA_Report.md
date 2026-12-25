@@ -826,3 +826,6 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 | 日志 | `Saved/Logs/FuelRace.log` | 无 `Failed to compile`，无 Fatal/Ensure |
 
 - 已知边界/可调项：① 地形 shader 每像素约多 23 个 atlas tap（无分支）；若实机掉帧可把 `Parallax` 设 0（保留高度混合）或降低 `HeightStrength`；② 建筑视差方向（`parallax_uv` 的 `off` 符号）未经实拍确认，若日后城市回归发现凹凸反向，翻 `off` 符号或 `Parallax=-1`；③ 其余材质（`M_SinaiGround`/车辆/车轮/Props/52 个 FH 散布/`M_SinaiRoad`）的 `_H` 已导入但未接材质视差，按需再接。
+### P20 补充 — Shipping 打包冒烟（2026-12-25 11:46）
+- `BuildCookRun` → `BUILD SUCCESSFUL`（PACK_EXIT=0）；`Build\Windows\FuelRace.exe` 11:46（P20 版）。cook 日志仅既有的 `BasePassPixelShader … error X4510 ps_5_0 sampler register index (16) exceeded`（DX11/SM5 回退路径，工程只目标化 DX12/SM6，P18 起已记录，非 P20 引入；P20 地形材质 28/32 样本在 SM6 下正常）。
+- 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p20pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0。目检 `Spray_chase3` / `Spray_rear3`：沙丘地面（高度混合+视差）纹理清晰、无发黑、无默认网格/缺材质，尘柱/砾石/沙粒三层与编辑器版一致。

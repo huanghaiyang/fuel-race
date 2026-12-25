@@ -512,3 +512,6 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `-Mode perf -Tag p20perf -Extra "-AutoRaceTime=12"` → `PERF avg=42.89 ms (23.3 fps) gpu=37.75 ms cpu=5.13 ms`（P19 同机位 50.0 ms；本机波动大，仅作“未退化”参考）。
 - cell 巡检 `R16`（沙地）/`AM37`（山坡）跑通出图；无建筑画面（见上）。
 - 调参入口：掉帧 → `Parallax=0`（保留高度混合）或降 `HeightStrength`；视差过强 → 降 `ParallaxDepth`（地形 0.08 m）或建筑各墙值。
+### 5. 打包验证（2026-12-25 11:46）
+- Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（exit 0）；`Build\Windows\FuelRace.exe` 11:46（P20 版）。
+- 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p20pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0；目检 `Spray_chase3`：新地形材质（高度混合 + 视差）在打包版中正常渲染，无发黑、无缺材质，尘柱/砾石/沙粒三层与编辑器版一致。
