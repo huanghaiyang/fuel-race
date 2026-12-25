@@ -206,6 +206,56 @@ def _tex_param(mat, pname, default_tex, sampler, x, y, uv_node=None):
     return e
 
 
+def parallax_uv(m, uv_node, uvmul_node):
+    """P20: parallax-shifted UV (wall tangent frame).  HeightTex = Poly Haven displacement <prefix>_H (TC_GRAYSCALE,
+    SAMPLERTYPE_LINEAR_GRAYSCALE, imported by Tools/import_height_maps.py).  The buildings use a 3 m box-UV grid, so
+    one UV tile spans 3 / UVMul metres and a relief of ParallaxDepth metres is ParallaxDepth * UVMul / 3 UV units."""
+    cam = _expr(m, unreal.MaterialExpressionCameraPositionWS, -1500, -560)
+    wp = _expr(m, unreal.MaterialExpressionWorldPosition, -1500, -640)
+    nws = _expr(m, unreal.MaterialExpressionVertexNormalWS, -1500, -720)
+    tws = _expr(m, unreal.MaterialExpressionVertexTangentWS, -1500, -800)
+    pdepth = _scalar_param(m, 'ParallaxDepth', 0.02, -1500, -880)
+    ppar = _scalar_param(m, 'Parallax', 1.0, -1500, -940)
+    htex = None
+    for nm in ('T_Sinai_WallPlaster_H', 'T_Sinai_WallConcrete_H'):
+        htex = EAL.load_asset(BASE + '/Textures/' + nm)
+        if htex:
+            break
+    th = _expr(m, unreal.MaterialExpressionTextureObjectParameter, -1500, 560)
+    th.set_editor_property('parameter_name', 'HeightTex')
+    if htex:
+        th.set_editor_property('texture', htex)
+    try:
+        th.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+    except Exception as ex:
+        log('HeightTex sampler_type: %s' % str(ex)[:140])
+    code = (
+        'float3 V = normalize(CamPos - WP);\n'
+        'float3 N = normalize(NWS);\n'
+        'float3 T = normalize(TWS);\n'
+        'float3 B = normalize(cross(N, T));\n'
+        'float3 vt = float3(dot(V, T), dot(V, B), dot(V, N));\n'
+        'float h = Texture2DSample(HeightTex, HeightTexSampler, UV).r - 0.5;\n'
+        'float2 off = -(vt.xy / max(abs(vt.z), 0.30) * sign(vt.z)) * (h * ParallaxDepth * UVMul / 3.0);\n'
+        'off = clamp(off, float2(-0.06, -0.06), float2(0.06, 0.06));\n'
+        'return UV + off * Parallax;\n')
+    custom = _expr(m, unreal.MaterialExpressionCustom, -1250, -560)
+    custom.set_editor_property('code', code)
+    custom.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT2)
+    ins = ['UV', 'WP', 'CamPos', 'NWS', 'TWS', 'HeightTex', 'ParallaxDepth', 'Parallax', 'UVMul']
+    ci_list = []
+    for nm in ins:
+        ci = unreal.CustomInput()
+        ci.set_editor_property('input_name', nm)
+        ci_list.append(ci)
+    custom.set_editor_property('inputs', ci_list)
+    conns = [('UV', uv_node), ('WP', wp), ('CamPos', cam), ('NWS', nws), ('TWS', tws), ('HeightTex', th),
+             ('ParallaxDepth', pdepth), ('Parallax', ppar), ('UVMul', uvmul_node)]
+    for nm, node in conns:
+        MEL.connect_material_expressions(node, '', custom, nm)
+    return custom
+
+
 def build_material():
     path = BASE + '/Materials/M_BuildingPBR'
     if EAL.does_asset_exist(path):
@@ -214,15 +264,16 @@ def build_material():
     tc = _expr(m, unreal.MaterialExpressionTextureCoordinate, -1500, -320)
     uvmul = _scalar_param(m, 'UVMul', 1.0, -1500, -180)
     uv = _binop(m, unreal.MaterialExpressionMultiply, tc, '', uvmul, '', -1280, -260)
+    uv_p = parallax_uv(m, uv, uvmul)
 
     t_bc = _tex_param(m, 'BaseTex', EAL.load_asset(BASE + '/Textures/T_Sinai_WallPlaster'),
-                      unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -1020, -460, uv)
+                      unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -1020, -460, uv_p)
     t_n = _tex_param(m, 'NormalTex', EAL.load_asset(BASE + '/Textures/T_Sinai_WallPlaster_N'),
-                     unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -1020, -180, uv)
+                     unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, -1020, -180, uv_p)
     t_r = _tex_param(m, 'RoughTex', EAL.load_asset(BASE + '/Textures/T_Sinai_WallPlaster_R'),
-                     unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -1020, 100, uv)
+                     unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -1020, 100, uv_p)
     t_ao = _tex_param(m, 'AOTex', EAL.load_asset(BASE + '/Textures/T_Sinai_WallPlaster_AO'),
-                      unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -1020, 380, uv)
+                      unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -1020, 380, uv_p)
 
     tint = _vec_param(m, 'Tint', (1.0, 1.0, 1.0, 1.0), -1020, -720)
     base_t = _binop(m, unreal.MaterialExpressionMultiply, t_bc, 'RGB', tint, '', -660, -560)

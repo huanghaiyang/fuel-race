@@ -1,0 +1,88 @@
+{
+ "cell": 1024,
+ "grid": 4,
+ "cells": {
+  "T_PH_DuneSand": [
+   0,
+   0
+  ],
+  "T_PH_SandRipples": [
+   1,
+   0
+  ],
+  "T_PH_CoastSand": [
+   2,
+   0
+  ],
+  "T_PH_FineSand": [
+   3,
+   0
+  ],
+  "T_PH_CanyonFloor": [
+   0,
+   1
+  ],
+  "T_PH_SandstoneStrata": [
+   1,
+   1
+  ],
+  "T_Sinai_WadiMud": [
+   2,
+   1
+  ],
+  "T_PH_CrackedMud": [
+   3,
+   1
+  ],
+  "T_Sinai_SaltPan": [
+   0,
+   2
+  ],
+  "T_PH_SaltCrust": [
+   1,
+   2
+  ],
+  "T_Sinai_GravelField": [
+   2,
+   2
+  ],
+  "T_PH_Gravel2": [
+   3,
+   2
+  ],
+  "T_PH_Rubble": [
+   0,
+   3
+  ],
+  "T_PH_Rubble2": [
+   1,
+   3
+  ],
+  "T_PH_RockFace": [
+   2,
+   3
+  ],
+  "T_Sinai_Grain": [
+   3,
+   3
+  ]
+ },
+ "order": [
+  "T_PH_DuneSand",
+  "T_PH_SandRipples",
+  "T_PH_CoastSand",
+  "T_PH_FineSand",
+  "T_PH_CanyonFloor",
+  "T_PH_SandstoneStrata",
+  "T_Sinai_WadiMud",
+  "T_PH_CrackedMud",
+  "T_Sinai_SaltPan",
+  "T_PH_SaltCrust",
+  "T_Sinai_GravelField",
+  "T_PH_Gravel2",
+  "T_PH_Rubble",
+  "T_PH_Rubble2",
+  "T_PH_RockFace",
+  "T_Sinai_Grain"
+ ]
+}

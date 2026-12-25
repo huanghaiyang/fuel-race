@@ -480,3 +480,35 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 ### 4. 打包验证（2026-12-25 10:41）
 - Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（exit 0）；`Build\Windows\FuelRace.exe` 10:41。
 - 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p19pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0；目检 `Spray_rear3.png` 三层效果与编辑器版一致（尘带贴地拖尾 + 砾石带投影 + 暖金沙粒），无缺失资产。
+
+## P20 (2026-12-25) 全项目补齐高度图：PolyHaven disp + 法线反推合成 → 导入 UE → 地形高度混合/视差 + 建筑墙视差
+
+### 0. 问题
+用户确认“当前地形贴图及其他贴图没有高度图”，要求**全补上**。此前所有地面/岩壁/墙/车/道具材质只有 `_diff` / `_N` / `_arm`，层间过渡只能靠 splat 权重线性混合（交界处是模糊直线，没有高度轮廓），且没有任何视差细节。
+
+### 1. 方案
+- **地形**（14 层、7 对）需要每次采样都能读高度 → 用 **单张 4096² 4×4 图集**（16 个 1024² cell，灰度 `TC_GRAYSCALE`、sRGB=False、`never_stream`）：1 个共享采样器，`M_SinaiTerrain` 样本数只从 27 增到 28（上限 32）。未选 `Texture2DArray`（那样 14+ 个数组元素会把采样器/绑定打满）。
+- **其余全部贴图**（岩壁、车、车轮、道具、52 个 FH 散布、RoadSS1..10）各生成独立 `_H.png` 并导入 `/Game/FuelRace/Textures`，备后续按需接视差；本轮只把地形与建筑墙接进材质。
+- **数据来源优先级**：PolyHaven 官方 `disp`（真实 16bit 位移）→ 没有或过于平坦（幅度 <8%）的由 `_N` 做 Frankot–Chellappa FFT 法线积分合成。实测项目 `_N` 的地形/岩壁是 DirectX（绿向下，与 PH `nor_dx` 一致，积分 `q=-ny/nz`），而 Props 与 Grain 是 GL（绿向上）→ 生成脚本按 `|corr(h, albedo 亮度)|` 自动判约定并翻符号。
+
+### 2. 数据与导入
+- `Tools/fetch_polyhaven_disp.py`（新）：拉 36 个官方 `disp_2k` 到 `RawAssets/PolyHaven/Displacement/`（附 `manifest.json`）。
+- `Tools/build_height_maps.py`（新）：`D:\blender\5.2\python\bin\python.exe Tools\build_height_maps.py [--force]`（日志 `.tmp/pf/height_build.log`）。产出 **103 个 `_H.png`**（`RawAssets/Textures/**`）+ 图集 `RawAssets/Textures/Sinai/T_SinaiHeightAtlas.png/.json`。图集 cell 顺序：`DuneSand,SandRipples,CoastSand,FineSand / CanyonFloor,SandstoneStrata,WadiMud,CrackedMud / SaltPan,SaltCrust,GravelField,Gravel2 / Rubble,Rubble2,RockFace,Grain`。
+- `Tools/import_height_maps.py`（新）：UE commandlet 导入（`-script` 必须绝对路径），**104/104**（103 `_H` + 图集）成功，`TC_GRAYSCALE` + sRGB False。
+- 踩坑：PIL 13 `Image.fromarray(u8,'L')` 需 `.convert('L')`；I;16 disp 不能 `convert('L')`（截成全 1），RGBA disp 取单通道。
+
+### 3. 材质
+- `M_SinaiTerrain`（`Tools/upgrade_terrain_material.py`）：
+  - 新参数：`Parallax=1.0`、`ParallaxDepth=0.08`（m）、`HeightBlend=1.0`、`HeightStrength=1.8`；`HeightAtlas` 纹理参数（`T_SinaiHeightAtlas`）；`CameraPositionWS → CamPos`。
+  - **高度混合**：每层对取 `hP/hS`（atlas `.r`，UV 用 `FR_AtlasUV`：`frac(pm/tile)` 内缩 0.992 防串格），`selH = lerp(selA, saturate(selL + (hS-hP)*HeightStrength), saturate(HeightBlend))` 驱动 albedo 四采样；原来的 `sel` 更名 `selA` 继续喂 PBR/EMISSIVE（保持粗糙度/AO/风沙不变）。交界不再走直线渐变，由两层高度场决定沟壑状自然边界。
+  - **视差**：`pRat=(CamPos.xy−P.xy)*0.01 / max((CamPos.z−P.z)*0.01, 0.30)`，按距离限幅（`len` 到 3.2 再衰减）与 `pFade=saturate(1−(Depth−2200)/4200)`；`pmP = pm − pRat*Parallax*pFade*(h−0.5)*ParallaxDepth` 用在 albedo 与法线（`_NR`）采样；远距 `farMix` 自动退回平面采样。岩壁层用 rock cell 高度 × `ParallaxDepth*1.6`。PBR(rgh) 节点没接（省 tap）。
+- `M_BuildingPBR`（`Tools/build_building_pbr.py`，新增 `parallax_uv()`，`FR_BLD_MAT_ONLY=1` 只重建材质）：切线空间视差（VertexNormalWS/VertexTangentWS + CameraPositionWS），`HeightTex`（默认 `T_Sinai_WallPlaster_H`）+ `ParallaxDepth`（默认 0.02）+ `Parallax` 标量；`UVMul/3` 换算 3 m 盒 UV 的米制深度，偏移 clamp ±0.06；四张贴图 UV 全接 `uv_p`。
+- `Source/FuelRace/FuelWorldMaterials.cpp::GetBuildingPBRMID`：按墙设 `ParallaxDepth`（plaster 0.012 / terracotta 0.020 / sandstone 0.055 / white 0.010 / concrete 0.018），`SetTex("HeightTex", "_H")`、`Parallax=1`。
+- 说明：P14 起 `BuildProps` 整段退役（城市街区和清真寺一并移除），所以 `M_BuildingPBR` 当前不在实机画面里，视差仅验证到“材质重建 + 编译通过”。
+
+### 4. 验证
+- 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`。
+- `-Mode photo -Tag p20photo`（默认随机 17:16 沙尘暴）12 张正常；`-Mode photo -Tag p20day -Extra "-StartHour=11 -StartWeather=0"` 12 张正常，无发黑/拉丝；同机位对比 P18：`SS02_Dunes` 几何一致、纹理更清、亮度略升。
+- `-Mode perf -Tag p20perf -Extra "-AutoRaceTime=12"` → `PERF avg=42.89 ms (23.3 fps) gpu=37.75 ms cpu=5.13 ms`（P19 同机位 50.0 ms；本机波动大，仅作“未退化”参考）。
+- cell 巡检 `R16`（沙地）/`AM37`（山坡）跑通出图；无建筑画面（见上）。
+- 调参入口：掉帧 → `Parallax=0`（保留高度混合）或降 `HeightStrength`；视差过强 → 降 `ParallaxDepth`（地形 0.08 m）或建筑各墙值。

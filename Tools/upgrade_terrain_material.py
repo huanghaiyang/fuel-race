@@ -21,8 +21,26 @@ P6 wind-driven sand flow (shader, no textures): this script also creates the Mat
            (3) saltation: sparse bright grain filaments hop downwind ~10x faster than creep (albedo),
            (4) spindrift: curling sand veils sliding just above the dunes (emissive, scaled by WindLight).
 Run: UE_EDITOR_CMD ... -run=pythonscript -script=Tools/upgrade_terrain_material.py -AllowCommandletRendering
+
+P20 height maps (docs in Docs/QA_Report.md P20): RawAssets/Textures/Sinai/T_SinaiHeightAtlas.png (4096^2 = 4x4 cells
+of 1024^2, built by Tools/build_height_maps.py from Poly Haven CC0 displacement maps + normal integration; cell table
+in T_SinaiHeightAtlas.json). One extra sampler (28/32) feeds three things:
+  (1) HeightBlend (1 = on): the primary/secondary member of every layer is mixed per texel by the real height atlas
+      (hS - hP) instead of the P10 alpha-coverage proxy; HeightBlend 0 restores the legacy alpha blend;
+  (2) parallax: every layer albedo / normal / rock fetch is shifted along the view ray (world-planar tangent frame)
+      by the sampled relief (-0.5..0.5) * ParallaxDepth metres, faded out beyond ~25-60 m; Parallax 0 disables it;
+  (3) rock face shares the same height cell for its parallax offset.
 """
+import json
+import os
+
 import unreal
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(ROOT, 'RawAssets', 'Textures', 'Sinai', 'T_SinaiHeightAtlas.json')) as _f:
+    _atlas_json = json.load(_f)
+CELL = {k: (int(v[0]), int(v[1])) for k, v in _atlas_json['cells'].items()}   # texture set -> (col, row)
+ATLAS_TEX = 'T_SinaiHeightAtlas'
 
 BASE = '/Game/FuelRace'
 EAL = unreal.EditorAssetLibrary
@@ -172,6 +190,14 @@ float3 FR_UnpackNR(float4 t)
     float2 xy = t.rg * 2.0 - 1.0;
     return float3(xy, sqrt(saturate(1.0 - dot(xy, xy))));
 }
+// P20 height atlas: 4x4 cells of 1024^2 in one 4096^2 texture (one sampler for all 16 relief maps).
+// pm = world metres, tile = metres per repeat, cell = (col, row). 0.992 keeps bilinear taps inside the cell.
+float2 FR_AtlasUV(float2 pm, float tile, float2 cell)
+{
+    float2 uv = frac(pm / tile);
+    uv = 0.5 + (uv - 0.5) * 0.992;
+    return (cell + uv) * 0.25;
+}
 #endif
 '''
 
@@ -252,6 +278,15 @@ AOSEC = {'Dune': 0.80, 'Coast': 0.74, 'Canyon': 0.81, 'Wadi': 0.77, 'Salt': 0.84
 ALBEDO_HEAD = r'''
 float3 P = WorldPos;                     // world cm
 float2 pm = P.xy * 0.01;                 // world metres
+// P20 parallax frame: view ray expressed in the world-planar tangent frame (T=+X, B=+Y, N=+Z), metres.
+// pSign = horizontal shift of the sampled texel per metre of relief; clamped at grazing rays, faded with distance.
+float2 vXY = (CamPos.xy - P.xy) * 0.01;
+float vZ = max((CamPos.z - P.z) * 0.01, 0.30);
+float2 pRat = vXY / vZ;
+float pLen = length(pRat);
+pRat *= min(pLen, 3.2) / max(pLen, 1e-3);
+float pFade = saturate(1.0 - (Depth - 2200.0) / 4200.0);
+float2 pSign = pRat * (Parallax * pFade);
 float lx = (P.x - 2200000.0) * 0.01;
 float ly = P.y * 0.01;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
@@ -356,19 +391,27 @@ ALBEDO_LAYER = r'''
 {{ // block scope: every layer repeats lcP/lcS, and all Custom nodes are concatenated into one generated function body
 // P10: the albedo textures carry the layer coverage (opacity) mask in their alpha channel (RawAssets <tex>_R.png .a)
 float fmL = farMix * 0.85;
-float4 aP = Texture2DSample({p}Obj, {p}ObjSampler, pm / {pt});
-float4 aP2 = Texture2DSample({p}Obj, {p}ObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19));
-float4 aS = Texture2DSample({s}Obj, {s}ObjSampler, pm / {st});
-float4 aS2 = Texture2DSample({s}Obj, {s}ObjSampler, pm / ({st} * 2.37) + float2(0.61, 0.43));
+float selL = selBase * (1.0 - 0.55 * farMix);
+// P20 real-height mixing + parallax: both members of the layer are read from the height atlas cell; the raised
+// texel pushes the lower texel out (hS - hP) and the blended relief shifts the sample along the view ray.
+float hP = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {pt}, float2({cpx}, {cpy}))).r;
+float hS = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {st}, float2({csx}, {csy}))).r;
+float hMix = lerp(hP, hS, saturate(selL + (hS - hP) * HeightStrength));
+float2 pmP = pm - pSign * ((hMix - 0.5) * ParallaxDepth);
+float4 aP = Texture2DSample({p}Obj, {p}ObjSampler, pmP / {pt});
+float4 aP2 = Texture2DSample({p}Obj, {p}ObjSampler, pmP / ({pt} * 2.37) + float2(0.37, 0.19));
+float4 aS = Texture2DSample({s}Obj, {s}ObjSampler, pmP / {st});
+float4 aS2 = Texture2DSample({s}Obj, {s}ObjSampler, pmP / ({st} * 2.37) + float2(0.61, 0.43));
 float3 lcP = lerp(aP.rgb, aP2.rgb, fmL);
 float3 lcS = lerp(aS.rgb, aS2.rgb, fmL);
-float selL = selBase * (1.0 - 0.55 * farMix);
 float opP = lerp(aP.a, aP2.a, fmL);
 float opS = lerp(aS.a, aS2.a, fmL);
-// P18 height / coverage blend between the two photos of this layer: the opaque texel (solid stone, crust, ripple
-// crest) pushes the void texel (crack, crevice) out locally, so the pair mixes per-texel instead of a uniform 50/50
-// wash; on sand layers (alpha ~ 1 everywhere) this is a no-op and selH == selL.
-float selH = saturate(selL + (opS - opP) * OpBlend);
+// P18 coverage blend between the two photos of this layer: the opaque texel (solid stone, crust, ripple crest)
+// pushes the void texel (crack, crevice) out locally; on sand layers (alpha ~ 1 everywhere) selA == selL.
+float selA = saturate(selL + (opS - opP) * OpBlend);
+// P20: HeightBlend 1 -> the measured height atlas decides per texel (cracks and crests interlock at texel scale)
+//      HeightBlend 0 -> legacy P18 alpha-coverage proxy
+float selH = lerp(selA, saturate(selL + (hS - hP) * HeightStrength), saturate(HeightBlend));
 lc = lerp(lcP, lcS, selH);
 // P10 crevice fill: opacity 0 = void between stones / inside cracks. Fill those with sunlit sand instead of letting
 // the baked photo shadows read as near-black slabs; faded on steep faces (loose sand cannot sit there).
@@ -382,7 +425,9 @@ albedo = albedo * (1.0 - {w}) + lc * {w};
 
 ALBEDO_ROCK = r'''
 // ---- slope rock: sunlit ochre sandstone, dual projection (XY + side), lifted from dark chocolate to desert tan
-float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pm / RockTile).rgb;
+float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
+float2 pmRk = pm - pSign * (hRk * ParallaxDepth * 1.6);
+float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
 float rSel = saturate(0.5 + 0.5 * sin(lx * 0.013 + ly * 0.009));
 float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
@@ -409,6 +454,14 @@ return float4(albedo, slope);
 NORMAL_HEAD = r'''
 float3 P = WorldPos;
 float2 pm = P.xy * 0.01;
+// P20 parallax frame (same as ALBEDO_HEAD): horizontal texel shift per metre of relief along the view ray
+float2 vXY = (CamPos.xy - P.xy) * 0.01;
+float vZ = max((CamPos.z - P.z) * 0.01, 0.30);
+float2 pRat = vXY / vZ;
+float pLen = length(pRat);
+pRat *= min(pLen, 3.2) / max(pLen, 1e-3);
+float pFade = saturate(1.0 - (Depth - 2200.0) / 4200.0);
+float2 pSign = pRat * (Parallax * pFade);
 float lx = (P.x - 2200000.0) * 0.01;
 float ly = P.y * 0.01;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
@@ -473,15 +526,20 @@ float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + far
 '''
 
 NORMAL_LAYER = r'''
-float3 lnA_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt}));
-float3 lnB_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pm / ({pt} * 2.37) + float2(0.37, 0.19)));
+// P20: parallax-shifted normal fetch using the primary layer height cell (one extra atlas tap per layer)
+float hN_{w} = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {pt}, float2({cpx}, {cpy}))).r - 0.5;
+float2 pmP_{w} = pm - pSign * (hN_{w} * ParallaxDepth);
+float3 lnA_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / {pt}));
+float3 lnB_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / ({pt} * 2.37) + float2(0.37, 0.19)));
 ln = normalize(lerp(lnA_{w}, lnB_{w}, selBase));
 n = normalize(lerp(n, ln, {w}));
 '''
 
 NORMAL_ROCK = r'''
 float invT = 1.0 / max(RockTile, 1.0);
-float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pm * invT)));
+float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
+float2 pmNk = pm - pSign * (hNk * ParallaxDepth * 1.6);
+float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
@@ -661,8 +719,14 @@ PBR_HEAD = p18_inject(PBR_HEAD, 'PBR_HEAD')
 EMISSIVE_SPINDRIFT = p18_inject(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
 
 
+def cell2(name):
+    c, r = CELL[name]
+    return ('%d.0' % c, '%d.0' % r)
+
+
 def main():
-    names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'SinaiSplatA', 'SinaiSplatB']
+    names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'SinaiSplatA', 'SinaiSplatB',
+             ATLAS_TEX]
     for L in LAYERS:
         names += [L[1], L[2], L[1] + '_NR']
     # dedupe preserving order
@@ -685,16 +749,21 @@ def main():
         return
 
     # ---- build custom code + parameter lists ----
+    rc = cell2('T_PH_RockFace')
     alb_code = ALBEDO_HEAD + ALBEDO_BASE
     for i, (nm, tp, ts, pt, st, tint, gain) in enumerate(LAYERS):
+        cp = cell2(tp)
+        cs = cell2(ts)
         alb_code += ALBEDO_LAYER.format(
             p=tp, s=ts, pt='%.2f' % pt, st='%.2f' % st, w='w' + nm, g='%.2f' % gain,
-            tr='%.3f' % tint[0], tg='%.3f' % tint[1], tb='%.3f' % tint[2])
-    alb_code += ALBEDO_ROCK
+            tr='%.3f' % tint[0], tg='%.3f' % tint[1], tb='%.3f' % tint[2],
+            cpx=cp[0], cpy=cp[1], csx=cs[0], csy=cs[1])
+    alb_code += ALBEDO_ROCK.format(rcx=rc[0], rcy=rc[1])
     nrm_code = NORMAL_HEAD
     for i, (nm, tp, ts, pt, st, tint, gain) in enumerate(LAYERS):
-        nrm_code += NORMAL_LAYER.format(p=tp, pt='%.2f' % pt, w='w' + nm)
-    nrm_code += NORMAL_ROCK
+        cp = cell2(tp)
+        nrm_code += NORMAL_LAYER.format(p=tp, pt='%.2f' % pt, w='w' + nm, cpx=cp[0], cpy=cp[1])
+    nrm_code += NORMAL_ROCK.format(rcx=rc[0], rcy=rc[1])
 
     path = BASE + '/Materials/M_SinaiTerrain'
     if EAL.does_asset_exist(path):
@@ -713,6 +782,12 @@ def main():
     p_sharp = scalar_param(mat, 'Sharp', 2.20, -2600, -1460)
     p_apron = scalar_param(mat, 'Apron', 0.85, -2600, -1400)
     p_opblend = scalar_param(mat, 'OpBlend', 0.60, -2600, -1340)
+    # P20 height-atlas tunables (albedo + normal custom nodes)
+    p_parallax = scalar_param(mat, 'Parallax', 1.0, -2900, -1340)
+    p_pdepth = scalar_param(mat, 'ParallaxDepth', 0.08, -2900, -1280)
+    p_hblend = scalar_param(mat, 'HeightBlend', 1.0, -2900, -1220)
+    p_hstr = scalar_param(mat, 'HeightStrength', 1.8, -2900, -1160)
+    campos = expr(mat, unreal.MaterialExpressionCameraPositionWS, -2900, 60)
 
     wp = expr(mat, unreal.MaterialExpressionWorldPosition, -2600, 120)
     try:
@@ -735,6 +810,23 @@ def main():
     splatB_node = tex_obj_param(mat, 'SplatBTex', texs['SinaiSplatB'], COLOR, -2600, 1060)
     grain_node = tex_obj_param(mat, 'GrainTexObj', texs['T_Sinai_Grain'], COLOR, -2600, 1120)
     rock_node = tex_obj_param(mat, 'RockTexObj', texs['T_PH_RockFace'], COLOR, -2600, 1180)
+    # P20 height atlas sampler: import_height_maps.py stores it TC_GRAYSCALE + sRGB off, which requires the
+    # LinearGrayscale sampler type (MaterialExpressions.cpp: TC_Grayscale && !SRGB -> SAMPLERTYPE_LinearGrayscale).
+    GRAY = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
+    try:
+        acs = texs[ATLAS_TEX].get_editor_property('compression_settings')
+        log('atlas compression: %s srgb=%s' % (acs, texs[ATLAS_TEX].get_editor_property('srgb')))
+        if acs == unreal.TextureCompressionSettings.TC_GRAYSCALE:
+            for en in ('SAMPLERTYPE_LINEAR_GRAYSCALE', 'SAMPLERTYPE_GRAYSCALE'):
+                if hasattr(unreal.MaterialSamplerType, en):
+                    GRAY = getattr(unreal.MaterialSamplerType, en)
+                    break
+        elif acs == unreal.TextureCompressionSettings.TC_MASKS:
+            GRAY = unreal.MaterialSamplerType.SAMPLERTYPE_MASKS
+    except Exception as ex:
+        log('atlas sampler probe: %s' % ex)
+    log('atlas sampler type: %s' % GRAY)
+    atlas_node = tex_obj_param(mat, 'HeightAtlas', texs[ATLAS_TEX], GRAY, -2900, 1240)
     alb_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainTexObj', 'RockTexObj']
     alb_conns = [('WorldPos', wp), ('NormalWS', nws),
                  ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
@@ -761,6 +853,9 @@ def main():
     alb_conns += wind_in
     alb_inputs += ['OpBlend', 'Erode', 'Sharp', 'Apron']
     alb_conns += [('OpBlend', p_opblend), ('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
+    alb_inputs += ['HeightAtlas', 'CamPos', 'Parallax', 'ParallaxDepth', 'HeightBlend', 'HeightStrength']
+    alb_conns += [('HeightAtlas', atlas_node), ('CamPos', campos), ('Parallax', p_parallax), ('ParallaxDepth', p_pdepth),
+                  ('HeightBlend', p_hblend), ('HeightStrength', p_hstr)]
     log('alb_inputs=%d %s' % (len(alb_inputs), alb_inputs))
     custom = add_custom(mat, alb_code, alb_inputs, alb_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -1500, -320, preamble=SAND_PREAMBLE)
     out_rgb = mask_rgba(mat, custom, True, True, True, False, -1100, -420)
@@ -791,6 +886,8 @@ def main():
     nrm_conns += wind_in
     nrm_inputs += ['Erode', 'Sharp', 'Apron']
     nrm_conns += [('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
+    nrm_inputs += ['HeightAtlas', 'CamPos', 'Parallax', 'ParallaxDepth']
+    nrm_conns += [('HeightAtlas', atlas_node), ('CamPos', campos), ('Parallax', p_parallax), ('ParallaxDepth', p_pdepth)]
     log('nrm_inputs=%d %s' % (len(nrm_inputs), nrm_inputs))
     custom_n = add_custom(mat, nrm_code, nrm_inputs, nrm_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 520, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_n, '', unreal.MaterialProperty.MP_NORMAL)

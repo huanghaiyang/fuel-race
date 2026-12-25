@@ -154,29 +154,29 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 	const FString Key = InKey.ToLower();
 	FString SetName, TexPrefix;
 	FLinearColor Tint(1.f, 1.f, 1.f, 1.f);
-	float UVMul = 1.f, RoughMul = 1.f, Spec = 0.35f, Metallic = 0.f;
+	float UVMul = 1.f, RoughMul = 1.f, Spec = 0.35f, Metallic = 0.f, ParallaxDepth = 0.02f;
 	// Tints > 1 lift the weathered Poly Haven albedos (linear mean measured from the 2K diffuse maps: plaster 0.23/0.16/0.09,
 	// terracotta 0.31/0.14/0.08, white render 0.44/0.40/0.34, sandstone 0.10/0.10/0.08, concrete 0.18/0.17/0.13) to sun-bleached
 	// Sharm El-Sheikh facade values while keeping their grain and normal detail.
 	if (Key.Contains(TEXT("plaster")))
 	{
-		SetName = TEXT("plaster"); TexPrefix = TEXT("T_Sinai_WallPlaster"); Tint = FLinearColor(1.45f, 1.40f, 1.32f); UVMul = 1.0f; Spec = 0.32f;
+		SetName = TEXT("plaster"); TexPrefix = TEXT("T_Sinai_WallPlaster"); Tint = FLinearColor(1.45f, 1.40f, 1.32f); UVMul = 1.0f; Spec = 0.32f; ParallaxDepth = 0.012f;
 	}
 	else if (Key.Contains(TEXT("terracotta")))
 	{
-		SetName = TEXT("terracotta"); TexPrefix = TEXT("T_Sinai_WallTerracotta"); Tint = FLinearColor(0.99f, 0.94f, 0.90f); UVMul = 1.5f; Spec = 0.32f;
+		SetName = TEXT("terracotta"); TexPrefix = TEXT("T_Sinai_WallTerracotta"); Tint = FLinearColor(0.99f, 0.94f, 0.90f); UVMul = 1.5f; Spec = 0.32f; ParallaxDepth = 0.020f;
 	}
 	else if (Key.Contains(TEXT("sandstone")) || Key.Contains(TEXT("stone")))
 	{
-		SetName = TEXT("sandstone"); TexPrefix = TEXT("T_Sinai_WallSandstone"); Tint = FLinearColor(2.20f, 2.00f, 1.62f); UVMul = 1.0f; Spec = 0.34f;
+		SetName = TEXT("sandstone"); TexPrefix = TEXT("T_Sinai_WallSandstone"); Tint = FLinearColor(2.20f, 2.00f, 1.62f); UVMul = 1.0f; Spec = 0.34f; ParallaxDepth = 0.055f;
 	}
 	else if (Key.Contains(TEXT("white")))
 	{
-		SetName = TEXT("white"); TexPrefix = TEXT("T_Sinai_WallWhite"); Tint = FLinearColor(1.0f, 0.99f, 0.96f); UVMul = 1.5f; RoughMul = 1.05f; Spec = 0.38f;
+		SetName = TEXT("white"); TexPrefix = TEXT("T_Sinai_WallWhite"); Tint = FLinearColor(1.0f, 0.99f, 0.96f); UVMul = 1.5f; RoughMul = 1.05f; Spec = 0.38f; ParallaxDepth = 0.010f;
 	}
 	else if (Key.Contains(TEXT("concrete")) || Key.Contains(TEXT("cement")))
 	{
-		SetName = TEXT("concrete"); TexPrefix = TEXT("T_Sinai_WallConcrete"); Tint = FLinearColor(1.70f, 1.65f, 1.55f); UVMul = 1.5f; Spec = 0.30f;
+		SetName = TEXT("concrete"); TexPrefix = TEXT("T_Sinai_WallConcrete"); Tint = FLinearColor(1.70f, 1.65f, 1.55f); UVMul = 1.5f; Spec = 0.30f; ParallaxDepth = 0.018f;
 	}
 	else
 	{
@@ -208,10 +208,13 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 	SetTex(TEXT("NormalTex"), TEXT("_N"));
 	SetTex(TEXT("RoughTex"), TEXT("_R"));
 	SetTex(TEXT("AOTex"), TEXT("_AO"));
+		SetTex(TEXT("HeightTex"), TEXT("_H")); // P20 wall parallax: Poly Haven displacement map (import_height_maps.py)
 	MID->SetVectorParameterValue(TEXT("Tint"), Tint);
 	MID->SetScalarParameterValue(TEXT("UVMul"), UVMul);
 	MID->SetScalarParameterValue(TEXT("RoughMul"), RoughMul);
 	MID->SetScalarParameterValue(TEXT("AOStrength"), 0.78f);
+		MID->SetScalarParameterValue(TEXT("ParallaxDepth"), ParallaxDepth);
+		MID->SetScalarParameterValue(TEXT("Parallax"), 1.f);
 	MID->SetScalarParameterValue(TEXT("Specular"), Spec);
 	MID->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	MIDCache.Add(CacheKey, MID);

@@ -797,3 +797,32 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 ### P19 补充 — Shipping 打包冒烟（2026-12-25 10:41）
 - `BuildCookRun` → `BUILD SUCCESSFUL`（PACK_EXIT=0）；`Build\Windows\FuelRace.exe` 10:41。cook 日志仅既有的 `PCD3D_SM5` 采样器 `X4510` 警告（DX11 回退路径，工程只目标化 DX12/SM6，P18 已记录，非 P19 引入；P19 未新增材质与采样器，只是把已有 `M_SinaiGround`/`M_SandTwister`/`M_SoftPuffBall` 做成 MID）。
 - 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p19pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0。目检 `Spray_rear3`：双后轮尘带、深色砾石（带投影）、暖金沙粒三层与编辑器版一致，无缺材质/默认网格。
+
+## P20 — 全项目补齐高度图（PolyHaven disp + 法线反推合成）并接入材质视差 / 高度混合（2026-12-25）
+
+- 背景：用户问“当前地形贴图及其他贴图是否没有高度图？”—— 答“全项目无高度图”，用户回“全补上！！！”。方案：**单张 4096² 4×4 图集（16 cell × 1024²，1 个采样器，地形材质样本 27→28/32）+ 每张贴图独立 `_H.png`**（不进材质，备后续车辆/道具/散布接入）。
+- 数据（`Tools/fetch_polyhaven_disp.py` 下 36 个 PolyHaven 官方 `disp_2k` 到 `RawAssets/PolyHaven/Displacement/`；`Tools/build_height_maps.py` 生成，`D:\blender\5.2\python\bin\python.exe Tools\build_height_maps.py [--force]`）：
+  - 地形 14 层（7 对）：有官方 disp 的 1024² 直出（`DuneSand/SandRipples/CoastSand/FineSand/CanyonFloor/SandstoneStrata/WadiMud/CrackedMud/SaltPan/SaltCrust/GravelField/Gravel2/Rubble/Rubble2` 中除 RockFace 外的 13 层；RockFace 用 `rock_face_03` disp）；Grain 由 `_N` 合成 512²。
+  - 其余全部由 `_N` 用 Frankot–Chellappa FFT 法线积分合成：52 个 `T_FH_*_diff_N` → `_diff_H.png`、RoadSS1..10（1024×512）、3 辆车（1024²）、3 个车轮（512²）、7 个 `T_Prop_*`（512²）、`T_PH_Cliff01_diff`（1024²）、`T_PH_RockFace_H`、`T_PH_Boulder1..5_diff`、`T_PH_Cliff02_diff`。PolyHaven 模型 disp 多为平坦高位深板（幅度 <8%）→ 脚本 `min_range=0.08` 自动回退积分。
+  - 本次核实：项目 `_N` 与 PolyHaven `nor_dx` 一致（DirectX，绿向下）→ 积分取 `q=-ny/nz`；但 Props 的 `_N` 是 GL（绿向上，与 albedo 亮度相关 +0.85），Grain 也是 GL → 脚本按 `|corr(h, albedo 亮度)|` 自动判约定并翻正符号。
+  - 产出：**103 个 `_H.png`** + 图集 `RawAssets/Textures/Sinai/T_SinaiHeightAtlas.png`（8.6 MB，灰度）+ `T_SinaiHeightAtlas.json`（cell 表，顺序 DuneSand,SandRipples,CoastSand,FineSand / CanyonFloor,SandstoneStrata,WadiMud,CrackedMud / SaltPan,SaltCrust,GravelField,Gravel2 / Rubble,Rubble2,RockFace,Grain，`(col,row)=(idx%4, idx//4)`）。
+- 导入（`Tools/import_height_maps.py`，`-run=pythonscript -script=` 必须绝对路径）：**104/104**（103 `_H` + 图集）进 `/Game/FuelRace/Textures`，`TC_GRAYSCALE`、sRGB=False，图集 `never_stream=True`；日志 `[FR-IMPORT-H] DONE imported 104/104 height maps`。
+- 地形材质 `M_SinaiTerrain`（`Tools/upgrade_terrain_material.py`，日志 `[FR-TERRAIN-MAT] terrain textures present: 28`、`atlas sampler type: SAMPLERTYPE_LINEAR_GRAYSCALE`、`M_SinaiTerrain rebuilt P6`，无编译错误）：
+  - 新增标量 `Parallax=1.0`、`ParallaxDepth=0.08`（m）、`HeightBlend=1.0`、`HeightStrength=1.8`；输入 `CameraPositionWS`（`CamPos`）；图集参数 `HeightAtlas`（默认 `T_SinaiHeightAtlas`）。`alb_inputs=40`、`nrm_inputs=27`、`rgh_inputs=21`、`em_inputs=12`（样本 28/32）。
+  - 7 对层各自高度差（primary−secondary）先做**高度混合**：`selA=saturate(selL+(opS-opP)*OpBlend)`（原混合权重，保留给 PBR/EMISSIVE），`selH=lerp(selA, saturate(selL+(hS-hP)*HeightStrength), saturate(HeightBlend))` 再驱动 albedo 四采样（primary / blendA / secondary / blendB）——贴图交界由高度轮廓决定而非直线渐变，自带不规则自然边界。
+  - **视差**：`pRat=(CamPos.xy−P.xy)/(max((CamPos.z−P.z),0.30m))`，按距离限幅 ×3.2 与远距淡出（`saturate(1−(Depth−2200)/4200)`）；`pmP = pm − pSign*(h−0.5)*ParallaxDepth` 同时作用于 albedo 与法线（`_NR`）采样；远距 `farMix` 自动退回平采样避免远处抖动/采样浪费。岩壁层用 rock cell × `ParallaxDepth*1.6`。PBR(rgh) 节点未加（节省 tap）。
+- 建筑墙材质 `M_BuildingPBR`（`Tools/build_building_pbr.py` `parallax_uv()` + `FR_BLD_MAT_ONLY=1` 只重建材质，日志 `M_BuildingPBR rebuilt` / `OK build_material`）：CameraPositionWS/VertexNormalWS/VertexTangentWS → `HeightTex`（TextureObjectParameter，默认 `T_Sinai_WallPlaster_H`，GRAYSCALE）+ `ParallaxDepth`（默认 0.02）+ `Parallax` 标量，Custom 节点在切线空间算偏移并 clamp ±0.06、`UVMul/3` 换算到 3 m 盒 UV；4 张贴图采样 UV 全接 `uv_p`。C++ `FuelWorldMaterials.cpp::GetBuildingPBRMID` 按墙设 `ParallaxDepth`：plaster 0.012 / terracotta 0.020 / sandstone 0.055 / white 0.010 / concrete 0.018，并 `SetTex("HeightTex", "_H")`、`SetScalarParameterValue("Parallax",1)`。
+- 编译：`FuelRaceEditor Win64 Development` → `Result: Succeeded`（`EXIT=0`）。
+- 备注：P14 起 `FuelSinaiProps.cpp::BuildProps` 整段退役（`bSinaiTrackPropsEnabled=false`，含沙姆沙伊赫城市街区/清真寺），故当前实机画面不含 `M_BuildingPBR` 建筑；该材质已升级完毕待城市回归时生效。
+
+### P20 验证（1920×1080）
+
+| 项 | 命令 / Tag | 结果 |
+|---|---|---|
+| photo 回归（默认随机环境 17:16 沙尘暴） | `-Mode photo -Tag p20photo` | 12 张 `SS01..SS10` 正常，`AutoDemo finished, exiting. shots=12` |
+| photo 回归（11:00 晴朗） | `-Mode photo -Tag p20day -Extra "-StartHour=11 -StartWeather=0"` | 12 张正常，无发黑/拉丝；同机位与 P18 对比（`SS02_Dunes` 裁剪）几何一致、纹理更清、亮度略升 |
+| perf | `-Mode perf -Tag p20perf -Extra "-AutoRaceTime=12"` | `PERF avg=42.89 ms (23.3 fps) gpu=37.75 ms cpu=5.13 ms`（P19 同机位 50.0 ms，机器负载噪声大，不作严格回归，仅确认无退化） |
+| cell 巡检 | `-Mode cell -Cell R16`、`AM37` | 跑通并出图；因城市街区 P14 已退役，画面为沙地（`R16`）/山坡（`AM37`），**`M_BuildingPBR` 视差暂无实拍建筑画面**（仅编译/重建通过） |
+| 日志 | `Saved/Logs/FuelRace.log` | 无 `Failed to compile`，无 Fatal/Ensure |
+
+- 已知边界/可调项：① 地形 shader 每像素约多 23 个 atlas tap（无分支）；若实机掉帧可把 `Parallax` 设 0（保留高度混合）或降低 `HeightStrength`；② 建筑视差方向（`parallax_uv` 的 `off` 符号）未经实拍确认，若日后城市回归发现凹凸反向，翻 `off` 符号或 `Parallax=-1`；③ 其余材质（`M_SinaiGround`/车辆/车轮/Props/52 个 FH 散布/`M_SinaiRoad`）的 `_H` 已导入但未接材质视差，按需再接。
