@@ -201,6 +201,74 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 	return;
 }
 
+// P21 hollow-scatter close-up probe (`-AutoDemo -AutoMode=fhprobe [-ProbeStage=7] [-ProbeFracs=0.42,0.44,0.46]`):
+// parks on the stage centreline at several fractions around the SS8 maze hollows and captures the FH rock / plant
+// scatter at reading distance, so the albedo calibration / AO can be checked instead of only far silhouettes.
+void AFuelGameMode::AutoDemoFHProbe(float Dt)
+{
+	static TArray<float> Fracs;
+	static int32 ProbeStage = 7;
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		Fracs.Reset();
+		FString FracStr;
+		if (FParse::Value(FCommandLine::Get(), TEXT("ProbeFracs="), FracStr, false))
+		{
+			TArray<FString> Parts;
+			FracStr.ParseIntoArray(Parts, TEXT(","));
+			for (const FString& P : Parts) Fracs.Add(FCString::Atof(*P));
+		}
+		if (Fracs.Num() == 0)
+		{
+			for (float F : { 0.40f, 0.43f, 0.45f, 0.47f, 0.49f, 0.52f }) Fracs.Add(F);
+		}
+		FParse::Value(FCommandLine::Get(), TEXT("ProbeStage="), ProbeStage);
+		ProbeStage = FMath::Clamp(ProbeStage, 0, FuelConst::SinaiStageCount - 1);
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (AutoStage == 1)
+	{
+		if (Flow == EFuelFlow::Racing && Player && World)
+		{
+			if (AutoShotIdx < Fracs.Num())
+			{
+				if (AutoStageTime <= 0.f)
+				{
+					FVector D;
+					const FVector P = World->SinaiStagePointCm(ProbeStage, Fracs[AutoShotIdx], &D);
+					Player->PlaceOnGround(P.X, P.Y, D, true);
+					Player->RaceSeq = ProbeStage;
+					AutoStageTime = 2.6f;
+				}
+				AutoStageTime -= Dt;
+				if (AutoStageTime <= 0.f)
+				{
+					TakeShot(FString::Printf(TEXT("FH_S%d_f%03d"), ProbeStage, FMath::RoundToInt(Fracs[AutoShotIdx] * 1000.f)));
+					++AutoShotIdx; AutoStageTime = 0.f;
+				}
+			}
+			else
+			{
+				AutoStage = 9; AutoStageTime = 0.f;
+			}
+		}
+	}
+	else if (AutoStage == 9)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.2f) ExitAutoDemo();
+	}
+}
+
 	// P1: fixed-vantage performance audit (`-AutoDemo -AutoMode=perf [-AutoRaceTime=12]`): drives the SS2 hero
 // straight on autopilot for N seconds, logs average frame time / FPS and exits.
 void AFuelGameMode::AutoDemoPerf(float Dt)

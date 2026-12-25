@@ -829,3 +829,8 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 ### P20 补充 — Shipping 打包冒烟（2026-12-25 11:46）
 - `BuildCookRun` → `BUILD SUCCESSFUL`（PACK_EXIT=0）；`Build\Windows\FuelRace.exe` 11:46（P20 版）。cook 日志仅既有的 `BasePassPixelShader … error X4510 ps_5_0 sampler register index (16) exceeded`（DX11/SM5 回退路径，工程只目标化 DX12/SM6，P18 起已记录，非 P20 引入；P20 地形材质 28/32 样本在 SM6 下正常）。
 - 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p20pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0。目检 `Spray_chase3` / `Spray_rear3`：沙丘地面（高度混合+视差）纹理清晰、无发黑、无默认网格/缺材质，尘柱/砾石/沙粒三层与编辑器版一致。
+### P21 — 外部散布资产（FH 岩石 / 植物 / 杂物）发黑修复（2026-12-25）
+
+- 根因：非管线回归，而是 **Poly Haven 扫描 albedo 过暗 + 场景曝光锁定在亮沙（线性 0.70）**：55 张 `T_FH_*_diff` 线性平均亮度 0.02–0.29（植物黑底还拉低均值），叠加 `M_SinaiFoliage` 的 AOStrength=1.0 / AOCavity=0.38 后压成黑色剪影。材质图、贴图、网格经 dump 与时间戳核对均无损坏。
+- 修复：`Tools/calibrate_fh_albedo.py` 生成 55 行 `AlbedoGain` 表（`Source/FuelRace/FuelFHAlbedoGain.inl`，目标线性亮度：岩 0.30 / 植物 0.24 / 道具 0.28，含高光保护）；`M_SinaiGround` + `M_SinaiFoliage` 新增 `AlbedoGain` 标量参数（默认 1.0，不影响其它使用面），Foliage AO 默认放宽到 0.45 / 0.08；`FuelSinaiScatter.cpp::SpawnFHScatter` 为每个 FH MID 按贴图设 `AlbedoGain` 并覆盖 AOStrength 0.45、AOCavity 0.06–0.08；新 QA 模式 `-AutoMode=fhprobe`（AutoMode 22）。
+- 验证：编译 `Result: Succeeded`；`QA_p21probe`（6 张近景）、`QA_p21day`（11:00 晴 12 张）、`QA_p21photo`（默认 12 张）全部正常，`instances=11068` 不变；同机位 A/B：岩石由近黑剪影变为暖棕砂岩色并可见纹理，灌木回绿；`-Mode perf` 37.34 ms（P20 42.89 ms，无退化）。

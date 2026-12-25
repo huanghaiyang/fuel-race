@@ -515,3 +515,23 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 ### 5. 打包验证（2026-12-25 11:46）
 - Shipping `BuildCookRun` → `BUILD SUCCESSFUL`（exit 0）；`Build\Windows\FuelRace.exe` 11:46（P20 版）。
 - 打包版冒烟：`FuelRace.exe -AutoDemo -AutoMode=spray -windowed -ResX=1920 -ResY=1080 -AutoShotDir=...\Screenshots\QA_p20pack -StartHour=11 -StartWeather=0` → 10 张 `Spray_chase1..4 / Spray_rear1..6`，exit 0；目检 `Spray_chase3`：新地形材质（高度混合 + 视差）在打包版中正常渲染，无发黑、无缺材质，尘柱/砾石/沙粒三层与编辑器版一致。
+## P21 (2026-12-25) 外部散布资产（FH 岩石 / 植物 / 杂物）发黑修复
+
+### 0. 问题与根因
+用户反馈“外部资产，例如岩石、树木发黑”。逐层排查（材质图 dump / 贴图时间戳 / 亮度统计 / 像素探针）：
+- 材质与贴图本身没有坏：`M_SinaiGround`、`M_SinaiFoliage` 的 BaseColor 链路正确，`T_FH_*_diff` / `_N` / `_arm` / `_alpha` 自 12-23 起未变（12-25 11:13 仅新增 `_H` 高度图）；P11/P13 与 P14/P20 同机位对比确认“发黑”不是渲染管线回归，而是**曝光标定问题**。
+- 根因：Poly Haven 扫描的 55 张 FH albedo 线性平均亮度只有 **0.02–0.29**（岩石 0.06–0.29、植物/枯木 0.02–0.31、箱桶 0.04–0.33，且 17 张 alpha-masked 植物贴图的“黑底”还被算进均值），而西奈沙地地面贴图线性亮度约 **0.70**；场景曝光锁定在亮沙水平（AutoExposureBias 0.2、0.86–1.15 EV），只有直接受光的岩石顶面勉强读出，侧/背光面叠加上 `_arm` 的 AO（Foliage AOStrength=1.0 / AOCavity=0.38、Ground AOStrength=0.60）后压到近黑，远景表现为一片黑色剪影。
+
+### 1. 修复
+- `Tools/calibrate_fh_albedo.py`（新）：对 55 张 `RawAssets/Textures/Sinai/T_FH_*_diff[12]?.jpg` 在**线性光**里统计可见区（有 `_alpha` 的按 alpha>0.35 屏蔽黑底）平均亮度，求 `gain = clamp(目标/实测, 1.0, 上限)`，目标：岩石 0.30 / 植物·枯木 0.24 / 箱桶道具 0.28，上限 4.0（植物 5.0）；再做高光保护（提升后 >1.0 线性像素超过 1.2% 时按 p99 回压）。输出 `Source/FuelRace/FuelFHAlbedoGain.inl`（55 行 `{TEXT("T_FH_xxx_diff"), gain}`，增益 1.0–5.0，多数岩石 2.0–3.0）。
+- 材质（不改贴图、不重导 uasset）：`M_SinaiGround`（`Tools/build_ground_material.py`）与 `M_SinaiFoliage`（`Tools/import_ph_forge_models.py::build_foliage_material`）各新增标量参数 **`AlbedoGain`**（默认 1.0，乘在 BaseColor 末端，不影响其它使用者）；`M_SinaiFoliage` 的 AO 默认值放宽：`AOStrength 1.0→0.45`、`AOCavity 0.38→0.08`。
+- C++ `Source/FuelRace/FuelSinaiScatter.cpp::SpawnFHScatter`：每个 FH MID 按贴图名查表设 `AlbedoGain`，并显式覆盖 `AOStrength=0.45`、`AOCavity=0.06`（岩石/杂物）/`0.08`（植物），不再让 ARM 的 AO 把扫描暗部压成纯黑。重建材质 runner：`.tmp/pf/run_p21_mats.py`（并强制 RoughTex/AlphaTex=MASKS、NormalTex=NORMAL 采样器）。
+- 新增 QA 巡检模式 `-AutoMode=fhprobe`（AutoMode 22，`FuelAutoDemoMisc.cpp::AutoDemoFHProbe`，`-ProbeStage=7 -ProbeFracs=0.40,0.43,...`）：沿赛道中心线在不同里程处停车拍近景，专门用于检查低洼处散布近景，避免只靠远景剪影判断。
+
+### 2. 验证
+- 编译 `FuelRaceEditor Win64 Development` → `Result: Succeeded`；材质 dump 确认两个材质均有 `AlbedoGain=1.0`、`M_SinaiFoliage` `AOStrength=0.45 / AOCavity=0.08`、采样器类型正确。
+- `-Mode fhprobe -Tag p21probe -Extra "-StartHour=11 -StartWeather=0 -ProbeStage=7 -ProbeFracs=0.40,0.42,0.44,0.46,0.48,0.50"` 6 张 `FH_S7_f400..f500`；`FH_S7_f400` = `SS08_Maze` 同机位。
+- `-Mode photo -Tag p21day -Extra "-StartHour=11 -StartWeather=0"` 12 张正常（`FR-FHSCATTER … instances=11068` 与 P14 一致，实例数未变）；`-Mode photo -Tag p21photo` 12 张正常（默认 17:35 沙暴）。
+- 同机位 A/B（`QA_p20day/SS08_Maze.png` vs `QA_p21day/SS08_Maze.png`，同一裁剪区 3× 放大）：低洼处岩石由近黑剪影（RGB≈30,18,8）变为暖棕/砂岩色并可见贴图纹理（亮面≈160,130,88，与 P13 认可的大岩石亮面 159,107,58 同级），灌木恢复绿色，枯枝有木色。
+- `-Mode perf -Tag p21perf -Extra "-StartHour=11 -StartWeather=0"` → `PERF avg=37.34 ms (26.8 fps) gpu=33.94 ms cpu=3.41 ms`（P20 同机位 42.89 ms，无退化；新增仅一次标量乘法）。
+- 已知边界：暗面亮度受限于固定曝光（沙地 0.70 线性亮度）；若仍需更亮可调 `Tools/calibrate_fh_albedo.py` 目标值（rock 0.30→0.36 等）后重跑脚本并重新编译（AlbedoGain 表编译进 C++）。

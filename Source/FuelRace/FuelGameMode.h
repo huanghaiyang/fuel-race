@@ -328,6 +328,7 @@ private:
 	void AutoDemoPerf(float Dt);
 	void AutoDemoOverview(float Dt);
 	void AutoDemoSpray(float Dt);
+	void AutoDemoFHProbe(float Dt); // P21 hollow-scatter close-up probe
 	void AutoDemoProps(float Dt);
 	void AutoDemoStorm(float Dt);
 	void AutoDemoSandbox(float Dt);

@@ -154,7 +154,10 @@ def main():
     MEL.connect_material_property(ao_out, '', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
     ao_cav = scalar_param(mat, 'AOCavity', 0.10, -420, 1060)
     cav = lerp(mat, one, g_ch, ao_cav, -220, 1020)
-    bc = mul(mat, alb, cav, -100, -110)
+    # P21: linear albedo gain (FH scatter MIDs set the per-texture calibrated value; 1.0 = untouched for all other users)
+    alb_gain = scalar_param(mat, 'AlbedoGain', 1.0, -420, 1160)
+    alb_cav = mul(mat, alb, cav, -260, -110)
+    bc = mul(mat, alb_cav, alb_gain, -100, -110)
     MEL.connect_material_property(bc, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
     # Metallic = RoughTex.b * MetalMul (0 for all rock/sand maps, ~0.95 for the brass pot arm map)
