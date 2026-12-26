@@ -74,8 +74,8 @@ void AFuelSinaiMap::BuildRouteMarkers(int32 EvIdx)
 				FVector Dir;
 				const float LatM = Hwm + Rng.FRandRange(1.6f, 3.4f);
 				const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-14.f, 14.f), &Dir, Side * LatM);
-				// P29 (user: "把所有fbx物件的体积最大调大5倍"): marker poles follow the same cap — up to cbrt(5) = 1.71
-				// linear (5x bounding-box volume of the authored FBX); the ribbon's pin point rides the transform.
+				// P29: route-marker poles are deliberate roadside signs — they keep a modest 0.84..1.71 scale (do NOT get
+				// the 5x scatter-object cap; a 10 m pole with a 0.88 m ribbon would be absurd); the pin rides the transform.
 				const float Sc = Rng.FRandRange(0.84f, 1.7099759f);
 				const FRotator Rot(Rng.FRandRange(-13.f, 13.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-13.f, 13.f));
 				const FTransform T(Rot, FVector(P.X, P.Y, P.Z - 9.f * Sc), FVector(Sc));

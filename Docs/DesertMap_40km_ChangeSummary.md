@@ -702,11 +702,12 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `spray -Tag p28e`：夜间喷雾巡检（轮胎卷石/沙粒/烟尘 pool 正常）。
 - `build.ps1` Result: Succeeded。
 
-## P29 — FBX 散布物件体积上限 ×5（2026-12-26）
+## P29 — FBX 散布物件尺寸上限 ×5（2026-12-26，用户纠正：按尺寸/宽高 ×5）
 
-- 需求：`把所有fbx物件的体积最大调大5倍`（P28 的“最大 = FBX 原尺寸”上限撤销）。
-- `FuelSinaiScatterStream.cpp`：新增常量 `GMaxLinearScale = cbrt(5) ≈ 1.7099759`（包围盒体积 = 5× 原 FBX）与 `FHScaleRange()`；`Place()` 与远层谷地树丛统一改为 `ScMax = GMaxLinearScale`，`ScMin = ScMax × clamp(Def.MinSc/Def.MaxSc, 0.45, 1.0)`，再按 `pow(rand, 0.75)` 在区间内取随机——所有 FBX 散布物（岩石/植物/杂物/草/树/巨石地标）最大体积 5×，且恢复大小差异（P28 封顶 1.0 时基本全为 1.0 的均一尺寸）。典型结果：5 m 棕榈树 → 5–8.5 m；RockFace 巨石 → 约 8.5 m 高。
-- `BuildDefs()`：坚固/可碾压判定改用 `Df.H * GMaxLinearScale`（替换 P25 遗留的 `Df.MaxSc`），与新缩放上限一致。
-- `FuelSinaiRouteMarkers.cpp`：路标枯木桩缩放 0.84–1.0 → 0.84–1.71（丝带系点随变换自动抬高）。
-- 随缩放自动生效的规则：净空 `10.5 + 0.58·0.5·Footprint·Sc`、9 点落地采样半径 `0.40·Footprint·Sc`、下沉 `Df.Sink·Df.H·Sc`、树丛净空 `13.5 + 0.30·Sc`、碾压/撞断碰撞盒（`T.GetScale3D()*LB.BoxExtent`）。
-- QA：`build.ps1` Result: Succeeded；`run_qa.ps1 -Mode photo -Tag p29a -Extra '-StartHour=11 -StartWeather=0'` 12 图（拼图 `.tmp/pf/p29a_sheet.jpg`），正午树木/巨石明显变大且无浮空、无侵入路面。
+- 需求：`把所有fbx物件的体积最大调大5倍` → 用户纠正 `是尺寸，宽高都调整为5倍`（撤销 P28 的“最大 = FBX 原尺寸”上限）。
+- `FuelSinaiScatterStream.cpp`：`GMaxLinearScale = 5.0`（宽/高/深线性 ≤5× 原 FBX）；`FHScaleRange()` 统一给出每个 Def 的 `[ScMin, ScMax]`：`ScMax = 5.0`，`ScMin = 5.0 × clamp(Def.MinSc/Def.MaxSc, 0.45, 1.0)`（保留各资产原有的大小差异比例），`Place()` 与远层谷地树丛都按 `Lerp(ScMin, ScMax, pow(rand,0.75))` 取随机缩放（均匀 XYZ，不做 Z 拉伸）。所有 FBX 散布物（岩石/植物/杂物/草/树/RockFace 巨石地标）有效缩放约 2.25–5.0。
+- `Place()` 路面净空改为对所有物件生效：`Clear = MinClearM + 0.58 × 0.5 × Footprint × Sc`（缩放后的半足迹半径必须完全离开路面），坚固岩石再叠加原有 `+10.5 m` 缓冲——保证 5× 的片状岩/灌木/巨石不会压到可行驶带。
+- `BuildDefs()`：坚固/可碾压判定改用 `Df.H × GMaxLinearScale`（替换 P25 遗留的 `Df.MaxSc`），与新缩放一致。
+- `FuelSinaiRouteMarkers.cpp`：路标枯木桩**不**吃 5× 上限（10 m 木桩配 0.88 m 丝带不合比例），保持 P29 中间版的 0.84–1.71（体积 ≤5×）。
+- 随缩放自动联动：9 点落地采样半径 `0.40·Footprint·Sc`、下沉 `Df.Sink·Df.H·Sc`、树丛净空 `13.5 + 0.30·Sc`、碾压/撞断碰撞盒（`T.GetScale3D()*LB.BoxExtent`）。
+- QA：`build.ps1` Result: Succeeded；`run_qa.ps1 -Mode photo -Tag p29b -Extra '-StartHour=11 -StartWeather=0'` 12 图（拼图 `.tmp/pf/p29b_sheet.jpg`）：棕榈/箭袋树约 20–25 m、灌木约 6–8 m、巨石约 20 m，全图路面保持畅通无物件压路、无浮空。

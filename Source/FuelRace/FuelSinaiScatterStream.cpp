@@ -69,11 +69,11 @@ namespace
 		return FMath::Max(DefCullCm * 2.f, (Tier == TierFar ? GFarLoad : GNearLoad) + GDrawMarginCm);
 	}
 
-	// P29 (user: "把所有fbx物件的体积最大调大5倍"): the bounding-box VOLUME of an instance may be at most 5x the
-	// FBX's authored volume -> max linear scale = cbrt(5) = 1.7099759 (a 5 m tree tops out at ~8.5 m).  Every def
+	// P29 (user: "把所有fbx物件的体积最大调大5倍" -> corrected: "是尺寸，宽高都调整为5倍"): the linear size (W/H/D)
+	// of an instance may be at most 5x the FBX's authored size -> max uniform scale = 5.0 (volume x125).  Every def
 	// rolls [ScMin, ScMax] with ScMax = GMaxLinearScale; ScMin keeps the def's own authored MinSc/MaxSc spread
 	// (clamped to 45..100 % of the max) so small / big specimens still vary naturally inside the cap.
-	constexpr float GMaxLinearScale = 1.7099759f; // cbrt(5.0)  -> volume x5
+	constexpr float GMaxLinearScale = 5.0f; // linear W/H/D x5 vs the authored FBX (P29 correction)
 	inline void FHScaleRange(const FFHScatterDef& Df, float& OutMin, float& OutMax)
 	{
 		OutMax = GMaxLinearScale;
@@ -442,20 +442,20 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	// shrubs that P22 pinned to <= 1.0 - the user still saw those as too small ("其他物体也一样").  A mild
 	// pow(rand, 0.75) skew lets the typical instance sit a little above the midpoint so a random crowd reads
 	// as "grown", while the low tail keeps the natural size variety.
-	// P29 (user: "把所有fbx物件的体积最大调大5倍"): every FBX scatter asset may now be rolled up to a bounding-box
-	// volume of 5 x its authored volume (linear scale <= GMaxLinearScale = cbrt(5) = 1.71); FHScaleRange() derives
-	// the per-def [ScMin, ScMax] from the def's own authored MinSc/MaxSc spread so specimens still vary in size.
+	// P29 (user: "宽高都调整为5倍"): every FBX scatter asset may be rolled up to 5 x its authored linear size
+	// (uniform scale <= GMaxLinearScale = 5.0); FHScaleRange() derives the per-def [ScMin, ScMax] from the def's
+	// own authored MinSc/MaxSc spread so specimens still vary in size.
 	float ScMin, ScMax;
 	FHScaleRange(Df, ScMin, ScMax);
 	const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(Rng.FRand(), 0.75f));
-	// solid boulders add their collider radius (0.58 x half footprint) to the road clearance, so a solid rock can
-	// never poke a collider into the drivable ribbon / racing line.  P25: +10.5 m run-off buffer on top - now that
-	// the boulders are scaled up, a car that cuts a bend needs a strip of drivable ground between the ribbon edge
-	// and the first solid rock (race QA: the QA pilot and AI grid cut the inside of the SS1 bends by 8-14 m at
-	// 200+ km/h; a Boulder06 9.8 m and a Boulder02 12 m off the edge were both hit).  Only crushable scenery
-	// (grass, scrub, pebble patches, small rocks) lines the ribbon edge.
-	float Clear = MinClearM;
-	if (DI.bSolidRock) Clear += 10.5f + 0.58f * 0.5f * FootprintM * Sc;
+	// P29: with instances up to 5x the authored size, EVERY asset (not only solid boulders) keeps its own scaled
+	// footprint radius (0.58 x half footprint) off the pavement, so a 5x slab / shrub / boulder can never lie on the
+	// drivable ribbon.  Solid boulders additionally keep the P25 +10.5 m run-off buffer: a car that cuts a bend needs
+	// a strip of drivable ground between the ribbon edge and the first solid rock (race QA: the QA pilot and AI grid
+	// cut the inside of the SS1 bends by 8-14 m at 200+ km/h; a Boulder06 9.8 m and a Boulder02 12 m off the edge
+	// were both hit).  Only crushable scenery (grass, scrub, pebble patches, small rocks) lines the ribbon edge.
+	float Clear = MinClearM + 0.58f * 0.5f * FootprintM * Sc;
+	if (DI.bSolidRock) Clear += 10.5f;
 	if (Clr < Clear) return false;
 	if (SlopeCap > 0.f)
 	{
@@ -758,8 +758,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
 					const int32 DefId = PickFrom(SelTree, GR);
 					const FFHScatterDef& Df = *Defs[DefId].D;
-					// P29: valley groves use the same FHScaleRange() cap as the near layer (volume <= 5x authored,
-					// linear <= 1.71) — uniform XYZ, no Z stretch.
+					// P29: valley groves use the same FHScaleRange() cap as the near layer (linear W/H/D <= 5x the
+					// authored FBX) — uniform XYZ, no Z stretch.
 					float ScMin, ScMax;
 					FHScaleRange(Df, ScMin, ScMax);
 					const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(GR.FRand(), 0.75f));
