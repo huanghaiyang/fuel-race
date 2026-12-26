@@ -30,6 +30,9 @@
 #include "Engine/StaticMesh.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 
 namespace
 {
@@ -79,6 +82,115 @@ namespace
 		OutMax = GMaxLinearScale;
 		const float Ratio = (Df.MaxSc > 1e-3f) ? Df.MinSc / Df.MaxSc : 1.f;
 		OutMin = OutMax * FMath::Clamp(Ratio, 0.45f, 1.f);
+	}
+
+	// =================================================================================================
+	// P31 (user: "支持每个外部fbx单独调整尺寸、密度、放置方式（垂直放置还是翻倒水平放置）"):
+	// per-FBX tuning file "ScatterPerAsset.ini" — one [SM_FH_<Name>] section per external FBX:
+	//   ScaleMin / ScaleMax : linear size of the instance relative to the authored FBX (1 = authored size)
+	//   Density             : spawn-probability multiplier for this FBX (0 = never placed, 1 = default)
+	//   Place               : upright (default) | toppled (lying horizontally on its side) | mixed
+	//   ToppleChance        : 0..1, only used with Place=mixed — fraction of the instances that lie toppled
+	// The file is looked up in <ProjectDir>/ScatterPerAsset.ini first, then <ProjectSavedDir>/ScatterPerAsset.ini
+	// (Shipping: Build\Windows\FuelRace\ScatterPerAsset.ini).  When missing, a commented template listing every
+	// FBX with its current defaults is written; edits are picked up live (timestamp polled every 0.5 s) and the
+	// streamed cells around the camera are rebuilt with the new values.
+	// =================================================================================================
+	struct FFHAssetTune
+	{
+		bool bHasScaleMin = false, bHasScaleMax = false;
+		float ScaleMin = 0.f, ScaleMax = 0.f;
+		float Density = 1.f;
+		uint8 Place = 0;          // 0 upright, 1 toppled, 2 mixed
+		bool bHasToppleChance = false;
+		float ToppleChance = 0.5f;
+	};
+
+	inline FString NormalizeMeshKey(const FString& In)
+	{
+		FString K = In.TrimStartAndEnd().ToUpper();
+		if (K.StartsWith(TEXT("SM_FH_"))) K.RightChopInline(6);
+		return K;
+	}
+
+	inline void StripIniComment(FString& Line)
+	{
+		int32 C = INDEX_NONE;
+		if (Line.FindChar(TEXT(';'), C)) Line = Line.Left(C);
+		if (Line.FindChar(TEXT('#'), C)) Line = Line.Left(C);
+	}
+
+	bool LoadAssetTunes(const FString& File, TMap<FString, FFHAssetTune>& Out)
+	{
+		Out.Reset();
+		FString Text;
+		if (!FFileHelper::LoadFileToString(Text, *File)) return false;
+		TArray<FString> Lines;
+		Text.ParseIntoArrayLines(Lines);
+		FString Cur;
+		for (FString Line : Lines)
+		{
+			StripIniComment(Line);
+			Line.TrimStartAndEndInline();
+			if (Line.IsEmpty()) continue;
+			if (Line.StartsWith(TEXT("[")) && Line.EndsWith(TEXT("]")) && Line.Len() > 2)
+			{
+				Cur = NormalizeMeshKey(Line.Mid(1, Line.Len() - 2));
+				continue;
+			}
+			int32 Eq = INDEX_NONE;
+			if (Cur.IsEmpty() || !Line.FindChar(TEXT('='), Eq) || Eq <= 0) continue;
+			const FString Key = Line.Left(Eq).TrimStartAndEnd().ToLower();
+			const FString Val = Line.Mid(Eq + 1).TrimStartAndEnd();
+			if (Val.IsEmpty()) continue;
+			FFHAssetTune& T = Out.FindOrAdd(Cur);
+			const float F = FCString::Atof(*Val);
+			if (Key == TEXT("scalemin") || Key == TEXT("sizemin") || Key == TEXT("minscale"))
+			{
+				T.bHasScaleMin = true; T.ScaleMin = FMath::Clamp(F, 0.05f, 20.f);
+			}
+			else if (Key == TEXT("scalemax") || Key == TEXT("sizemax") || Key == TEXT("maxscale"))
+			{
+				T.bHasScaleMax = true; T.ScaleMax = FMath::Clamp(F, 0.05f, 20.f);
+			}
+			else if (Key == TEXT("density") || Key == TEXT("countmul") || Key == TEXT("weight"))
+			{
+				T.Density = FMath::Clamp(F, 0.f, 20.f);
+			}
+			else if (Key == TEXT("place") || Key == TEXT("placement") || Key == TEXT("lie") || Key == TEXT("mode"))
+			{
+				const FString L = Val.ToLower();
+				if (L.Contains(TEXT("topp")) || L.Contains(TEXT("fall")) || L.Contains(TEXT("flip")) || L.Contains(TEXT("flat")) || L.Contains(TEXT("horiz")) || L.Contains(TEXT("lie")) || L.Contains(TEXT("倒")))
+					T.Place = 1;
+				else if (L.Contains(TEXT("mix")) || L.Contains(TEXT("both")) || L.Contains(TEXT("random")) || L.Contains(TEXT("mix")) || L.Contains(TEXT("混")))
+					T.Place = 2;
+				else
+					T.Place = 0; // upright / vertical / stand ...
+			}
+			else if (Key == TEXT("topplechance") || Key == TEXT("liechance") || Key == TEXT("topple"))
+			{
+				T.bHasToppleChance = true; T.ToppleChance = FMath::Clamp(F, 0.f, 1.f);
+			}
+		}
+		return true;
+	}
+
+	// P31: lowest Z (relative to the bottom-centre pivot) and vertical extent of the mesh bbox (cm, scale 1)
+	// after applying Rot — lets a rolled-over ("翻倒水平放置") instance rest on the terrain instead of being
+	// buried half-way in the sand by the upright pivot rule.
+	inline void RotatedBoundsZCm(const FFHScatterDef& Df, const FQuat& Q, float& OutMinZ, float& OutExtZ)
+	{
+		const float Hx = Df.W * 50.f, Hy = Df.D * 50.f, Hz = Df.H * 100.f;
+		float MinZ = 1e9f, MaxZ = -1e9f;
+		for (int32 I = 0; I < 8; ++I)
+		{
+			const FVector P((I & 1) ? Hx : -Hx, (I & 2) ? Hy : -Hy, (I & 4) ? Hz : 0.f);
+			const float Z = Q.RotateVector(P).Z;
+			MinZ = FMath::Min(MinZ, Z);
+			MaxZ = FMath::Max(MaxZ, Z);
+		}
+		OutMinZ = MinZ;
+		OutExtZ = FMath::Max(MaxZ - MinZ, 1.f);
 	}
 
 	const float GMinX = FuelConst::SinaiOriginXCm - FuelConst::SinaiPlayHalfCm + 3000.f;
@@ -170,6 +282,11 @@ struct AFuelSinaiMap::FFuelScatterStream
 		bool bSolidRock = false;     // rock tall enough for a round solid collider (0.58 x half footprint)
 		bool bCastShadow = true;
 		bool bSlabRock = false;      // P28: flat rock slab (SM_FH_SandRocksSmall01): never crushed / flung, jolts suspension
+		// P31: resolved per-FBX tuning (ScatterPerAsset.ini) — defaults come from the P29 rule
+		float ScaleMin = 1.f, ScaleMax = 1.f; // linear scale bounds relative to the authored FBX (uniform XYZ)
+		float Density = 1.f;                  // spawn-probability multiplier (0 = never placed)
+		uint8 PlaceMode = 0;                  // 0 upright, 1 toppled (lying horizontally), 2 mixed
+		float ToppleChance = 0.5f;            // fraction toppled when PlaceMode == 2
 	};
 
 	struct FRoadSeg { float Ax, Ay, Bx, By, Hw; }; // local metres (world cm = OriginX + x*100, y*100), Hw = half width m
@@ -255,6 +372,13 @@ struct AFuelSinaiMap::FFuelScatterStream
 	float DensityMul = GDefaultDensity;
 	bool bEnabled = true;
 
+	// ---- P31: per-FBX tuning (ScatterPerAsset.ini) ---------------------------------------------------------------
+	TMap<FString, FFHAssetTune> Tunes;
+	FString TuneFile;
+	FDateTime TuneStamp = FDateTime::MinValue();
+	double LastTunePoll = -1e9;
+	int32 NumTuneMatched = 0;
+
 	// ---- focus / sync state -------------------------------------------------------------------------------------
 	FVector LastFocus = FVector(-1e12f, -1e12f, 0.f);
 	bool bEverUpdated = false;
@@ -288,6 +412,10 @@ struct AFuelSinaiMap::FFuelScatterStream
 	void GenerateCell(AFuelSinaiMap* Map, FCell& Cell, int32 CX, int32 CY, bool bNear, uint8 Tier, bool bAppend);
 	void ReleaseCell(AFuelSinaiMap* Map, FCell& Cell);
 	void ReleaseAll(AFuelSinaiMap* Map);
+	// P31: per-FBX tuning (ScatterPerAsset.ini)
+	void InitTunes();
+	void RefreshTunesIfChanged(bool bForceReload);
+	bool WriteTuneTemplate(const FString& Path) const;
 };
 
 // =================================================================================================
@@ -298,10 +426,27 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	using namespace FuelScatterDefs;
 	Defs.Reset();
 	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset();
+	IdGiantRock01 = IdGiantRock02 = -1; // P31: let a tune file change rock sizes -> re-resolve the giant-rock ids
+	NumTuneMatched = 0;
 	auto Add = [this](const FFHScatterDef& Df, uint8 Kind, float CrushF, float Flatten, bool bSolidRock, bool bCastShadow, bool bSlabRock = false) -> int32
 	{
 		FDefInfo I;
 		I.D = &Df; I.Kind = Kind; I.CrushRadiusFactor = CrushF; I.CrushFlatten = Flatten; I.bSolidRock = bSolidRock; I.bCastShadow = bCastShadow; I.bSlabRock = bSlabRock;
+		// P31: defaults from the P29 rule (5x linear cap, per-def spread) ...
+		FHScaleRange(Df, I.ScaleMin, I.ScaleMax);
+		// ... then the per-FBX overrides from ScatterPerAsset.ini, when a matching [SM_FH_<Name>] section exists.
+		if (const FFHAssetTune* T = Tunes.Find(NormalizeMeshKey(Df.Mesh)))
+		{
+			++NumTuneMatched;
+			if (T->bHasScaleMin) I.ScaleMin = T->ScaleMin;
+			if (T->bHasScaleMax) I.ScaleMax = T->ScaleMax;
+			if (I.ScaleMin > I.ScaleMax) { const float Tmp = I.ScaleMin; I.ScaleMin = I.ScaleMax; I.ScaleMax = Tmp; }
+			I.ScaleMin = FMath::Clamp(I.ScaleMin, 0.05f, 20.f);
+			I.ScaleMax = FMath::Clamp(I.ScaleMax, 0.05f, 20.f);
+			I.Density = T->Density;
+			I.PlaceMode = T->Place;
+			if (T->bHasToppleChance) I.ToppleChance = T->ToppleChance;
+		}
 		return Defs.Add(I);
 	};
 	// rocks: tall boulders (scaled height >= 0.85 m) are SOLID (round 0.58 x half footprint collider); the rest crush
@@ -312,8 +457,10 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		// truck is meant to flatten) must stay crushable.  The P25 scale-up had flipped it solid (H*MaxSc 1.11 m)
 		// and its fat ~2 m-radius collider then walled off the run-off beside the SS1 line; only compact / tall
 		// meshes (plan footprint <= 2.6 x scaled height) are solid.
-		// P29: judge "solid vs crushable" by the NEW scale cap (cbrt(5) linear) instead of the stale P25 table MaxSc.
-		const float ScaledH = Df.H * GMaxLinearScale;
+		// P29/P31: judge "solid vs crushable" by this FBX's resolved scale cap (tune file override or GMaxLinearScale).
+		float DefScMax = GMaxLinearScale;
+		if (const FFHAssetTune* T = Tunes.Find(NormalizeMeshKey(Df.Mesh))) { if (T->bHasScaleMax) DefScMax = T->ScaleMax; }
+		const float ScaledH = Df.H * DefScMax;
 		const bool bSolid = ScaledH >= 0.85f && FMath::Max(Df.W, Df.D) <= 2.6f * ScaledH;
 		// P28 (user): "片状岩石禁止撞飞，但能影响车辆减震" — the wide flat slab mesh is never flung or flattened: it
 		// stays on the ground and the suspension takes the hit (crush batch flagged bAffectsSuspension).
@@ -329,6 +476,102 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, false));
 	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, false));
 	for (int32 I = 0; I < NumTrees; ++I) IdsTree.Add(Add(GFH_Trees[I], KindTree, 0.f, 0.03f, false, true));
+}
+
+// =================================================================================================
+// P31: per-FBX tuning file (ScatterPerAsset.ini) — template writer, loader, live reload
+// =================================================================================================
+bool AFuelSinaiMap::FFuelScatterStream::WriteTuneTemplate(const FString& Path) const
+{
+	FString T;
+	T += TEXT("; =============================================================================================\r\n");
+	T += TEXT("; FUEL: AFTERBURN — 外部 FBX 散布物件逐项调参表 / per-FBX scatter tuning\r\n");
+	T += TEXT("; 每个 [SM_FH_<模型名>] 段对应一个外部 FBX（岩石 / 植物 / 草 / 杂物 / 棕榈树），段名前缀 SM_FH_ 可省略。\r\n");
+	T += TEXT("; 去掉行首的 ';' 即生效；保存后游戏运行中约 0.5 秒内自动重载并重建镜头周围的散布（无需重启游戏）。\r\n");
+	T += TEXT(";\r\n");
+	T += TEXT(";   ScaleMin / ScaleMax : 线性尺寸倍率（1 = FBX 原始尺寸），均匀作用于宽/高/深；默认值写在每段下方\r\n");
+	T += TEXT(";   Density             : 该 FBX 的出现概率倍率（0 = 完全不放置，1 = 默认，2 = 加倍）\r\n");
+	T += TEXT(";   Place               : upright = 垂直直立（默认） | toppled = 翻倒水平放置 | mixed = 随机混合\r\n");
+	T += TEXT(";   ToppleChance        : 仅 Place=mixed 时生效，0..1，翻倒的比例（默认 0.5）\r\n");
+	T += TEXT("; =============================================================================================\r\n\r\n");
+	static const TCHAR* KindName[5] = { TEXT("ROCKS"), TEXT("PLANTS"), TEXT("CLUTTER"), TEXT("GRASS"), TEXT("TREES") };
+	int32 LastKind = -1;
+	for (const FDefInfo& I : Defs)
+	{
+		if (I.Kind != LastKind)
+		{
+			LastKind = I.Kind;
+			T += FString::Printf(TEXT("; ---------------------------------------------------------------------------------------------\r\n; %s\r\n; ---------------------------------------------------------------------------------------------\r\n"), KindName[FMath::Clamp((int32)I.Kind, 0, 4)]);
+		}
+		T += FString::Printf(TEXT("[%s]\r\n"), I.D->Mesh);
+		T += FString::Printf(TEXT(";ScaleMin=%.2f\r\n;ScaleMax=%.2f\r\n;Density=%.2f\r\n;Place=%s\r\n;ToppleChance=%.2f\r\n\r\n"),
+			I.ScaleMin, I.ScaleMax, I.Density, I.PlaceMode == 1 ? TEXT("toppled") : (I.PlaceMode == 2 ? TEXT("mixed") : TEXT("upright")), I.ToppleChance);
+	}
+	return FFileHelper::SaveStringToFile(T, *Path, FFileHelper::EEncodingOptions::ForceUTF8);
+}
+
+void AFuelSinaiMap::FFuelScatterStream::InitTunes()
+{
+	// P31: look for the tuning file in <ProjectDir> first (dev: D:\sgames\fuel-race\ScatterPerAsset.ini; Shipping:
+	// Build\Windows\FuelRace\ScatterPerAsset.ini), then <ProjectSavedDir>.  Missing -> write the commented template.
+	const FString Proj = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("ScatterPerAsset.ini"));
+	const FString Saved = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ScatterPerAsset.ini"));
+	if (IFileManager::Get().FileExists(*Proj)) TuneFile = Proj;
+	else if (IFileManager::Get().FileExists(*Saved)) TuneFile = Saved;
+	else
+	{
+		TuneFile = Proj;
+		if (!WriteTuneTemplate(Proj)) { TuneFile = Saved; WriteTuneTemplate(Saved); }
+	}
+	LastTunePoll = -1e9;
+	TuneStamp = FDateTime::MinValue();
+	RefreshTunesIfChanged(true);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P31 per-FBX tuning file: %s (sections matched %d/%d defs)"), *TuneFile, NumTuneMatched, Defs.Num());
+}
+
+void AFuelSinaiMap::FFuelScatterStream::RefreshTunesIfChanged(bool bForceReload)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!bForceReload && Now - LastTunePoll < 0.5) return;
+	LastTunePoll = Now;
+	if (TuneFile.IsEmpty()) return;
+	const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*TuneFile);
+	if (Stamp == FDateTime::MinValue()) return; // file missing / unreadable -> keep the current tuning
+	if (!bForceReload && Stamp == TuneStamp) return;
+	TuneStamp = Stamp;
+	TMap<FString, FFHAssetTune> NewTunes;
+	if (!LoadAssetTunes(TuneFile, NewTunes))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-SCATTER] P31 could not read %s"), *TuneFile);
+		return;
+	}
+	Tunes = MoveTemp(NewTunes);
+	const bool bHadDefs = Defs.Num() > 0;
+	BuildDefs(); // re-resolve ScaleMin/ScaleMax/Density/PlaceMode for every FBX
+	TSet<FString> DefKeys;
+	FString Summary;
+	int32 Shown = 0, Unknown = 0;
+	for (const FDefInfo& I : Defs)
+	{
+		const FString Key = NormalizeMeshKey(I.D->Mesh);
+		DefKeys.Add(Key);
+		if (!Tunes.Contains(Key)) continue;
+		if (Shown < 24)
+		{
+			Summary += FString::Printf(TEXT(" %s[%.2f..%.2f d=%.2f %s]"), I.D->Mesh, I.ScaleMin, I.ScaleMax, I.Density,
+				I.PlaceMode == 1 ? TEXT("toppled") : (I.PlaceMode == 2 ? TEXT("mixed") : TEXT("upright")));
+			++Shown;
+		}
+	}
+	for (const auto& KV : Tunes) if (!DefKeys.Contains(KV.Key)) ++Unknown;
+	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P31 per-FBX tune loaded (%s): %d/%d sections matched, %d unknown%s%s"),
+		*TuneFile, NumTuneMatched, Defs.Num(), Unknown, Shown > 0 ? TEXT(" |") : TEXT(""), *Summary);
+	if (bHadDefs)
+	{
+		// live cells were generated with the previous catalogue -> rebuild everything around the camera
+		bForceSync = true;
+		UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P31 tuning reload: live scatter cells will rebuild"));
+	}
 }
 
 void AFuelSinaiMap::FFuelScatterStream::BuildRoadSegs()
@@ -421,15 +664,18 @@ void AFuelSinaiMap::FFuelScatterStream::BuildProbe(float X0, float Y0, float Cel
 
 int32 AFuelSinaiMap::FFuelScatterStream::PickFrom(const TArray<int32>& Sel, FRandomStream& Rng) const
 {
+	// P31: per-FBX Density multiplies the selection weight (0 = this FBX is never placed).
 	float S = 0.f;
-	for (const int32 Id : Sel) S += Defs[Id].D->Weight;
+	for (const int32 Id : Sel) S += Defs[Id].D->Weight * Defs[Id].Density;
+	if (S <= 0.f) return -1;
 	float V = Rng.FRand() * S;
 	for (const int32 Id : Sel)
 	{
-		V -= Defs[Id].D->Weight;
-		if (V <= 0.f) return Id;
+		V -= Defs[Id].D->Weight * Defs[Id].Density;
+		if (V <= 0.f && Defs[Id].Density > 0.f) return Id;
 	}
-	return Sel.Last();
+	for (int32 I = Sel.Num() - 1; I >= 0; --I) if (Defs[Sel[I]].Density > 0.f) return Sel[I];
+	return -1;
 }
 
 bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
@@ -445,9 +691,11 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	// P29 (user: "宽高都调整为5倍"): every FBX scatter asset may be rolled up to 5 x its authored linear size
 	// (uniform scale <= GMaxLinearScale = 5.0); FHScaleRange() derives the per-def [ScMin, ScMax] from the def's
 	// own authored MinSc/MaxSc spread so specimens still vary in size.
-	float ScMin, ScMax;
-	FHScaleRange(Df, ScMin, ScMax);
-	const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(Rng.FRand(), 0.75f));
+	// P31: [ScaleMin, ScaleMax] now come pre-resolved in FDefInfo (ScatterPerAsset.ini can override them per FBX).
+	const float Sc = FMath::Lerp(DI.ScaleMin, DI.ScaleMax, FMath::Pow(Rng.FRand(), 0.75f));
+	// P31: placement mode — "翻倒水平放置" (toppled): roll the instance 90° onto its side (long axis horizontal);
+	// PlaceMode 2 (mixed) topples each instance with probability ToppleChance.
+	const bool bToppled = DI.PlaceMode == 1 || (DI.PlaceMode == 2 && Rng.FRand() < DI.ToppleChance);
 	// P29: with instances up to 5x the authored size, EVERY asset (not only solid boulders) keeps its own scaled
 	// footprint radius (0.58 x half footprint) off the pavement, so a 5x slab / shrub / boulder can never lie on the
 	// drivable ribbon.  Solid boulders additionally keep the P25 +10.5 m run-off buffer: a car that cuts a bend needs
@@ -456,6 +704,7 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	// were both hit).  Only crushable scenery (grass, scrub, pebble patches, small rocks) lines the ribbon edge.
 	float Clear = MinClearM + 0.58f * 0.5f * FootprintM * Sc;
 	if (DI.bSolidRock) Clear += 10.5f;
+	if (bToppled) Clear += FMath::Max(FootprintM, Df.H) * Sc; // P31: a fallen trunk lies across up to H*Sc — keep it off the ribbon
 	if (Clr < Clear) return false;
 	if (SlopeCap > 0.f)
 	{
@@ -463,17 +712,35 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 		PG.Sample((Xw - CellX0) / CellCm, (Yw - CellY0) / CellCm, Dp, Sp);
 		if (Sp > SlopeCap) return false;
 	}
-	const float Rad = 0.40f * FootprintM * Sc * 100.f;
+	// P31: a lying instance spans its long (H) axis horizontally -> sample the ground over that longer footprint.
+	const float Risk = bToppled ? FMath::Max(FootprintM, Df.H) : FootprintM;
+	const float Rad = 0.40f * Risk * Sc * 100.f;
 	float ZLo, ZHi;
 	SampleGround(Xw, Yw, Rad, ZLo, ZHi);
 	if (ZLo < 30.f) return false; // sea / shoreline
 	if (ZHi - ZLo > FMath::Max(38.f, 0.30f * Df.H * Sc * 100.f) + ExtraSlopeTolCm) return false; // too steep for this asset
 	FRotator Rot;
 	Rot.Yaw = Rng.FRandRange(0.f, 360.f);
-	const float Tilt = (Df.Sink >= 0.10f) ? 11.f : 4.f;
-	Rot.Pitch = Rng.FRandRange(-Tilt, Tilt);
-	Rot.Roll = Rng.FRandRange(-Tilt, Tilt);
-	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc)));
+	float Z;
+	if (bToppled)
+	{
+		// P31: rolled onto its side (roll ~ ±90°, small jitter) and grounded by the ROTATED bbox: lowest corner at
+		// ZLo - Sink x vertical extent of the lying bbox (works for wide trunks and thin poles alike).
+		const float Sign = Rng.FRand() < 0.5f ? 1.f : -1.f;
+		Rot.Pitch = Rng.FRandRange(-5.f, 5.f);
+		Rot.Roll = Sign * 90.f + Rng.FRandRange(-5.f, 5.f);
+		float MinZCm, ExtZCm;
+		RotatedBoundsZCm(Df, Rot.Quaternion(), MinZCm, ExtZCm);
+		Z = ZLo - Df.Sink * ExtZCm * Sc - MinZCm * Sc;
+	}
+	else
+	{
+		const float Tilt = (Df.Sink >= 0.10f) ? 11.f : 4.f;
+		Rot.Pitch = Rng.FRandRange(-Tilt, Tilt);
+		Rot.Roll = Rng.FRandRange(-Tilt, Tilt);
+		Z = ZLo - Df.Sink * Df.H * Sc * 100.f;
+	}
+	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, Z), FVector(Sc)));
 	return true;
 }
 
@@ -671,6 +938,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				if (SelBould.Num() == 0) continue;
 				DefId = PickFrom(SelBould, CR); MinClr = 3.8f; ExtraSlope = 0.f; SlopeCap = 0.50f;
 			}
+			if (DefId < 0) continue; // P31: every FBX of this kind has Density = 0 in ScatterPerAsset.ini
 			Place(Defs[DefId], DefId, Xw, Yw, Clr, MinClr, ExtraSlope, SlopeCap, PG, X0, Y0, CellCm, Out, CR);
 		}
 	}
@@ -718,6 +986,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				if (SelBould.Num() == 0) continue;
 				DefId = PickFrom(SelBould, CR); MinClr = 3.8f; SlopeCap = 0.50f;
 			}
+			if (DefId < 0) continue; // P31: every FBX of this kind has Density = 0 in ScatterPerAsset.ini
 			Place(Defs[DefId], DefId, Xw, Yw, Clr, MinClr, 0.f, SlopeCap, PG, X0, Y0, CellCm, Out, CR);
 		}
 
@@ -760,23 +1029,37 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
 					const int32 DefId = PickFrom(SelTree, GR);
-					const FFHScatterDef& Df = *Defs[DefId].D;
-					// P29: valley groves use the same FHScaleRange() cap as the near layer (linear W/H/D <= 5x the
-					// authored FBX) — uniform XYZ, no Z stretch.
-					float ScMin, ScMax;
-					FHScaleRange(Df, ScMin, ScMax);
-					const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(GR.FRand(), 0.75f));
+					if (DefId < 0) continue; // P31: every palm FBX has Density = 0 in ScatterPerAsset.ini
+					const FDefInfo& DI = Defs[DefId];
+					const FFHScatterDef& Df = *DI.D;
+					// P29/P31: resolved per-FBX scale bounds (default: linear W/H/D <= 5x authored; ScatterPerAsset.ini
+					// can override ScaleMin/ScaleMax for this palm).  Uniform XYZ, no Z stretch.
+					const float Sc = FMath::Lerp(DI.ScaleMin, DI.ScaleMax, FMath::Pow(GR.FRand(), 0.75f));
+					// P31: per-FBX placement mode also applies to palms (Place=toppled -> fallen trunk lying on its side).
+					const bool bToppled = DI.PlaceMode == 1 || (DI.PlaceMode == 2 && GR.FRand() < DI.ToppleChance);
 					// P25 run-off: 15-24 m canopies carry a 0.9-1.7 m trunk collider; keep them >= 13.5 m + trunk radius
 					// outside the ribbon edge (was 7 m) so a car that cuts a bend has room before the first trunk.
-					if (ClearanceM(X, Y) < 13.5f + 0.30f * Sc) continue;
+					// P31: a toppled palm reaches H*Sc towards the road -> add its full lying length to the clearance.
+					if (ClearanceM(X, Y) < 13.5f + 0.30f * Sc + (bToppled ? Df.H * Sc : 0.f)) continue;
 					const float Z = SinaiH(X, Y);
 					if (Z < 60.f) continue;
 					const float Zx = SinaiH(X + 320.f, Y), Zy = SinaiH(X, Y + 320.f);
 					if (FMath::Abs(Zx - Z) > 75.f || FMath::Abs(Zy - Z) > 75.f) continue; // valley floor only
 					const float Zxn = SinaiH(X - 320.f, Y), Zyn = SinaiH(X, Y - 320.f);
 					const float ZLo = FMath::Min(FMath::Min(Z, FMath::Min(Zx, Zxn)), FMath::Min(Zy, Zyn));
-					Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),
-						FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc))); // P28: uniform, authored height
+					if (bToppled)
+					{
+						const float Sign = GR.FRand() < 0.5f ? 1.f : -1.f;
+						const FRotator Rot(GR.FRandRange(-3.f, 3.f), GR.FRandRange(0.f, 360.f), Sign * 90.f + GR.FRandRange(-4.f, 4.f));
+						float MinZCm, ExtZCm;
+						RotatedBoundsZCm(Df, Rot.Quaternion(), MinZCm, ExtZCm);
+						Out[DefId].Add(FTransform(Rot, FVector(X, Y, ZLo - Df.Sink * ExtZCm * Sc - MinZCm * Sc), FVector(Sc)));
+					}
+					else
+					{
+						Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),
+							FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc))); // P28: uniform, authored height
+					}
 				}
 			}
 		}
@@ -790,7 +1073,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (R1 < 0.55f)
 			{
 				const int32 DefId = (IdGiantRock02 >= 0 && (IdGiantRock01 < 0 || R2 < 0.50f)) ? IdGiantRock02 : IdGiantRock01;
-				if (DefId >= 0)
+				// P31: per-FBX Density gates the landmark probability (0 = no giant rocks, 0.5 = half as many, ...).
+				if (DefId >= 0 && R1 < 0.55f * FMath::Clamp(Defs[DefId].Density, 0.f, 1.f))
 				{
 					const int32 NI = FMath::Clamp((int32)(R3 * PG.N), 0, PG.N - 1);
 					const int32 NJ = FMath::Clamp((int32)(R4 * PG.N), 0, PG.N - 1);
@@ -946,6 +1230,7 @@ void AFuelSinaiMap::InitScatterStream()
 	S.DensityMul = FMath::Clamp(S.DensityMul, 0.1f, 3.f);
 	if (FParse::Param(FCommandLine::Get(), TEXT("ScatterOff"))) S.bEnabled = false;
 	S.BuildDefs();
+	S.InitTunes(); // P31: load ScatterPerAsset.ini (writes the commented template on first run) + re-resolve defs
 	S.BuildRoadSegs();
 	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P24 stream init: defs=%d roadSegs=%d roadBuckets=%d nearCell=%.0fm (L0<=%.0fm, load<=%.0fm, keep<=%.0fm) farCell=%.0fm (load<=%.0fm) budget=%.1fms density=%.2f enabled=%d"),
 		S.Defs.Num(), S.RoadSegs.Num(), S.RoadBucket.Num(), GCellNear * 0.01f, GNearL0 * 0.01f, GNearLoad * 0.01f, GNearKeep * 0.01f, GCellFar * 0.01f, GFarLoad * 0.01f, S.BudgetMs, S.DensityMul, S.bEnabled ? 1 : 0);
@@ -956,6 +1241,10 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 	if (!ScatterStream || !Host) return;
 	FFuelScatterStream& S = *ScatterStream;
 	if (!S.bEnabled) return;
+
+	// P31: live reload of ScatterPerAsset.ini — when the file's timestamp changes, re-resolve every FBX's
+	// size / density / placement mode and flag the live cells for a rebuild around the camera.
+	S.RefreshTunesIfChanged(false);
 
 	const FVector Focus = Host->LastCamPos;
 	const float FX = Focus.X, FY = Focus.Y;

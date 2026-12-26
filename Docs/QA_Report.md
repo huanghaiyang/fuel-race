@@ -936,3 +936,8 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 ## P30 QA 记录（2026-12-26）
 - `run_qa.ps1 -Mode photo -Tag p30a -Extra '-StartHour=11 -StartWeather=0'`：12 站正午截图，棕榈树丛与枯树/树墩数量减半生效（对比 `QA_p29b`：SS02/SS04/SS10 树木密度明显下降），`Screenshots/QA_p30a/`，拼图 `.tmp/pf/p30a_sheet.jpg`。
 - `build.ps1` Result: Succeeded。
+
+## P31 QA 记录（2026-12-26）
+- `build.ps1` Result: Succeeded（加临时调试日志确认翻倒路径后已移除并重新编译）。
+- `run_qa.ps1 -Mode photo -Tag p31a -Extra '-StartHour=11 -StartWeather=0'`：纯模板，日志 `P31 per-FBX tuning file ... 0/177 sections matched`。
+- `p31b / p31c`：写入 7 条覆盖（toppled / mixed / density / scale），日志 `7/177 sections matched, 0 unknown` 且解析值正确；`p31d` 临时调试日志 `P31dbg toppled SM_FH_QuiverTree01 Sc=2.95 Rot(P=3.6 Y=87.8 R=86.3) MinZ=-52 ExtZ=122 Z=2183 ZLo=2044` 等 12 条，确认横躺（Roll≈±90°）与落地位移正确；拼图 `.tmp/pf/p31b_sheet.jpg`、`p31c_zoom.jpg`、`p31d_zoom.jpg`。测试覆盖已还原为纯模板。

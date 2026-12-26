@@ -722,3 +722,18 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `SM_FH_DeadQuiverTrunk` 0.85 → 0.425
 - 未动：路标枯木桩（`FuelSinaiRouteMarkers.cpp` 独立 ISM，属标识物）、`DeadQuiverBranch01/02`（地面枯枝杂物）、`DryBranchesMedium01V1-3`（干枝）、箭袋树 `QuiverTree01/02`。
 - QA：`build.ps1` Succeeded；`photo -Tag p30a -StartHour=11 -StartWeather=0` 12 图（`.tmp/pf/p30a_sheet.jpg`）：SS02/SS04/SS10 路旁与谷地棕榈明显稀疏，枯木/树墩零星。
+
+## P31 — 逐 FBX 外部物件调参：尺寸 / 密度 / 放置方式（2026-12-26）
+
+用户需求：支持每个外部 FBX 单独调整尺寸、密度、放置方式（垂直放置还是翻倒水平放置）。全部改动在 `Source/FuelRace/FuelSinaiScatterStream.cpp`：
+
+- **配置文件**：`D:\sgames\fuel-race\ScatterPerAsset.ini`（开发运行）；Shipping 运行读取 `Build\Windows\FuelRace\ScatterPerAsset.ini`（与 exe 同级）。首次启动若不存在会自动生成完整模板：按 ROCKS / PLANTS / CLUTTER / GRASS / TREES 分组列出全部 177 个 `[SM_FH_xxx]` 段，默认值全部以 `;` 注释掉，不命中即沿用内置默认，不影响现有观感。查找顺序：`ProjectDir()` → `Saved/`，均无则写模板到 `ProjectDir()`（失败回退 `Saved/`）。
+- **可调字段**（键名不区分大小写，接受别名；`;` 或 `#` 开头为注释）：
+  - `ScaleMin` / `ScaleMax`（别名 SizeMin/MaxScale 等）：该 FBX 的线性缩放下限/上限，clamp 0.05–20，Min>Max 自动交换；默认值即 P29 的 ×5 上限 + 按 Def.MinSc/MaxSc 比例保留大小差异。
+  - `Density`（别名 CountMul/Weight）：出现权重倍率，0 = 完全不生成，2 = 概率翻倍（PickFrom 内按权重相乘，不影响其它资产相对比例）；巨型岩石独立块概率同样乘 Density。
+  - `Place`（别名 Placement/Lie/Mode）：`upright` = 垂直（默认）；`toppled` = 翻倒水平放置；`mixed` = 按概率随机翻倒（也可写 倒 / mix / both / random 等）。
+  - `ToppleChance`（别名 LieChance/Topple）：`Place=mixed` 时每个实例翻倒的概率（0–1）。
+- **翻倒实现**：`toppled` 实例绕本地 X 轴 Roll ≈ ±90°（±5° 抖动）+ Pitch ±5° + 随机 Yaw；用 `RotatedBoundsZCm()` 计算旋转后包围盒最低点与垂直高度（cm，scale 1），落位 `Z = ZLo − Sink × ExtZ × Sc − MinZ × Sc`，保证贴地微沉、不浮空不穿地（细杆、粗树干、宽灌木通用）；翻倒实例的路边净空再加 `max(Footprint, H) × Sc`（倒下的主干可能沿径向横跨 H），地面采样半径同样按 `max(Footprint, H)` 取，避免横跨坡坎；谷地棕榈树丛同样支持 `toppled`（净空 13.5 + 0.3·Sc + H·Sc）。
+- **热重载**：`UpdateScatterStream()` 内每 0.5 s 用 `IFileManager::GetTimeStamp()` 轮询 ini mtime，变化即重新解析 → `BuildDefs()` → 标记 `bForceSync = true`，已加载的散布 cell 在下一帧重建（无需重启游戏）。日志前缀 `[FR-SCATTER] P31 ...`：首次加载打印 `per-FBX tuning file: <path> (sections matched N/177 defs)`；每次加载/热重载打印 `per-FBX tune loaded ...: N/177 sections matched, M unknown | <前 24 条解析值>`；未知段计入 unknown（便于发现拼写错误）。
+- **“恢复默认”**：删除 ini 或去掉对应行的 `;` 注释即可；想要当前默认值做底稿可看模板里每段 `;ScaleMin=..` 等注释行。
+- QA：`build.ps1` Succeeded；`photo -Tag p31a`（纯模板：0/177 matched，自动生成 177 段模板）；`p31b/p31c`（7 个覆盖段：NamaqualandBoulder03 toppled、TreeStump01 toppled、DeadTreeTrunk02 mixed、QuiverTree02 toppled、SearsiaBurchelliiV1 d=3、QuiverTree01 toppled、DeadQuiverTrunk toppled），日志解析值正确；临时调试日志确认 toppled 实例 Roll≈±90°、Z 落位正确（`Z = ZLo + (≈H_half×Sc)` 枢轴抬高后贴地）；测试覆盖已还原，仓库内 `ScatterPerAsset.ini` 为纯模板；打包后模板另复制到 `Build\Windows\FuelRace\ScatterPerAsset.ini`。
