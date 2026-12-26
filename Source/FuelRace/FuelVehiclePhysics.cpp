@@ -207,8 +207,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float VComp = -SuspVel; // > 0 while compressing
 		const float AbsV = FMath::Abs(VComp);
 		const float KneeVel = 0.55f; // m/s: above this the damper is in blow-off
-		const float Damper = TuneSpringC * (VComp > 0.f ? 0.90f : 1.15f)
-			* (FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.42f);
+		// P25 fix ("弹力车"): the damper force must follow the SIGN of VComp. The P23 rewrite computed only the
+		// magnitude (always >= 0), so on rebound (VComp < 0) the "damper" kept pushing the body UP by 115 % of C*|V|
+		// instead of pulling it back down - i.e. negative damping in every extension stroke. Every ripple then pumped
+		// the chassis upward (a 6 cm step launched the body 60 cm into the air and it never settled: 1-D heave check).
+		// Compression keeps the 90 % valve, rebound the 115 % valve, and the blow-off knee above 0.55 m/s passes
+		// only 42 % of the excess speed in BOTH directions.
+		const float DampShape = FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.42f;
+		const float Damper = TuneSpringC * (VComp > 0.f ? 0.90f : 1.15f) * (VComp >= 0.f ? DampShape : -DampShape);
 		float Fz = TuneSpringK * CompClamped + Damper;
 		const float BumpStart = TuneRestLen * 0.82f;
 		if (CompClamped > BumpStart)

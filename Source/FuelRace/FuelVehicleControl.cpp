@@ -312,7 +312,39 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	const float LatBudget = (bAutoPilot && !bAIControlled) ? 5.2f : 6.8f;
 	const float VCorner = FMath::Clamp(FMath::Sqrt(LatBudget / FMath::Max(Kappa, 1e-4f)), 10.f, 92.f);
 	// allow braking over roughly half the look-ahead distance at ~8 m/s^2
-	const float VAllowed = FMath::Min(FMath::Sqrt(VCorner * VCorner + 16.f * FMath::Max(0.f, AheadM * 0.55f)), 92.f);
+	float VAllowed = FMath::Min(FMath::Sqrt(VCorner * VCorner + 16.f * FMath::Max(0.f, AheadM * 0.55f)), 92.f);
+	if (bAutoPilot && !bAIControlled && FFuelTracks::IsOpen(EventIdx))
+	{
+		// P25b (after the suspension sign fix restored the real 300 km/h pace): real braking points.  The 1.2 s
+		// steering aim (<= 75 m) is far too late to shed speed for a fast bend - at 83 m/s that is 0.9 s away and a
+		// 300 -> 120 km/h brake needs ~300 m.  Scan the next 450 m of the sampled line and cap the speed by the
+		// fastest upcoming bend: v_here = sqrt(v_bend^2 + 2 a d).  Curvature per sample = heading change between
+		// consecutive chords / mean chord length.  (AI rivals keep their P23 logic - they never reach 300 km/h.)
+		const float LatScan = 5.2f;   // same lateral budget as the demo pilot's VCorner
+		const float BrakeA = 6.5f;    // planned deceleration (brakes deliver up to ~13 m/s^2)
+		float VScan = 92.f;
+		const int32 KMax = FMath::Min(N - 2, Idx + 40);
+		FVector PPrev(T.Samples[Idx].X * 0.01f, T.Samples[Idx].Y * 0.01f, 0.f);
+		FVector PCur(T.Samples[Idx + 1].X * 0.01f, T.Samples[Idx + 1].Y * 0.01f, 0.f);
+		for (int32 K = Idx + 1; K <= KMax; ++K)
+		{
+			const float DK = T.SampleDistances[K] - T.SampleDistances[Idx];
+			if (DK > 450.f) break;
+			const FVector PNext(T.Samples[K + 1].X * 0.01f, T.Samples[K + 1].Y * 0.01f, 0.f);
+			const FVector D1 = PCur - PPrev, D2 = PNext - PCur;
+			const float L1 = D1.Size2D(), L2 = D2.Size2D();
+			float KappaK = 0.f;
+			if (L1 > 1.f && L2 > 1.f)
+			{
+				const float Ang = FMath::Acos(FMath::Clamp(FVector::DotProduct(D1, D2) / (L1 * L2), -1.f, 1.f));
+				KappaK = Ang / (0.5f * (L1 + L2));
+			}
+			const float VK = FMath::Clamp(FMath::Sqrt(LatScan / FMath::Max(KappaK, 1e-4f)), 10.f, 92.f);
+			VScan = FMath::Min(VScan, FMath::Sqrt(VK * VK + 2.f * BrakeA * FMath::Max(0.f, DK - 8.f)));
+			PPrev = PCur; PCur = PNext;
+		}
+		VAllowed = FMath::Min(VAllowed, VScan);
+	}
 	float Th = FMath::Clamp((VAllowed - Speed) / 6.f + 0.55f, 0.f, 1.f);
 	if (bAutoPilot && !bAIControlled)
 	{

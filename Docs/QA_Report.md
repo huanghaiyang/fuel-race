@@ -890,3 +890,22 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - perf（`QA_p25f`）：`avg=37.28 ms (26.8 fps) gpu=33.74 cpu=3.54`（P24f 36.91 ms，基本持平）。
 - race（`QA_p25g14`）：`static=0`、`PlayerHit=0`，全程 158–207 km/h 跑过 S4 事故弯；前半段有一次 AI 接触（`YOU vs S. ROURKE rel=6.6 m/s`）把车顶出赛道几秒后才回到线上，属 P1 车-车接触固有行为。
 - 结论：P25 随机放大生效；实心物不再落在路肩可切弯区（可碾压物仍贴边）。
+
+
+## P25b — 修复「弹力车」：悬挂减振器回弹符号错误（P23 引入的回归）
+
+用户反馈：车辆无法正常驾驶，变成「弹力车」。根因定位：`FuelVehiclePhysics.cpp` 里 P23「优化车辆悬挂」重写减振器时只算了幅值
+（`Damper = SpringC * (压缩?0.90:1.15) * (min(|V|,0.55) + max(0,|V|-0.55)*0.42)`，恒 >= 0），丢了速度的符号：
+- 压缩 (VComp>0) 时方向正确（+C·V）；
+- 回弹 (VComp<0) 时本应是 -C·|V|（把车身往回拉），却变成 +C·|V|（继续向上推）→ 负阻尼，每次弹跳都把车身往上泵。
+1D 垂向模型（4 轮同相，过 6 cm 台阶）：错误公式车身被弹起 60 cm 且 4 s 后仍未收敛；修正符号后只抬 6 cm 并立刻稳定。
+用户日志（Saved/Logs/FuelRace.log 06.07-06.08 手玩 Event 0）里也可见高速下反复离地（`[P25QA] PlayerHit` 前车一直在跳）。
+
+### 改动
+- `FuelVehiclePhysics.cpp`：`Damper = SpringC * (VComp>0 ? 0.90 : 1.15) * (VComp>=0 ? DampShape : -DampShape)`（DampShape = min(|V|,0.55)+0.42·max(0,|V|-0.55)）；压缩 90% / 回弹 115% 阀门与 0.55 m/s 泄压拐点保持不变，两个方向都乘了符号。
+- `FuelVehicleControl.cpp`：悬挂修好后车真的能跑到 300 km/h，QA 驾驶员（仅 `bAutoPilot && !bAIControlled` 开放赛道）1.2 s/≤75 m 的转向注视来不及刹车（300→120 需要 ~300 m）。新增 450 m 制动点扫描：逐采样用相邻弦的转角/弦长估曲率 → v_bend = sqrt(5.2/kappa)，VAllowed = min(VAllowed, sqrt(v_bend² + 2·6.5·(d-8)))；AI 车逻辑不变。
+
+### QA（对比数据）
+- pitch（SS1 16 s，修复前 → 修复后）：`peakDeg 4.45 → 3.32`、`meanDeg 1.14 → 1.06`、`peakRate 0.68 → 0.62`、**`airPeak 1.19 s → 0.12 s`**（16 s 内离地时间降为 1/10）、**`topMps 43.4 → 83.7`**（156 → 301 km/h，此前轮胎一直弹离地面导致驱动力传不下去）。
+- race (`QA_p25g16`)：`static=0`、`PlayerHit=0`、无 AI 撞人；SS1 前直道 267 km/h → 制动入 S4 弯 65 km/h → 出弯 292 km/h；起步仅两次与 K. VOLKOV 微擦（5 cm / 2 cm）。
+- 截图 `Screenshots\QA_QA_p25g16`（Auto_Race_01..04）：车身贴地、正常加速/制动/转弯。
