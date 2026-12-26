@@ -44,6 +44,7 @@ class FUELRACE_API AFuelSinaiMap : public AActor
 
 public:
 	AFuelSinaiMap();
+	virtual ~AFuelSinaiMap();
 	virtual void Tick(float DeltaSeconds) override;
 
 	/** Builds the whole map. Host must be the AFuelWorld that owns this map (shared prop / collider services). */
@@ -120,8 +121,15 @@ protected:
 	void BuildScultaProps();
 	// P11: PolyForge-downloaded Poly Haven desert scatters (SM_FH_* rocks / plants / items) on HISM batches
 	// (cluster culling + per-component max draw distance for off-screen / far-away culling).
-	UHierarchicalInstancedStaticMeshComponent* SpawnFHScatter(const TCHAR* MeshName, const TArray<FTransform>& Xf, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow);
+	// P24: component factory only — instances are added / removed at run time by the streamer below.
+	UHierarchicalInstancedStaticMeshComponent* CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow);
 	void BuildDesertScatter();
+	// P24 runtime streamed scatter (FuelSinaiScatterStream.cpp): cells around the camera are generated on a frame
+	// budget, re-levelled (near dense / mid / far silhouette) as the car approaches and released behind it.
+	struct FFuelScatterStream;
+	FFuelScatterStream* ScatterStream = nullptr;
+	void InitScatterStream();
+	void UpdateScatterStream(float Dt);
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> ClothMesh;

@@ -593,3 +593,21 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
    - `-Mode photo`（11:00 晴，12 张）`QA_p23b`；`Screenshots/QA_p23race2/Drive_*.png`、`QA_p23perf2/`。缩略 `.tmp/pf/p23race2_sheet.jpg`、`p23b_sheet.jpg`、`p23race_dial.jpg`。
 9. **改动文件**：`FuelVehiclePresentation.cpp`、`FuelVehicleControl.cpp`、`FuelVehiclePhysics.cpp`、`FuelVehicle.h`、`FuelVehicleInternal.h`、`FuelTypesInternal.h`、`FuelPlayerInput.cpp`、`FuelHudRace.cpp`、`FuelHudGarage.cpp`、`FuelSinaiScatter.cpp`、`FuelSinaiTerrain.cpp`、`FuelWorld.h`、`FuelWorldCollision.cpp`、`FuelAutoDemoDrive.cpp`。
 - 已知边界：右摇杆“调整视野角度”实现为环视 yaw（±115°），未做 FOV 缩放；“放置物动态生成”按程序化生成理解，未做运行时流式生成。
+
+
+### P24 — 散布改为运行时流式动态生成 / 密度再上调 / FH 网格 Nanite 化（2026-12-26）
+
+1. **静态烘焙 → 运行时流式生成**（用户：“物体改为动态生成！密集一些！！”）
+   - `FuelSinaiScatter.cpp::BuildDesertScatter()` 不再一次性烘焙 107,618 个静态实例，只调用 `InitScatterStream()`；`AFuelSinaiMap::Tick()` 末尾 `UpdateScatterStream(Dt)` 驱动。
+   - 新增 `Source/FuelRace/FuelSinaiScatterStream.cpp`（约 700 行，`AFuelSinaiMap::FFuelScatterStream`）：
+     - 近层 50 m 单元：**L0** 全密度（≤75 m，保留到 110 m）、**L1** = 27 % 嵌套子集（≤180 m，保留到 230 m；取同一候选流前 k% → L1→L0 升级不重排位置）；远层 300 m 单元（≤700 m，含每格一个谷地树丛）。
+     - 传送（>90 m 跳变）→ `ReleaseAll` + ≤95 m 同步生成；正常行驶 → 先卸载超 Keep 的单元，再把需要的单元按距离排序，在每帧 3 ms 预算（`-ScatterBudgetMs=`）内逐格生成；`-ScatterDensity=`（0.1–3）、`-ScatterOff`。
+     - 候选：每近层格 2000 个候选，每候选独立 RNG（`HashCellSeed(CX, CY, 0x1000+C)`）→ 与顺序无关、可任意重算。四种生态：路肩带（离路清距 <45 m）、洼地（HollowDepth ≥200）、沙坡草（坡度 0.035–0.40）、平原；丛簇门 `Gate` = 220 m / 55 m 噪声。
+     - 碰撞：`AFuelWorld::AcquireDynamicRoundCollider / ReleaseDynamicColliders`（`DynColliderFreeList` 复用槽）、`RegisterISMCrushableBatch / UnregisterCrushableBatch`（`CrushBatches` + `CrushGrid` 批次索引，`ResolveCrushables` 改 bucket 查表）；树 → 实体圆碰撞（30 cm×scale）、高岩石（≥0.85 m）→ 0.58×半 footprint 实体碰撞，其余 → 批次碾压；卸载时 `ClearInstances` + 注销批次 + 释放碰撞体槽。
+     - 日志（每 2 s / 传送）：`[FR-SCATTER] P24 stream: near=.. (L0=.. L1=..) far=.. liveInst=.. HISM=used/slots crush=.. dynCol=.. gen=.. avgCell=..ms | jump=..m ... | slot=..s/N add=..s`。
+   - 新增 `Source/FuelRace/FuelSinaiScatterDefs.h`：`FFHScatterDef` + `FuelScatterDefs::GFH_*` 表从 `FuelSinaiScatter.cpp` 外提共用；CullCm 收紧（草 10–24 m、杂物 16–30 m、植物 14–38 m、岩石 16–52 m、树 760–920 m）。
+   - `FuelSinaiScatter.cpp`：`SpawnFHScatter` → `CreateFHScatterComponent(MeshName, TexCount, bFoliage, CullCm, bCastShadow)`（只建 HISM+MID，不 AddInstances）；HISM 组件按 (DefId, 单元) 从 `Slots / FreeSlots` 槽池复用。
+2. **密度上调（三轮实测）**：live 实例 5.8k → 9.5k → **12.8–15.6k**（行车 13–17k）。路肩权重 G .42 / P .045 / R .065 / C .29 / B .002（Wsum 0.85），Mod = (1−0.55·SS(5,45,Clr))·(0.48+0.92·Gate)·(1+1.1·Hf)；洼地 .30/.20/.115/.14/.0035；沙坡草 KindScale 1.5 × Mod ≤0.26；平原 Mod 0.22；L1 0.27；远层 BaseP 0.045（岩 55 % / 植 27 % / 巨岩 18 %）。
+3. **Nanite 回归性能**：`Tools/enable_fh_nanite.py` 给 62 个 `SM_FH_*` 打开 Nanite 并保存（此前有意关闭）。启用前 42.16 ms（9.5k 实例，gpu 39.22）→ 启用后 36.91 ms（11–12k 实例，gpu 33.59），回到 P23 基线 35.35 ms 附近。首次启用时 Nanite 材质 shader 一次性编译（首个进程 21 格 48.6 s，缓存后同批 ~1 s）。
+4. QA 见 `Docs/QA_Report.md` P24 节。
+5. 改动文件：新增 `FuelSinaiScatterDefs.h`、`FuelSinaiScatterStream.cpp`、`Tools/enable_fh_nanite.py`；修改 `FuelSinaiScatter.cpp`、`FuelSinaiMap.h/.cpp`、`FuelWorld.h`、`FuelWorldCollision.cpp`、62 个 `Content/FuelRace/Meshes/SM_FH_*.uasset`（Nanite 开启）。

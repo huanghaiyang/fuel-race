@@ -153,15 +153,23 @@ public:
 	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
 	// ---------------------------------------------------------------------------------------------------------
-	// P23: crushable scatter (grass tufts, gravel, low scrub, small rocks).  These do NOT block the car: the
-	// chassis footprint flattens them into the sand and kicks up a little dust, so driving off the racing line
-	// feels physical without turning every bush into a wall.
+	// P24: dynamic scatter collision.  The scenery streamer (AFuelSinaiMap) creates / destroys scatter cells around the
+	// camera at run time ("物体改为动态生成"), so both registries are incremental: solid colliders live in a slot pool
+	// inside Colliders (free list, bEnabled toggled on release) and crushables are keyed per streamed cell batch
+	// inside a hashed 12 m grid.  These do NOT block the car: grass tufts, gravel, low scrub and small rocks get
+	// flattened into the sand by the chassis footprint (with a puff of dust), so off-road feels physical.
 	// ---------------------------------------------------------------------------------------------------------
-	/** Register one HISM batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius. */
-	void RegisterISMCrushables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale);
+	/** Reserve a round solid collider slot (pooled inside Colliders). Returns the slot index for ReleaseDynamicColliders. */
+	int32 AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm);
+	/** Disable + recycle the given collider slots (a streamed scatter cell being unloaded). */
+	void ReleaseDynamicColliders(const TArray<int32>& Slots);
+	/** Register one HISM instance batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius. */
+	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale);
+	/** Unregister a batch and free every grid entry it owns (a streamed scatter cell being unloaded). */
+	void UnregisterCrushableBatch(int32 BatchId);
 	/** Flatten every uncrushed instance touched by the three chassis circles this physics step. Returns the count. */
 	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM);
-	int32 GetCrushableCount() const { return Crushables.Num(); }
+	int32 GetCrushableCount() const { return CrushableItemCount; }
 
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
@@ -339,25 +347,24 @@ private:
 
 	TArray<FFuelCollider> Colliders;
 	TArray<FFuelKnockable> Knockables;
-	// P23: crushable scatter + its uniform-grid index (built lazily on the first physics query).
-	struct FFuelCrushable
+	// P24: recycled slots inside Colliders owned by streamed scatter cells (free list).
+	TArray<int32> DynColliderFreeList;
+	// P24: crushable scatter batches + hashed 12 m grid (one TMap bucket per grid cell; entry = BatchId << 32 | item).
+	struct FFuelCrushableBatch
 	{
 		UInstancedStaticMeshComponent* ISM = nullptr;
-		int32 InstIdx = 0;
-		FTransform RestXf;
-		FVector2D Pos = FVector2D::ZeroVector; // world cm
-		float RadiusCm = 20.f;
-		float HalfHeightCm = 20.f;
+		TArray<FTransform> RestXf;     // instance index == item index inside the batch's HISM
+		TArray<float> RadiusCm;
+		TArray<float> HalfHeightCm;
+		TArray<uint8> bCrushed;
+		TArray<int64> GridKeys;        // unique grid cells this batch touches (fast unregister)
 		float FlattenZ = 0.12f;
-		bool bCrushed = false;
 	};
-	struct FCrushEntry { int64 Key = 0; int32 Idx = 0; };
-	TArray<FFuelCrushable> Crushables;
-	TArray<FCrushEntry> CrushIndex;
+	TMap<int32, FFuelCrushableBatch> CrushBatches;
+	TMap<int64, TArray<uint64>> CrushGrid;
+	int32 NextCrushBatchId = 1;
+	int32 CrushableItemCount = 0;
 	float CrushMaxRadiusCm = 0.f;
-	bool bCrushIndexDirty = true;
-	void BuildCrushIndex();
-	void CrushMovedTo(int32 CrushIdx);
 	// Footprint-collider diagnostics (dumped to a text file when `-AutoDiag=<path>` is passed, since Shipping builds have no log).
 	int32 DiagRockMeshes = 0;
 	int32 DiagRockInstances = 0;

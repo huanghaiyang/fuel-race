@@ -861,3 +861,14 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - `-Mode photo`（`QA_p23b`，11:00 晴 12 张）：各赛段起跑机位正常，HUD 速度表 0..300、GEAR 指示正常；截图 `Screenshots/QA_p23b/`、`QA_p23race2/`、`QA_p23perf2/`；缩略 `.tmp/pf/p23b_sheet.jpg`、`p23race2_sheet.jpg`、`p23race_dial.jpg`。
 
 - P23 Shipping 打包：`.tmp/pf/pack.ps1` → `PACK_EXIT=0 / BUILD SUCCESSFUL`（Build\Windows\FuelRace.exe 10:18）；冒烟 `FuelRace.exe -AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p23pack -StartHour=11 -StartWeather=0` → EXIT=0，12 张（`Screenshots/QA_p23pack`，缩略 `.tmp/pf/p23pack_sheet.jpg`）。git commit `784eb82`。
+
+
+### P24 — 散布运行时动态生成（流式）/ 密度上调 / FH Nanite（2026-12-26）
+
+- 编译 `Result: Succeeded`（`.tmp/pf/build.log`）。
+- `-Mode photo`（`QA_p24e`，11:00 晴，12 张）：`near=54–56 (L0=14–15, L1=40–41) far=26 liveInst=12,799–14,018 HISM=501/875 crush=11,375–12,672 dynCol=3,573 gen=1001 avgCell=2.13–2.35 ms | slot=1.4 s/875 (~1.6 ms/槽) add=0.2 s`。三轮对比 `QA_p24a/b/c`：5.8k → 9.5k → 12.8k。缩略 `.tmp/pf/p24e_sheet.jpg`、`p24c_sheet.jpg`。
+- `-Mode perf`（`QA_p24f`，11:00 晴，34 s 驾驶）：`PERF avg=36.91 ms (27.1 fps) gpu=33.59 cpu=3.31 frames=925`；同密度未开 Nanite 时 42.16 ms（23.7 fps，gpu 39.22）；P23 基线 35.35 ms（28.3 fps）；`liveInst=11,225–11,694 avgCell=4.0–4.1 ms`（行车逐格生成）。
+- `-Mode race`（`QA_p24g`，autopilot 34.7 s）：`[FR-P23]` 挡位 2→3→4→5→6、t=31.6 kmh=235 gear=6；`crush=87→169`（批次碾压正常）、`static=3→7`（动态实体碰撞体拦截）、`knocked=0`；`liveInst=12,973–17,053`、`dynCol=3,782→4,278`；0 Fatal/Error。
+- 传送同步生成：`thisFrame=18–22 (incl. 同步)` ≈40–60 ms 总耗时（~2.4 ms/格），缓存后无长卡顿。
+- Shipping 打包：`.tmp/pf/pack.ps1` → `PACK_EXIT=0 / BUILD SUCCESSFUL`（`Build\Windows\FuelRace.exe` 11:27）；冒烟 `FuelRace.exe -AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p24pack -StartHour=11 -StartWeather=0` → EXIT=0、12 张（`Screenshots/QA_p24pack`，缩略 `.tmp/pf/p24pack_sheet.jpg`），Nanite 散布在打包版正常显示。
+- 已知边界：Nanite 首次编译 shader 后需一次 DDC 预热；`-ScatterOff` 可完全关闭流式散布做对照。

@@ -156,6 +156,8 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	UpdateTireTracks(Dt);
 	UpdateClothFlags(Dt);
 	UpdateDevGridLabels();
+	// P24: runtime streamed desert scatter (generate / re-level / release cells around the camera on a budget).
+	UpdateScatterStream(Dt);
 }
 
 FVector AFuelSinaiMap::StagePointCm(int32 Stage, float Fraction, FVector* OutDir) const
