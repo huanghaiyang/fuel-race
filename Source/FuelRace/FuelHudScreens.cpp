@@ -1,3 +1,29 @@
+// ============================================================================
+// 文件：FuelHudScreens.cpp
+// 所属模块：HUD / 菜单界面（标题、加载、菜单背景、赛事选择、地点选择、天体屏幕投影）
+// 文件职责：
+//   实现 AFuelPlayerController 中非驾驶阶段的界面绘制（全部为 UCanvas 即时绘制）：
+//   - DrawTitleBackdrop：标题/加载/无世界页面的背景。P9 优先使用 2K 电影主视觉贴图 /Game/FuelRace/UI/T_TitleKeyArt 做 cover-fit
+//     的慢速 Ken-Burns 推镜与平移 + 右上方太阳呼吸光晕 + 两条缓慢漂移的暖色沙尘帘 + 上下暗角；贴图缺失时回退到 P5 程序化沙漠黄昏
+//     （天空渐变、确定性哈希星星闪烁、右侧落日渐变光晕、四层带夕阳轮廓光的沙丘剪影由远到近逐列绘制并相互遮挡、暗角）。
+//   - DrawLoading：资源加载界面：标题背景压暗 + 品牌/档案角标 + FUEL AFTERBURN 大标题 + 目标文案（进入赛事/自由驾驶/车库/准备沙漠）+
+//     底部进度面板：旋转指示环、阶段说明（LOADING/FINALIZING/READY // ENTERING）、大号百分比、带轨道/填充/高光/10% 刻度的进度条，
+//     P7：仅当进度>=97% 且 IsEntryResourcesReady()（所有异步任务排空、渲染稳定中）时文字/进度条才变绿显示 READY；底部副说明。
+//   - DrawMenuBackdrop：各菜单页的半透明压暗与边缘渐变底（Root 左侧重压暗；Locations/Events 全屏淡压暗 + 左侧重压暗；Options/Garage 保留
+//     中央 3D 展厅可见，仅在四周加暗角与左右渐变）。
+//   - DrawRoot：主菜单：品牌/档案 + FUEL AFTERBURN 大标题 + 副标题与中文说明 + 世界按需加载提示条（无世界时）+ 5 个菜单项（选中项高亮
+//     底/左侧橙条/右侧橙块/说明行）+ 底部按键图例（手柄/键鼠）+ 右下角版本署名。
+//   - DrawEvents：赛事选择：顶部 STEP 02/02 位置标题 + 左侧赛事卡片列表（卡片含赛事编号、名称、天气与副标题、元数据（赛段/圈数/公里/金牌）、
+//     最佳成绩与三枚奖牌状态圆点；选中卡片有强调色边框与左侧竖条；卡片高度按该地区赛事数量自适应为紧凑/普通两档）+ 右侧详情面板
+//     （赛事名、副标题、自动换行简介最多 4 行、距离/赛段或圈数/金牌目标/奖金四个统计格、个人最佳与奖牌、路线小地图子面板、
+//     底部按键提示与说明）。
+//   - DrawLocations：地点选择：顶部 STEP 01/02 标题 + 左侧两张地区卡（SINAI DESERT 橙 / PRIME RIDGE 青：编号、标签、名称、统计、
+//     地形列表、说明、选中勾选块）+ 右侧当前选中地区的路线预览（DrawEventRouteMap 画代表赛事）+ 底部按键图例。
+//   - DrawCelestial：把太阳/月亮方向投影到屏幕并绘制 HUD 级天体叠加：太阳按仰角决定可见度与色温（高空近白、低空橙红），由外到内
+//     多层大气光晕 + 白热核心 + 低仰角外环，中心远离视口时整体剔除；月亮在日落后按 -Elev/7 渐显，多层冷色光晕 + 月盘 + 月牙缺口阴影；
+//     沙暴/雷暴/暴雪天气会按 WeatherAlpha 压暗/隐藏天体。
+// ============================================================================
+
 #include "FuelPlayerController.h"
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
@@ -24,6 +50,13 @@
 // longer spawns AFuelWorld (zero terrain / mesh / texture loads at startup), so there is nothing 3D to render
 // behind the menus: this paints sky gradient, stars, a setting sun with layered glow and 4 parallax dune ridges
 // with a sunset rim light -- pure canvas tiles/discs, no assets, deterministic and allocation-light.
+// ----------------------------------------------------------------------------
+// 函数：DrawTitleBackdrop —— 标题/加载等无世界页面的背景绘制：
+//   P9 主视觉路径：加载（并缓存）T_TitleKeyArt 贴图，按视口宽高比做 cover-fit 计算 UV 跨度，叠加正弦驱动的慢速缩放/平移（Ken-Burns），
+//   再在右上太阳位置叠两层呼吸光晕、两条由 22 段半透明小片组成的横向漂移暖色沙尘帘，最后上下各一条暗角渐变。
+//   回退路径（贴图缺失）：P5 程序化沙漠黄昏——天空三层渐变、46 颗哈希位置星星闪烁、右侧低空落日六层光晕、4 层沙丘剪影（每 12px 采样
+//   合成正弦山脊 + 靠太阳一侧的夕阳轮廓光）、上下暗角。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const float W = P.DW, H = P.DH;
@@ -33,6 +66,7 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 	// the key art's sun (top-right) and two slowly drifting warm dust curtains above the horizon. Still zero world /
 	// terrain / mesh data at the title: only this single texture is touched. The P5 procedural sunset below stays as
 	// the fallback when the asset is missing.
+	// ── P9：缓存加载 2K 电影主视觉贴图；按 cover-fit 计算 UV 窗口(USpan/VSpan)，Zoom 在 0.86..0.96 间缓慢呼吸，U0/V0 正弦慢速平移 ──
 	static TWeakObjectPtr<UTexture2D> KeyArtCache;
 	if (!KeyArtCache.IsValid()) KeyArtCache = LoadObject<UTexture2D>(nullptr, TEXT("/Game/FuelRace/UI/T_TitleKeyArt.T_TitleKeyArt"));
 	UTexture2D* KeyArt = KeyArtCache.Get();
@@ -74,6 +108,7 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 	}
 
 	// ---- fallback: P5 procedural desert-dusk sunset ----
+	// ── 回退路径：P5 程序化沙漠黄昏。地平线位于 65.5% 高度处，天空由冷蓝顶部渐变到尘土紫再到贴地琥珀色带 ──
 	const float Horizon = H * 0.655f;
 
 	// --- sky: cool zenith -> dusty violet -> hot amber band sitting on the horizon
@@ -94,6 +129,7 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 	}
 
 	// --- setting sun on the right, low over the dunes: layered halo + white-gold core
+	// ── 右侧低空落日：由外到内 6 层暖色光晕圆叠加至高亮核 ──
 	const float SunX = W * 0.705f;
 	const float SunY = Horizon - H * 0.055f;
 	const float SunR = H * 0.070f;
@@ -114,6 +150,7 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 	const float DuneAmp[4]  = { 0.014f, 0.026f, 0.040f, 0.058f }; // fraction of H
 	const float DuneFreq[4] = { 0.0030f, 0.0022f, 0.0016f, 0.00115f };
 	const float DuneSpeed[4] = { 0.012f, 0.020f, 0.032f, 0.048f };
+	// ── 四层沙丘剪影（由远到近逐层覆盖）：每层按 12px 列宽采样合成山脊线并向下填色，山脊顶部绘制靠近太阳一侧更亮的夕阳轮廓光 ──
 	for (int32 L = 0; L < 4; ++L)
 	{
 		const float BaseY = Horizon + H * DuneBase[L];
@@ -141,6 +178,12 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 // P5: resource loading screen (EFuelFlow::Loading). Shows the deferred-load destination, the current pipeline
 // stage caption, a smooth monotonic progress bar with percentage and an animated spinner. Input is locked
 // (PlayerTick + MenuInput both ignore input while loading): the player enters play only after FinishLoading().
+// ----------------------------------------------------------------------------
+// 函数：DrawLoading —— P5 资源加载界面（EFuelFlow::Loading，期间输入被锁定）：
+//   以标题背景为底并整体压暗；品牌/档案角标；FUEL AFTERBURN 大标题；按 LoadHudTarget 显示进入目标（赛事名/自由驾驶/车库/准备沙漠）；
+//   底部进度面板含：旋转指示环、阶段标题（未到 90% 显示 LOADING，否则 FINALIZING；就绪后显示绿色 READY // ENTERING）、右侧大号百分比、
+//   带高光与 10% 刻度线的进度条及游标、底部资源预加载说明。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const float W = P.DW, H = P.DH;
@@ -175,6 +218,7 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 	P.Text(Dest, X + 8.f, 410.f, 24.f, HC::Paper, 3, 0, 2.f, 0.6f);
 
+	// ── 进度条布局：横跨屏幕宽度减去两侧 108 边距，位于底部；Pct 取 LoadShownProgress（平滑单调进度）──
 	const float BarX = X, BarW = W - 2.f * X, BarY = H - 152.f;
 	const float Pct = FMath::Clamp(GM->LoadShownProgress, 0.f, 1.f);
 	// P7: the green READY caption only lights up when the strict entry gate reports every async job drained and the
@@ -193,6 +237,7 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Pct * 100.f)), BarX + BarW, BarY - 62.f, 40.f, bReady ? HC::Green : HC::Orange, 4, 2, 2.f, 0.6f);
 
 	// progress bar with track, fill, bevel, glint and 10 % ticks
+	// ── 进度条本体：轨道、填充（就绪后变绿）、顶部白色高光条、右端纸白游标、10 个 10% 等分刻度 ──
 	const float TrackH = 12.f;
 	P.Tile(BarX, BarY, BarW, TrackH, WithA(HC::Paper, 0.10f));
 	if (Pct > 0.001f)
@@ -208,6 +253,12 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(Sub, BarX, BarY + 30.f, 13.f, HC::Dim, 6);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawMenuBackdrop —— 菜单页背景压暗/渐变遮罩，按 GM->Page 分支：
+//   Root：左侧 1180 宽墨色横向渐变 + 上下渐变；Locations：全屏 40% 压暗 + 左侧重压暗 + 上下渐变；
+//   Events：全屏 46% 压暗 + 左侧 900 宽重压暗 + 底部渐变；Options：50% 压暗保留 3D 展厅做画质预览 + 上下渐变；
+//   其他(Garage)：保留中央 3D 展车清晰，仅上下及左右边缘渐变压暗。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const EFuelPage Pg = GM->Page;
@@ -247,6 +298,11 @@ void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* 
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawRoot —— 主菜单：角标/档案；FUEL / AFTERBURN 大标题与橙色分隔线、副标题与固定中文说明行；无世界时显示
+//   “WORLD LOADS ON DEMAND // NO SCENE DATA UNTIL YOU ENTER”提示胶囊；随后 5 个菜单项（01..05，选中项带高亮底、左右橙块、更亮字体与
+//   对应描述行 Descs[i]）；底部按输入设备绘制按键图例，右下角显示版本署名。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
@@ -268,6 +324,7 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(Hint, X + 38.f, 594.f, 13.f, WithA(HC::Paper, 0.88f), 6);
 	}
 
+	// ── 主菜单 5 个选项各自的描述行（赛事/自由世界/车库/选项/退出桌面）──
 	static const TCHAR* Descs[5] =
 	{
 		TEXT("3 LANDMARK EVENTS  //  CANYON RUSH, STORM CHASE, WHITEOUT"),
@@ -279,6 +336,7 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	const float StartY = 628.f;
 	const float RowH = 64.f;
+	// ── 菜单行循环：每行高 64，选中项(RootIndex)画高亮底、左侧橙色条、右侧橙色块、编号变橙并显示描述行 ──
 	for (int32 i = 0; i < 5; ++i)
 	{
 		const float Y = StartY + i * RowH;
@@ -311,6 +369,13 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("PRIME RIDGE  //  BUILD 1.1  //  ORIGINAL FAN TRIBUTE")), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.42f), 6, 2);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawEvents —— 赛事选择页：顶部 STEP 02/02 当前地区标题与提示；左侧当前地区赛事卡片列表；右侧选中赛事详情面板。
+//   卡片：选中项 88% 墨底 + 赛事强调色 2.2px 边框 + 左侧竖条；含 EVENT xx/xx、赛事名、天气//副标题、元数据（开放赛段为赛段数，
+//   闭环为圈数，均含公里数与金牌时间）、最佳成绩（有奖牌时用奖牌色）、右侧三枚金/银/铜奖牌圆点（已获点亮并加外环）。
+//   详情：顶部强调色条、地区//赛事编号、赛事名大字、自适应字号副标题、最多 4 行自动换行简介、距离/赛段或圈数/金牌目标/奖金四格统计、
+//   个人最佳与奖牌状态、路线小地图子面板（DrawEventRouteMap 标出控制点）、底部按键提示（手柄/键鼠）与对手/氮气说明。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
@@ -327,6 +392,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
 	P.Text(FFuelLoc::Tf(TEXT("%d EVENTS IN THIS REGION  //  A / D SWITCHES REGION  //  ESC GOES BACK TO LOCATION"), Count), 118.f, 194.f, 17.f, HC::Dim, 0);
 
+	// ── 左侧赛事卡片列表几何：宽 656，行高按地区赛事数选 150（4 赛以上紧凑）或 204，间距 14 ──
 	const float CardX = 84.f, CardW = 656.f, CardTop = 228.f, Gap = 14.f;
 	const float CardH = (Count >= 4) ? 150.f : 204.f;
 	const bool bCompact = CardH < 180.f;
@@ -364,6 +430,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		const int32 Medal = (GM->Save && GM->Save->Medals.IsValidIndex(i)) ? GM->Save->Medals[i] : 0;
 		P.Text(BestStr, CardX + 30.f, Y + (bCompact ? 118.f : 164.f), 14.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 6);
 
+		// ── 卡片右下三枚奖牌圆点：Level 从 3(金) 到 1(铜)，Medal>=Level 视为已获得（点亮并加外环）──
 		for (int32 m = 0; m < 3; ++m)
 		{
 			const int32 Level = 3 - m;
@@ -378,6 +445,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// ---------------- Detail panel ----------------
 	const FFuelEventDef& Def = FFuelEvents::Get(EI);
+	// ── 右侧赛事详情面板：1056×666 墨色面板 + 顶部赛事强调色条 ──
 	const float DX = 780.f, DY = 228.f, DW = 1056.f, DH = 666.f;
 	P.Panel(DX, DY, DW, DH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.18f), 1.6f, 0.f);
 	P.Tile(DX, DY, DW, 4.f, Def.Accent);
@@ -403,6 +471,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	const float LenM = FFuelTracks::Get(EI).LengthMeters;
 	const float SX = LX, SY = DY + 286.f;
+	// 函数（lambda）：StatCell —— 绘制一个统计格（12 号标题 + 31 号数值），用于距离/赛段或圈数/金牌目标/奖金 ──
 	auto StatCell = [&](float X, float Y, const FString& Label, const FString& Value, const FLinearColor& ValCol)
 	{
 		P.Text(Label, X, Y, 12.f, HC::Dim, 6);
@@ -424,6 +493,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(Medal > 0 ? MedalName(Medal) : FFuelLoc::T(TEXT("NOT EARNED YET")), LX + 288.f, BY + 26.f, 19.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 3);
 
 	// Route map sub panel (right)
+	// ── 详情面板右侧路线小地图子面板：标题 ROUTE MAP + 赛段数/检查点数 + DrawEventRouteMap ──
 	const float MX = DX + 588.f, MY = DY + 44.f, MW = 432.f, MH = 466.f;
 	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.55f), WithA(HC::Paper, 0.13f), 1.2f);
 	P.Text(FFuelLoc::T(TEXT("ROUTE MAP")), MX + 18.f, MY + 14.f, 12.f, HC::Dim, 6);
@@ -431,6 +501,7 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawEventRouteMap(P, EI, MX + 10.f, MY + 40.f, MW - 20.f, MH - 56.f, true, Def.Accent);
 
 	// Prompt bar
+	// ── 详情面板底部提示栏：分隔线 + 按键图例（手柄 D-PAD/LB-RB/A/B 或键鼠 W/S/A/D/T/ENTER/ESC）与右侧说明 ──
 	const float PY = DY + DH - 68.f;
 	P.Line(DX + 1.f, PY - 10.f, DX + DW - 1.f, PY - 10.f, WithA(HC::Paper, 0.12f), 1.2f);
 	if (bUsingGamepad)
@@ -444,6 +515,11 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT")), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawLocations —— 地点选择页：顶部 STEP 01/02 标题；左侧两张地区卡（索引 0=SINAI DESERT 橙色、1=PRIME RIDGE 青色；每卡含大号编号、
+//   标签、地区名、统计行、地形列表、分隔线、描述，选中项有强调色边框/左侧竖条与右侧勾选块）；右侧选中地区的大路线预览面板
+//   （地区名、统计、用代表赛事索引 RepEv 调 DrawEventRouteMap）；底部按键图例。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
@@ -455,6 +531,7 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("TWO OPEN-WORLD THEATRES  //  NEXT: PICK THE TRACK INSIDE THAT REGION")), 118.f, 194.f, 17.f, HC::Dim, 0);
 
 	struct FLocCard { const TCHAR* Name; const TCHAR* Tag; const TCHAR* Desc; const TCHAR* Surfaces; const TCHAR* Stat; int32 RepEv; FLinearColor Accent; };
+	// ── 两张地区卡的静态文案表：名称、标签、描述、地形列表、统计、代表赛事索引、强调色 ──
 	const FLocCard Infos[2] =
 	{
 		{ TEXT("SINAI DESERT"), TEXT("DESERT RALLY RAID  //  40 KM OPEN WORLD"), TEXT("10-STAGE RALLY RAID ACROSS DUNES, CANYON, COAST, WADI, SALT PAN, GRAVEL AND CITY  ·  24H DYNAMIC WEATHER + TORNADOES"), TEXT("DUNES · CANYON · COAST · WADI · SALT PAN · GRAVEL · CITY"), TEXT("4 EVENTS   ·   10 STAGES   ·   40 KM GRID"), 0, HC::Orange },
@@ -462,6 +539,7 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 	};
 	const int32 SelLoc = FMath::Clamp(GM->LocationIndex, 0, 1);
 	const float CX = 94.f, CY = 238.f, CW = 900.f, CH = 297.f, Gap = 24.f;
+	// ── 地区卡循环：卡片宽 900、高 297、间距 24，纵向排列；选中卡(LocationIndex)以 90% 墨底、强调色 2.4 边框与 8px 左竖条高亮 ──
 	for (int32 L = 0; L < 2; ++L)
 	{
 		const FLocCard& In = Infos[L];
@@ -484,6 +562,7 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// Right: big live region preview (featured route map)
 	const FLocCard& Cur = Infos[SelLoc];
+	// ── 右侧大预览面板：顶部强调色条、REGION ROUTE PREVIEW 小标题、地区名、统计、DrawEventRouteMap 路线预览 ──
 	const float MX = 1032.f, MY = 232.f, MW = 804.f, MH = 624.f;
 	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.72f), WithA(HC::Paper, 0.16f), 1.4f);
 	P.Tile(MX, MY, MW, 4.f, Cur.Accent);
@@ -504,6 +583,12 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawCelestial —— HUD 级太阳/月亮屏幕叠加：取相机位置与 World 的太阳/月亮方向，按天气计算 WeatherAlpha（沙暴 0.30、雷暴 0.15、
+//   暴雪 0.35、其余 1.0）；ProjectDir 把方向投影为屏幕点；太阳可见度 = smoothstep(-2.5°,4.5°,仰角)*WeatherAlpha，低仰角时更大更红，
+//   画多层大气光晕与白热核心（中心离开视口超过 16 倍半径则剔除）；夜晚可见度 = clamp(-仰角/7°)*WeatherAlpha，画冷色月晕、月盘与
+//   月牙缺口阴影。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawCelestial(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->World) return;
@@ -526,6 +611,7 @@ void AFuelPlayerController::DrawCelestial(FFuelHudPainter& P, AFuelGameMode* GM)
 	};
 
 	// ---------------- Sun ----------------
+	// ── 太阳：按仰角平滑出现；Low 表示贴近地平线程度，用它在暖白与橙红间插值色温；Rc 为屏幕角半径（低空时放大 1.55 倍）──
 	float SunVis = FMath::SmoothStep(-2.5f, 4.5f, Elev) * WeatherAlpha;
 	if (SunVis > 0.012f)
 	{
@@ -550,6 +636,7 @@ void AFuelPlayerController::DrawCelestial(FFuelHudPainter& P, AFuelGameMode* GM)
 		}
 	}
 	// ---------------- Moon (rises as the sun sets) ----------------
+	// ── 月亮（落日时升起）：随太阳下沉渐显，多层冷色光晕 + 月盘 + 偏右上的暗色圆缺口形成月牙 ──
 	const float NightVis = FMath::Clamp(-Elev / 7.f, 0.f, 1.f) * WeatherAlpha;
 	if (NightVis > 0.012f)
 	{

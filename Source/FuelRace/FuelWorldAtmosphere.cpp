@@ -1,3 +1,17 @@
+// ============================================================================
+// 文件：FuelWorldAtmosphere.cpp
+// 所属模块：世界（World 光照、大气、昼夜、天气与风场）
+// 文件职责：
+//   1. BuildLighting：配置后处理（P1 清晰度、P3 3A 电影级调色/曝光窗口/SSAO/Lumen）、挂载 5 个后处理混合材质
+//      （P4 热浪 M_HeatHaze、P14 星空 M_FuelStars、P27 日月与晕影 M_FuelCelestial）、绑定 P6 风场 MPC 与 P10 体积云材质；
+//   2. BuildWeatherFX：创建雨/雪/飞沙三套 ISM 粒子组件与粒子数组（每套固定数量，初始全部藏在 z=-50000cm）；
+//   3. MakeWeatherParams：四种天气（晴/沙尘暴/雷雨/暴风雪）的目标参数表（太阳、天光、雾、散射、曝光、大灯、抓地、风、体积云）；
+//   4. SetWeather / SetTimeOfDayHours / SetEnvOverride / GetTimeString：天气切换（可瞬间/渐变）、跳时、P16 赛前环境覆盖；
+//   5. UpdateDayCycle：推进 24h 时钟（受 EnvTimeScale 时间流速缩放）与 4 小时自动天气日程；
+//   6. UpdateWeatherVisuals：每帧把“天气渐变参数 × 太阳高度时刻因子”混合后写入太阳光/月光/天光/天空大气/高度雾/后处理/
+//      热浪/体积云/星空/日月晕影/风场 MPC，并驱动雷雨闪电随机闪光。
+// ============================================================================
+
 #include "FuelWorld.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
@@ -35,9 +49,18 @@
 #include "Engine/GameViewportClient.h"
 #include "FuelWorldInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::BuildLighting
+// 作用：一次性配置世界光照与大气（分步构建第 3 步调用）。
+//   1) 后处理基础：自动曝光偏移、泛光、暗角、胶片曲线、饱和度/对比度、关闭动态模糊与胶片颗粒、锐化 1.18、白平衡 6250K；
+//   2) P3 3A 电影级调色：高光偏暖/阴影偏冷的分离色调、镜头光晕、收紧的自动曝光区间（0.86..1.15）、SSAO 接触阴影、Lumen 质量；
+//   3) 把三个后处理材质（热浪/星空/日月）各建一个 MID 以权重 1 加入 WeightedBlendables（同一 Before-Bloom 槽位）；
+//   4) 绑定 MPC_FuelWind 参数集合实例（供地形材质共享风场）；绑定体积云示例材质实例到 CloudLayer。
+// ----------------------------------------------------------------------------
 void AFuelWorld::BuildLighting()
 {
 	FPostProcessSettings& S = PostProcess->Settings;
+	// ── 1) 后处理基础参数（P1 清晰度：强锐化、无颗粒、极低色散；关闭运动模糊只保留少量上限）──
 	S.bOverride_AutoExposureBias = true; S.AutoExposureBias = 0.2f;
 	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.48f;
 	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.26f;
@@ -56,6 +79,8 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.12f;
 	// ---- P3 3A cinematic grade: filmic tonemap with split-toned shadows (cool) / highlights (warm), optical sun flare,
 	// tight exposure window so day / storm / sunset keep consistent contrast, SSAO contact grounding, Lumen quality.
+	// ── 2) P3 3A 电影级调色：分离色调（阴影冷/高光暖）、光学太阳光晕、收紧曝光窗口（0.86..1.15，升/降速度 2.4/1.6）、
+	// SSAO 接触阴影（强度 0.68、半径 120cm），色调映射加宽色域 ──
 	S.bOverride_LensFlareBokehSize = true; S.LensFlareBokehSize = 4.5f;
 	S.bOverride_LensFlareThreshold = true; S.LensFlareThreshold = 8.0f;
 	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.58f;
@@ -76,6 +101,7 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_AmbientOcclusionQuality = true; S.AmbientOcclusionQuality = 100.f;
 	// P10 perf: Lumen quality multipliers back to the engine default (1.0). The 1.5-2.0 bumps doubled final-gather and
 	// reflection trace resolution (4x the rays) for detail TSR + the desert albedo never resolves; card detail stays 1.0.
+	// ── P10 性能：Lumen 质量倍率全部恢复引擎默认 1.0（此前 1.5-2.0 的倍率让最终汇聚/反射追踪射线量翻倍），Lumen 场景视距 320m ──
 	S.bOverride_LumenSceneDetail = true; S.LumenSceneDetail = 1.0f;
 	S.bOverride_LumenSceneLightingQuality = true; S.LumenSceneLightingQuality = 1.0f;
 	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 32000.f;
@@ -84,6 +110,7 @@ void AFuelWorld::BuildLighting()
 
 	// ---- P4 desert heat shimmer: full-screen post-process blendable (M_HeatHaze), weight fixed at 1 and effect
 	// amount driven per frame through its "Strength" scalar (0 at night / rain -> identity pass-through).
+	// ── P4 沙漠热浪：M_HeatHaze 作为后处理混合材质，权重固定 1，强度通过 Strength 标量逐帧驱动（夜间/雨天为 0 等同直通）──
 	HeatHazeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_HeatHaze.M_HeatHaze"));
 	if (HeatHazeMat)
 	{
@@ -101,6 +128,8 @@ void AFuelWorld::BuildLighting()
 	// Same linear-space Before-Bloom slot as M_HeatHaze. "Night" is driven per frame (0 by day, cloud/storm dimmed at
 	// night) and the camera basis (CamFwd/CamRight/CamUp/TanH/TanV) is written each frame in UpdateParticles so every
 	// pixel can reconstruct its world-space view ray and sample the celestial cell-hash starfield.
+	// ── P14 夜空星野：M_FuelStars 程序化星场后处理混合材质，Night 参数由 UpdateWeatherVisuals 按夜晚/云量/天气驱动；
+	// 相机基向量（CamFwd/CamRight/CamUp/TanH/TanV）在 UpdateParticles 中逐帧写入，供每个像素重建世界空间视线并采样星点 ──
 	StarMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelStars.M_FuelStars"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (StarMat)
 	{
@@ -117,6 +146,8 @@ void AFuelWorld::BuildLighting()
 	// ---- P27 celestial bodies: post-process sun + moon discs and the facing-sun screen vignette (M_FuelCelestial).
 	// Same Before-Bloom blendable slot as the starfield; AFuelWorld drives camera basis (UpdateParticles) and the
 	// sun/moon vectors + visibility + lunar phase (UpdateWeatherVisuals) per frame.
+	// ── P27 天体：M_FuelCelestial 负责太阳/月亮圆盘与面向太阳的晕影（SunOcc/MoonOcc/SunVignette 等参数），
+	// 方向、可见度与月相由 UpdateWeatherVisuals 逐帧写入 ──
 	CelestialMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelCelestial.M_FuelCelestial"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (CelestialMat)
 	{
@@ -135,6 +166,7 @@ void AFuelWorld::BuildLighting()
 	// ---- P6 wind-driven terrain flow: MPC_FuelWind is sampled by M_SinaiTerrain (and any other material that opts in)
 	// for ripple creep / gust sheets / saltation streaks / spindrift. The values are written every frame from the weather
 	// wind vector inside UpdateWeatherVisuals, so the sandstorm particles and the ground share one wind. ----
+	// ── P6 风驱动地表流动：绑定 MPC_FuelWind，M_SinaiTerrain 读取它做波纹蠕动/阵风波纹/跃移条纹/飞雪，每帧由 UpdateWeatherVisuals 写入 ──
 	WindMPC = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/FuelRace/Materials/MPC_FuelWind.MPC_FuelWind"));
 	if (WindMPC)
 	{
@@ -151,6 +183,8 @@ void AFuelWorld::BuildLighting()
 	// Cloud_GlobalCoverage / Cloud_GlobalDensity / Cloud_AlbedoColor / StormClouds parameters). Wrapped in a MID so
 	// UpdateWeatherVisuals can drive cloud amount + colour from the 24h weather state; lighting is physical
 	// (SunLight + SkyAtmosphere transmittance), so sunset / night / storm colours follow automatically.
+	// ── P10 体积云：使用引擎自带示例体积云材质 m_SimpleVolumetricCloud_Inst（参数 Cloud_GlobalCoverage/Cloud_GlobalDensity/
+	// Cloud_AlbedoColor/StormClouds），包一层 MID 后交给 CloudLayer，光照由太阳光 + 天空大气透射物理驱动 ──
 	CloudMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
 	if (CloudMat && CloudLayer)
 	{
@@ -166,11 +200,20 @@ void AFuelWorld::BuildLighting()
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::BuildWeatherFX
+// 作用：创建三套天气粒子组件与粒子池数据（分步构建第 10 步调用）：
+//   RainISM（立方体 650 个，蓝色半透明雨滴）、SnowISM（球体 520 个，白色雪花）、DustISM（球体 420 个，土黄色沙尘——已被
+//   UFuelSandstormComponent 取代，仅保留并始终隐藏）。
+// 说明：ISM 均为 Movable、无碰撞、不投影、不影响距离场光照；初始实例全部放在 z=-50000cm 并隐藏，粒子数组用固定种子 9127
+//   随机初始化在相机周围的盒形体积内（雨 ±38m×±18m、雪 ±30m×±16m、沙尘 ±38m×±9m）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::BuildWeatherFX()
 {
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	if (!ParticleMaster) ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
+	// ── 粒子材质工厂：从 M_FuelParticle 母材质创建带 BaseColor/Opacity 的 MID ──
 	auto MakePartMID = [this](const FLinearColor& Color, float Opacity)
 	{
 		if (!ParticleMaster) return static_cast<UMaterialInstanceDynamic*>(nullptr);
@@ -180,6 +223,7 @@ void AFuelWorld::BuildWeatherFX()
 		ParticleMIDs.Add(M);
 		return M;
 	};
+	// ── ISM 工厂：创建并注册粒子实例化网格组件，预分配 Count 个实例（全部藏在 z=-50000cm），初始隐藏，无碰撞不投影 ──
 	auto MakeISM = [this](const TCHAR* Name, UStaticMesh* Mesh, UMaterialInterface* Mat, int32 Count)
 	{
 		if (!Mesh) return static_cast<UInstancedStaticMeshComponent*>(nullptr);
@@ -209,6 +253,7 @@ void AFuelWorld::BuildWeatherFX()
 	DustISM = MakeISM(TEXT("DustISM"), Sphere, SandMID, 420);
 	// Avoid stretched shadows/normals from cube default material: we only need unlit particle master.
 
+	// ── 用固定种子初始化雨/雪/沙三组粒子的初始位置、种子、相位与尺寸 ──
 	FRandomStream R(9127);
 	RainParts.SetNum(650);
 	for (FParticle& P : RainParts)
@@ -234,11 +279,19 @@ void AFuelWorld::BuildWeatherFX()
 	for (int32 I = 0; I < 420; ++I) SandTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::MakeWeatherParams
+// 作用：返回某种天气的目标 FWeatherParams（太阳强度/颜色/俯仰/偏航、天光强度/颜色、雾浓度/颜色/衰减、
+//   Mie/Rayleigh 散射倍率、曝光偏移、大灯系数、抓地系数、风向量、P10 体积云覆盖度偏移/密度/反照率/风暴云开关）。
+// 说明：晴（P0 峡谷光照：更亮天光补光，SS3 背阴岩壁不再压成死黑）、沙尘暴（喀新风琥珀色、高雾、强风 2200/650）、
+//   雷雨（暗青蓝、积雨云砧+风暴胞、抓地 0.82）、暴风雪（白化、抓地 0.72，仅主世界雪地赛事使用）。
+// ----------------------------------------------------------------------------
 AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 {
 	FWeatherParams P;
 	switch (W)
 	{
+	// ── 晴：{ 太阳 8.0 / (1,0.92,0.82)、天光 1.42、雾 0.0022、风 (80,40)、云覆盖 -0.28 散状高积云 } ──
 	case EFuelWeather::Clear:
 		// P0 canyon lighting: brighter sky fill + slightly lifted exposure so shadowed slot walls (SS3) stop crushing to black.
 		P.SunIntensity = 8.0f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
@@ -249,6 +302,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		// P10 fair-weather deck: scattered high cumulus, bright warm-white
 		P.CloudCoverage = -0.28f; P.CloudDensity = 0.0075f; P.CloudAlbedo = FLinearColor(0.985f, 0.975f, 0.955f, 0.5f); P.CloudStorm = 0.f;
 		break;
+	// ── 沙尘暴：{ 太阳 5.4 暖橙、雾 0.060 土黄、Mie 2.6、大灯 0.85、抓地 0.92、强风 (2200,650)、云覆盖 +0.30 赭色沙云 } ──
 	case EFuelWeather::Sandstorm:
 		P.SunIntensity = 5.4f; P.SunColor = FLinearColor(1.f, 0.76f, 0.52f); P.SunPitch = -34.f; P.SunYaw = -45.f;
 		P.SkyIntensity = 1.0f; P.SkyColor = FLinearColor(1.f, 0.84f, 0.68f);
@@ -258,6 +312,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		// P10 haboob: thick rolling dust-laden cloud deck, ochre-brown
 		P.CloudCoverage = 0.30f; P.CloudDensity = 0.020f; P.CloudAlbedo = FLinearColor(0.78f, 0.585f, 0.40f, 0.55f); P.CloudStorm = 0.f;
 		break;
+	// ── 雷雨：{ 太阳 1.5 冷蓝、天光 0.85、雾 0.042 深灰蓝、曝光 0.65、抓地 0.82、风 (500,220)、云覆盖 +0.78 暗板岩砧 + StormClouds=1 } ──
 	case EFuelWeather::Thunder:
 		P.SunIntensity = 1.5f; P.SunColor = FLinearColor(0.55f, 0.68f, 0.95f); P.SunPitch = -52.f; P.SunYaw = -35.f;
 		P.SkyIntensity = 0.85f; P.SkyColor = FLinearColor(0.45f, 0.55f, 0.75f);
@@ -267,6 +322,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		// P10 cumulonimbus: near-overcast dark slate anvil deck with the material's storm cell layer enabled
 		P.CloudCoverage = 0.78f; P.CloudDensity = 0.034f; P.CloudAlbedo = FLinearColor(0.36f, 0.39f, 0.47f, 0.62f); P.CloudStorm = 1.f;
 		break;
+	// ── 暴风雪：{ 太阳 2.4、天光 1.75、雾 0.09 冷白、抓地 0.72、风 (-850,450)、云覆盖 +0.95 冷白厚雪云 } ──
 	case EFuelWeather::Blizzard:
 		P.SunIntensity = 2.4f; P.SunColor = FLinearColor(0.78f, 0.88f, 1.f); P.SunPitch = -33.f; P.SunYaw = 25.f;
 		P.SkyIntensity = 1.75f; P.SkyColor = FLinearColor(0.78f, 0.86f, 1.f);
@@ -280,9 +336,17 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 	return P;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SetWeather
+// 作用：切换目标天气：重建 TgtParams（叠加 P16 赛前云量偏移与风力倍率）→ 把天气槽同步到当前时刻所在的 4 小时槽 →
+//   bInstant=true 时把所有当前参数直接对齐目标（并 RecaptureSky 重捕天光）；重置闪电计时；
+//   显示/隐藏雨/雪 ISM（DustISM 始终隐藏，沙尘由沙暴引擎负责）→ 立即调用一次 UpdateWeatherVisuals(0) 应用外观 → 打印日志。
+// 说明：非瞬间模式下，手动/赛事天气会保持到下一个 4 小时日程边界，之后 24h 时刻表重新接管。
+// ----------------------------------------------------------------------------
 void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 {
 	TargetWeather = InWeather;
+	// ── 重建目标参数并叠加 P16 赛前环境覆盖（云量偏移 + 风力倍率）──
 	TgtParams = MakeWeatherParams(InWeather);
 	// P16: pre-event environment override (cloud coverage bias + wind multiplier) rides on every target rebuild.
 	TgtParams.CloudCoverage = FMath::Clamp(TgtParams.CloudCoverage + EnvCloudBias, -0.95f, 0.95f);
@@ -290,6 +354,7 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 	TgtParams.WindY *= EnvWindScale;
 	// Manual / event weather holds until the next 4-hour schedule boundary, then the 24h timetable takes over again.
 	WeatherSlotIndex = FMath::Clamp(FMath::FloorToInt(TimeOfDayHours / 4.f), 0, 5);
+	// ── 瞬间生效：当前参数、雾、大灯、抓地、风、体积云全部直接对齐目标，并重捕天光 ──
 	if (bInstant)
 	{
 		CurParams = TgtParams;
@@ -309,11 +374,13 @@ void AFuelWorld::SetWeather(EFuelWeather InWeather, bool bInstant)
 	FlashIntensity = 0.f;
 	if (RainISM) RainISM->SetVisibility(InWeather == EFuelWeather::Thunder);
 	if (SnowISM) SnowISM->SetVisibility(InWeather == EFuelWeather::Blizzard);
+	// ── 基础球体沙尘粒子被沙暴引擎取代，始终隐藏；雨/雪按天气显隐 ──
 	if (DustISM) DustISM->SetVisibility(false); // basic sphere sandstorm superseded by UFuelSandstormComponent
 	UpdateWeatherVisuals(0.f);
 	UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] weather=%d instant=%d fog=%.4f secondFog=%.4f fogColor=(%.2f,%.2f,%.2f) aerial=%.2f heat=%.2f"), (int32)InWeather, bInstant ? 1 : 0, CurFogDensityFinal, CurSecondFogFinal, CurFogColorFinal.R, CurFogColorFinal.G, CurFogColorFinal.B, CurAerialFinal, CurHeatHazeStrength);
 }
 
+// 跳到指定游戏时刻（0..24 取模），同步天气槽并立刻刷新天气外观（Dt=0，不会触发渐变跳变）
 void AFuelWorld::SetTimeOfDayHours(float Hours)
 {
 	TimeOfDayHours = FMath::Fmod(FMath::Max(0.f, Hours), 24.f);
@@ -321,6 +388,11 @@ void AFuelWorld::SetTimeOfDayHours(float Hours)
 	UpdateWeatherVisuals(0.f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SetEnvOverride
+// 作用：P16 赛前环境覆盖（Event Setup 界面）：云量偏移（-0.5..+0.5）、风力倍率（0.5..1.5）、龙卷风模式（0 不生成/1 标准/2 强）。
+//   云量与风力会重新叠加到当前天气目标参数上（对后续 SetWeather/时刻表切换持续有效）；龙卷风模式下发给沙暴引擎。
+// ----------------------------------------------------------------------------
 void AFuelWorld::SetEnvOverride(float InCloudBias, float InWindScale, int32 InTornadoMode)
 {
 	// P16: pre-event environment override (Event Setup screen). Cloud bias and wind scale are re-applied to the
@@ -338,19 +410,29 @@ void AFuelWorld::SetEnvOverride(float InCloudBias, float InWindScale, int32 InTo
 	UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] env override cloudBias=%.2f windScale=%.2f tornadoMode=%d"), EnvCloudBias, EnvWindScale, EnvTornadoMode);
 }
 
+// 把当前游戏时刻格式化为 "HH:MM" 显示字符串（HUD 时钟用）
 FString AFuelWorld::GetTimeString() const
 {
 	const int32 TotalMin = FMath::FloorToInt(FMath::Fmod(FMath::Max(0.f, TimeOfDayHours), 24.f) * 60.f);
 	return FString::Printf(TEXT("%02d:%02d"), (TotalMin / 60) % 24, TotalMin % 60);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateDayCycle
+// 作用：推进 24 小时时钟：默认 DayMinutes=24 现实分钟走完一天（现实 1 秒 = 游戏 1 分钟），再乘以 P28 环境菜单的
+//   时间流速倍率 EnvTimeScale（0 冻结时钟，最高 32 倍加速）；跨过 24 点则 DayIndex++。
+//   若开启自动天气（bDynamicWeather），当时刻进入新的 4 小时槽（0/4/8/12/16/20 点）时用 PickAutoWeather 确定性挑选
+//   下一时段天气，若与当前目标不同则调用 SetWeather(Next, false) 渐变过去。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdateDayCycle(float Dt)
 {
 	if (Dt <= 0.f) return;
 	// 24h clock: default 24 real minutes per day -> 1 real second = 1 game minute.
 	// P28: EnvTimeScale is the Event Setup "TIME SPEED" multiplier (0 = clock frozen, up to 32x time-lapse).
+	// ── 时钟推进：Dt × (24 / 一天现实秒数) × 时间流速倍率 ──
 	TimeOfDayHours += Dt * (24.f / FMath::Max(0.25f, DayMinutes * 60.f)) * EnvTimeScale;
 	while (TimeOfDayHours >= 24.f) { TimeOfDayHours -= 24.f; ++DayIndex; }
+	// ── 自动天气日程：跨入新的 4 小时时段槽时确定性挑选并切换天气 ──
 	if (bDynamicWeather)
 	{
 		// 4-hour weather blocks (00 / 04 / 08 / 12 / 16 / 20); PickAutoWeather is deterministic per day + slot.
@@ -368,6 +450,23 @@ void AFuelWorld::UpdateDayCycle(float Dt)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateWeatherVisuals
+// 作用：每帧把天气状态写入渲染组件（本文件的核心函数）。处理流程：
+//   1) 用指数平滑系数 A = 1-exp(-0.50·Dt) 把 CurParams 各字段（含体积云）向 TgtParams 渐变（约 6 秒“锋面推进”，Dt=0 时不推进，
+//      瞬间切换由 SetWeather(bInstant=true) 负责）；
+//   2) 按西奈纬度 29.5°N、12 月赤纬 -21° 计算太阳方向与高度角，派生白昼/黑夜/金色时刻/大灯等因子；
+//   3) 把天气外观与时刻外观混合：太阳颜色/强度、天光、雾色/雾浓度、曝光、散射倍率；
+//   4) P4 大气纵深三层：远景空气透视倍率、第二层远霾浓度、面阳定向内散射辉光；P4/P10 热浪强度（晴午最强，暴风雨/夜为 0）；
+//   5) 雷雨闪电：随机间隔 3..7.5s 触发 0.24s 闪光（同时播放雷声 2D 音效）；
+//   6) 写入太阳光（夜间保留 0.38 残余照向天空大气以维持深蓝而非纯黑）、月光（背日、夜晚 0.85·NightF）、天光、天空大气 Mie/Rayleigh/
+//      空气透视/尘埃颜色、指数高度雾（浓度、内散射、体积雾消光、第二层雾、定向内散射）、后处理（曝光偏移/暗角）、热浪 Strength；
+//   7) P10 体积云：按时刻染色（金色时刻暖橙、夜晚月光蓝、闪电发白），夜间略减覆盖让星月可见；写入太阳/月亮/闪电颜色、覆盖度、密度、StormClouds；
+//   8) P14 星空 Night 参数（夜晚 × 云量遮蔽 × 天气衰减）；P27 天体：日月方向/可见度（按天气与云量遮蔽）/月相（29.53 天朔望周期缓漂）；
+//   9) P6 风场 MPC：阵风包络 × 风力等级 × FR_WIND_BOOST 调试图层次 → WindStrength；平流距离 WindPhaseM 累加 → 驱动地形沙流动画；
+//      每 4 秒打印一次遥测日志。
+// 参数：Dt 帧间隔（秒）；Dt=0 表示仅重新推送当前外观（不推进渐变、不触发闪电/风场累加以外的时间相关状态）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdateWeatherVisuals(float Dt)
 {
 	// Weather look cross-fade (P28: slowed to ~6 s so a weather change reads as a front rolling in — the whole
@@ -375,7 +474,9 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// P28: the cross-fade must only advance with real frame time.  A Dt = 0 call (SetTimeOfDayHours / SetEnvOverride
 // re-push the current visuals) used to force A = 1 and snap every weather value to its target, which made a
 // weather / sandstorm change jump instead of ramping in.  Instant changes go through SetWeather(bInstant = true).
+	// ── 1) 天气渐变系数：约 6 秒完成过渡（Dt=0 时 A=0，不改变当前值，避免瞬间跳变）──
 	const float A = Dt > 0.f ? 1.f - FMath::Exp(-0.50f * Dt) : 0.f;
+	// ── 逐字段平滑插值：太阳/天光/雾/散射/曝光/大灯/抓地/风 ──
 	CurParams.SunIntensity = FMath::Lerp(CurParams.SunIntensity, TgtParams.SunIntensity, A);
 	CurParams.SunColor = FMath::Lerp(CurParams.SunColor, TgtParams.SunColor, A);
 	CurParams.SunPitch = FMath::Lerp(CurParams.SunPitch, TgtParams.SunPitch, A);
@@ -401,6 +502,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// ---- 24h solar geometry: Sinai 29.5N, December declination -21 deg (sunrise ~06:45, sunset ~17:00 local) ----
 	FVector SD;
 	float ElevDeg = 0.f;
+	// ── 2) 24h 太阳几何：西奈 29.5°N、12 月赤纬 -21°（日出约 06:45、日落约 17:00 当地时间）──
 	FuelWorldLocal::SunDirectionFromHour(TimeOfDayHours, 29.5f, -21.f, SD, ElevDeg);
 	SunDir = SD.GetSafeNormal();
 	SunElevationDeg = ElevDeg;
@@ -409,6 +511,8 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	//   Elev < -6 deg : night  (moon fill, blue fog, raised exposure, headlights on)
 	//   -6..+6 deg    : blue-hour / sunrise-sunset blend
 	//   +4..+24 deg   : golden hour (warm low sun + amber haze) fading to neutral daylight
+	// ── 由太阳高度角派生的时刻因子：Elev<-6° 夜（月光补光/蓝雾/提曝光/大灯）；-6..+6° 蓝调时刻/日出日落混合；
+	// +4..+24° 金色时刻（低角度暖阳+琥珀霾）逐渐过渡到中性白昼；HeadlightNight 随太阳升起淡出 ──
 	const float DayF = FMath::SmoothStep(-6.f, 6.f, ElevDeg);
 	const float NightF = 1.f - DayF;
 	const float SunUpF = FMath::SmoothStep(-2.f, 12.f, ElevDeg);
@@ -425,6 +529,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// dunes keep readable silhouettes, depth and a horizon glow instead of collapsing into black.
 	const FLinearColor NightFog(0.044f, 0.058f, 0.108f, 1.f);
 
+	// ── 3) 时刻着色：太阳/天光/雾色按金色时刻与夜晚因子混合（P14：夜空与夜雾提亮数档，午夜偏月光蓝而非全黑）──
 	CurSunColor = FMath::Lerp(CurParams.SunColor, GoldenSun, GoldF * 0.85f);
 	CurSunIntensity = CurParams.SunIntensity * SunUpF;
 	CurSkyColor = FMath::Lerp(CurParams.SkyColor, NightSkyColor, NightF * 0.85f);
@@ -432,6 +537,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	const FLinearColor FogCol = FMath::Lerp(CurParams.FogColor, GoldenFog, GoldF * 0.5f);
 	CurFogColorFinal = FMath::Lerp(FogCol, NightFog, NightF);
 	CurFogDensityFinal = CurParams.FogDensity * FMath::Lerp(1.25f, 1.f, DayF) + NightF * 0.0009f;
+	// ── P14 夜间曝光：压暗 1.3 EV（原 2.1 EV 过暗）——夜晚保持深蓝可读且能看见星星 ──
 	CurExposureFinal = CurParams.ExposureBias - NightF * 0.60f; // P14: night stop-down 2.1 -> 1.3 EV (keeps night dark-blue but readable, stars visible)
 	CurRayleighFinal = CurParams.RayleighScale * FMath::Lerp(0.85f, 1.f, DayF);
 	CurMieFinal = CurParams.MieScale * (1.f + GoldF * 0.35f + NightF * 0.25f);
@@ -449,6 +555,8 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// non-trivial luminance (0.30-0.42) stacks on SkyAtmosphere's own Mie sun aureole and clips the whole sun-side sky to
 	// white (centre-top pixel 0.66 -> 0.94). Now: aerial only lifts the far band ~5-10%, glow is a faint warm kiss
 	// (<= 0.10 luminance) that reads as golden-hour warmth without touching the sky.
+	// ── 4) P4 大气纵深分层：近沙暖而清晰 / 地面尘雾层遮罩中景山谷 / 远距离悬浮霾+空气透视把 5-30km 山脊融进冷色天空；
+	// 同时计算第二层雾浓度、面向太阳的霾辉光颜色（正午淡金、金色时刻深琥珀、风暴/阴天减弱）与热浪强度 ──
 	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.06f + GoldF * 0.08f));
 	CurAerialFinal = FMath::Lerp(0.95f, AerialDay, DayF);
 	// long-range suspended haze: fraction of the weather fog density; almost height-independent (SecondFogHeightFalloff)
@@ -461,6 +569,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// desert heat shimmer: strongest on clear hot noon, softer at golden hour, hidden by storm dust / rain / night.
 	// QA hook: FR_HEAT_BOOST env var amplifies the shimmer (e.g. 3.0) so its refraction is easy to verify in stills.
 	static const float HeatBoost = []() { const FString V = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_HEAT_BOOST")); return V.IsEmpty() ? 1.f : FMath::Clamp(FCString::Atof(*V), 0.f, 8.f); }();
+	// ── 热浪强度：晴午最热（随太阳高度平滑增强，可用环境变量 FR_HEAT_BOOST 放大便于 QA 观察），沙尘暴降到 0.10，其他天气为 0 ──
 	const float NoonHot = FMath::SmoothStep(10.f, 38.f, ElevDeg);
 	// P10: gentler shimmer (the P4 noon strength + 0.24 % screen-space UV offset refracted the whole mid-ground into a
 	// wobbling blur; the material amplitude was halved as well, so the noon peak is ~28 % of what it was).
@@ -475,6 +584,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurWindY = CurParams.WindY;
 
 	float Flash = 0.f;
+	// ── 5) 雷雨闪电：随机 3.0..7.5s 触发一次 0.24s 闪光（强度 9..22），同时播放雷声 2D 音效 ──
 	if (TargetWeather == EFuelWeather::Thunder && Dt > 0.f)
 	{
 		LightningTimer -= Dt;
@@ -492,6 +602,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		Flash = FlashIntensity * FMath::Clamp(FlashTimer / 0.24f, 0.f, 1.f);
 	}
 
+	// ── 6) 写入渲染组件：太阳光（夜间保留 0.38·NightF 残余从地平线下照向 SkyAtmosphere，让夜空呈深蓝而非纯黑；-X 轴指向太阳）──
 	if (SunLight)
 	{
 		// At night the direct sun is off, but a faint residual feeds SkyAtmosphere so the sky stays deep blue instead of pure black
@@ -503,6 +614,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		SunLight->SetWorldRotation(FRotationMatrix::MakeFromX(-SunDir).Rotator());
 	}
 	// Moon roughly opposite the sun in the sky; clamp its elevation so it stays above the horizon (also drives the HUD moon disc).
+	// ── 月光：方向约与太阳相反并夹住高度角 ≥0.20（同时驱动 HUD 月盘）；夜晚强度 0.85·NightF，雷雨/暴风雪再减弱，低于 0.01 隐藏 ──
 	const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
 	MoonDir = MoonDirTo;
 	if (MoonLight)
@@ -516,9 +628,11 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	}
 	if (SkyLight)
 	{
+		// ── 天光：强度（叠加闪电微光）与颜色 ──
 		SkyLight->SetIntensity(CurSkyIntensity + Flash * 0.06f);
 		SkyLight->SetLightColor(CurSkyColor);
 	}
+	// ── 天空大气：Mie/Rayleigh 以地球默认值为基准乘天气倍率（避免过厚橙色雾霾）；写入空气透视倍率与尘埃散射颜色（正午中性→金色时刻琥珀）──
 	if (SkyAtmosphere)
 	{
 		// Weather scales are multipliers over Earth defaults (Rayleigh 0.0331 / Mie 0.003996). Feeding the raw multipliers
@@ -529,6 +643,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		SkyAtmosphere->SetAerialPespectiveViewDistanceScale(CurAerialFinal);
 		SkyAtmosphere->SetMieScattering(FMath::Lerp(FLinearColor(1.f, 0.98f, 0.95f, 1.f), FLinearColor(1.f, 0.84f, 0.64f, 1.f), FMath::Clamp(GoldF, 0.f, 1.f)));
 	}
+	// ── 指数高度雾：浓度/高度衰减/内散射色（闪电时偏冷白）、体积雾消光倍率（随雾浓度 0.8..2.4）、P4 第二层远霾与面阳定向内散射 ──
 	if (HeightFog)
 	{
 		HeightFog->SetFogDensity(CurFogDensityFinal);
@@ -541,12 +656,14 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		HeightFog->SetSecondFogHeightOffset(0.f);
 		HeightFog->SetDirectionalInscatteringColor(CurDirInscatterFinal);
 	}
+	// ── 后处理：自动曝光偏移（CurExposureFinal）；晴日暗角 0.26，其余天气 0.34 ──
 	if (PostProcess)
 	{
 		FPostProcessSettings& S = PostProcess->Settings;
 		S.AutoExposureBias = CurExposureFinal;
 		S.VignetteIntensity = (TargetWeather == EFuelWeather::Clear) ? 0.26f : 0.34f;
 	}
+	// ── 热浪材质强度写入（Strength） ──
 	if (HeatHazeMID)
 	{
 		HeatHazeMID->SetScalarParameterValue(TEXT("Strength"), CurHeatHazeStrength);
@@ -556,6 +673,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// Cloud_AlbedoColor is the material's single scattering albedo: white deck at noon, amber-gold under the low sun,
 	// cool blue-grey at night, dusty ochre in a sandstorm, slate in a thunderhead, cold white in a blizzard. The deck is
 	// lit physically by SunLight + SkyAtmosphere so it also receives the lightning flash in Thunder weather.
+	// ── 7) P10 体积云：按时刻染色（金色时刻 55% 暖橙、夜晚 80% 月光蓝、闪电偏冷白），夜间覆盖度减 0.10 让星月保留对比；写入覆盖度/密度/StormClouds/AlbedoColor ──
 	if (CloudMID)
 	{
 		FLinearColor CA = CurCloudAlbedo;
@@ -571,6 +689,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	}
 
 	// ---- P14 starfield visibility: full on a clear night, dimmed by the cloud deck / storm dust, 0 by day ----------
+	// ── 8) P14 星空可见度：夜晚 × (1-0.82·云量遮蔽) × 天气衰减（沙尘暴 0.04、阴天 0.20）──
 	if (StarMID)
 	{
 		const float CloudOcc = FMath::Clamp((CurCloudCoverage + 0.30f) * 1.35f, 0.f, 1.f);
@@ -580,6 +699,8 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	}
 
 	// ---- P27 celestial bodies: sun / moon direction, visibility occlusion, weather colour, lunar phase ------------
+	// ── P27 日月天体：按天气与云量计算太阳/月亮遮挡 SunOcc/MoonOcc（沙尘暴、雷雨、暴风雪分别遮蔽），
+	// 月相按 29.53 天朔望周期在 ±0.95rad 间缓慢漂移（凸月带可读晨昏线）──
 	if (CelestialMID)
 	{
 		const float CloudOcc = FMath::Clamp((CurCloudCoverage + 0.30f) * 1.35f, 0.f, 1.f);
@@ -590,6 +711,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		SunOcc *= (1.f - 0.45f * CloudOcc) * FMath::SmoothStep(-0.045f, 0.020f, static_cast<float>(SunDir.Z));
 		MoonOcc *= (1.f - 0.35f * CloudOcc);
 		// lunar phase: slow synodic drift (29.53 days); +-0.95 rad around full -> gibbous with a readable terminator
+		// ── 月相角：已过天数+时刻/24 对 29.53 取模归一化后正弦漂移 ──
 		const float MoonCycle = FMath::Fmod(static_cast<float>(DayIndex) + TimeOfDayHours / 24.f, 29.53f) / 29.53f;
 		MoonPhaseRad = 0.95f * FMath::Sin(2.f * PI * MoonCycle);
 		CelestialMID->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(static_cast<float>(SunDir.X), static_cast<float>(SunDir.Y), static_cast<float>(SunDir.Z), 0.f));
@@ -606,13 +728,16 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// ripple field, gust sheets, saltation streaks and spindrift with it, so stronger weather wind = faster ground flow.
 	// QA hook: FR_WIND_BOOST amplifies the wind level (e.g. 3.0) so the flow reads clearly in stills.
 	static const float WindBoost = []() { const FString V = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_WIND_BOOST")); return V.IsEmpty() ? 1.f : FMath::Clamp(FCString::Atof(*V), 0.f, 6.f); }();
+	// ── 9) P6 风场 MPC：阵风包络（3 个不同频率正弦叠加）× 风力等级（基础 0.22 + |风|/2300 估算 ×1.15）× FR_WIND_BOOST 调试倍率 ──
 	WindGustT += Dt;
 	const float WindMag = FVector2D(CurWindX, CurWindY).Size(); // cm/s
 	const float GustEnv = FMath::Clamp(0.62f + 0.26f * FMath::Sin(WindGustT * 0.43f) + 0.16f * FMath::Sin(WindGustT * 1.07f + 1.3f) + 0.09f * FMath::Sin(WindGustT * 2.31f + 2.7f), 0.20f, 1.30f);
 	const float WindBase = 0.22f + FMath::Clamp(WindMag / 2300.f, 0.f, 1.6f) * 1.15f;
 	CurWindStrength = WindBase * GustEnv * WindBoost;
+	// ── 平流距离累加（米）：风越大相位推进越快，地形材质的波纹/阵风/跃移/飞雪随 WindPhase 平移 ──
 	WindPhaseM += WindMag * 0.01f * Dt * 0.12f * (0.55f + 0.45f * GustEnv) * FMath::Max(WindBoost, 0.f); // boost 0 freezes the flow (QA control)
 	const FVector2D WDir = WindMag > 1.f ? FVector2D(CurWindX, CurWindY) / WindMag : FVector2D(0.848f, 0.530f);
+	// ── 写入 MPC_FuelWind：WindPhase、WindStrength、WindLight（夜晚 0.08 → 白天 1.0）、WindDir（归一化风向 XY）──
 	if (WindMPCInst)
 	{
 		WindMPCInst->SetScalarParameterValue(TEXT("WindPhase"), WindPhaseM);
@@ -623,6 +748,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// Throttled telemetry so QA logs can confirm the driver is live (phase advancing, strength tracking weather wind).
 	static float WindLogT = 0.f;
 	WindLogT += Dt;
+	// ── 每 4 秒打印一次风场遥测（相位/强度/风向量/阵风/光照/MPC 实例是否有效），供 QA 日志确认驱动生效 ──
 	if (WindLogT >= 4.f)
 	{
 		WindLogT = 0.f;

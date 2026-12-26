@@ -1,3 +1,18 @@
+// ============================================================================
+// 文件：FuelWorldMaterials.cpp
+// 所属模块：世界（World 材质工厂与道具生成）
+// 文件职责：
+//   - GetPaletteMID：按材质槽名关键字（neon/light/rock/foliage/trunk/rust/metal/concrete/plaster/terracotta/palm/glass/fabric/tire...）
+//     从 M_FuelParam 母材质创建/缓存调色板 MID（每个唯一“键+颜色+雪盖”组合只建一次）；bld 开头的建筑槽位改走 PBR 材质；
+//   - GetBuildingPBRMID：城市建筑墙体的 Poly Haven PBR 材质（M_BuildingPBR）：每组墙体材质（plaster/terracotta/sandstone/
+//     white/concrete）加载 Base/Normal/Rough/AO/Height 五张贴图，配 Tint（提亮日晒褪色墙色）、UVMul（3m 盒式 UV→真实世界覆盖）、
+//     粗糙度倍率、AO 强度与 P20 墙体视差深度，每组只建一个共享 MID；
+//   - GetSignMID：路牌/横幅/广告牌/人群/终点旗/护栏/旗帜贴图材质（M_Sign），按槽名与 Variant 选贴图；
+//   - ApplyPalette：遍历静态网格组件的全部材质槽，sign* 槽走 GetSignMID，其余走 GetPaletteMID（无槽位时退化为单 Rock 材质）；
+//   - SpawnPropAt / SpawnProp：生成独立静态网格道具组件（Movable、不投影碰撞、挂场景根、套调色板、登记到 PropComponents）；
+//     SpawnProp 额外自动贴合地形高度（西奈区域用西奈渲染高度，否则用主世界高度）。
+// ============================================================================
+
 #include "FuelWorld.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
@@ -35,13 +50,22 @@
 #include "Engine/GameViewportClient.h"
 #include "FuelWorldInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GetPaletteMID
+// 作用：获取（或创建并缓存）指定材质槽的调色板材质实例。槽名先转小写，缓存键包含键名、岩色 RGBA、霓虹色 RGB 与雪盖开关，
+//   相同组合复用同一 MID，避免材质实例爆炸。bld* 槽位（建筑墙体）优先转交 GetBuildingPBRMID 使用带贴图的 PBR 材质。
+// 参数：InKey 材质槽名；RockColor 岩石/通用主色；NeonColor 霓虹/自发光色；bSnowCap 雪盖开关（影响 rockcap/snow/foliage 配色）。
+// 返回：MID；ParamMaster 缺失时返回 nullptr。
+// ----------------------------------------------------------------------------
 UMaterialInstanceDynamic* AFuelWorld::GetPaletteMID(const FString& InKey, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap)
 {
 	const FString Key = InKey.ToLower();
+	// ── 缓存键：键名 + 岩色 RGBA + 霓虹色 RGB + 雪盖标志（两位小数精度）──
 	const FString CacheKey = FString::Printf(TEXT("%s|%.2f%.2f%.2f%.2f|%.2f%.2f%.2f|%d"), *Key, RockColor.R, RockColor.G, RockColor.B, RockColor.A, NeonColor.R, NeonColor.G, NeonColor.B, bSnowCap ? 1 : 0);
 	if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(CacheKey)) return Found->Get();
 	// City building wall slots ('BldPlaster', 'BldTerracotta', 'BldWhite', 'BldSandstone', 'BldConcrete') get the
 	// textured Poly Haven PBR material instead of the flat palette colour.
+	// ── 建筑墙体槽位（BldPlaster/BldTerracotta/BldWhite/BldSandstone/BldConcrete）走带贴图的 Poly Haven PBR 材质 ──
 	if (Key.StartsWith(TEXT("bld")))
 	{
 		if (UMaterialInstanceDynamic* BldMID = GetBuildingPBRMID(Key))
@@ -56,6 +80,8 @@ UMaterialInstanceDynamic* AFuelWorld::GetPaletteMID(const FString& InKey, const 
 	FLinearColor C(0.3f, 0.28f, 0.24f, 1.f);
 	float Metallic = 0.f, Rough = 0.82f, Emissive = 0.f;
 
+	// ── 按槽名关键字决定基础色/金属度/粗糙度/自发光强度（霓虹、灯、岩顶、岩石、植被、仙人掌/灌木、树干、锈铁、金属、混凝土、
+	// 灰泥、赤陶、遮阳布、棕榈、白漆、玻璃/太阳能板、黄色漆、帆布、轮胎/橡胶、缆线……）──
 	if (Key.Contains(TEXT("neon")) || Key.Contains(TEXT("glow")) || Key.Contains(TEXT("emissive")))
 	{
 		C = NeonColor; Metallic = 0.1f; Rough = 0.25f; Emissive = 18.f;
@@ -137,16 +163,26 @@ UMaterialInstanceDynamic* AFuelWorld::GetPaletteMID(const FString& InKey, const 
 		C = FLinearColor(0.03f, 0.03f, 0.035f); Metallic = 0.4f; Rough = 0.6f;
 	}
 
+	// ── 把颜色/金属度/粗糙度/自发光写入 MID（M_FuelParam 的 EmissiveColor 与 BaseColor 共用 C，强度由 EmissiveStrength 控制）──
 	MID->SetVectorParameterValue(TEXT("BaseColor"), C);
 	MID->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
 	MID->SetVectorParameterValue(TEXT("EmissiveColor"), C);
+	// ── 写入自发光强度并加入 MID 缓存与调色板实例列表 ──
 	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), Emissive);
 	MIDCache.Add(CacheKey, MID);
 	PaletteMIDs.Add(MID);
 	return MID;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GetBuildingPBRMID
+// 作用：获取（或创建并缓存）城市建筑墙体的 PBR 材质实例。每种墙体材质组一个共享 MID（缓存键 bpbr|<SetName>）：
+//   plaster 灰泥 / terracotta 赤陶 / sandstone 砂岩 / white 白色涂料 / concrete 混凝土；
+//   每组配置 Tint（>1 提亮风化 PBR 反照率到沙姆沙伊赫日晒褪色立面值，同时保留纹理颗粒与法线细节）、UVMul（把建筑网格烘焙的
+//   3m 盒式 UV 换算到 Poly Haven 贴图的真实世界覆盖）、RoughMul、Specular、Metallic 与 P20 视差深度 ParallaxDepth。
+// 参数：InKey 小写材质槽名；无法识别的键返回 nullptr（调用方回退到普通调色板）。
+// ----------------------------------------------------------------------------
 UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 {
 	// One shared MID per wall set: UVMul converts the 3 m box-UV grid baked into the building meshes to the real
@@ -160,6 +196,7 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 	// Sharm El-Sheikh facade values while keeping their grain and normal detail.
 	if (Key.Contains(TEXT("plaster")))
 	{
+		// ── 五种墙体材质组的参数表（组名、贴图前缀 T_Sinai_Wall*、Tint、UVMul、粗糙度倍率、高光、视差深度）──
 		SetName = TEXT("plaster"); TexPrefix = TEXT("T_Sinai_WallPlaster"); Tint = FLinearColor(1.45f, 1.40f, 1.32f); UVMul = 1.0f; Spec = 0.32f; ParallaxDepth = 0.012f;
 	}
 	else if (Key.Contains(TEXT("terracotta")))
@@ -185,6 +222,7 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 
 	const FString CacheKey = FString::Printf(TEXT("bpbr|%s"), *SetName);
 	if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(CacheKey)) return Found->Get();
+	// ── 加载 PBR 墙体母材质 M_BuildingPBR（缺失则告警并返回 nullptr）──
 	if (!BuildingPBRMaster) BuildingPBRMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_BuildingPBR.M_BuildingPBR"));
 	if (!BuildingPBRMaster)
 	{
@@ -192,6 +230,7 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 		return nullptr;
 	}
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BuildingPBRMaster, this);
+	// ── 按后缀加载 5 张贴图并绑定：BaseTex 反照率、NormalTex 法线(_N)、RoughTex 粗糙度(_R)、AOTex 环境光遮蔽(_AO)、HeightTex 高度(_H) ──
 	auto SetTex = [MID, &TexPrefix](const TCHAR* Param, const FString& Suffix)
 	{
 		const FString TexName = TexPrefix + Suffix;
@@ -212,6 +251,7 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 	MID->SetVectorParameterValue(TEXT("Tint"), Tint);
 	MID->SetScalarParameterValue(TEXT("UVMul"), UVMul);
 	MID->SetScalarParameterValue(TEXT("RoughMul"), RoughMul);
+	// ── 写入 Tint/UVMul/RoughMul/AO 强度/视差深度（Parallax=1 开启）以及高光/金属度 ──
 	MID->SetScalarParameterValue(TEXT("AOStrength"), 0.78f);
 		MID->SetScalarParameterValue(TEXT("ParallaxDepth"), ParallaxDepth);
 		MID->SetScalarParameterValue(TEXT("Parallax"), 1.f);
@@ -223,9 +263,17 @@ UMaterialInstanceDynamic* AFuelWorld::GetBuildingPBRMID(const FString& InKey)
 	return MID;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GetSignMID
+// 作用：获取（或创建并缓存）路牌类贴图材质（母材质 M_Sign，参数 Tex 为贴图，EmissiveStrength=0.35 轻微自发光让标志在夜里可读）。
+// 贴图选择规则：signbanner -> T_Sinai_Banner_SS<1..10>（赛段横幅）；signboard -> Variant>=100 时 T_Sinai_Sponsor_<0..5>，
+//   否则 T_Sinai_Board_SS<2..9>（赛段广告牌）；signsponsor<数字> -> T_Sinai_Sponsor_<数字>；signcrowd -> 人群贴图；
+//   signcheck -> 终点检查旗；signstripe -> 护栏条纹；signflag -> 旗帜。无法识别的槽名返回 nullptr。
+// ----------------------------------------------------------------------------
 UMaterialInstanceDynamic* AFuelWorld::GetSignMID(const FString& InSlotKey, int32 Variant)
 {
 	FString TexName;
+	// ── 按槽名前缀与 Variant 选择路牌/横幅/赞助商/旗帜贴图名 ──
 	if (InSlotKey.StartsWith(TEXT("signbanner")))
 	{
 		const int32 K = FMath::Clamp(Variant, 0, FuelConst::SinaiStageCount - 1);
@@ -260,6 +308,7 @@ UMaterialInstanceDynamic* AFuelWorld::GetSignMID(const FString& InSlotKey, int32
 
 	const FString CacheKey = FString::Printf(TEXT("sign|%s"), *TexName);
 	if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(CacheKey)) return Found->Get();
+	// ── 加载路牌母材质 M_Sign（缓存键 sign|<贴图名>）──
 	if (!SignMaster) SignMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_Sign.M_Sign"));
 	if (!SignMaster) return nullptr;
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(SignMaster, this);
@@ -277,6 +326,12 @@ UMaterialInstanceDynamic* AFuelWorld::GetSignMID(const FString& InSlotKey, int32
 	return MID;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::ApplyPalette
+// 作用：给静态网格组件的每个材质槽套用调色板材质：sign* 槽走 GetSignMID（贴图材质），其余槽走 GetPaletteMID；
+//   若组件没有任何材质槽，则给 0 号槽套用 Rock 调色板材质兜底。
+// 参数：Comp 目标组件；RockColor / NeonColor / bSnowCap 同 GetPaletteMID；SignVariant 路牌贴图变体号。
+// ----------------------------------------------------------------------------
 void AFuelWorld::ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant)
 {
 	if (!Comp) return;
@@ -289,6 +344,7 @@ void AFuelWorld::ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& Ro
 	for (int32 I = 0; I < Slots.Num(); ++I)
 	{
 		const FString Key = FuelWorldLocal::SlotKey(Slots[I]);
+		// ── sign 开头的材质槽走路牌贴图材质 ──
 		if (Key.StartsWith(TEXT("sign")))
 		{
 			if (UMaterialInstanceDynamic* SMID = GetSignMID(Key, SignVariant)) Comp->SetMaterial(I, SMID);
@@ -301,6 +357,12 @@ void AFuelWorld::ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& Ro
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SpawnPropAt
+// 作用：按资源路径生成一个独立静态网格道具组件：加载网格（缺失告警返回 nullptr）→ NewObject 并 AddInstanceComponent、
+//   挂到 SceneRoot、注册组件 → 设置世界位置/旋转/统一缩放 → 套用调色板材质 → 加入 PropComponents 列表（供碰撞注册与 QA）。
+// 说明：组件设为 Movable、关闭引擎碰撞（碰撞完全由 AFuelWorld 的解析式碰撞注册表负责）、不产生重叠事件、投射阴影。
+// ----------------------------------------------------------------------------
 UStaticMeshComponent* AFuelWorld::SpawnPropAt(const FString& AssetPath, const FVector& PosCm, const FRotator& Rot, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant)
 {
 	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, *AssetPath);
@@ -312,6 +374,7 @@ UStaticMeshComponent* AFuelWorld::SpawnPropAt(const FString& AssetPath, const FV
 	UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, NAME_None);
 	C->SetStaticMesh(SM);
 	C->SetMobility(EComponentMobility::Movable);
+	// ── 关闭组件自身碰撞（由解析式碰撞注册表处理），不生成重叠事件，保留阴影投射 ──
 	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	C->SetGenerateOverlapEvents(false);
 	C->SetCastShadow(true);
@@ -325,6 +388,11 @@ UStaticMeshComponent* AFuelWorld::SpawnPropAt(const FString& AssetPath, const FV
 	return C;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SpawnProp
+// 作用：SpawnPropAt 的便捷版本：在 (PosCm.X, PosCm.Y) 处查询地形高度（西奈区域用西奈渲染高度 SinaiMeshHeightCm，否则用
+//   主世界高度 HeightCm），bOnGround=true 时把组件放在地形高度 + PosCm.Z 之上（保证不浮空/不陷地），朝向为 YawDeg+ExtraYaw。
+// ----------------------------------------------------------------------------
 UStaticMeshComponent* AFuelWorld::SpawnProp(const FString& AssetPath, const FVector& PosCm, float YawDeg, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bOnGround, float ExtraYaw, bool bSnowCap, int32 SignVariant)
 {
 	const float GZ = FFuelTerrain::IsSinaiX(PosCm.X) ? FFuelTerrain::SinaiMeshHeightCm(PosCm.X, PosCm.Y) : FFuelTerrain::HeightCm(PosCm.X, PosCm.Y);

@@ -1,3 +1,27 @@
+// ============================================================================
+// 文件：FuelVehicle.h
+// 所属模块：载具（AFuelVehicle：玩家/AI 车辆 Pawn 的类声明——配置、输入、调校、零件、遥测、物理与视觉状态）
+// 文件职责：
+//   - 模块化组装（P16）：BodyRoot 承载车身网格 BodyMesh 与全部零件组件 PartMeshes（按 SM_<Car>_<Slot> 装配）；
+//     EffRestLength() 给出叠加 RideHeightCm 调校后的弹簧自由长度。
+//   - 公共 API：生命周期（BeginPlay/Tick）、配置（ConfigureVehicle/ApplyAppearance/ApplyVehicleQuality P27 车辆单独画质）、
+//     放置与复位（PlaceOnGround/PlaceAtWorld/RecoverToTrack/ResetVehicleState）、控制权（SetControlsEnabled/SetAIControlled/
+//     SetAutoPilot/SetScriptedInput 脚本驾驶 QA）、冻结（SetFrozen，不丢动量地暂停模拟）、展厅（SetShowroomMode）、
+//     镜头（CycleCamera/SetPadLook 右摇杆水平视角）、输入注入（SetPadInput 手柄模拟通道、SetWindAccelM 沙暴/龙卷风风阻加速度）、
+//     玩法（SetTargetControl/OnBoostPickup/ApplyExternalPush 车对车碰撞推挤/ApplyContactSeparate 硬分离/AddDamage 车损）、
+//     调校与升级（SetPlayerTuning 视野/转向/辅助、SetUpgrades 引擎/轮胎/氮气 0..3 级、SetTuning P16 手动车库调校、
+//     SetPartsConfig P16 空气动力套件等零件选项）、AI 难度（SetDifficultySkill）。
+//   - 查询接口：朝向/速度/档位（GetGear、GetGearRatio）、镜头视角偏航（GetLookYawDeg）、车轮接触与坐标、规格 GetSpec 等。
+//   - 公开状态：赛事记账（圈数/检查点/计时/逆行/卡死/翻车计时等，由 GameMode 维护）、HUD 与天气用遥测（速度/RPM/氮气/
+//     平滑输入/抓地/滞空/打滑/路面名/区域名等）、QA 遥测（俯仰峰值/均值、接地时间、俯仰角速度峰值、滞空峰值、静态/可撞/碾压
+//     碰撞计数、最大撞击速度、最高速度、车底最大穿地深度）。
+//   - 组件与运行状态：根 SceneRoot 下悬挂、引擎/风噪/氮气音频、车灯、火焰 MID、车漆/车轮 MID；配置（车型/颜色/AI/冻结/
+//     展厅/技能/车手名/赛事/控制点/镜头模式与平滑状态/右摇杆视角）；P23 自动变速箱状态（Gear/GearRatio/GearShiftT/Dir）；
+//     键盘与手柄输入；刚体状态（PosM/VelM/WindAccelM/RotQ/OmegaW/HeaveVel，米·秒·弧度）；四轮状态（悬挂压缩、轮速、角速度、
+//     接地、接触点、载荷、地形预滤波 WheelGroundFiltered、P28 片状岩石颠簸 SlabBump）；QA 脚本输入；P1 调校/升级/车损；
+//     P16 调校 Tuning 与零件装配标志；平滑状态（镜头/俯仰）。
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -12,65 +36,99 @@ class UAudioComponent;
 class UMaterialInstanceDynamic;
 
 UCLASS()
+// ── AFuelVehicle：车辆 Pawn（玩家或 AI 驾驶）——本声明涵盖模块化零件装配、调校/零件 API、遥测与物理/视觉状态 ──
 class FUELRACE_API AFuelVehicle : public APawn
 {
 	GENERATED_BODY()
 
 public:
+	// 构造函数：创建根组件、车身/零件/车轮/火焰网格、镜头、车灯、音频组件并初始化默认状态 ──
 	AFuelVehicle();
 
+	// 生命周期：BeginPlay 初始化音频与外观；Tick 每帧执行输入读取→物理步进→视觉/镜头/音频更新 ──
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	// 配置车辆：车型、颜色序号、是否 AI、车手名、AI 技能、所属赛事；随后调用 ApplyAppearance ──
 	void ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx);
+	// 应用外观：按车型装配模块化零件（SM_<Car>_<Slot>）或回退为整车身网格，并给车漆/车轮创建参数化 MID 上色 ──
 	void ApplyAppearance();
 	/** P27: apply the vehicle-only quality tier (FFuelGraphics::GetVehicleQuality) to the car components. */
+	// P27：把“车辆单独画质档位”（FFuelGraphics::GetVehicleQuality）应用到车辆各组件（阴影/材质/特效细节等）──
 	void ApplyVehicleQuality();
+	// 放置与复位：PlaceOnGround 按 (Xcm,Ycm) 贴地并把车头朝 ForwardXY，PlaceAtWorld 用给定地面坐标直接放置，RecoverToTrack 把车复位到赛道（默认放回身后安全点）──
 	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
+	// 按世界地面坐标（cm）与朝向放置车辆，bSnapCamNow 决定是否立即对齐镜头 ──
 	void PlaceAtWorld(const FVector& GroundPosCm, const FVector& ForwardXY, bool bSnapCamNow = true);
+	// 复位到赛道：bBehind=true 放到上一个已完成控制点之后的赛道上并清零速度 ──
 	void RecoverToTrack(bool bBehind = true);
+	// 启用/禁用玩家控制（菜单、倒计时、结算时禁用；禁用期间物理仍按已冻结/惯性运行）──
 	void SetControlsEnabled(bool bEnabled);
+	// 切换 AI 驾驶（AI 输入由 UpdateAIInput 生成，读取控制点目标）──
 	void SetAIControlled(bool bAI);
+	// 自动驾驶演示开关（AutoDemo 用）──
 	void SetAutoPilot(bool bIn) { bAutoPilot = bIn; }
 	/** Linear aerodynamic acceleration (m/s^2) pushed by the sandstorm / tornado vortex; overwritten by AFuelWorld every tick. */
+	// 沙暴/龙卷风涡旋施加的线性风阻加速度（m/s²），AFuelWorld 每帧写入 ──
 	void SetWindAccelM(const FVector& InAccelM) { WindAccelM = InAccelM; }
 	/** P23: halt / resume the simulation without touching momentum. bZeroVelocity=true also clears VelM/OmegaW. */
+	// P23：暂停/恢复模拟而不触碰动量（打开菜单时车辆保留速度）；bZeroVelocity=true 同时清零线速度与角速度 ──
 	void SetFrozen(bool bInFrozen, bool bZeroVelocity = false);
+	// 展厅模式（菜单背景/车库）：车辆原地展示、环绕旋转（bGarageOrbit 为车库环绕镜头模式）──
 	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
+	// 切换镜头模式（追尾/引擎盖/远景等）──
 	void CycleCamera();
 	/** P23: right stick horizontal (-1..1) -> camera look-around yaw (chase orbit / hood cam head turn). */
+	// P23：右摇杆水平轴（-1..1）→ 镜头环视偏航（追尾镜头绕车旋转 / 引擎盖镜头转头），Tick 内平滑 ──
 	void SetPadLook(float InPadLookX);
 	/** Analog gamepad channels pushed by the player controller every frame (merged with keyboard in ReadPlayerInput). */
+	// 手柄模拟通道（玩家控制器每帧写入，与键盘在 ReadPlayerInput 中合并）──
 	void SetPadInput(float InPadThrottle, float InPadBrake, float InPadSteer, bool bInPadHandbrake, bool bInPadBoost);
+	// 重置动态状态（速度、角速度、悬挂、变速箱、氮气、滞空/打滑等），用于开赛/复位 ──
 	void ResetVehicleState();
+	// 设置 AI/进度判定当前目标控制点下标 ──
 	void SetTargetControl(int32 InControlIdx);
+	// 拾取氮气补充 ──
 	void OnBoostPickup(float Amount);
 	/** P1: player camera / steering tuning + drive assist (applied live from the saved profile). */
+	// P1：玩家镜头/转向调校 + 驾驶辅助（按存档实时生效）：视野 60..110、转向灵敏度 0.4..1.6 ──
 	void SetPlayerTuning(float InFOV, float InSteerSens, bool bInAssist) { TunedFOV = FMath::Clamp(InFOV, 60.f, 110.f); TunedSens = FMath::Clamp(InSteerSens, 0.4f, 1.6f); bAssist = bInAssist; }
 	/** P1: garage upgrades (0..3 each) -> engine / tyres / nitro multipliers. */
+	// P1：车库升级等级（引擎/轮胎/氮气各 0..3）→ 动力、抓地、氮气倍率 ──
 	void SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv);
 	/** P16: manual garage tuning (live). Passing nullptr (or all defaults) restores the stock setup. */
+	// P16：手动车库调校（实时生效）；传 nullptr 或全默认恢复原厂设定 ──
 	void SetTuning(const FVehicleTuning& InTuning);
 	/** P16: modular part-pack state (fuel: lightweight aero pack hides the accessory mesh and drops 18 kg). */
+	// P16：模块化零件包状态（如轻量化空气动力套件：隐藏附件网格并减重 18kg）──
 	void SetPartsConfig(int32 InAeroOption);
 	/** P16: number of modular part components currently assembled (0 when falling back to the combined mesh). */
+	// P16：当前装配的模块化零件组件数（回退到整车身网格时为 0）；IsPartAssembled() 判断是否由分件网格组装 ──
 	int32 GetPartComponentCount() const { return PartMeshes.Num(); }
 	/** P16: true when this vehicle was assembled from the modular part meshes (SM_<Car>_<Slot>). */
+	// P16：是否由模块化零件网格（SM_<Car>_<Slot>）组装而成 ──
 	bool IsPartAssembled() const { return bPartAssembled; }
 	/** P1: vehicle-to-vehicle bump: push velocity along DirXY, kick yaw and shake the camera. */
+	// P1：车对车碰撞推挤——沿 DirXY 推速度、施加偏航冲击并震动镜头 ──
 	void ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick = 0.f);
 	/** P0: hard positional separation from another car (metres, XY only). Keeps capsules from interpenetrating. */
+	// P0：与另一辆车硬性位置分离（米，仅 XY），防止胶囊体相互穿插 ──
 	void ApplyContactSeparate(const FVector& OffsetM);
 	/** P1: accumulate body damage 0..1 (penalises engine output, shown on the HUD). */
+	// P1：累积车身损伤 0..1（降低引擎输出并在 HUD 显示车损）──
 	void AddDamage(float Amount) { Damage = FMath::Clamp(Damage + Amount, 0.f, 1.f); }
 	float GetDamage() const { return Damage; }
+	// 设置 AI 技能系数（0.75..1.12）──
 	void SetDifficultySkill(float InSkill) { Skill = FMath::Clamp(InSkill, 0.75f, 1.12f); }
 	/** QA scripted driving (AutoMode 6 / 7): overrides the player input while active (AI is unaffected). */
+	// QA 脚本驾驶（AutoMode 6/7）：激活时覆盖玩家输入（AI 不受影响）；ClearScriptedInput 解除 ──
 	void SetScriptedInput(float InTh, float InBr, float InSt, bool bInHb, bool bInBst);
 	void ClearScriptedInput() { bScriptedDrive = false; }
 	/** Zero the pitch / collision QA counters (called on spawn, place and before an AutoMode 6 / 7 phase). */
+	// 清零俯仰/碰撞 QA 计数器（出车、放置及每个 AutoMode 6/7 阶段前调用）──
 	void ResetQaStats();
 	// QA telemetry (read by the autopilot pitch test and the collision test)
+	// ── QA 遥测（自动俯仰测试与碰撞测试读取）：接地俯仰峰/积分/时长、俯仰角速度峰值、滞空峰值、静态/可撞/碾压次数、最大撞击速度、最高速度、车底最大穿地深度 ──
 	float QaPitchPeakDeg = 0.f;      // max |body pitch relative to the terrain plane| while 2+ wheels are planted
 	float QaPitchSumDeg = 0.f;       // integral of |pitch| over grounded time (divide by QaPitchTime for the mean)
 	float QaPitchTime = 0.f;
@@ -83,6 +141,7 @@ public:
 	float QaTopSpeedMps = 0.f;
 	float QaMaxBodyPenCm = 0.f;      // deepest underbody (skid-plate) ground penetration seen during the run
 
+	// 查询接口：二维前向/右向、速度、速度 km/h、前向速度、氮气比例、车轮接触点/世界坐标、是否接地/氮气中/AI、车手名/车型/颜色/镜头模式、规格 GetSpec ──
 	FVector GetForward2D() const;
 	FVector GetRight2D() const;
 	FVector GetVelocityM() const { return VelM; }
@@ -101,14 +160,17 @@ public:
 	int32 GetColorIndex() const { return ColorIndex; }
 	int32 GetCameraMode() const { return CameraMode; }
 	/** P23: current forward gear 1..6 (0 = reverse / neutral while stopped). */
+	// P23：当前前进档 1..6（0=倒档/静止空档）；GetGearRatio 返回档内归一化转速 0..1（HUD/音频用）；GetLookYawDeg 返回右摇杆环视偏航角（度）──
 	int32 GetGear() const { return Gear; }
 	/** P23: normalised engine rpm inside the current gear (0..1) for the HUD / audio. */
 	float GetGearRatio() const { return GearRatio; }
 	/** P23: current camera look-around yaw in degrees (right stick). */
 	float GetLookYawDeg() const { return CamLookYawDeg; }
+	// 返回当前车型规格（质量、引擎、极速、悬挂、轮胎、尺寸等常量表）──
 	const FVehicleSpec& GetSpec() const;
 
 	// Race bookkeeping (owned by GameMode)
+	// ── 赛事记账（由 GameMode 维护）：圈数、序列、完赛/用时、进度、检查点数、复位次数、上一圈起点、最佳圈、检查点闪烁、逆行标记与计时、卡死计时、翻车计时 ──
 	int32 RaceLap = 0;
 	int32 RaceSeq = 0;
 	bool bRaceFinished = false;
@@ -125,6 +187,7 @@ public:
 	float FlipTimer = 0.f;
 
 	// Gameplay telemetry for HUD and weather FX
+	// ── HUD 与天气特效用玩法遥测：速度、前向速度、RPM、氮气量/上限、平滑后的转向/油门/刹车、路面抓地、滞空/落地、打滑量、氮气中/在赛道上、路面名、区域名、展示角 ──
 	float SpeedKmh = 0.f;
 	float ForwardSpeed = 0.f;
 	float EngineRPM = 0.f;
@@ -144,10 +207,12 @@ public:
 	float ShowcaseAngle = 0.6f;
 
 protected:
+	// ── 组件成员（UPROPERTY 防 GC）：根、车身、零件、车轮、火焰、镜头、左右车灯、引擎/风/氮气音频、火焰 MID、车漆与车轮 MID ──
 	UPROPERTY() TObjectPtr<USceneComponent> RootScene;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> BodyMesh;
 	// P16: modular part assembly. BodyRoot carries the body-mesh + part components so the ride-height tuning
 	// (and the spring rest-length preview) can move the whole body without touching the wheels.
+	// ── P16：模块化零件装配——BodyRoot 承载车身网格与全部零件组件，使离地高度调校（及弹簧自由长预览）可整体抬升/降低车身而不影响车轮 ──
 	UPROPERTY() TObjectPtr<USceneComponent> BodyRoot;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PartMeshes;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WheelMeshes;
@@ -163,6 +228,7 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
 
 private:
+	// ── 私有每帧函数：读取玩家输入、AI 输入、物理步进 SimulateStep、视觉/镜头/音频更新、单轮视觉、参数化材质、音频初始化、车灯更新 ──
 	void ReadPlayerInput(float Dt);
 	void UpdateAIInput(float Dt);
 	void SimulateStep(float Dt);
@@ -173,12 +239,15 @@ private:
 	UMaterialInstanceDynamic* MakeParamMaterial(const FLinearColor& Color, float Metallic, float Roughness, float Emissive, FName ParamSet = NAME_None);
 	void SetupAudio();
 	void UpdateHeadlights();
+	// P27：上次推送到组件的车辆画质档位（-1=尚未应用；见 ApplyVehicleQuality）──
 	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
 	float SpecFrontSafe() const;
 	/** P16: effective spring rest length after the ride-height tuning offset (metres). */
+	// P16：叠加离地高度调校偏移后的有效弹簧自由长度（米）──
 	float EffRestLength() const { return GetSpec().RestLength + Tuning.RideHeightCm * 0.01f; }
 
 	// Configuration
+	// ── 配置状态：车型、颜色、AI/自动驾驶、控制启用、冻结、展厅/车库环绕、镜头对齐、音频就绪、技能、车手名、赛事/目标控制点/镜头模式、平滑镜头距离 ──
 	int32 VehicleType = 0;
 	int32 ColorIndex = 0;
 	bool bAIControlled = false;
@@ -196,6 +265,7 @@ private:
 	int32 CameraMode = 0;
 	float CameraDistanceSmoothed = 820.f;
 	// P23: rigid-attach chase camera state (yaw smoothing + vertical smoothing only -> no fore/aft pumping)
+	// ── P23：刚性附着式追尾镜头状态（仅平滑偏航与竖直方向 → 无前后抽搐）；右摇杆环视偏航（度）在 Tick 内平滑 ──
 	float CamYawSmoothed = 0.f;
 	float CamAnchorZ = 0.f;
 	float CamLiftCm = 0.f;
@@ -203,18 +273,21 @@ private:
 	float PadLookX = 0.f;
 	float CamLookYawDeg = 0.f;
 	// P23: automatic gearbox state
+	// ── P23：自动变速箱状态——当前档位 1..6、档内归一化转速、换挡扭矩切断剩余时间（>0 表示换挡中）、换挡方向（+1 升/-1 降）──
 	int32 Gear = 1;
 	float GearRatio = 0.f;       // normalised in-gear rpm 0..1
 	float GearShiftT = 0.f;      // > 0 while a shift is cutting torque
 	float GearShiftDir = 0.f;    // +1 up, -1 down (for the HUD / audio blip)
 
 	// Inputs
+	// ── 键盘输入状态（油门/刹车/转向/手刹/氮气）；手柄模拟通道 PadThrottle..bPadBoost 由玩家控制器写入 ──
 	float InThrottle = 0.f;
 	float InBrake = 0.f;
 	float InSteer = 0.f;
 	bool bInHandbrake = false;
 	bool bInBoost = false;
 	// Gamepad channels (set by AFuelPlayerController)
+	// ── 手柄模拟输入通道（玩家控制器每帧写入）──
 	float PadThrottle = 0.f;
 	float PadBrake = 0.f;
 	float PadSteer = 0.f;
@@ -222,6 +295,7 @@ private:
 	bool bPadBoost = false;
 
 	// Rigid-body state (metres / seconds / radians)
+	// ── 刚体状态（米/秒/弧度）：位置、线速度、风阻加速度、朝向四元数、角速度（世界系）、升沉速度 ──
 	FVector PosM = FVector::ZeroVector;
 	FVector VelM = FVector::ZeroVector;
 	FVector WindAccelM = FVector::ZeroVector;
@@ -229,6 +303,7 @@ private:
 	FVector OmegaW = FVector::ZeroVector;
 	float HeaveVel = 0.f;
 
+	// ── 四轮状态：悬挂压缩量、轮速/角速度、接地标记、接触世界坐标、载荷 ──
 	float WheelSusp[4] = { 0.43f, 0.43f, 0.43f, 0.43f };
 	float WheelSpin[4] = { 0.f, 0.f, 0.f, 0.f };
 	float WheelOmega[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -237,15 +312,19 @@ private:
 	float WheelLoad[4] = { 0.f, 0.f, 0.f, 0.f };
 	// Symmetric (zero-phase) terrain pre-filter state: effective contact height per wheel after smoothing the
 	// high-frequency road chatter so rough stages cannot kick the chassis into wheelies / nose dives.
+	// ── 对称（零相位）地形预滤波状态：各轮平滑后的有效接触高度，抑制高频路面抖动避免崎岖赛段把车弹成抬头/栽头 ──
 	float WheelGroundFiltered[4] = { 0.f, 0.f, 0.f, 0.f };
 	bool bWheelGroundValid[4] = { false, false, false, false };
 	// P28: flat slab-rock jolt (metres added to the ground height under a wheel for a few physics steps).  Slab rocks
 	// are never flattened or flung — driving over one kicks the suspension instead.
+	// ── P28 片状岩石颠簸：压在轮下的地面高度在若干物理步内临时增加（米）——片状岩石不被碾平也不被撞飞，而是顶起悬挂 ──
 	float SlabBump[4] = { 0.f, 0.f, 0.f, 0.f };
 	// QA scripted input (AutoMode 6 / 7)
+	// ── QA 脚本输入（AutoMode 6/7）：油门/刹车/转向/手刹/氮气覆盖值与激活标记 ──
 	bool bScriptedDrive = false;
 	float ScriptTh = 0.f, ScriptBr = 0.f, ScriptSt = 0.f;
 	bool bScriptHb = false, bScriptBst = false;
+	// ── 运行计数：接地轮数、滞空计时、怠速计时、氮气闲置、转向角（弧度）、镜头震动计时 ──
 	int32 NumGrounded = 0;
 	float AirborneTimer = 0.f;
 	float IdleTime = 0.f;
@@ -253,6 +332,7 @@ private:
 	float SteerAngleRad = 0.f;
 	float CameraShakeTime = 0.f;
 	// P1 tuning / progression / damage state
+	// ── P1 调校/升级/车损状态：视野、转向灵敏度、驾驶辅助、引擎/轮胎/氮气升级等级 ──
 	float TunedFOV = 82.f;
 	float TunedSens = 1.f;
 	bool bAssist = true;
@@ -260,14 +340,17 @@ private:
 	int32 UpgTires = 0;
 	int32 UpgNitro = 0;
 	// P16 tuning / modular parts state
+	// ── P16 调校状态：手动车库调校参数、空气动力套件选项、是否分件装配、车损 0..1、展厅时间 ──
 	FVehicleTuning Tuning;
 	int32 AeroPackOption = 0;
 	bool bPartAssembled = false;
+	// 根据当前调校悬挂参数计算并更新车身高度（BodyRoot 相对车轮的位置）──
 	void UpdateBodyHeight();
 	float Damage = 0.f;
 	float ShowroomTime = 0.f;
 	FVector SmoothedCamPos = FVector::ZeroVector;
 	FVector SmoothedCamTarget = FVector::ZeroVector;
 	bool bHasCamState = false;
+	// 平滑后的车身俯仰（外观/镜头用）──
 	float BodyPitchSmoothed = 0.f;
 };

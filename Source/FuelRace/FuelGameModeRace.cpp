@@ -1,3 +1,40 @@
+// ============================================================================
+// 文件：FuelGameModeRace.cpp
+// 所属模块：GameMode（赛事/自由驾驶/暂停等运行时逻辑：开赛初始化、检查点与圈数判定、完赛结算、车辆碰撞、自由驾驶拾取、主 Tick）
+// 文件职责：
+//   - StartEvent：开始一场赛事。夹取并激活赛事（FFuelTracks::SetActiveEvent 决定路线/采样/地形层），切 Countdown 流程（倒计时 3.9s），
+//     重置 P7 门控与倒计时武装标志（自动巡游直接武装，交互流程需等门控），清各类计时与结果数组；应用环境：BuildEventEnv 得到自定义或
+//     赛事签名时间/天气（-StartHour、-StartWeather 命令行 QA 覆盖优先），推送云量偏差/风力倍率/龙卷风模式/时间流速并设置时间与天气；
+//     显示路线、隐藏缓存、重置可撞物；按排位（AI1=0、AI2=1、玩家=2、AI3=3：两列×两排）把玩家与 AI 放到发车格（玩家配置车辆、升级、
+//     P16 调校滑杆/零件套件、玩家偏好 FOV/转向灵敏度/驾驶辅助；AI 按难度倍率缩放技巧）；初始化分段成绩、检查点计数、目标检查点，
+//     最后设置检查点标记与发车信号弹，占有玩家并设视角。
+//   - StartFreeRide：进入自由驾驶：切 FreeRide 流程，隐藏冻结 AI 车，隐藏路线、晴天、显示燃料缓存并同步已收集位图，清检查点/可撞物；
+//     从存档同步选车/涂装/升级/调校/套件/玩家偏好，把玩家放到 PRIME RIDGE 枢纽锚点 (0,-2600) 朝向 (140,-110)，解锁控制并弹开场横幅。
+//   - CycleFreeRideWeather：在晴/沙暴/雷暴/暴雪间循环切换自由驾驶天气并弹对应横幅与音效。
+//   - BuildStandings：把玩家与 AI 汇总排序（完赛优先按完赛时间，否则按 RaceProgress 降序）；GetPlayerPlace 取玩家名次（1 起始）。
+//   - GetNearestCacheInfo：在未收集缓存中按水平距离找最近一个并返回位置和距离(米)。
+//   - CheckRacerCheckpoint：检查点判定（对玩家与 AI 均调用）：到当前目标控制点水平距离进入半径（开放赛段=门半径且至少 34m，闭环=起点 33m/
+//     其余 36m）即通过：+18 氮气、检查点计数与闪光；P1 开放拉力（门控制 >=2）为玩家记录每赛段分段时间并与存档 StageBests 比较刷新个人最佳；
+//     开放赛段：RaceSeq++，到达最后一道门即完赛（玩家/ AI 各自结算），否则玩家弹“CHECKPOINT x/y // SPLIT 时间 (±差值)”横幅、音效、
+//     粒子；闭环：回到起点(0)记一圈，达到圈数即完赛否则刷新最佳圈并弹 LAP 横幅，其他门 RaceSeq++ 弹检查点横幅；随后设置下一目标控制点、
+//     更新世界检查点标记与信号弹。
+//   - FinishRacer：AI 完赛：标记完赛、记录用时、锁控制。
+//   - FinishRaceForPlayer：玩家完赛：记录用时锁控制；未完成 AI 按进度比例外推预计完赛时间（不再出现 ON TRACK）；清检查点/信号弹；
+//     P1/P2 本地前 5 成绩榜 TopTimes 排序并记录本次名次；对比历史最佳更新 BestTimes 与 bLastNewBest；按金/银/铜标准时计算奖牌与奖金
+//     （金牌 100%、银牌 65%、铜牌 40% 金币、无牌 20%），更新最佳奖牌、累加积分；生成最终排名列表（名字/时间/是否完赛/车型/是否玩家）；
+//     记录名次、保存、切 Results 流程与页面、玩家进入展厅展示模式、播放完赛音效与日志。
+//   - UpdateRace：比赛每帧更新：累加 RaceTime、衰减 GO 闪光与检查点闪光；对每位车手按到下一控制点距离计算进度 RaceProgress（开放=赛段+比例，
+//     闭环=圈×控制点+序号+比例）并调用 CheckRacerCheckpoint（玩家完赛立即返回）；P1 车车接触：2D 胶囊（最小中心距 2.5m）每帧 50/50 分离
+//     并施加动量冲量（静止重叠则轻推分开），有冷却地产生火花粒子与玩家车损；最后维护玩家逆行计时 WrongWayTime。
+//   - UpdateFreeRide：自由驾驶每帧：P1 90 秒冲刺倒计时结束结算收集数并刷新 FreeRideSprintBest；同步已收集位图；玩家进入缓存 25m 内即收集：
+//     置位、世界收集特效、积分 +250、保存、粒子、音效与横幅（全部 12 个时提示完成）。
+//   - Tick：GameMode 主循环：HudBlink 与横幅/GO 计时推进；Loading 时驱动 TickLoading（自动巡游同步 TickAutoDemo）并提前返回；
+//     Countdown 时：未武装则用 TickEntryGate(warmup) 等门控通过后才武装并重置倒计时（P7：资源排空且起跑网格渲染稳定后才开始 3-2-1），
+//     武装后递减时间并在整数秒播放蜂鸣，到 0 转 Racing、解锁所有车控制、弹 GO 横幅、播完赛音与闪光；
+//     Racing 时调用 UpdateRace（照片巡游类 AutoMode 4/14/17/18 跳过以免传送触发完赛）；FreeRide 调用 UpdateFreeRide；
+//     世界天气相较上次播报变化时（非自动巡游且在自由/赛车流程）弹“锋面到达”横幅；最后自动巡游时驱动 TickAutoDemo。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -35,11 +72,15 @@
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：StartEvent —— 开始一场赛事（详见文件头）：需要世界与玩家已存在；清空比赛/结算状态并布置环境、发车格、玩家与 AI 车辆。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::StartEvent(int32 EventIdx)
 {
 	if (!World || !Player) return;
 	const int32 Count = FFuelEvents::Count();
 	SelectedEvent = FMath::Clamp(EventIdx, 0, Count - 1);
+	// ── 激活当前赛事：路线、赛段采样器、地形层查询都跟随 SelectedEvent ──
 	FFuelTracks::SetActiveEvent(SelectedEvent); // routes / stage samplers / terrain layer lookups follow the selected event
 	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
 	Page = EFuelPage::Events;
@@ -51,6 +92,8 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	// rendered). Automated capture tours that start directly on an eagerly built world skip the warmup; the deferred
 	// boot tour (AutoMode 16) goes through it like the real interactive flow.
 	ResetEntryGate();
+	// ── P7：倒计时 3-2-1 在门控武装前不得计时（起跑视角加载完、编译清零、流送完并渲染稳定）。直接开在立即构建世界上的自动巡游跳过预热；
+	//    延迟加载的 boot 巡游(AutoMode 16)与真实交互流程一样走门控 ──
 	bCountdownArmed = (bAutoDemo && AutoMode != 16);
 	RaceTime = 0.f;
 	GoFlash = 0.f;
@@ -70,6 +113,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	// Weather, route visuals, caches. Sinai events start at their signature 24h hour; the clock keeps running during the race.
 	// P16: the Event Setup screen can override time / weather / cloud coverage / wind / tornado (Save->bEnvCustom).
 	{
+		// ── 环境设置：BuildEventEnv 得到最终环境（P16 赛前设置自定义覆盖或赛事签名）；命令行 -StartHour / -StartWeather 仅用于 QA 截图覆盖 ──
 		const FFuelEventEnv Env = BuildEventEnv();
 		float StartHour = World->GetTimeOfDayHours();
 		// P14 QA: an explicit -StartHour=<h> on the command line wins over the event's signature hour (night QA shots).
@@ -87,6 +131,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		{
 			EvWeather = static_cast<EFuelWeather>(FMath::Clamp(CliWeather, 0, 3));
 		}
+		// ── 推送环境覆盖到世界：云量偏差、风力倍率、龙卷风模式、P28 时间流速，并设置起始时间与天气（不立即强制过渡）──
 		World->SetEnvOverride(Env.CloudBias, Env.WindScale, Env.Tornado);
 		World->SetEnvTimeScale(Env.bCustom ? Env.TimeScale : 1.f); // P28: Event Setup time-lapse speed
 		World->SetTimeOfDayHours(bCliHour ? CliHour : StartHour);
@@ -102,6 +147,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	const FVector CP0 = FFuelTracks::ControlPosCm(SelectedEvent, 0);
 	const FVector D0 = FFuelTracks::ControlDir(SelectedEvent, 0);
 	const FVector R0(-D0.Y, D0.X, 0.f);
+	// 函数（lambda）：GridPos —— 由赛事起点位置/方向算发车格：两列（左右 ±2.35m）两排（每排后移 7.2m，首排后 1.2m）；槽位 AI1=0、AI2=1、玩家=2、AI3=3 ──
 	auto GridPos = [&](int32 Slot) -> FVector
 	{
 		const int32 Row = Slot / 2;
@@ -114,6 +160,8 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetActorHiddenInGame(false);
 	Player->SetActorTickEnabled(true);
 	Player->SetShowroomMode(false);
+	// ── 玩家车准备：取消隐藏与展厅模式、自动巡游时启用自动驾驶、配置车辆（ GarageVehicle/GarageColor），应用存档升级、P16 调校滑杆、
+	//    空气动力套件与玩家驾驶偏好（FOV/转向灵敏度/驾驶辅助）；重置比赛计数并放到发车格，锁定控制 ──
 	Player->SetAutoPilot(bAutoDemo);
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
@@ -144,6 +192,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetControlsEnabled(false);
 
 	// AI opponents
+	// ── AI 对手：按难度倍率缩放技巧值，逐车配置、放到各自发车格（0/1/3）、重置比赛状态并设首目标控制点，全部锁定控制 ──
 	const float DiffSkill = GetDifficultyScale();
 	const int32 AISlots[3] = { 0, 1, 3 };
 	for (int32 i = 0; i < AIVehicles.Num() && i < 3; ++i)
@@ -169,6 +218,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 
 	// First gate marker + flare
 	const int32 FirstTarget = GetNextControlForSeq(0);
+	// ── 第一道门的检查点标记与信号弹；让玩家控制器占有玩家并设为视角目标 ──
 	World->SetCheckpointMarker(SelectedEvent, FirstTarget, true);
 	World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, FirstTarget) });
 
@@ -180,6 +230,10 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Event %d (%s) starting: laps=%d weather=%s"), SelectedEvent, *Def.Name, Def.Laps, *Def.WeatherName);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：StartFreeRide —— 进入自由驾驶（详见文件头）：重置流程为 FreeRide、隐藏 AI 车、世界切为隐藏路线/晴天/显示缓存并同步已收集位图、
+//   从存档加载选车/涂装/升级/调校/套件/玩家偏好并放到 PRIME RIDGE 枢纽锚点、解锁控制、弹 FREE RIDE 开场横幅（含已收集进度）与音效。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::StartFreeRide()
 {
 	if (!World || !Player) return;
@@ -233,6 +287,7 @@ void AFuelGameMode::StartFreeRide()
 	Player->SetTargetControl(0);
 
 	// Prime Ridge hub anchor (Event 0 is the Sinai rally map, far east of the Ridge).
+	// ── PRIME RIDGE 枢纽锚点（赛事 0 是西奈拉力地图，在 Ridge 很远的东侧）；朝向 (140,-110)，PlaceOnGround 贴地放置 ──
 	const FVector H0(0.f, -2600.f, 0.f);
 	const FVector D0 = FVector(140.f, -110.f, 0.f).GetSafeNormal();
 	Player->PlaceOnGround(H0.X, H0.Y, D0, true);
@@ -248,6 +303,7 @@ void AFuelGameMode::StartFreeRide()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride started. Caches already collected: %d"), FreeRideCaches);
 }
 
+// 函数：CycleFreeRideWeather —— 自由驾驶手动切换天气：按 晴→沙暴→雷暴→暴雪 循环，设置世界天气并弹对应标题/描述/颜色横幅与音效 ──
 void AFuelGameMode::CycleFreeRideWeather()
 {
 	if (!World) return;
@@ -262,6 +318,10 @@ void AFuelGameMode::CycleFreeRideWeather()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride weather -> %s"), *FFuelText::WeatherName(W[Next]));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：BuildStandings —— 生成实时排名列表：玩家在前、AI 依次加入，按“已完赛优先（按完赛时间升序），否则按赛程进度 RaceProgress 降序”排序；
+//   GetPlayerPlace 在列表中找玩家下标并返回 1 起始名次（找不到返回 1）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::BuildStandings(TArray<AFuelVehicle*>& Out) const
 {
 	Out.Reset();
@@ -286,6 +346,7 @@ int32 AFuelGameMode::GetPlayerPlace() const
 	return 1;
 }
 
+// 函数：GetNearestCacheInfo —— 在未收集（CollectedMask 位为 0）的缓存中找距玩家水平距离最近的一个，输出位置与距离(米)；无则返回 false ──
 bool AFuelGameMode::GetNearestCacheInfo(FVector& OutPos, float& OutDistM) const
 {
 	bool bFound = false;
@@ -307,6 +368,11 @@ bool AFuelGameMode::GetNearestCacheInfo(FVector& OutPos, float& OutDistM) const
 	return bFound;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：CheckRacerCheckpoint —— 检查点/赛段/圈数判定（对玩家与 AI 通用，详见文件头）：
+//   先判距离是否进入半径；通过后统一给 +18 氮气、计数与闪光；随后为玩家在开放拉力中计算赛段 split 与个人最佳；开放赛段 RaceSeq++
+//   到最后门则完赛；闭环 Target==0 记圈（达到圈数完赛、否则刷最佳圈），其他门 RaceSeq++；最后更新目标控制点与世界检查点标记。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 {
 	if (!V || V->bRaceFinished || !World) return;
@@ -319,9 +385,11 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	const float DX = CP.X - PP.X;
 	const float DY = CP.Y - PP.Y;
 	const bool bOpen = Def.bOpen && Def.GateControls.Num() > 0;
+	// ── 检查点触发半径：开放赛段取门半径且至少 34m；闭环起点 33m、其他门 36m；超出半径直接返回 ──
 	const float Radius = bOpen ? FMath::Max(Def.GateRadiusCm, 3400.f) : ((Target == 0) ? 3300.f : 3600.f);
 	if (DX * DX + DY * DY > Radius * Radius) return;
 
+	// ── 通过任意检查点：+18 氮气、检查点计数 +1、触发 HUD 闪光；bIsPlayer 区分是否玩家 ──
 	V->OnBoostPickup(18.f);
 	V->CheckpointCount++;
 	V->CheckpointFlash = 1.f;
@@ -329,6 +397,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 
 	// P1: per-stage split + personal-best tracking on every multi-stage Sinai event (4 / 8 / 10 stages).
 		float SplitTime = -1.f, SplitDelta = 0.f;
+		// ── P1：多赛段西奈拉力的分段成绩——每个门即一个赛段（SS1..SSn），记录本段耗时、与存档 StageBests 的差值，刷新个人最佳时差值归零 ──
 		bool bSinaiRally = (Def.bOpen && Def.GateControls.Num() >= 2 && Save);
 		if (bSinaiRally && bIsPlayer && V->RaceSeq >= 1 && V->RaceSeq <= Def.GateControls.Num())
 		{
@@ -352,6 +421,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPLIT SS%d %.2fs delta %+.2fs (best %.2fs)"), StageIdx + 1, SplitTime, SplitDelta, Save->StageBests[StageIdx]);
 		}
 		// Open point-to-point rally: every gate advances one stage, the final gate is the finish line.
+		// ── 开放点对点拉力：RaceSeq++；到达最后一道门即终点（玩家走 FinishRaceForPlayer，AI 走 FinishRacer）；否则玩家弹含 SPLIT 差值的检查点横幅、音效与粒子 ──
 		if (bOpen)
 		{
 			V->RaceSeq++;
@@ -386,6 +456,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 		return;
 	}
 
+	// ── 闭环赛道：回到起点记一圈，达到 Def.Laps 即完赛；否则重置序号、刷新最佳圈并弹 LAP 横幅与音效；非起点门则 RaceSeq++ 并弹检查点提示 ──
 	if (Target == 0)
 	{
 		V->RaceLap++;
@@ -427,6 +498,7 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	}
 }
 
+// 函数：FinishRacer —— AI 完赛：标记 bRaceFinished、记录 FinishTime、锁控制并记录日志 ──
 void AFuelGameMode::FinishRacer(AFuelVehicle* V)
 {
 	if (!V) return;
@@ -436,6 +508,11 @@ void AFuelGameMode::FinishRacer(AFuelVehicle* V)
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] AI %s finished in %.2fs"), *V->GetDriverName(), RaceTime);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FinishRaceForPlayer —— 玩家完赛结算（详见文件头）：锁所有车控制并外推未完赛 AI 用时 → 清检查点/信号弹 → 记录成绩到 TopTimes
+//   前 5 并计算名次 → 更新个人最佳 → 计算金/银/铜奖牌与奖金、写回最佳奖牌、累加积分 → 生成排名结果列表 → 记录名次、保存 →
+//   切 Results 流程/页面、玩家进入展厅展示、播完赛音效并输出结果日志。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::FinishRaceForPlayer()
 {
 	if (!Player || !World || !Save) return;
@@ -453,6 +530,7 @@ void AFuelGameMode::FinishRaceForPlayer()
 			const float Ratio = (Def.bOpen && Def.GateControls.Num() > 0)
 				? FMath::Clamp(AI->RaceProgress / (float)Def.GateControls.Num(), 0.08f, 0.99f)
 				: (Def.Laps > 0 ? FMath::Clamp(AI->RaceProgress / (float)(Def.Laps * FMath::Max(1, Def.ControlMeters.Num() - 1)), 0.08f, 0.99f) : 0.5f);
+			// ── P1：未完赛 AI 不再显示 ON TRACK，按进度比例外推预计完赛时间（开放=已过门数比例，闭环=进度 / 圈数×每圈门数，夹 8%..99%）──
 			AI->FinishTime = RaceTime / Ratio;
 			AI->bRaceFinished = true;
 		}
@@ -465,6 +543,7 @@ void AFuelGameMode::FinishRaceForPlayer()
 	if (Save)
 	{
 		FFuelGraphics::EnsureValid(Save);
+		// ── P1/P2：本地成绩榜（每存档保留最快 5 次，升序），记录本次名次 LastResultLocalRank（未进前 5 记 0）──
 		Save->TopTimes.Add(RaceTime);
 		Save->TopTimes.Sort();
 		LastResultLocalRank = Save->TopTimes.Find(RaceTime) + 1;
@@ -477,6 +556,7 @@ void AFuelGameMode::FinishRaceForPlayer()
 	bLastNewBest = (PrevBest < 0.f) || (RaceTime < PrevBest);
 	if (bLastNewBest && Save->BestTimes.IsValidIndex(SelectedEvent)) Save->BestTimes[SelectedEvent] = RaceTime;
 
+	// ── 奖牌与奖金：金牌=全额 RewardGold、银牌 65%、铜牌 40%、无牌 20% 参与奖；刷新最佳奖牌并累加积分 ──
 	int32 Medal = 0;
 	float Reward = Def.RewardGold * 0.2f;
 	if (RaceTime <= Def.ParGold) { Medal = 3; Reward = Def.RewardGold; }
@@ -503,6 +583,7 @@ void AFuelGameMode::FinishRaceForPlayer()
 	LastResultPlace = GetPlayerPlace();
 	SaveProfile();
 
+	// ── 切到结算流程/页面，清 GO 闪光、横幅与蜂鸣状态，玩家车进入展厅展示模式，播放完赛音效 ──
 	Flow = EFuelFlow::Results;
 	Page = EFuelPage::Results;
 	GoFlash = 0.f;
@@ -517,6 +598,10 @@ void AFuelGameMode::FinishRaceForPlayer()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RESULT event=%d time=%.2f place=%d medal=%d reward=%.0f newBest=%d"), SelectedEvent, LastResultTime, LastResultPlace, LastResultMedal, LastResultReward, bLastNewBest ? 1 : 0);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：UpdateRace —— 比赛每帧更新（详见文件头）：计时与闪光衰减 → 每位车手计算进度并检查检查点 → 车车碰撞分离与冲量/火花/车损 →
+//   维护玩家逆行计时。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::UpdateRace(float Dt)
 {
 	if (!Player) return;
@@ -538,6 +623,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 		const FVector CP = FFuelTracks::ControlPosCm(SelectedEvent, Target);
 		const FVector PP = V->GetActorLocation();
 		const float Dist = FVector2D::Distance(FVector2D(PP.X, PP.Y), FVector2D(CP.X, CP.Y));
+		// ── 赛程进度：到下一控制点距离在 320m 内按线性给 0..0.96 的比例；RaceProgress=开放(赛段+比例) / 闭环(圈×N+序号+比例) ──
 		const float Frac = FMath::Clamp(1.f - Dist / 32000.f, 0.f, 0.96f);
 		V->RaceProgress = Def.bOpen ? ((float)V->RaceSeq + Frac) : ((float)V->RaceLap * N + (float)V->RaceSeq + Frac);
 		CheckRacerCheckpoint(V);
@@ -546,6 +632,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 
 	// P1: vehicle-to-vehicle contact. Two 2D capsules (2.35 m) push apart with momentum transfer, sparks, camera
 	// shake and a little body damage for the player; AI keep racing normally.
+	// ── P1：车与车接触——两两遍历所有车手，用 2D 胶囊（最小中心距 2.5m）做硬分离并交换动量 ──
 	CarContactCooldown = FMath::Max(0.f, CarContactCooldown - Dt);
 	for (int32 I = 0; I < Racers.Num(); ++I)
 	{
@@ -560,6 +647,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 			FVector D = PB - PA; D.Z = 0.f;
 			// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
 	// penetration 50/50 between both cars before applying the velocity impulse. Player<->AI and AI<->AI alike.
+		// ── 硬性重叠分离：每帧任意速度下（含静止重叠）把穿透量 50/50 分摊给两车（单帧最多 45cm/2），防止车辆互相穿模 ──
 		const float Dist0 = D.Size();
 		const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter (no visual overlap)
 		if (Dist0 >= MinD) continue;
@@ -580,6 +668,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 			A->ApplyExternalPush(-Nrm, 0.6f, 0.f);
 			B->ApplyExternalPush(Nrm, 0.6f, 0.f);
 		}
+		// ── 相对速度 >1.2m/s 且冷却已过（0.35s）：中点产生火花粒子；涉及玩家且 >3m/s 时按速度加车身损伤 ──
 		if (CarContactCooldown <= 0.f && RelSpeed > 1.2f)
 		{
 			CarContactCooldown = 0.35f;
@@ -593,14 +682,20 @@ void AFuelGameMode::UpdateRace(float Dt)
 	// Track wrong-way timer (used for HUD flash severity)
 	if (Player)
 	{
+		// ── 逆行计时：用于 HUD 警示闪烁强度 ──
 		WrongWayTime = Player->bWrongWay ? WrongWayTime + Dt : 0.f;
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：UpdateFreeRide —— 自由驾驶每帧：P1 90 秒冲刺倒计时与结算（收集数 = 当前已收集位数 - 起始位数，刷新 FreeRideSprintBest）；
+//   同步世界缓存已收集位图；检测玩家与每个未收集缓存水平距离 <25m 即收集：置位、CollectCache、计数、+250 积分、保存、粒子、音效与横幅。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::UpdateFreeRide(float Dt)
 {
 	if (!World || !Player || !Save) return;
 	// P1: 90 s free-ride sprint timer (most caches secured before the clock hits zero).
+	// ── P1：90 秒自由冲刺计时：每秒递减，到 0 结算本次收集数、刷新最佳、保存并弹 SPRINT COMPLETE 横幅 ──
 	if (bSprintActive)
 	{
 		SprintTimeLeft -= Dt;
@@ -625,6 +720,7 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 		if (Save->CollectedMask & (1 << i)) continue;
 		const FVector D = Caches[i] - PP;
 		const float D2 = D.X * D.X + D.Y * D.Y;
+		// ── 拾取判定：水平距离 <2500cm（25m）即收集该缓存：更新位图/世界视觉、计数、+250 积分、保存、粒子与音效，并弹横幅（全部 12 个时提示完成）──
 		if (D2 < 2500.f * 2500.f)
 		{
 			Save->CollectedMask |= (1 << i);
@@ -641,6 +737,11 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：Tick —— GameMode 主循环（详见文件头）：Dt 夹到 0.05s；推进 HudBlink/横幅/GO 计时；Loading 时只跑 TickLoading；Countdown 时先门控
+//   预热武装再递减倒计时（每秒蜂鸣）并在归零转入 Racing；Racing 跑 UpdateRace（照片巡游类跳过）；FreeRide 跑 UpdateFreeRide；
+//   检测 24 小时天气表自动切变并弹锋面横幅；最后自动巡游驱动 TickAutoDemo。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -650,6 +751,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	if (GoFlash > 0.f) GoFlash = FMath::Max(0.f, GoFlash - Dt);
 
 	// P5: the loading screen owns the frame while the world is half-built; keep the gameplay flow out of Tick.
+	// ── P5：加载中由加载界面主导帧（世界处于半构建状态），不跑玩法流程；自动巡游仍继续驱动截图巡游 ──
 	if (Flow == EFuelFlow::Loading)
 	{
 		TickLoading(Dt);
@@ -659,6 +761,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 
 	if (Flow == EFuelFlow::Countdown && Player)
 	{
+		// ── P7：倒计时预热门控（加载界面仍覆盖起跑网格）：TickEntryGate(warmup) 通过后才武装倒计时并重置为 3.9s/数字 3 ──
 		if (!bCountdownArmed)
 		{
 			// P7: warmup gate over the start-grid view (the loading screen keeps covering the frame, see DrawFlow).
@@ -672,6 +775,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				UE_LOG(LogTemp, Log, TEXT("[FuelRace] COUNTDOWN armed: track loaded + rendered (gate jobs=%d)"), GetEntryGateJobs());
 			}
 		}
+		// ── 倒计时递减：整数秒切换时播放蜂鸣；归零转入 Racing、清比赛用时、GO 闪光 1.25s、解锁玩家与 AI 控制、弹 GO 横幅与完赛音效 ──
 		if (bCountdownArmed)
 		{
 			CountdownTime -= Dt;
@@ -682,6 +786,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				PlayUISound(TEXT("SFX_UIBump"), 0.85f);
 			}
 			CountdownInt = NewInt;
+			// ── 倒计时结束：进入比赛流程（Flow=Racing），开放所有车辆控制，弹 GO! 横幅 ──
 			if (CountdownTime <= 0.f)
 			{
 				Flow = EFuelFlow::Racing;
@@ -700,6 +805,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Deterministic photo tours teleport the player across the whole route; running the race logic then fired the finish
 		// (SS9 -> RESULT -> Results flow) and froze the tour at shot 9. The tour keeps its own pacing, so skip race updates.
+		// ── 照片/昼夜/风场/摆件巡游会把玩家瞬移穿过整条路线，若跑比赛逻辑会误触发完赛并冻结巡游，故这些模式跳过 UpdateRace ──
 		if (!(bAutoDemo && (AutoMode == 4 || AutoMode == 14 || AutoMode == 17 || AutoMode == 18))) UpdateRace(Dt);
 	}
 	else if (Flow == EFuelFlow::FreeRide)
@@ -710,6 +816,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	// Auto weather shifts from the 24h timetable: announce with a front-arrival banner (photo tours stay clean).
 	if (World)
 	{
+		// ── 24 小时天气表自动切变播报：世界当前天气与上次播报不同且处于自由驾驶/赛事流程（非自动巡游）时弹“锋面到达”横幅（含抓地力提示）──
 		const EFuelWeather WNow = World->GetWeather();
 		if (WNow != LastAnnouncedWeather)
 		{

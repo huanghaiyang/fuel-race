@@ -1,3 +1,29 @@
+// ============================================================================
+// 文件：FuelSinaiScatter.cpp
+// 所属模块：西奈地图（道具/装饰构建 + PolyForge/Poly Haven FH 外部散布资源材质装配）
+// 文件职责：
+//   1. FuelFHCalib 命名空间：包含由 Tools/calibrate_fh_albedo.py 生成的每贴图线性反照率增益表
+//      FuelFHAlbedoGain.inl（GFHAlbedoGain），GainFor(TexName) 查表（忽略大小写，未命中回退 1.0）。
+//      P21：扫描反照率偏暗（线性均值 0.02-0.29）对比 0.70 的沙地会渲染成黑影，用 AlbedoGain 把每张贴图拉到同一曝光区间，
+//      不改动源贴图/uasset。
+//   2. BuildScultaProps()（P11 起退役保留，不再被调用）：旧版 Sculta 摆件布置——发车区围场（油桶/工具箱/警示牌/路障等）
+//      + 各赛段起步锥桶渐缩、急弯外侧 W 型护栏、反光柱/指示牌、路边零散道具 + 9 个关卡门两侧沙袋/警示三角/护栏/应急灯，
+//      最终经 SpawnPropISM 合批为 ISM。P14 用户要求移除赛道旁路灯与摆件后不再调用，仅保留代码备查。
+//   3. BuildDecor()：P14 起唯一的装饰入口——直接调用 BuildDesertScatter()（老的仙人掌行/路肩碎石/PolyForge 走廊散布已删），
+//      由 P24 动态散布流式框架负责（InitScatterStream → Tick 按相机周围分格生成/分级/回收）。
+//   4. CreateFHScatterComponent()：为 SM_FH_* 外部网格创建 UHierarchicalInstancedStaticMeshComponent（HISM）并装配材质：
+//      - 每材质槽一个 MID（缓存于 MIDCache）：槽 0 用 T_FH_<Name>_diff，其余槽用 <BaseTex>1,2...；多分体变体 SM_FH_<Name>V<k>
+//        通过 TexBaseOverride 复用父模型图集；
+//      - 如果存在 T_FH_*_alpha 贴图或调用方指定 bFoliage → 使用植被母材质 M_SinaiFoliage（带 alpha 裁剪、双面），
+//        P28：树叶片槽走此通道，避免不透明黑片（远景“只看得到树干”问题）；
+//      - 否则走地面母材质 M_SinaiGround（MakeSurfaceMID 统一 PBR：diff / _N / _arm，其中 _arm R=粗糙度 G=AO B=金属度）；
+//      - 所有 MID 设置 AlbedoGain=FuelFHCalib::GainFor(TexName)、AOStrength=0.45、AOCavity（植被 0.08 / 岩石 0.06）；
+//        植被额外设 UVScale=1、Tint=白色，并绑定 Tex / NormalTex / AlphaTex / RoughTex(ARM)；
+//      - 组件：Movable、无碰撞（碰撞由流式碰撞槽另建）、不产生重叠事件、按 bCastShadow 投影；
+//        SetCullDistances(0, CullCm) 启用视锥簇裁剪 + 组件最大绘制距离；追加到 SinaiISMs 统一管理。
+//   5. BuildDesertScatter()：P24 动态散布入口，仅调用 InitScatterStream() 准备运行时生成器（实际生成见 FuelSinaiScatterStream.cpp）。
+// ============================================================================
+
 // Sinai desert rally map (Event 0) — every builder and runtime state that belongs to THIS map only.
 // Extracted from FuelWorld.cpp so each map lives in its own file / actor. AFuelWorld keeps shared services
 // (prop factory SpawnPropAt/ApplyPalette, scene collider registry, lighting, weather, sandstorm, particles).
@@ -30,10 +56,12 @@
 // Tools/calibrate_fh_albedo.py). The raw scan albedos are dark (linear mean 0.02-0.29) against a 0.70 sand
 // ground, so under the desert exposure they rendered as black silhouettes; the gain lifts each map into the
 // same exposure range without touching the source textures / uassets.
+// ── 外部扫描贴图反照率标定（P21）：内联生成的增益表 + 按贴图名查询增益 ──
 namespace FuelFHCalib
 {
 #include "FuelFHAlbedoGain.inl"
 
+	// 函数：FuelFHCalib::GainFor —— 按贴图名查线性反照率增益（忽略大小写），未收录贴图返回 1.0 ──
 	static float GainFor(const FString& TexName)
 	{
 		for (const FFHAlbedoGainRow& R : GFHAlbedoGain)
@@ -44,6 +72,15 @@ namespace FuelFHCalib
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildScultaProps（P11 起退役保留，不再被调用）
+// 作用：旧版 Sculta 道具摆件布置（P14 已从 BuildDecor 移除，仅留作代码备查）。
+// 流程：局部 Put 世界坐标（地形网格高度 + 下沉，Z<30cm 判为海面跳过）→ 发车区围场按“起点后 11.5m、右 15m”为原点
+//   以 Park(前向m, 右向m, 偏航, 缩放, 下沉) 布置油桶/工具箱/警示牌/路障等 → 每个赛段：起步 5..30m 两侧每 3.2m 锥桶、
+//   急弯外侧（方向叉积 |Cross|≥0.17）每 9m 一排 4 节 W 型护栏（间隔 1.96m）、每 58m 交替两侧反光柱/指示牌、路肩外
+//   1.9..4.4m 随机散布道具池（35% 概率再追加一个随从物件）→ 9 个关卡门两侧对称摆沙袋/三角警示/红色 A 字架/水马/爆闪灯
+//   → 按网格名合并为 TMap<FString, TArray<FTransform>>，逐个 SpawnPropISM 提交并打印 [FR-SCULTA] 统计。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildScultaProps()
 {
 	if (!Host) return;
@@ -53,17 +90,21 @@ void AFuelSinaiMap::BuildScultaProps()
 	TMap<FString, TArray<FTransform>> X;
 	auto GroundZ = [](const FVector& P) { return FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y); };
 	// Put: world position (XY cm, Z evaluated on the terrain mesh), yaw, uniform scale, optional sink in cm.
+	// ── Put 局部函数：把实例加入 X[网格名]，Z 取地形网格高度并下沉 SinkCm；Z<30cm 视为海面/水下直接丢弃（防浮空/防沉海）──
 	auto Put = [&X, &GroundZ](const TCHAR* Mesh, const FVector2D& XY, float YawDeg, float Scale, float SinkCm = 2.f, float Pitch = 0.f, float Roll = 0.f)
 	{
 		const float Z = GroundZ(FVector(XY.X, XY.Y, 0.f));
+		// ── 低于水位线的位置不摆放 ──
 		if (Z < 30.f) return; // sea / below water line
 		X.FindOrAdd(FString(Mesh)).Add(FTransform(FRotator(Pitch, YawDeg, Roll), FVector(XY.X, XY.Y, Z - SinkCm), FVector(Scale)));
 	};
 	FFuelSinaiRouteSampler RS; RS.Init(0);
+	// ── 固定随机种子 90211 保证每次构建布局一致 ──
 	FRandomStream Rng(90211);
 
 	// ------------------------------------------------------------ paddock / service park at the start line
 	{
+		// ── 围场原点：Event 0 起点控制点后方 11.5m、右侧 15m 处，按起点方向坐标轴布置 ──
 		const FVector P0 = FFuelTracks::ControlPosCm(0, 0);
 		const FVector D0 = FFuelTracks::ControlDir(0, 0).GetSafeNormal2D();
 		const FVector R0 = RightOf(D0);
@@ -132,6 +173,7 @@ void AFuelSinaiMap::BuildScultaProps()
 		if (Len < 40.f) continue;
 		const float HWm = FFuelTerrain::SinaiRoadHalfWidthCm(Stage) * 0.01f;
 		// (1) cone taper at the stage start, both shoulders
+		// ── (1) 赛段起步 5..30m 两侧每 3.2m 一个交通锥，形成渐缩导流 ──
 		for (float At = 5.f; At < 30.f; At += 3.2f)
 		{
 			for (int32 Side = -1; Side <= 1; Side += 2)
@@ -147,6 +189,7 @@ void AFuelSinaiMap::BuildScultaProps()
 			RS.PosAt(Stage, At, &D1, 0.f);
 			RS.PosAt(Stage, At + 10.f, &D2, 0.f);
 			const float Cross = FVector::CrossProduct(D1, D2).Z;
+			// ── (2) 护栏：仅布置在较急弯道（前后 10m 方向叉积 |Cross|≥0.17）的外侧（Side=±1），每 9m 一排 4 节 W 型护栏（间隔 1.96m，路缘外 1.55m）──
 			if (FMath::Abs(Cross) < 0.17f) continue;
 			const int32 Side = (Cross > 0.f) ? 1 : -1; // outside of the bend
 			const float Yaw = YawOf(D1) + 90.f;
@@ -174,6 +217,7 @@ void AFuelSinaiMap::BuildScultaProps()
 			}
 		}
 		// (4) roadside scatter: tyres, concrete, drums, barriers, warning signage
+		// ── (4) 路旁散布道具池：锥桶/混凝土块/防撞柱/轮胎/沙袋/路障/警示牌等 16 种；路缘外 1.9..4.4m，间隔 8.5..15m，35% 概率追加随从物件 ──
 		static const TCHAR* Scatter[] = {
 			TEXT("SM_Prop_GreenCone"), TEXT("SM_Prop_ConcreteBlock"), TEXT("SM_Prop_ConcreteBollard"), TEXT("SM_Prop_ConcreteJerseyLow"),
 			TEXT("SM_Prop_OldTire"), TEXT("SM_Prop_TireStack"), TEXT("SM_Prop_RustWheel"), TEXT("SM_Prop_Sandbag"),
@@ -197,6 +241,7 @@ void AFuelSinaiMap::BuildScultaProps()
 		}
 		}
 	// stage gates share the single Sinai route (index 0) -> dress both sides of every gate once
+	// ── 关卡门装饰：Stage 0 共享同一条路线，9 个门（B=1..9）两侧 ±11m 摆沙袋、警示三角、A 字护栏、水马、爆闪灯 ──
 	for (int32 B = 1; B <= 9; ++B)
 	{
 		const int32 Ctrl = FFuelTracks::GateControl(0, B - 1);
@@ -220,11 +265,17 @@ void AFuelSinaiMap::BuildScultaProps()
 	int32 Total = 0, Meshes = 0;
 	for (auto& KV : X)
 	{
+		// ── 提交：按网格名逐个创建 ISM 并打印 [FR-SCULTA] ISM 数与实例总数 ──
 		if (SpawnPropISM(*KV.Key, KV.Value)) { ++Meshes; Total += KV.Value.Num(); }
 	}
 	UE_LOG(LogTemp, Display, TEXT("[FR-SCULTA] prop ISMs=%d instances=%d"), Meshes, Total);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildDecor
+// 作用：西奈地图装饰构建入口（P14 起只做动态散布；P14 规则：植物与碎石只放在低洼处并沿洼地形状密集摆放，
+//   最深的封闭洼地加棕榈林；薄壳扫描悬崖 SM_FH_NamaqualandCliff01/02 不再放置；老的路边仙人掌行/路肩碎石/PolyForge 走廊散布已移除）。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildDecor()
 {
 	if (!Host) return;
@@ -234,6 +285,7 @@ void AFuelSinaiMap::BuildDecor()
 	//   2. the scanned thin-shell cliffs (SM_FH_NamaqualandCliff01/02) are no longer placed anywhere.
 	// The old roadside cactus rows, the shoulder pebble ISM and the PolyForge corridor scatter are gone, so nothing
 	// hovers over the stages any more.  BuildScultaProps() stays retired (P11).
+	// ── 交给 P24 动态散布（InitScatterStream 准备生成器，Tick 内按相机周围分格流式生成）──
 	BuildDesertScatter();
 }
 
@@ -246,25 +298,43 @@ void AFuelSinaiMap::BuildDecor()
 //   * UHierarchicalInstancedStaticMeshComponent batches with SetCullDistances -> cluster (view-frustum) culling
 //     plus per-component max draw distance for far-away instances.
 // =================================================================================================
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::CreateFHScatterComponent
+// 作用：为一个 SM_FH_* 外部散布网格创建并注册 HISM（分层实例化网格组件）及全部材质槽的 MID。
+// 参数：MeshName —— 网格名（不含 SM_ 前缀亦按 FuelSinaiLocal::MeshPath 拼接）；
+//   TexCount —— 贴图套数（0=base，1=base+1 ...）；bFoliage —— 是否强制走植被双面镂空母材质；
+//   CullCm —— 组件最大绘制/裁剪距离（cm）；bCastShadow —— 是否投影；TexBaseOverride —— 多分体变体复用父模型图集时的贴图基名。
+// 返回：创建成功的 HISM；网格或母材质加载失败返回 nullptr。
+// 流程：加载网格 → 懒加载 M_SinaiGround / M_SinaiFoliage 母材质 → NewObject HISM 并注册、挂到 SceneRoot、Movable、关碰撞、
+//   不产生重叠、设投影 → 逐材质槽算贴图名（右去 6 字符的 Name → T_FH_<Name>_diff[<k>]）→ 若为叶片槽（存在 _alpha 贴图）
+//   或 bFoliage 走 M_SinaiFoliage（MIDCache 缓存，绑定 Tex/_N/_alpha/_arm、UVScale=1、Tint=白、AlbedoGain、AOStrength、
+//   AOCavity），否则走 MakeSurfaceMID(M_SinaiGround)（fh| 前缀缓存，同样设 AlbedoGain/AOStrength/AOCavity）→
+//   SetCullDistances(0, CullCm) → 登记到 SinaiISMs → 返回。
+// ----------------------------------------------------------------------------
 UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow, const TCHAR* TexBaseOverride)
 {
 	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
+	// ── 网格缺失：打印告警并返回 ──
 	if (!SM)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[FuelRace] Missing FH scatter mesh: %s"), MeshName);
 		return nullptr;
 	}
+	// ── 母材质懒加载：地面/通用 PBR 母材质 M_SinaiGround，植被 M_SinaiFoliage（P28：大树叶片槽也走它，见下方 alpha 探测）──
 	if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
 	// P28: FoliageMaster is also used for the leaf slots of the big trees (see the per-slot alpha probe below).
 	UMaterialInterface* FoliageMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!FoliageMaster && !GroundMaster) return nullptr;
 
+	// ── 创建 HISM：注册并挂到 SceneRoot；Movable 以便流式加载时增删实例，不参与物理碰撞（碰撞由流式碰撞槽另建）──
 	UHierarchicalInstancedStaticMeshComponent* HISM = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None);
 	AddInstanceComponent(HISM);
 	HISM->SetupAttachment(SceneRoot);
 	HISM->RegisterComponent();
 	HISM->SetStaticMesh(SM);
+	// ── 设为可移动，便于动态散布运行时按需增删实例 ──
 	HISM->SetMobility(EComponentMobility::Movable);
+	// ── 网格本身不要碰撞/重叠事件（碰撞由动态碰撞体槽单独处理），是否投影由 bCastShadow 决定 ──
 	HISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HISM->SetGenerateOverlapEvents(false);
 	HISM->SetCastShadow(bCastShadow);
@@ -273,6 +343,7 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	// P27: split multi-specimen glb variants (SM_FH_<Name>V<k>) carry TexBaseOverride = T_FH_<Parent>_diff so they
 	// keep sampling their parent model's atlas (the variant FBX re-uses the parent material slots).
 	const FString ShortName = FString(MeshName);
+	// ── 贴图基名：默认 T_FH_<Name>_diff（RightChop(6) 去掉 SM_FH_ 前缀）；变体（P27 多分体 glb）用 TexBaseOverride 复用父图集 ──
 	const FString BaseTex = (TexBaseOverride && *TexBaseOverride)
 		? FString(TexBaseOverride)
 		: FString::Printf(TEXT("T_FH_%s_diff"), *ShortName.RightChop(6));
@@ -284,8 +355,10 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		// P28: a tree leaf slot is a leaf-card atlas painted on black (T_FH_<..>_alpha exists only for those).
 		// Without the cut-out mask the cards drew as opaque black quads, so distant trees looked bare ("只渲染树干
 		// 不渲染叶片").  Any slot with an alpha map is routed through the masked two-sided foliage master.
+		// ── P28 叶片槽判定：该槽贴图存在 _alpha 蒙版 → 说明是叶片卡（黑底镂空图集），必须走带 alpha 裁剪的双面植被母材质；否则会画成不透明黑片（远景树“没叶子”）──
 		const bool bLeafSlot = FoliageMaster && LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s_alpha.%s_alpha"), *TexName, *TexName), nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
 		UMaterialInstanceDynamic* MID = nullptr;
+		// ── 植被通道：MIDCache 键 fhf|<TexName>，缓存命中直接复用，否则新建 MID 并绑定 Tex/NormalTex/AlphaTex/RoughTex(ARM) ──
 		if (FoliageMaster && (bFoliage || bLeafSlot))
 		{
 			const FString Key = FString::Printf(TEXT("fhf|%s"), *TexName);
@@ -297,17 +370,20 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 				{
 					return LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *N, *N), nullptr, LOAD_NoWarn | LOAD_Quiet);
 				};
+				// ── 绑定基础色 / 法线 / 蒙版 / ARM 贴图（不存在则跳过，材质用默认值）──
 				if (UTexture* T = LoadTex(TexName)) MID->SetTextureParameterValue(TEXT("Tex"), T);
 				if (UTexture* N = LoadTex(TexName + TEXT("_N"))) MID->SetTextureParameterValue(TEXT("NormalTex"), N);
 				if (UTexture* A = LoadTex(TexName + TEXT("_alpha"))) MID->SetTextureParameterValue(TEXT("AlphaTex"), A);
 				// P12: per-model ARM map (R=roughness, G=AO, B=metallic) instead of the flat 0.85 roughness
 				if (UTexture* RT = LoadTex(TexName + TEXT("_arm"))) MID->SetTextureParameterValue(TEXT("RoughTex"), RT);
+				// ── 植被：UVScale=1（贴图按模型UV直接采样）、Tint=白、AlbedoGain 校准、AO 强度 0.45、AOCavity 0.08 ──
 				MID->SetScalarParameterValue(TEXT("UVScale"), 1.f);
 				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
 				// P21: lift the dark scan albedo into the desert exposure range + keep AO from crushing foliage to black
 				MID->SetScalarParameterValue(TEXT("AlbedoGain"), FuelFHCalib::GainFor(TexName));
 				MID->SetScalarParameterValue(TEXT("AOStrength"), 0.45f);
 				MID->SetScalarParameterValue(TEXT("AOCavity"), 0.08f);
+				// ── 缓存并登记 MID 防止被 GC ──
 				MIDCache.Add(Key, MID);
 				MapMIDs.Add(MID);
 			}
@@ -315,6 +391,7 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		else
 		{
 			const FString Key = FString::Printf(TEXT("fh|%s"), *TexName);
+			// ── 岩石/道具通道：MakeSurfaceMID 基于 M_SinaiGround 生成 PBR MID（键 fh|<TexName>），显式设置 AlbedoGain 校准与更轻的 AO（0.45 / AOCavity 0.06）──
 			MID = MakeSurfaceMID(GroundMaster, *TexName, *Key, 1.0f);
 			// P21: same albedo calibration for rocks / props on M_SinaiGround + lighter AO so crevices keep detail
 			if (MID)
@@ -327,11 +404,18 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		if (MID) HISM->SetMaterial(Slot, MID);
 	}
 
+	// ── 视锥簇裁剪 + 组件最大绘制距离（cm），登记到 SinaiISMs ──
 	HISM->SetCullDistances(0, FMath::RoundToInt(CullCm)); // view-frustum cluster culling + max draw distance
 	SinaiISMs.Add(HISM);
 	return HISM;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildDesertScatter
+// 作用：P24 动态散布入口（用户：“物体改为动态生成！密集一些！！”）。40km 地图不再加载时烘焙约 10.7 万个静态实例，
+//   只初始化运行时散布流（InitScatterStream）；之后由 AFuelSinaiMap::Tick 围绕相机按帧预算生成分格、按距离重新分级
+//   （近密 / 中 / 远剪影）并回收车后的格子，把全部实例预算花在玩家周围；具体分格/LOD/密度表见 FuelSinaiScatterStream.cpp。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildDesertScatter()
 {
 	// P24 (user: "物体改为动态生成！密集一些！！"): the 40 km map is no longer baked with ~107k static scatter
@@ -340,5 +424,6 @@ void AFuelSinaiMap::BuildDesertScatter()
 	// far silhouette) as the car approaches and releases them behind.  The whole instance budget is now spent
 	// around the player instead of spread thinly over 1,600 km^2, so the scenery is far denser where it counts
 	// (see FuelSinaiScatterStream.cpp for the cell / LOD / density tables).
+	// ── 初始化动态散布流（不在此处生成任何实例）──
 	InitScatterStream();
 }

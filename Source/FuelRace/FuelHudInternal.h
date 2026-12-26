@@ -1,3 +1,24 @@
+// ============================================================================
+// 文件：FuelHudInternal.h
+// 所属模块：HUD / 菜单界面绘制基础设施（仅被 FuelHud*.cpp 包含的内部头文件）
+// 文件职责：
+//   提供基于 UCanvas 的原生绘制（不依赖任何贴图资产，除少量界面图）所需的调色板与绘图工具：
+//   - 命名空间 HC：HUD 调色板（Paper 纸白、Dim 次亮、Faint 淡灰、Orange 橙、Cyan 青、Ink 墨黑、Red 红、Gold 金、Silver 银、
+//     Bronze 铜、Green 绿）；
+//   - 颜色/文本工具：WithA（缩放透明度）、LerpC（线性插值）、Tracked（字间距加宽的小标题）、FormatInt（千分位整数）、
+//     MedalColor/MedalName（金/银/铜牌/无奖牌颜色与名称）；
+//   - 结构体 FFuelHudPainter：HUD 画家对象，持有 UCanvas* 与按 1920×1080 设计稿的缩放系数 S（DW/DH 为设计空间尺寸），
+//     所有坐标均以设计单位传入、内部乘 S 输出到画布；提供 MakeFont/Measure/TextW（Slate 字体测量，支持 Light..Black/Mono 字重）、
+//     Tile/Image（纯色/贴图矩形）、Line/Disc/Ring（线/圆/圆环）、Text（带阴影文本，支持左/中/右对齐）、
+//     GradHorizontal/GradVertical（逐顶点渐变三角带）、AddTri/FlushTris（把三角加入批次并一次提交）、
+//     RoundPath/RoundFill/RoundStroke/SoftShadow/GlassCard（P15 圆角“玻璃”卡片体系）、CapsuleBar（胶囊进度条）、
+//     ArcBand（粗圆弧带）、Poly/Diamond/Glow（多边形/菱形/径向光晕）、Panel（菜单/HUD 通用卡片，带竖向高光）；
+//   - 自由函数：WrapText（贪心换行：拉丁词按空格断、CJK 按字断，行首禁则标点粘连前一单元，超长词硬断）、KeyCap（按键提示小胶囊）、
+//     LegendWidth（图例条总宽，用于居中）、DrawWeatherIcon（程序化天气图标：晴/沙暴/雷暴/暴雪）、DrawBrand（标题品牌角标）、
+//     DrawProfile（右上角积分与奖牌数）、DrawWeatherChip（实时天气卡片：图标、时间、天气名、抓地力百分比与进度条）、
+//     DrawEventRouteMap（赛事路线小地图：网格、路线双层描边、控制点编号、起点/终点脉冲标记）。
+// ============================================================================
+
 #pragma once
 #include "FuelPlayerController.h"
 #include "FuelGameMode.h"
@@ -19,6 +40,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "Misc/Paths.h"
 
+// ── 命名空间 HC：HUD 全局调色板（纸白/次亮/淡灰/橙/青/墨黑/红/金/银/铜/绿）──
 namespace HC
 {
 	const FLinearColor Paper(0.94f, 0.955f, 0.97f, 1.f);
@@ -34,13 +56,16 @@ namespace HC
 	const FLinearColor Green(0.36f, 0.95f, 0.50f, 1.f);
 }
 
+// 函数：WithA —— 返回颜色 C 但阿尔法乘以 A（用于按透明度生成雾化/半透明变体）──
 inline FLinearColor WithA(const FLinearColor& C, float A) { return FLinearColor(C.R, C.G, C.B, C.A * A); }
 
+// 函数：LerpC —— 两个线性颜色按 T 线性插值 ──
 inline FLinearColor LerpC(const FLinearColor& A, const FLinearColor& B, float T) { return FMath::Lerp(A, B, T); }
 
 
 
 // P15: wide letter-spacing for short caps labels ("ELAPSED" -> "E L A S P E D"-style tracking; CJK gets thin air too).
+// 函数：Tracked —— P15：在小标题字母间插入空格做加宽字距（如 "ELAPSED" → "E L A S P E D"，中文同样留有呼吸感）──
 inline FString Tracked(const FString& Str)
 {
 	FString Out;
@@ -53,6 +78,7 @@ inline FString Tracked(const FString& Str)
 	return Out;
 }
 
+// 函数：FormatInt —— 整数转带千分位逗号的字符串（支持负数）──
 inline FString FormatInt(int32 Value)
 {
 	FString S = FString::FromInt(FMath::Abs(Value));
@@ -61,6 +87,7 @@ inline FString FormatInt(int32 Value)
 	return S;
 }
 
+// 函数：MedalColor / MedalName —— 奖牌数 3/2/1 → 金/银/铜牌颜色，其余返回半透明纸白与“无奖牌”本地化名称 ──
 inline FLinearColor MedalColor(int32 M)
 {
 	if (M >= 3) return HC::Gold;
@@ -77,6 +104,7 @@ inline FString MedalName(int32 M)
 	return FFuelLoc::T(TEXT("FINISHED  //  NO MEDAL"));
 }
 
+// ── 结构体 FFuelHudPainter：HUD/菜单画家的全部绘制方法（设计空间 1920×1080，S 为实际分辨率适配缩放）──
 struct FFuelHudPainter
 {
 	UCanvas* Canvas = nullptr;
@@ -85,6 +113,7 @@ struct FFuelHudPainter
 	float DH = 1080.f;
 	FString FontDir;
 
+	// 函数：Init —— 绑定画布并计算缩放 S = min(宽/1920, 高/1080)，DW/DH 为缩放后的设计空间宽高；FontDir 指向引擎字体目录 ──
 	void Init(UCanvas* InCanvas)
 	{
 		Canvas = InCanvas;
@@ -96,6 +125,8 @@ struct FFuelHudPainter
 		FontDir = FPaths::EngineContentDir() / TEXT("Slate/Fonts");
 	}
 
+	// 函数：MakeFont —— 按字重（0 Light / 1 Regular / 2 Medium / 3 Bold / 4 Black / 5 BoldCondensed / 6 Mono）与像素大小构造
+	//   Slate 字体（实际字号 Px*0.72*S，CoreStyle 默认复合字体带 Roboto 字族）──
 	FSlateFontInfo MakeFont(float Px, int32 Weight) const
 	{
 		// CoreStyle's default composite font ships with Roboto typefaces (Regular/Bold/Black/...).
@@ -114,6 +145,7 @@ struct FFuelHudPainter
 		return FCoreStyle::GetDefaultFontStyle(FName(Face), FMath::Max(4.f, Px * 0.72f * S));
 	}
 
+	// 函数：Measure / TextW —— 用 Slate 字体测量服务测算字符串在设计空间的宽高 / 宽度（结果除以 S 换算回设计单位）──
 	FVector2D Measure(const FString& Str, float Px, int32 Weight) const
 	{
 		if (Str.IsEmpty()) return FVector2D::ZeroVector;
@@ -125,6 +157,7 @@ struct FFuelHudPainter
 
 	float TextW(const FString& Str, float Px, int32 Weight) const { return Measure(Str, Px, Weight).X; }
 
+	// 函数：Tile —— 绘制一块半透明纯色矩形（坐标乘 S）──
 	void Tile(float x, float y, float w, float h, const FLinearColor& C) const
 	{
 		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
@@ -134,6 +167,7 @@ struct FFuelHudPainter
 	}
 
 	// P9: textured tile (cover-fit backdrop art / key visuals). UV window in [0,1].
+	// 函数：Image —— P9：绘制带 UV 窗口 [U0,V0]-[U1,V1] 的不透明贴图矩形（封面/主视觉等界面图）──
 	void Image(const UTexture2D* Tex, float x, float y, float w, float h, float U0, float V0, float U1, float V1) const
 	{
 		if (!Tex || !Tex->GetResource() || w <= 0.f || h <= 0.f) return;
@@ -142,6 +176,7 @@ struct FFuelHudPainter
 		Canvas->DrawItem(T);
 	}
 
+	// 函数：Line —— 绘制指定粗细的线段 ──
 	void Line(float x1, float y1, float x2, float y2, const FLinearColor& C, float Thick = 1.5f) const
 	{
 		if (C.A <= 0.001f) return;
@@ -151,6 +186,7 @@ struct FFuelHudPainter
 		Canvas->DrawItem(L);
 	}
 
+	// 函数：Disc —— 绘制实心圆（用 Sides 边正多边形逼近）──
 	void Disc(float cx, float cy, float R, const FLinearColor& C, int32 Sides = 24) const
 	{
 		if (R <= 0.01f || C.A <= 0.001f) return;
@@ -159,6 +195,7 @@ struct FFuelHudPainter
 		Canvas->DrawItem(D);
 	}
 
+	// 函数：Ring —— 用 Segs 段线段逼近半径 R、粗细 Thick、角度范围 A0..A1 的圆环/圆弧 ──
 	void Ring(float cx, float cy, float R, const FLinearColor& C, float Thick = 2.f, int32 Segs = 48, float A0 = 0.f, float A1 = PI * 2.f) const
 	{
 		if (C.A <= 0.001f || R <= 1.f) return;
@@ -174,6 +211,10 @@ struct FFuelHudPainter
 
 	// P15: every menu / HUD card goes through here, so upgrading Panel to a rounded glass card re-skins the
 	// whole menu flow (title, events, locations, garage, options) in one place.
+	// ----------------------------------------------------------------------------
+	// 函数：Panel —— P15：菜单与 HUD 的通用圆角卡片（标题/赛事/地点/车库/选项全流程共用此样式）：
+	//   竖向光泽渐变（顶部提亮约 1.22x、底部压暗约 0.78x）+ 柔和投影 + 圆角填充 + 可选左侧彩色竖条(LeftBar/LeftCol) + 描边(Border/BorderPx)。
+	// ----------------------------------------------------------------------------
 	void Panel(float x, float y, float w, float h, const FLinearColor& Fill, const FLinearColor& Border, float BorderPx = 1.5f, float LeftBar = 0.f, const FLinearColor& LeftCol = FLinearColor::Transparent) const
 	{
 		if (w <= 0.f || h <= 0.f || Fill.A <= 0.001f) return;
@@ -194,6 +235,10 @@ struct FFuelHudPainter
 		}
 	}
 
+	// ----------------------------------------------------------------------------
+	// 函数：Text —— 绘制文本（带可选偏移阴影）：Align=0 左对齐、1 居中、2 右对齐；Weight 为字重；Px 为设计像素字号。
+	//   注：FCanvasTextItem 需要非空 UFont 才能通过 HasValidText()，实际字形来自 SlateFontInfo。
+	// ----------------------------------------------------------------------------
 	void Text(const FString& Str, float x, float y, float Px, const FLinearColor& C, int32 Weight = 1, int32 Align = 0, float ShadowPx = 1.5f, float ShadowAlpha = 0.70f) const
 	{
 		if (Str.IsEmpty()) return;
@@ -213,11 +258,16 @@ struct FFuelHudPainter
 		Canvas->DrawItem(Item);
 	}
 
+	// 函数：InkColor —— 保持 RGB 不变，把阿尔法夹到 0..1 ──
 	const FLinearColor InkColor(const FLinearColor& C, float A) const { return FLinearColor(C.R, C.G, C.B, FMath::Clamp(A, 0.f, 1.f)); }
 
 	// P9: gradients are now real per-vertex interpolated triangle strips (one batched draw, smooth in the interior of
 	// every cell) instead of stacks of translucent tiles: the old stepped version showed 30+ px vertical seams and
 	// horizontal bands on bright backdrops (the title key art made them obvious).
+	// ----------------------------------------------------------------------------
+	// 函数：GradHorizontal —— P9：水平渐变带，改用真实逐顶点插值三角带（16 段，一次提交，内部平滑），替代旧的多层半透明矩形堆叠
+	//   （旧版在亮背景上会出现 30+px 竖缝与横纹）；bOpaqueAtLeft 指定不透明端在左还是右，透明度用 A*(1-t)^2 衰减。
+	// ----------------------------------------------------------------------------
 	void GradHorizontal(float x, float y, float w, float h, const FLinearColor& C, bool bOpaqueAtLeft = true, int32 Steps = 28) const
 	{
 		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
@@ -248,6 +298,9 @@ struct FFuelHudPainter
 		Canvas->DrawItem(Item);
 	}
 
+	// ----------------------------------------------------------------------------
+	// 函数：GradVertical —— 垂直渐变带（12 段三角带），颜色 C 的阿尔法从顶部 AStart 线性渐变到底部 AEnd。
+	// ----------------------------------------------------------------------------
 	void GradVertical(float x, float y, float w, float h, const FLinearColor& C, float AStart, float AEnd, int32 Steps = 12) const
 	{
 		if (w <= 0.f || h <= 0.f) return;
@@ -276,6 +329,7 @@ struct FFuelHudPainter
 		Canvas->DrawItem(Item);
 	}
 	// ================= P15: rounded "glass" primitives (batched triangle strips, no assets) =================
+	// 函数：AddTri / FlushTris —— 把带逐顶点颜色的三角形追加进批次数组；FlushTris 用白纹理把整批三角带一次绘制并清空（半透明混合）──
 	void AddTri(TArray<FCanvasUVTri>& T, const FVector2D& A, const FLinearColor& CA, const FVector2D& B, const FLinearColor& CB, const FVector2D& C, const FLinearColor& CC) const
 	{
 		FCanvasUVTri V;
@@ -295,6 +349,7 @@ struct FFuelHudPainter
 	}
 
 	// Rounded-rectangle outline in design units, running clockwise on screen (TL -> TR -> BR -> BL).
+	// 函数：RoundPath —— 生成圆角矩形轮廓点列（屏幕坐标顺时针 TL→TR→BR→BL，每角 Seg 段圆弧，半径夹取不超过短边一半）──
 	void RoundPath(float x, float y, float w, float h, float R, TArray<FVector2D>& Out, int32 Seg = 6) const
 	{
 		Out.Reset();
@@ -313,6 +368,7 @@ struct FFuelHudPainter
 	}
 
 	// Filled rounded rectangle: vertical (default) or horizontal two-colour gradient, fanned from the centre.
+	// 函数：RoundFill —— 圆角矩形填充：从中心做扇形三角化，顶点按竖直（默认）或水平方向在 C0→C1 间渐变，一次提交 ──
 	void RoundFill(float x, float y, float w, float h, float R, const FLinearColor& C0, const FLinearColor& C1, bool bVertical = true) const
 	{
 		if (w <= 0.f || h <= 0.f) return;
@@ -338,6 +394,7 @@ struct FFuelHudPainter
 	}
 
 	// Rounded outline stroke; top/bottom colours let a rim brighten towards the top ("glass sheen").
+	// 函数：RoundStroke —— 圆角矩形描边：沿路径法线内外偏移 Thick/2 生成带状三角，颜色由顶 ColTop 渐变到底 ColBot（玻璃质感的顶部高光）──
 	void RoundStroke(float x, float y, float w, float h, float R, float Thick, const FLinearColor& ColTop, const FLinearColor& ColBot) const
 	{
 		if (w <= 0.f || h <= 0.f || Thick <= 0.f) return;
@@ -373,6 +430,7 @@ struct FFuelHudPainter
 	}
 
 	// Soft drop shadow built from a few expanding rounded strokes.
+	// 函数：SoftShadow —— 用 4 层逐层扩张且更淡的圆角描边模拟柔和投影（Spread 为扩散范围，Alpha 为总强度）──
 	void SoftShadow(float x, float y, float w, float h, float R, float Spread = 16.f, float Alpha = 0.40f) const
 	{
 		for (int32 k = 0; k < 4; ++k)
@@ -384,6 +442,10 @@ struct FFuelHudPainter
 	}
 
 	// The HUD's standard glass card: drop shadow + deep ink gradient + hairline rim (brighter on top) + optional accent notch.
+	// ----------------------------------------------------------------------------
+	// 函数：GlassCard —— HUD 标准“玻璃卡片”：柔和投影 + 深墨色竖向渐变 + 顶部更亮的细发丝描边 + 可选左侧彩色强调条(Accent)；
+	//   A 为整体透明度，Shadow 为投影强度倍率。所有 HUD 卡片（天气、房间信息、提示条等）都基于它。
+	// ----------------------------------------------------------------------------
 	void GlassCard(float x, float y, float w, float h, float R, float A = 1.f, const FLinearColor& Accent = FLinearColor::Transparent, float Shadow = 1.f) const
 	{
 		if (w <= 0.f || h <= 0.f || A <= 0.001f) return;
@@ -397,6 +459,9 @@ struct FFuelHudPainter
 	}
 
 	// Capsule progress bar: recessed rounded track + two-colour gradient fill + glossy top line + glowing head.
+	// ----------------------------------------------------------------------------
+	// 函数：CapsuleBar —— 胶囊形进度条：凹陷的圆角轨道 + 两色渐变填充（长度 = clamp(Frac)*w）+ 顶部高光线 + 发光头部圆点。
+	// ----------------------------------------------------------------------------
 	void CapsuleBar(float x, float y, float w, float h, float Frac, const FLinearColor& C0, const FLinearColor& C1, float TrackA = 1.f) const
 	{
 		if (w <= 0.f || h <= 0.f) return;
@@ -421,6 +486,7 @@ struct FFuelHudPainter
 	}
 
 	// Thick ring band (arc) with a colour gradient from a0 to a1 and optional round end caps.
+	// 函数：ArcBand —— 粗圆弧带（如速度表弧形），颜色从角度 a0 的 C0 渐变到 a1 的 C1，可在两端加圆头端帽 ──
 	void ArcBand(float cx, float cy, float r, float Thick, float a0, float a1, const FLinearColor& C0, const FLinearColor& C1, int32 Segs = 48, bool bCapEnd = false, bool bCapStart = false) const
 	{
 		if (FMath::Abs(a1 - a0) < 1e-4f || Thick <= 0.f) return;
@@ -449,6 +515,7 @@ struct FFuelHudPainter
 	}
 
 	// Convex polygon fan (design-space points) in one flat colour.
+	// 函数：Poly / Diamond —— 凸多边形扇形填充（单色）与菱形绘制 ──
 	void Poly(const TArray<FVector2D>& Pts, const FLinearColor& C) const
 	{
 		if (Pts.Num() < 3) return;
@@ -466,6 +533,7 @@ struct FFuelHudPainter
 	}
 
 	// Soft radial glow from nested translucent discs (no shader needed).
+	// 函数：Glow —— 用三层由大到小、由淡到浓的半透明圆叠出径向光晕（无需着色器）──
 	void Glow(float cx, float cy, float R, const FLinearColor& C, float A = 0.30f) const
 	{
 		Disc(cx, cy, R, WithA(C, A * 0.42f), 30);
@@ -477,6 +545,10 @@ struct FFuelHudPainter
 
 // Greedy line wrapper: Latin words break at spaces, CJK text breaks between characters.
 // Closing punctuation stays attached to the preceding unit so a line never starts with it.
+// ----------------------------------------------------------------------------
+// 函数：WrapText —— 贪心文本换行：把文本切成“单元”（拉丁词按空格分隔、CJK（>=0x2E80）按单字、行首禁则标点/右括号并入前一单元），
+//   然后逐单元累加宽度，超过 MaxW 即换行；行首不出现空格、段尾空格丢弃；单个单元比整行还宽时按字符硬断。Out 返回各行文本。
+// ----------------------------------------------------------------------------
 inline void WrapText(const FFuelHudPainter& P, const FString& Str, float MaxW, float Px, int32 Weight, TArray<FString>& Out)
 {
 	Out.Reset();
@@ -554,6 +626,7 @@ inline void WrapText(const FFuelHudPainter& P, const FString& Str, float MaxW, f
 	PushLine();
 }
 
+// 函数：KeyCap —— 绘制一个按键提示胶囊（最小宽 30、等宽字体标签、上亮下暗渐变+细描边），返回下一个提示的起始 x 坐标 ──
 inline float KeyCap(const FFuelHudPainter& P, float x, float y, const FString& Label)
 {
 	const float W = FMath::Max(30.f, P.TextW(Label, 12, 6) + 20.f);
@@ -565,6 +638,7 @@ inline float KeyCap(const FFuelHudPainter& P, float x, float y, const FString& L
 
 
 // P15: total width of a legend strip (used to centre the glass pill).
+// 函数：LegendWidth —— P15：计算一行按键图例（若干 KeyCap + 本地化说明）的总宽度，用于在屏幕上居中的玻璃提示条 ──
 inline float LegendWidth(const FFuelHudPainter& P, const TArray<FLegendEntry>& Items)
 {
 	float Total = 0.f;
@@ -578,6 +652,10 @@ inline float LegendWidth(const FFuelHudPainter& P, const TArray<FLegendEntry>& I
 
 
 // P15: procedural weather glyph inside a tinted round chip (no texture assets).
+// ----------------------------------------------------------------------------
+// 函数：DrawWeatherIcon —— P15：在圆形色片内绘制程序化天气图标（无贴图资产）：Clear 金色太阳+8 道光芒、Sandstorm 三道横扫的
+//   风沙弧线、Thunder 云团+双楔形闪电、Blizzard/默认 青色六角雪晶。
+// ----------------------------------------------------------------------------
 inline void DrawWeatherIcon(const FFuelHudPainter& P, float cx, float cy, EFuelWeather Wx, const FLinearColor& Accent)
 {
 	P.Disc(cx, cy, 22.f, WithA(Accent, 0.16f), 28);
@@ -639,6 +717,7 @@ inline void DrawWeatherIcon(const FFuelHudPainter& P, float cx, float cy, EFuelW
 	}
 }
 
+// 函数：DrawBrand —— 左上角品牌角标：橙色竖条 + "FUEL: AFTERBURN" 标题 + 副标题 ──
 inline void DrawBrand(const FFuelHudPainter& P)
 {
 	P.Tile(94.f, 52.f, 4.f, 30.f, HC::Orange);
@@ -646,6 +725,7 @@ inline void DrawBrand(const FFuelHudPainter& P)
 	P.Text(FFuelLoc::T(TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER")), 110.f, 80.f, 12.f, HC::Dim, 6);
 }
 
+// 函数：DrawProfile —— 右上角玩家档案：积分数（FormatInt 千分位）与已获奖牌数 / 总奖牌数（3×赛事数）──
 inline void DrawProfile(const FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
@@ -657,6 +737,8 @@ inline void DrawProfile(const FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::Tf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), RX, 100.f, 12.f, HC::Orange, 6, 2);
 }
 
+// 函数：DrawWeatherChip —— 实时天气卡片：玻璃卡底 + 天气图标 + "WEATHER // LIVE" 小标题 + 当前时间 + 天气名 + 左下抓地力进度条
+//   与右下百分比（GRIP N%，取 GM->World->GetWeatherGrip()，夹到 0..1）+ 可选卡片下方附注──
 inline void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float W, float H, const FLinearColor& Accent, const FString& Note = FString())
 {
 	if (!GM || !GM->World) return;
@@ -674,6 +756,12 @@ inline void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X
 	if (!Note.IsEmpty()) P.Text(Note, X + 20.f, Y + H + 8.f, 12.f, HC::Dim, 6);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawEventRouteMap —— 在矩形区域 (X,Y,W,H) 内绘制赛事路线小地图：
+//   读取 FFuelTracks::Get(EventIdx) 的采样点求包围盒，等比缩放居中映射；画浅色 3×3 网格；路线画两遍（墨色粗描边 + 强调色主线）；
+//   控制点画墨/纸双层圆点并可选标注序号（开放赛段按 GateControls 标 1..N，最后一道门即终点；闭环赛段逐个控制点标号）；
+//   起点（及开放赛段终点）画带呼吸脉冲的圆环标记与 START / FINISH 文字（按边缘自动左右翻转防出界）。
+// ----------------------------------------------------------------------------
 inline void DrawEventRouteMap(FFuelHudPainter& P, int32 EventIdx, float X, float Y, float W, float H, bool bLabels, const FLinearColor& Accent)
 {
 	const TArray<FFuelEventDef>& All = FFuelEvents::All();

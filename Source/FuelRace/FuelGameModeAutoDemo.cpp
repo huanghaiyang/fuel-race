@@ -1,3 +1,16 @@
+// ============================================================================
+// 文件：FuelGameModeAutoDemo.cpp
+// 所属模块：GameMode / 自动巡游调度（-AutoDemo 截图与 QA 巡游的总入口）
+// 文件职责：
+//   - TakeShot：请求引擎截图：路径 = AutoShotDir/<Name>.png（自动创建目录），异步写入（show UI=false），并记录日志（含当前流程/页面/比赛用时）。
+//   - ExitAutoDemo：记录总截图数并请求干净退出进程（RequestExit(false)），供自动巡游收尾。
+//   - TickAutoDemo：自动巡游总调度：按 -AutoMode 编号把每帧 Tick 分发到 P17 拆分后的各巡游实现（定义在 FuelAutoDemoMenu.cpp /
+//     FuelAutoDemoDrive.cpp / FuelAutoDemoMisc.cpp）：20=车库2(P16)、16=延迟加载 boot(P5)、12=性能、8=碰撞球形(collision?)、11=QA 网格单元、
+//     15=菜单巡游、5=UI+手柄、9=沙暴、10=沙盒、13=40km 全景、1=驾驶截图、6=俯仰、7=撞击、3=西奈驾驶、14=昼夜循环、23=天体(P27)、
+//     17=风场(P6)、4=拍照、18=摆件、19=HUD(P15)、21=车轮抛射(P19)、22=FH 散布探针(P21)、2=自由驾驶；未指定或未知编号走默认巡游
+//     AutoDemoDefault（旧式 1 号驾驶巡游等）。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -41,6 +54,7 @@
 // Automated capture / QA tour (-AutoDemo [-AutoMode=race|free] [-AutoEvent=N] [-AutoShotDir=...])
 // ---------------------------------------------------------------------------------------------
 
+// 函数：TakeShot —— 向引擎请求截图到 AutoShotDir/<Name>.png（自动创建目录、不带 UI），并打印日志（流程/页面/比赛用时）──
 void AFuelGameMode::TakeShot(const FString& Name)
 {
 	const FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(AutoShotDir, Name + TEXT(".png")));
@@ -49,6 +63,7 @@ void AFuelGameMode::TakeShot(const FString& Name)
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Screenshot requested: %s (flow=%d page=%d t=%.2f)"), *Path, (int32)Flow, (int32)Page, RaceTime);
 }
 
+// 函数：ExitAutoDemo —— 自动巡游收尾：打印总截图数并退出进程 ──
 void AFuelGameMode::ExitAutoDemo()
 {
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] AutoDemo finished, exiting. shots=%d"), AutoShotIdx);
@@ -56,9 +71,15 @@ void AFuelGameMode::ExitAutoDemo()
 }
 
 
+// ----------------------------------------------------------------------------
+// 函数：TickAutoDemo —— 自动巡游调度器：按 AutoMode 编号分发到对应的巡游实现函数（每个实现按自身计时器推进镜头/状态/截图），
+//   未知编号回退到 AutoDemoDefault。各实现（P17 拆分）位于 FuelAutoDemoMenu.cpp（菜单/UI/车库/选项/启动）、FuelAutoDemoDrive.cpp
+//   （驾驶/比赛/西奈/昼夜/风/抛射等）、FuelAutoDemoMisc.cpp（拍照/性能/网格/全景/沙暴/天体/摆件/FH 探针等）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::TickAutoDemo(float Dt)
 {
 	// P17: one helper per -AutoMode (FuelAutoDemoMenu / Drive / Misc .cpp); the legacy default tour runs otherwise.
+	// ── 编号→巡游实现分发表：每个 AutoMode 每帧只进入对应函数；注意 14=daycycle、17=wind、18=props、21=spray、22=fhprobe、23=cel ──
 	if (AutoMode == 20) { AutoDemoGarage2(Dt); return; }
 	if (AutoMode == 16) { AutoDemoBoot(Dt); return; }
 	if (AutoMode == 12) { AutoDemoPerf(Dt); return; }
@@ -82,5 +103,6 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 21) { AutoDemoSpray(Dt); return; }
 	if (AutoMode == 22) { AutoDemoFHProbe(Dt); return; }
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
+	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);
 }

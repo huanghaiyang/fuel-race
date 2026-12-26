@@ -1,14 +1,49 @@
+// ============================================================================
+// 文件：FuelTypes.cpp
+// 所属模块：基础类型 / 地形查询实现（FFuelTerrain）
+// 文件职责：
+//   实现 FFuelTerrain 命名空间对外声明的全部地形查询：
+//   - 主世界 Prime Ridge：解析高度 RawHeightCm（FBM + 沙丘海 + 红峡谷台地 + 火山盆地 +
+//     北部高山 + 环形山墙）、雕刻路面后的 HeightCm、法线 NormalAt、路面遮罩 TrackMaskAt、
+//     积雪 SnowAmountAt、生物群系 BiomeAt/BiomeName、顶点颜色 ColorAt、抓地 GripAt；
+//   - 西奈 40km 地图：SinaiMeshHeightCm / SinaiRawHeightCm / SinaiColorAt / SinaiGripAt /
+//     SinaiTrackMaskAt 及本地米<->世界厘米坐标换算。
+// 关键约定：
+//   - 所有坐标单位为厘米；内部把 X、Y 除以 100 得到“米”再做噪声采样；
+//   - 西奈地图（X > SinaiThresholdXCm）的地形完全由预制高度场（Content/Data/SinaiHeight.bin，
+//     经 SinaiHeightField 加载）驱动，不再用程序噪声；
+//   - 具体噪声/高度场实现放在 FuelTypesInternal.h（FFuelTerrainInternal 内部接口）。
+// ============================================================================
+
 #include "FuelTypes.h"
 #include "FuelLoc.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "FuelTypesInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::SinaiMeshHeightCm
+// 作用：返回西奈地图“实际渲染地形网格”的高度（厘米）。
+// 说明：直接委托 SinaiCoarseGridCmImpl —— 在与渲染一致的 4097×4097 高度场格点上做三角插值，
+//       物理、路面、摆件、散布都以它为准，避免与屏幕上的三角面不一致而穿模/浮空。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
 {
 	return SinaiCoarseGridCmImpl(X, Y);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::RawHeightCm
+// 作用：主世界 Prime Ridge 的“原始解析高度”（厘米，未雕刻赛道）。
+// 组成（单位：米，U=X/100、V=Y/100）：
+//   基础起伏  7 + 4.2×FBM(低频) + 5.5×FBM(中频)
+//   南部沙丘海  WDune 权重 ×（6 + 10×山脊噪声 + 两向正弦波 + 贴图级 FBM）
+//   西部红峡谷台地  WWest 权重 ×（16 + 20×CN + 地层正弦条带 + 8×山脊噪声）
+//   东部火山盆地与火山渣锥  WEast 权重 ×（8 + 8×FBM + 高斯锥 42m）
+//   北部高山区  WNorth 权重 ×（24 + 32×FBM + 42×RN²）
+//   外围环形山墙  切比雪夫距离在 1030..1300m 处平滑抬升到 125m+，把 2.6km 盆地封闭起来
+// 返回：max(高度×100, 250cm)，保证不出现低于 2.5m 的洼地。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::RawHeightCm(float X, float Y)
 {
 	if (IsSinaiX(X)) return SinaiRawHeightCm(X, Y);
@@ -19,6 +54,7 @@ float FFuelTerrain::RawHeightCm(float X, float Y)
 	H += 5.5f * (0.5f + 0.5f * Fbm(U * 0.0031f + 9.2f, V * 0.0031f + 2.4f, 3, 23));
 
 	// Southern dune sea
+	// ── 南部沙丘海：V 越小权重越大（V<-340m 全权重，V>20m 为 0）──
 	const float WDune = 1.f - SS(-340.f, 20.f, V);
 	const float Ridge = Ridged(U * 0.0042f + 1.2f, V * 0.0042f + 4.1f, 3, 31);
 	const float Waves = 1.8f * FMath::Sin(U * 0.020f + V * 0.011f) + 1.1f * FMath::Sin(V * 0.034f - U * 0.007f);
@@ -27,16 +63,19 @@ float FFuelTerrain::RawHeightCm(float X, float Y)
 	// Western red canyon terraces
 	const float WWest = (1.f - SS(-480.f, -240.f, U)) * SS(-460.f, -320.f, V) * (1.f - SS(460.f, 600.f, V));
 	const float CN = 0.5f + 0.5f * Fbm(U * 0.0034f + 5.5f, V * 0.0034f + 8.2f, 4, 53);
+	// ── 西部红峡谷台地：U∈[-480,-240]m 以西、V 在 [-460,600]m 之间的带状区域 ──
 	const float Strata = 4.f * FMath::Sin(CN * 9.f + H * 0.06f);
 	H += WWest * (16.f + 20.f * CN + 3.f * Strata + 8.f * Ridged(U * 0.006f, V * 0.006f, 2, 59));
 
 	// Eastern volcanic basin and cinder cone
 	const float WEast = SS(240.f, 400.f, U) * SS(-180.f, -60.f, V) * (1.f - SS(620.f, 820.f, V));
+	// ── 东部火山盆地：U>240m、V 在 [-180,820]m 之间；火山渣锥位于 (520,360)m，高斯半径约 190m ──
 	const float ConeD = FVector2D((U - 520.f) / 190.f, (V - 360.f) / 190.f).Size();
 	const float Cone = FMath::Exp(-ConeD * ConeD * 2.2f) * 42.f;
 	H += WEast * (8.f + 8.f * (0.5f + 0.5f * Fbm(U * 0.0045f + 2.2f, V * 0.0045f + 7.7f, 3, 61)) + Cone);
 
 	// Northern alpine massif
+	// ── 北部高山：V 从 230m 到 560m 平滑渐入 ──
 	const float WNorth = SS(230.f, 560.f, V);
 	const float RN = Ridged(U * 0.0023f + 4.f, V * 0.0023f + 8.f, 4, 71);
 	const float NBase = 24.f + 32.f * (0.5f + 0.5f * Fbm(U * 0.0021f + 7.3f, V * 0.0021f + 2.1f, 4, 73)) + 42.f * RN * RN;
@@ -44,6 +83,7 @@ float FFuelTerrain::RawHeightCm(float X, float Y)
 
 	// Surrounding mountain wall (Chebyshev boundary) keeps the 2.6 km basin enclosed.
 	const float Edge = FMath::Max(FMath::Abs(U), FMath::Abs(V));
+	// ── 外围环形山墙：以 max(|U|,|V|) 的切比雪夫距离判断边界，1030m 起抬升、1300m 封顶 ──
 	const float BW = SS(1030.f, 1300.f, Edge);
 	const float BRidge = Ridged(U * 0.0024f + 10.f, V * 0.0024f + 3.f, 3, 83);
 	H += BW * (125.f + 55.f * (0.5f + 0.5f * Fbm(U * 0.002f, V * 0.002f, 3, 89)) + 30.f * BRidge);
@@ -51,6 +91,17 @@ float FFuelTerrain::RawHeightCm(float X, float Y)
 	return FMath::Max(H * 100.f, 250.f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::HeightCm
+// 作用：返回“最终地形高度”（厘米）——主世界会沿赛道把地形雕刻/压平到赛道采样高度，
+//       西奈地图则直接等于渲染网格高度（其通道已在烘焙高度场时预先整形）。
+// 参数：X、Y 世界厘米坐标。
+// 算法：
+//   1. 西奈区域（IsSinaiX）直接返回 SinaiCoarseGridCmImpl；
+//   2. 主世界先取 RawHeightCm，再遍历 Event 1..N 的所有赛道采样点，找半径 TrackShoulder 内
+//      最近采样点，按距离做 smoothstep 权重（0.95 强度）把地形高度向赛道高度插值，
+//      实现“路面压平、路肩平滑过渡”。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::HeightCm(float X, float Y)
 {
 	FFuelTracks::EnsureInit();
@@ -63,6 +114,7 @@ float FFuelTerrain::HeightCm(float X, float Y)
 	{
 		return SinaiCoarseGridCmImpl(X, Y);
 	}
+	// ── 主世界：在赛道采样点中找最近点（只扫描 TrackShoulder 半径内的点）──
 	float H = RawHeightCm(X, Y);
 	float BestD2 = TrackShoulder * TrackShoulder;
 	float BestZ = H;
@@ -84,12 +136,17 @@ float FFuelTerrain::HeightCm(float X, float Y)
 	}
 	if (bFound)
 	{
+		// ── 权重：距赛道中心线 < TrackHalfWidth 时为 1（完全贴合赛道高度），到 TrackShoulder 渐变为 0 ──
 		const float W = 1.f - SS(TrackHalfWidth, TrackShoulder, FMath::Sqrt(BestD2));
 		H = FMath::Lerp(H, BestZ, W * 0.95f);
 	}
 	return H;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::NormalAt
+// 作用：用中心差分（±140cm）求 (X,Y) 处地形单位法线（Z 向上）。
+// ----------------------------------------------------------------------------
 FVector FFuelTerrain::NormalAt(float X, float Y)
 {
 	const float D = 140.f;
@@ -100,6 +157,12 @@ FVector FFuelTerrain::NormalAt(float X, float Y)
 	return FVector(-(HR - HL) / (2.f * D), -(HU - HD) / (2.f * D), 1.f).GetSafeNormal();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::TrackMaskAt
+// 作用：返回 (X,Y) 处的“赛道路面遮罩”0..1（1 = 在路面中心线上，0 = 超出路肩）。
+// 说明：西奈区域用 Event 0 的赛道采样；主世界用 Event 1 及之后的赛道；
+//       遮罩用于地表着色、抓地加成、散布避让等。算法与 HeightCm 的权重一致。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::TrackMaskAt(float X, float Y)
 {
 	FFuelTracks::EnsureInit();
@@ -128,6 +191,12 @@ float FFuelTerrain::TrackMaskAt(float X, float Y)
 	return 1.f - SS(TrackHalfWidth, TrackShoulder, FMath::Sqrt(BestD2));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::SnowAmountAt
+// 作用：主世界积雪覆盖量 0..1（西奈恒为 0）。
+// 规则：北部（V>470m）且海拔越高雪越多；超过 6000m 的高峰几乎全雪；外围山墙高海拔也有雪；
+//       再乘以一层低频噪声让雪线参差不齐。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::SnowAmountAt(float X, float Y)
 {
 	if (IsSinaiX(X)) return 0.f;
@@ -143,6 +212,13 @@ float FFuelTerrain::SnowAmountAt(float X, float Y)
 	return FMath::Clamp(Snow, 0.f, 1.f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::BiomeAt
+// 作用：判断 (X,Y) 所属生物群系/赛段区域。
+// 说明：西奈地图返回距该点最近赛道所属赛段对应的 EFuelBiome::SinaiXxx（SinaiStart + 序数）；
+//       主世界按纬度/区域权重依次判定 高山(Alpine) > 红峡谷(Canyon) > 火山盆地(Basalt) >
+//       基地(Hub，距 (0,-20)m 190m 内) > 默认沙丘(Dunes)。
+// ----------------------------------------------------------------------------
 EFuelBiome FFuelTerrain::BiomeAt(float X, float Y)
 {
 	if (IsSinaiX(X))
@@ -168,6 +244,11 @@ EFuelBiome FFuelTerrain::BiomeAt(float X, float Y)
 	return EFuelBiome::Dunes;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::BiomeName
+// 作用：把生物群系枚举翻译为本地化显示名（FFuelLoc::T 按当前语言查表）。
+// 说明：HUD 每帧会把结果写入 CurrentZone / SurfaceName，因此在源头就完成本地化。
+// ----------------------------------------------------------------------------
 FString FFuelTerrain::BiomeName(EFuelBiome Biome)
 {
 	// Localised at the source: the HUD stores the returned name in CurrentZone / SurfaceName every tick.
@@ -192,6 +273,12 @@ FString FFuelTerrain::BiomeName(EFuelBiome Biome)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::ColorAt
+// 作用：返回地形顶点颜色（主世界程序调色板；西奈委托 SinaiColorM 按分层权重/高度着色）。
+// 调色逻辑（线性空间）：基础荒漠土黄 -> 基地周围灌木深绿 -> 红台地（带水平地层条带） ->
+//   黑盆地玄武岩（带锈色灰脉）-> 高山岩灰 -> 积雪 -> 外围山墙深色 -> 赛道路面压实的深褐土。
+// ----------------------------------------------------------------------------
 FLinearColor FFuelTerrain::ColorAt(float X, float Y)
 {
 	if (IsSinaiX(X))
@@ -250,6 +337,11 @@ FLinearColor FFuelTerrain::ColorAt(float X, float Y)
 	return FLinearColor(FMath::Clamp(Col.R, 0.f, 1.f), FMath::Clamp(Col.G, 0.f, 1.f), FMath::Clamp(Col.B, 0.f, 1.f), 1.f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::GripAt
+// 作用：返回 (X,Y) 处地面抓地系数（基准 1.0；西奈委托 SinaiGripM）。
+// 规则：赛道路面 +0.08（更抓地）；积雪向 0.78 过渡；南部低海拔松散沙丘略降到 0.93。
+// ----------------------------------------------------------------------------
 float FFuelTerrain::GripAt(float X, float Y)
 {
 	if (IsSinaiX(X)) return SinaiGripM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
@@ -270,38 +362,46 @@ float FFuelTerrain::GripAt(float X, float Y)
 	return G;
 }
 
+// 水面高度（厘米）：主世界统一为 -2000cm，低于此高度判定为海/水面
 float FFuelTerrain::WaterLevelCm()
 {
 	return -2000.f;
 }
 
+// 判断世界 X 是否属于西奈地图范围（X > SinaiThresholdXCm，即主世界以东约 1.6km 外）
 bool FFuelTerrain::IsSinaiX(float X) { return X > FuelConst::SinaiThresholdXCm; }
 
+// 西奈本地米坐标 (LX, LY) -> 世界厘米坐标：X = SinaiOriginXCm + LX×100，Y = LY×100，Z 原样传回
 FVector FFuelTerrain::SinaiLocalToWorldCm(float LX, float LY, float ZCm)
 {
 	return FVector(FuelConst::SinaiOriginXCm + LX * 100.f, LY * 100.f, ZCm);
 }
 
+// 世界厘米坐标 -> 西奈本地米坐标 (lx, ly)（与 SinaiLocalToWorldCm 互逆）
 FVector2D FFuelTerrain::SinaiWorldToLocalM(const FVector& WorldCm)
 {
 	return FVector2D((WorldCm.X - FuelConst::SinaiOriginXCm) * 0.01f, WorldCm.Y * 0.01f);
 }
 
+// 西奈原始高度（厘米）：直接查预烘焙高度场网格（SinaiGridCmImpl）
 float FFuelTerrain::SinaiRawHeightCm(float X, float Y)
 {
 	return SinaiGridCmImpl(X, Y);
 }
 
+// 西奈地表颜色：转为本地米后按分层权重/高度计算（SinaiColorM）
 FLinearColor FFuelTerrain::SinaiColorAt(float X, float Y)
 {
 	return SinaiColorM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f, HeightCm(X, Y) * 0.01f);
 }
 
+// 西奈抓地系数：按本地米坐标查表（SinaiGripM）
 float FFuelTerrain::SinaiGripAt(float X, float Y)
 {
 	return SinaiGripM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
 }
 
+// 西奈路面遮罩：按本地米坐标查表（SinaiMaskM）
 float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
 {
 	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);

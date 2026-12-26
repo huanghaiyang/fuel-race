@@ -1,3 +1,34 @@
+// ============================================================================
+// 文件：FuelGameModeMenu.cpp
+// 所属模块：GameMode（菜单输入状态机、暂停/复位、选项开关、辅助快捷键）
+// 文件职责：
+//   实现菜单页面的全部键盘/手柄导航逻辑与相关动作：
+//   - MenuInput(DX, DY, bConfirm, bBack)：统一菜单输入。加载中(Loading)或比赛中(Countdown/Racing/FreeRide)时忽略；
+//     按当前 Page 分支处理：
+//     * Root：上下循环 5 项并播放移动音；确认时：0=EVENTS 进入地点选择页(Locations)并按已选赛事对齐地区；1=FREE RIDE 若世界已载入
+//       直接 StartFreeRide，否则 BeginLoading(FreeRide)；2=GARAGE 同理（未载入则 BeginLoading(Garage)）；3=选项 OpenOptions(false)；
+//       4=控制台 quit 退出桌面。
+//     * Locations：上下在两张地区卡切换（联动该地区首场赛事与路线预览）；确认进入 Events（保留同地区原选赛事）；返回回 Root。
+//     * Events：上下在所选地区赛事槽位循环、左右切换地区（回该地区首场）；确认不直接开赛而是进入赛前环境设置页 EventEnv
+//       （P26：确保开赛前一定看到环境菜单）；返回回 Locations。
+//     * Garage：上下切换车辆并重置涂装、左右切换颜色（均实时刷新展厅）；确认/返回都把选车/色写入存档并回 Root。
+//     * Tune（P16 调校工坊）：上下选滑杆、左右 ±0.05 调节；确认/返回保存并回 Garage 刷新展车。
+//     * Parts（P16 零件箱）：上下选槽位、左右切换选项、确认购买/切换；返回保存并回 Garage。
+//     * EventEnv（P16 赛前环境设置）：上下选行、左右调节、确认循环/重置/开始；返回（仅在菜单流程中）保存并回 Events。
+//     * Pause：上下 4 项；确认执行：恢复、重开赛事、打开选项(来自暂停)、放弃回赛事页；返回直接恢复。
+//     * Options：上下移动并自动修正滚动窗口（首/末项特判）；左右调用 FFuelGraphics::AdjustRow，确认按 RowReset/RowPreset/RowConfirmToggles
+//       处理；有变化则 ApplyGraphicsFromOptions + 保存；返回按来源回暂停页或主菜单（选中项 3）。
+//     * Results：确认/返回回赛事选择页。
+//   - OpenOptions：记录是否来自暂停、切到 Options 页并归零选中与滚动。
+//   - ApplyGraphicsFromOptions：应用图形（分辨率/窗口模式行且非自动巡游时才真正应用显示设置）并弹画质横幅。
+//   - CycleQualityPreset：F2 全局循环画质预设、应用、保存、弹横幅并记日志。
+//   - TogglePause：Racing↔Paused 切换：暂停时冻结并锁定玩家与 AI 控制；恢复时解锁。
+//   - ResetPlayerToTrack：比赛中将玩家车复位到赛道（+1 重置次数）；自由驾驶复位到最近路线点；均弹横幅与音效。
+//   - GetRootLabel / GetPauseLabel：主菜单 5 项与暂停菜单 4 项的本地化标签。
+//   - MenuAuxKey：页面辅助快捷键：0=T（Garage→调校工坊 / Events→环境设置）、1=P（Garage→零件箱）、2=Tab（Tune 循环预设 / Parts 切换选项）、
+//     3=R（Tune 恢复原厂 / EventEnv 清除自定义环境覆盖并渐变回赛事签名）。仅在菜单流程(Menu)生效。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -35,6 +66,10 @@
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：MenuInput —— 菜单输入状态机（详见文件头）：DX/DY 为方向输入（-1/0/+1），bConfirm 为确认键，bBack 为返回键。
+//   加载期间输入被锁定；倒计时/比赛/自由驾驶中不处理菜单输入（由驾驶逻辑处理暂停键）。按 Page 分派到各页的导航与动作。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 {
 	if (Flow == EFuelFlow::Loading) return; // P5: input locked while resources load / the world builds
@@ -42,6 +77,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 
 	switch (Page)
 	{
+	// ── 主菜单页：上下循环 5 项(RootIndex)；确认分发：0 赛事(先进地点页)、1 自由驾驶、2 车库、3 选项、4 退出桌面 ──
 	case EFuelPage::Root:
 	{
 		if (DY != 0)
@@ -56,6 +92,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			{
 				// P2: race entry now opens the location picker first (location -> track). Both pages are pure 2D,
 				// so this works on the world-less title screen; the world only loads once a track is confirmed.
+				// ── P2：赛事入口先打开地点选择页（地点→赛道两步走），两页均为纯 2D，无世界标题界面也能用；确认赛道后才走加载管线 ──
 				Page = EFuelPage::Locations;
 				LocationIndex = LocationOfEvent(FMath::Clamp(SelectedEvent, 0, FFuelEvents::Count() - 1));
 				EventIndex = LocationEventAt(LocationIndex, 0);
@@ -97,6 +134,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		break;
 	}
+	// ── 地点选择页：上下在 2 个地区间循环并联动该地区首场赛事与路线预览；确认进入赛事页（同地区保留原选赛事，否则取首场）；返回回主菜单 ──
 	case EFuelPage::Locations:
 	{
 		if (DY != 0)
@@ -126,6 +164,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	case EFuelPage::Events:
 	{
 		// P2: events are filtered by the chosen location; left/right switches region, up/down picks the track.
+		// ── 赛事选择页（P2 按地区过滤）：上下在地区内赛事槽位循环、左右切换地区；确认进入赛前环境设置页（P26：环境菜单必先出现）；返回回地点页 ──
 		const int32 Loc = LocationOfEvent(EventIndex);
 		const int32 Count = LocationEventCount(Loc);
 		if (DY != 0)
@@ -164,6 +203,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	{
 		if (DY != 0)
 		{
+			// ── 车库页：上下切换车辆（涂装索引夹回合法范围）、左右切换颜色，均立刻 ConfigureShowroom(true) 旋转展示；确认或返回都写回存档 SelectedVehicle/SelectedColor 并回主菜单 ──
 			const int32 VC = FFuelVehicles::Count();
 			GarageVehicle = (GarageVehicle + DY + VC) % VC;
 			GarageColor = FMath::Clamp(GarageColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
@@ -196,6 +236,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		// P16 Tuning Workshop: W/S select slider, A/D adjust, Tab preset, R stock reset, Enter/Esc back to garage.
 		if (DY != 0)
 		{
+			// ── P16 调校工坊：上下选滑杆(TuneSlider)、左右 Adjustment ±0.05、确认/返回保存并回车库页并刷新展车调校预览 ──
 			TuneSlider = ((TuneSlider + DY) % FuelTune::NumSliders + FuelTune::NumSliders) % FuelTune::NumSliders;
 			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		}
@@ -214,6 +255,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		// P16 Parts bin: W/S select slot, A/D cycle option, Enter buy upgrade / toggle pack, Esc back.
 		if (DY != 0)
 		{
+			// ── P16 零件箱：上下选槽位(PartsSlot)、左右 CyclePartOption、确认 ConfirmPartSlot（购买升级或切换选项）；返回保存并回车库页 ──
 			PartsSlot = ((PartsSlot + DY) % FuelParts::Count + FuelParts::Count) % FuelParts::Count;
 			PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		}
@@ -230,6 +272,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	case EFuelPage::EventEnv:
 	{
 		// P16 Event Setup: W/S select row, A/D adjust the value, Enter cycle / reset / start, Esc back to events.
+		// ── P16 赛前环境设置：上下选 8 行之一(EnvRow)、左右 AdjustEnvRow、确认 ConfirmEnvRow（循环值/重置/开始）；返回（菜单流程中）保存并回赛事页 ──
 		const int32 Rows = EnvRowCount();
 		if (DY != 0)
 		{
@@ -246,6 +289,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		break;
 	}
+	// ── 暂停页：上下 4 项循环；确认：0 恢复(TogglePause)、1 重开当前赛事、2 打开选项(来自暂停)、3 放弃回赛事选择页；返回直接恢复 ──
 	case EFuelPage::Pause:
 	{
 		if (DY != 0)
@@ -280,11 +324,13 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		break;
 	}
+	// ── 选项页：上下移动行(OptionsIndex)并保持在 12 行滚动窗口内；左右调节；确认执行重置/切换预设/翻转开关；有变化即应用并保存 ──
 	case EFuelPage::Options:
 	{
 		const int32 Rows = FFuelGraphics::RowCount;
 		if (DY != 0)
 		{
+			// ── 滚动窗口修正：首项向上时滚动归零、末项向下时滚到底，越过窗口上下缘则同步滚动 OptionsScroll 并夹取合法范围 ──
 			OptionsIndex = (OptionsIndex + DY + Rows) % Rows;
 			// Keep the selected row inside the scrolling window (12 rows visible at once).
 			const int32 Visible = FFuelGraphics::VisibleRows;
@@ -300,6 +346,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		bool bDisplayRow = false;
 		if (DX != 0)
 		{
+			// ── 左右调节：调用 AdjustRow 修改存档值；仅当行值改变时标记 bChanged，若为分辨率或窗口模式行则同时应用显示设置（bDisplayRow）──
 			if (FFuelGraphics::AdjustRow(Save, OptionsIndex, DX))
 			{
 				bChanged = true;
@@ -311,6 +358,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 				PlayUISound(TEXT("SFX_UIMove"), 0.42f);
 			}
 		}
+		// ── 确认键：重置行调用 ResetDefaults（并应用显示）；预设行 CyclePreset；可翻转行（清晰度/动态模糊/垂直同步/语言/高级渲染/驾驶辅助/显示 FPS）调用 AdjustRow(+1) ──
 		if (bConfirm && FFuelGraphics::RowConfirmable(OptionsIndex))
 		{
 			if (OptionsIndex == FFuelGraphics::RowReset)
@@ -333,6 +381,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 				PlayUISound(TEXT("SFX_UIConfirm"), 0.65f);
 			}
 		}
+		// ── 有变化：ApplyGraphicsFromOptions（必要时改窗口/分辨率）+ 立即保存存档 ──
 		if (bChanged)
 		{
 			ApplyGraphicsFromOptions(bDisplayRow);
@@ -355,6 +404,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		break;
 	}
+	// ── 结算页：确认或返回都回到赛事选择页 ──
 	case EFuelPage::Results:
 	{
 		if (bConfirm || bBack)
@@ -370,6 +420,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 	}
 }
 
+// 函数：OpenOptions —— 打开选项页：记录是否来自暂停（影响背景与返回去向）、切到 Options、选中与滚动归零、播放确认音 ──
 void AFuelGameMode::OpenOptions(bool bFromPause)
 {
 	bOptionsFromPause = bFromPause;
@@ -379,6 +430,10 @@ void AFuelGameMode::OpenOptions(bool bFromPause)
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ApplyGraphicsFromOptions —— 从选项页应用图形：仅当该行是显示相关行（分辨率/窗口模式/重置）且不是自动巡游（AutoMode 5 除外）
+//   时才让 FFuelGraphics::Apply 真正应用显示分辨率与窗口模式（自动截图巡游保持命令行尺寸）；随后弹青色画质预设横幅 1.5 秒。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ApplyGraphicsFromOptions(bool bDisplayRow)
 {
 	if (!Save) return;
@@ -388,6 +443,10 @@ void AFuelGameMode::ApplyGraphicsFromOptions(bool bDisplayRow)
 	ShowBanner(FFuelLoc::Tf(TEXT("QUALITY  //  %s"), *FFuelGraphics::PresetName(Save->QualityPreset)), FFuelGraphics::PresetDesc(Save->QualityPreset), 1.5f, FLinearColor(0.22f, 0.86f, 1.f));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：CycleQualityPreset —— F2 全局循环画质预设：CyclePreset → Apply(不应用显示) → 保存 → 弹 1.6 秒横幅 → 播放确认音 →
+//   记录阴影/视距/特效/后处理/缩放/动态模糊日志。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::CycleQualityPreset(int32 Dir)
 {
 	if (!Save) return;
@@ -400,6 +459,10 @@ void AFuelGameMode::CycleQualityPreset(int32 Dir)
 		*FFuelGraphics::PresetName(Save->QualityPreset), Save->ShadowQuality, Save->ViewDistanceQuality, Save->EffectsQuality, Save->PostProcessQuality, Save->ResolutionScale, Save->MotionBlur);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：TogglePause —— 暂停/恢复切换：Racing→Paused 时切页 Pause、暂停索引归零，冻结并关闭玩家与 AI 控制；Paused→Racing 时解冻并恢复控制
+//   （注意：不重置车速，修复“打开菜单车速归零”问题）。PlayUISound 播对应音效。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::TogglePause()
 {
 	if (Flow == EFuelFlow::Racing)
@@ -422,6 +485,7 @@ void AFuelGameMode::TogglePause()
 	}
 }
 
+// 函数：ResetPlayerToTrack —— 赛车中：RecoverToTrack(true) 复位并计一次重置、清逆行计时、弹 VEHICLE RECOVERED 横幅；自由驾驶中：复位到最近路线点 ──
 void AFuelGameMode::ResetPlayerToTrack()
 {
 	if (Player && Flow == EFuelFlow::Racing)
@@ -439,6 +503,7 @@ void AFuelGameMode::ResetPlayerToTrack()
 	}
 }
 
+// 函数：GetRootLabel / GetPauseLabel —— 主菜单 5 项（赛事/自由驾驶/车库/选项/退出）与暂停菜单 4 项（恢复/重开/图形显示/放弃）的本地化标签 ──
 FString AFuelGameMode::GetRootLabel(int32 Index) const
 {
 	switch (Index)
@@ -464,6 +529,11 @@ FString AFuelGameMode::GetPauseLabel(int32 Index) const
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：MenuAuxKey —— 页面辅助快捷键（仅菜单流程生效）：0=T（Garage→Tune 调校工坊，Events→EventEnv 环境设置）；1=P（Garage→Parts 零件箱）；
+//   2=Tab（Tune 循环应用预设 / Parts 切换当前槽选项）；3=R（Tune 恢复原厂调校 / EventEnv 清除自定义环境覆盖并把云量/风力/龙卷风/时间流速
+//   恢复默认，渐变回赛事签名）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::MenuAuxKey(int32 Key)
 {
 	if (Flow != EFuelFlow::Menu) return;
@@ -487,10 +557,12 @@ void AFuelGameMode::MenuAuxKey(int32 Key)
 		}
 		break;
 	case EFuelPage::Tune:
+		// ── Tune 页：Tab 循环切换预设；R 恢复原厂调校 ──
 		if (Key == 2) ApplyTunePreset(0, true);
 		else if (Key == 3) ResetGarageTuning();
 		break;
 	case EFuelPage::Parts:
+		// ── Parts 页：Tab 切换当前槽的下一选项 ──
 		if (Key == 2) CyclePartOption(PartsSlot, 1);
 		break;
 	case EFuelPage::Events:
@@ -509,6 +581,7 @@ void AFuelGameMode::MenuAuxKey(int32 Key)
 			Save->EnvWindScale = 1.f;
 			Save->EnvTornado = 1;
 			Save->EnvTimeScale = 1.f;
+			// ── EventEnv 页：R 键重置自定义环境（bEnvCustom=false、云量 0、风力 1、龙卷风标准、时间流速 1）并渐变式应用到世界 ──
 			ApplyEventEnvPreview(false); // P28: fade back gradually
 			PlayUISound(TEXT("SFX_UIBack"), 0.6f);
 		}

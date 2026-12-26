@@ -737,3 +737,22 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **热重载**：`UpdateScatterStream()` 内每 0.5 s 用 `IFileManager::GetTimeStamp()` 轮询 ini mtime，变化即重新解析 → `BuildDefs()` → 标记 `bForceSync = true`，已加载的散布 cell 在下一帧重建（无需重启游戏）。日志前缀 `[FR-SCATTER] P31 ...`：首次加载打印 `per-FBX tuning file: <path> (sections matched N/177 defs)`；每次加载/热重载打印 `per-FBX tune loaded ...: N/177 sections matched, M unknown | <前 24 条解析值>`；未知段计入 unknown（便于发现拼写错误）。
 - **“恢复默认”**：删除 ini 或去掉对应行的 `;` 注释即可；想要当前默认值做底稿可看模板里每段 `;ScaleMin=..` 等注释行。
 - QA：`build.ps1` Succeeded；`photo -Tag p31a`（纯模板：0/177 matched，自动生成 177 段模板）；`p31b/p31c`（7 个覆盖段：NamaqualandBoulder03 toppled、TreeStump01 toppled、DeadTreeTrunk02 mixed、QuiverTree02 toppled、SearsiaBurchelliiV1 d=3、QuiverTree01 toppled、DeadQuiverTrunk toppled），日志解析值正确；临时调试日志确认 toppled 实例 Roll≈±90°、Z 落位正确（`Z = ZLo + (≈H_half×Sc)` 枢轴抬高后贴地）；测试覆盖已还原，仓库内 `ScatterPerAsset.ini` 为纯模板；打包后模板另复制到 `Build\Windows\FuelRace\ScatterPerAsset.ini`。
+
+## P32 — Source 全量中文注释（2026-12-26）
+
+用户需求：为 `Source` 文件夹中的代码添加详细的中文注释。约束：**只新增 `//` 注释行，不改动任何代码逻辑**（不改语义、不改格式、不删原有英文注释）。
+
+- **覆盖范围**：`Source` 下全部 84 个源文件（`FuelRace/Target.cs`、`FuelRaceEditor.Target.cs`、`FuelRace.Build.cs`、全部 `.h/.cpp`、`FuelFHAlbedoGain.inl`、`ThirdParty/StableFluids.h`），共新增 6096 行注释，删除 0 行（`git diff --ignore-cr-at-eol --numstat`：84 files, +6096 / -0；逐行校验新增行全部为 `//` 注释，非注释新增 0 行）。
+- **注释体例**：
+  - 每个文件顶部 `// ====` 文件头：文件、所属模块、文件职责（长文件按函数逐条列出职责、参数与流程要点）。
+  - 每个函数/关键类型前 `// ----` 函数说明块：函数、作用、参数、返回、流程/注意事项（保留并补充原有英文注释中的 P 编号背景）。
+  - 关键逻辑行用 `// ── ... ──` 行内注释，标注阈值含义、单位换算、状态机阶段、边界条件与踩坑原因。
+- **模块分布**（按目录划分）：
+  - 基础/配置/本地化：`FuelRace.h/.cpp`、`FuelRace.Build.cs`、两个 `*.Target.cs`、`FuelSaveGame.h/.cpp`、`FuelLoc.h/.cpp`、`FuelLocFormat.cpp`、`FuelLocTable.h`、`FuelTypes*.h/.cpp`（含 Data/Terrain/Tuning）、`FuelGameModeLocal.h`、`FuelSandboxInternal.h`。
+  - 西奈 40km 地图：`FuelSinai*.h/.cpp`（Map/Terrain/Road/Ruts/Flags/RouteMarkers/Scatter/ScatterStream/Overlay/Props/Internal/ScatterDefs）、`FuelPrimeMap.h/.cpp`。
+  - 车辆与物理：`FuelVehicle.h/.cpp`、`FuelVehicleInternal.h`、`FuelVehiclePhysics.cpp`、`FuelVehicleControl.cpp`、`FuelVehiclePresentation.cpp`。
+  - 世界/天气/特效/碰撞：`FuelWorld*.h/.cpp`（Materials/Atmosphere/Collision/Particles/ScreenSand/TreeKnock/WheelSpray）、`FuelSandstorm.h/.cpp`、`FuelSandbox*.h/.cpp`、`ThirdParty/StableFluids.h`。
+  - 画质/UI/流程/输入：`FuelGraphics.h/.cpp`、`FuelGraphicsInternal.h`、`FuelGraphicsText.cpp`、`FuelFHAlbedoGain.inl`、`FuelHudInternal.h`、`FuelHudRace.cpp`、`FuelHudScreens.cpp`、`FuelHudGarage.cpp`、`FuelGameMode.h/.cpp`、`FuelGameModeMenu.cpp`、`FuelGameModeRace.cpp`、`FuelGameModeGarage.cpp`、`FuelGameModeEnv.cpp`、`FuelGameModeAutoDemo.cpp`、`FuelPlayerController.h/.cpp`、`FuelPlayerInput.cpp`、`FuelGamepad.h/.cpp`、`FuelAutoDemoPad.h`、`FuelAutoDemoDrive.cpp`、`FuelAutoDemoMenu.cpp`、`FuelAutoDemoMisc.cpp`。
+- **工具**：临时脚本位于 `.tmp/cn/`（`apply_cn.py` 规格驱动插入器 + `spec_*.py`，不入库、不提交）；锚点只在非 `//` 行做唯一子串匹配，任一文件锚点不唯一则整文件不写入。
+- **验证**：`build.ps1` Result: Succeeded；`git diff` 仅新增注释行。
+

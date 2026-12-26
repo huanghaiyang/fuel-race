@@ -1,3 +1,21 @@
+// ============================================================================
+// 文件：FuelSinaiScatterDefs.h
+// 所属模块：西奈地图 / 外部散布资产目录（PolyForge 下载的 Poly Haven CC0 模型）
+// 文件职责：
+//   定义散布物件描述结构 FFHScatterDef 以及 6 张静态资产表（岩石、植物、树、草、地表杂物、
+//   前哨站道具）。地图静态构建与 P24 运行时流式散布（FuelSinaiScatterStream.cpp）共用这一份表。
+// 数据约定：
+//   - SM_FH_* 网格都以“底面中心”为轴心（经 ArtSource/Blender/ph_forge_gltf2fbx.py 转换），
+//     实例落位时按足迹内最低地形高度再下沉 Sink×高度 → 永不浮空；
+//   - W/H/D = 模型原始包围盒（米，缩放 1 时）；Sink = 下沉比例（占缩放后高度）；
+//   - CullCm = HISM 最大绘制距离（厘米）：P24 把草/杂物/小石头从 100–250m 缩到 45–90m，
+//     灌木/岩石/岩壁 140–420m，树保留 700–900m 剪影；
+//   - MinSc/MaxSc 为原始缩放区间；P25/P29 后实际缩放区间由 FHScaleRange() 统一放大（上限 ×5）；
+//   - P27 拆分：多物体 glb 拆成若干 SM_FH_<Name>V<k> 变体，共享父模型贴图 TexBase；
+//   - P31：每个 FBX 的尺寸/密度/放置方式可由 ScatterPerAsset.ini 覆盖（见 FuelSinaiScatterStream.cpp）。
+//   注意：GFH_Cliffs（薄壳未闭合崖壁）已按 P14 要求不再放置（资源仍保留在工程中）。
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,18 +37,33 @@
 //     range, and the P22 "wide set <= 1.0" clamp in Place() is gone (it pinned the big shrubs, rock faces and
 //     grass rows to scale <= 1 - those were the objects that still read as small in the field).
 // =================================================================================================
+// ============================================================================
+// 单条散布资产定义
+//   Mesh   网格名（SM_FH_xxx，资产位于 /Game/FuelRace/Scatter/ 下）
+//   W/H/D  原始包围盒宽/高/深（米）
+//   Weight 选取权重（越大越常出现；P30 后枯树/树墩权重减半）
+//   MinSc/MaxSc 原始缩放下限/上限（米制 1 倍基准；实际用 FHScaleRange 扩展到 ×5 上限）
+//   Sink   埋入地面的高度比例（防止悬空、贴合坡面）
+//   CullCm 最大绘制距离（厘米）
+//   TexCount 材质槽/贴图数量（1 = T_FH_<Name>_diff；>1 为 _diff1..）
+//   bFoliage 是否使用带 Alpha 的植被母材质（有 T_FH_<Name>_diff_alpha 遮罩）
+//   TexBase  拆分变体的父贴图基准名（nullptr 时按 Mesh 名推断）
+// ============================================================================
 struct FFHScatterDef
 {
 	const TCHAR* Mesh;
 	float W, H, D;   // mesh bbox in metres (Tools/ph_forge_models.json)
 	float Weight;
 	float MinSc, MaxSc;
+	// 下沉比例：实例埋入地下的高度占缩放后总高的比例（0.05–0.35），用于贴地、消除坡面缝隙
 	float Sink;      // fraction of the scaled height buried under the terrain surface
+	// 最大绘制距离（厘米）：超出后 HISM 不再渲染该实例（草 45–90m，灌木/岩石 140–420m，树 700–900m）
 	float CullCm;    // end cull distance (cm)
 	int32 TexCount;  // material slots / diffuse textures (1 = T_FH_<Name>_diff, extra _diff1..)
 	bool bFoliage;   // masked foliage master (has T_FH_<Name>_diff_alpha)
 	// P27: split variant meshes (SM_FH_<Name>V<k>, one FBX per specimen inside a multi-object glb) re-use their
 	// parent model's texture set -> TexBase = TEXT("T_FH_<Parent>_diff").  nullptr = derive from Mesh as before.
+	// P27 拆分变体（SM_FH_<Name>V<k>）复用父模型贴图集：填写 "T_FH_<Parent>_diff"；nullptr 表示按 Mesh 名推断
 	const TCHAR* TexBase = nullptr;
 };
 
@@ -38,6 +71,7 @@ namespace FuelScatterDefs
 {
 	// GFH_Cliffs (scanned thin-shell cliff shells, SM_FH_NamaqualandCliff01/02) are deliberately NOT placed
 	// anywhere any more (P14: "s3赛道旁出现的薄壳未闭合岩石，需要去掉"); the uassets stay in the project.
+	// ── 岩石类：Namaqualand 巨石/圆石、Boulder、RockFace 岩壁、SandRocks 沙地碎石（不含已弃用的薄壳崖壁）──
 	inline const FFHScatterDef GFH_Rocks[] = {
 		{ TEXT("SM_FH_NamaqualandBoulder02"), 2.53f, 0.88f, 1.23f, 1.15f, 0.95f, 2.30f, 0.16f, 34000.f, 1, false },
 		{ TEXT("SM_FH_NamaqualandBoulder03"), 2.41f, 1.47f, 3.07f, 1.15f, 0.85f, 2.10f, 0.18f, 36000.f, 1, false },
@@ -54,6 +88,7 @@ namespace FuelScatterDefs
 	};
 
 	// medium / large desert plants (alpha-masked foliage where Poly Haven ships an opacity map)
+	// ── 中大型沙漠植物：灌木（Shrub / Rooibos / Searsia / Othonna / Didelta）、箭袋树、花、枯树、树桩、棕榈树（谷地专用） ──
 	inline const FFHScatterDef GFH_Plants[] = {
 		// P27-SPLIT-PARENT { TEXT("SM_FH_Shrub02"),              6.05f, 1.70f, 2.29f, 1.10f, 0.85f, 2.00f, 0.05f, 20000.f, 1, true }
 		{ TEXT("SM_FH_Shrub02V1"), 1.31f, 1.69f, 1.64f, 0.2750f, 0.86f, 2.01f, 0.05f, 20000.0f, 1, true, TEXT("T_FH_Shrub02_diff") },
@@ -120,6 +155,8 @@ namespace FuelScatterDefs
 	// P22/P23/P25: external Poly Haven trees replace the retired built-in SM_Sinai_Palm.  3 material slots per tree
 	// (bark / leaves / branches), opaque leaves -> M_SinaiGround, TexCount = 3.  Planted only on the flat floor
 	// of deep valleys ("不要在坡上放置，要放置到谷地") and grown to real wadi-tree stature (P25: 9 - 24 m tall).
+	// ── 外部 Poly Haven 树木（替代已删除的内置 SM_Sinai_Palm）：每棵 3 个材质槽（树皮/树叶/枝干），
+	// 不透明叶片 -> M_SinaiGround，TexCount = 3；仅种在深谷平坦谷底（不在坡上），P25 起可长到 9–24m ──
 	inline const FFHScatterDef GFH_Trees[] = {
 		{ TEXT("SM_FH_IslandTree01"),   4.75f, 5.03f, 4.82f, 1.00f, 2.80f, 4.80f, 0.03f, 92000.f, 3, false }, // 14.1 - 24.1 m
 		{ TEXT("SM_FH_IslandTree02"),   4.13f, 3.41f, 4.07f, 1.10f, 3.00f, 5.20f, 0.03f, 84000.f, 3, false }, // 10.2 - 17.7 m
@@ -128,6 +165,7 @@ namespace FuelScatterDefs
 	};
 
 	// grass tufts / weeds / low shrubs (alpha-masked M_SinaiFoliage; no shadow casting, short cull distance)
+	// ── 草丛/杂草/低矮灌木（Alpha 遮罩植被材质 M_SinaiFoliage，不投射阴影，裁切距离较短）──
 	inline const FFHScatterDef GFH_Grass[] = {
 		// P27-SPLIT-PARENT { TEXT("SM_FH_GrassMedium01"),   5.61f, 0.33f, 0.34f, 1.00f, 0.90f, 1.90f, 0.06f, 8000.f, 1, true }
 		{ TEXT("SM_FH_GrassMedium01V1"), 0.32f, 0.15f, 0.33f, 0.0588f, 2.02f, 4.27f, 0.06f, 8000.0f, 1, true, TEXT("T_FH_GrassMedium01_diff") },
@@ -191,6 +229,7 @@ namespace FuelScatterDefs
 	};
 
 	// low ground cover: tiny stones / leaves / succulents / flowers (cheap, short cull distance, no shadow)
+	// ── 地被杂物：小石子、落叶、多肉、小花等（开销低、裁切距离短、不投影）──
 	inline const FFHScatterDef GFH_Clutter[] = {
 		// P27-SPLIT-PARENT { TEXT("SM_FH_NamaqualandRocks01"),   1.45f, 0.15f, 0.22f, 1.10f, 1.00f, 2.60f, 0.25f, 8000.f, 1, false }
 		{ TEXT("SM_FH_NamaqualandRocks01V1"), 0.23f, 0.15f, 0.22f, 0.2750f, 1.00f, 2.60f, 0.25f, 8000.0f, 1, false, TEXT("T_FH_NamaqualandRocks01_diff") },
@@ -265,6 +304,7 @@ namespace FuelScatterDefs
 	};
 
 	// desert-rally outpost items (crates / barrels / pots) — kept for a future outpost pass, not streamed.
+	// ── 沙漠拉力前哨站道具（木箱/油桶/陶罐）：暂不参与流式散布，留给未来的前哨站场景使用 ──
 	inline const FFHScatterDef GFH_Items[] = {
 		{ TEXT("SM_FH_WoodenCrate01"),        0.83f, 0.35f, 0.41f, 1.00f, 0.75f, 1.15f, 0.03f, 35000.f, 1, false },
 		{ TEXT("SM_FH_WoodenCrate02"),        0.53f, 0.46f, 1.17f, 0.85f, 0.75f, 1.15f, 0.03f, 35000.f, 1, false },
@@ -276,6 +316,7 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_WoodenBucket01"),       0.37f, 0.55f, 0.34f, 0.60f, 0.80f, 1.30f, 0.03f, 25000.f, 1, false },
 	};
 
+	// 各资产表的条目数量（编译期常量，供散布流式系统循环使用）
 	inline constexpr int32 NumRocks = UE_ARRAY_COUNT(GFH_Rocks);
 	inline constexpr int32 NumPlants = UE_ARRAY_COUNT(GFH_Plants);
 	inline constexpr int32 NumTrees = UE_ARRAY_COUNT(GFH_Trees);

@@ -1,3 +1,22 @@
+// ============================================================================
+// 文件：FuelWorldParticles.cpp
+// 所属模块：世界（World 粒子池、天气粒子与车轮烟尘拖尾）
+// 文件职责：
+//   1. BuildPuffPools：创建尘烟池（DustPool/DustPuffISM，880 个）与信号弹烟雾池（FlarePool/FlarePuffISM，144 个）：
+//      柔边球材质 M_SoftPuffBall（缺失回退 M_SoftSprite → M_FuelParticle），P27 用四张贴图 T_PuffNoiseA..D 混合出
+//      非半圆/非纯白的噪声烟团（轮廓/团块/丝缕/颗粒）；最后调用 BuildWheelSprayPools 创建 P19 砾石与沙粒池；
+//   2. UpdateParticles：每帧写入星空/日月后处理材质所需的相机基向量（CamFwd/CamRight/CamUp/TanH/TanV）与面向太阳的晕影权重
+//      SunVignette；推进 Thunder 天气雨滴（650 个拉伸立方体，随风斜落并在相机周围盒形区域折返）与 Blizzard 雪花（520 个
+//      带飘摆的球体）；沙尘暴视觉由 UFuelSandstormComponent 负责；
+//   3. SpawnDustPuff / SpawnFlarePuff / SpawnBurst / UpdatePuffPool：循环池生成、模拟（阻力、随风热浮力、近相机淡出、
+//      末段淡出、Z 略压扁 0.82）与 ISM 批量变换写回；
+//   4. UpdateWheelDustTrails：P11/P19/P27/P28 车轮“roostertail”三层发射器（软尘烟 + 弹道砾石 + 运动模糊沙粒）：
+//      按车辆速度/打滑/油门/地表类型（西奈 10 个赛段各自强度与尺寸系数）/AI 系数/车辆画质倍率计算发射预算，
+//      距离相机 650m 内的车才参与（防止远处 AI 抢光粒子池），对每条后轮交替采样；
+//   5. SetFlarePositions / SetCheckpointMarker / SetCachesVisible / CollectCache / SetCacheCollectedMask / LogSandstormMetrics /
+//      GetSandstormDiag：信号弹烟雾位置、检查点标记（主世界门柱 + 信号弹）、主世界燃料缓存显隐/收集，以及沙暴诊断转发。
+// ============================================================================
+
 #include "FuelWorld.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
@@ -36,17 +55,28 @@
 #include "FuelWorldInternal.h"
 #include "FuelGraphics.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::BuildPuffPools
+// 作用：创建尘烟/信号弹两套循环粒子池及其 ISM（引擎球体 + 柔边噪声烟材质）：
+//   DustPuffISM 880 个（P11 让每辆车都有连续轮尘拖尾，P19 扩到 880 以支撑更密的 roostertail 与砾石落地尘），
+//   FlarePuffISM 144 个；所有实例初始放在 z=-50000cm 隐藏。
+// 说明：P27 起烟材质混合四个噪声体积贴图（A 轮廓/B 团块/C 丝缕/D 颗粒），缺贴图回退 T_SoftPuff；BaseColor 略提亮让
+//   阳照沙尘保持暖色；尘烟 MID 颜色 (0.92,0.84,0.72) 不透明度 0.95，信号弹烟雾 (0.80,0.62,0.42) 不透明度 0.34。
+//   末尾调用 BuildWheelSprayPools() 建立 P19 的四套砾石 HISM 与沙粒条带池。
+// ----------------------------------------------------------------------------
 void AFuelWorld::BuildPuffPools()
 {
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	// P0/P11: pooled dust / flare puffs are engine spheres, so they use the rim-feathered M_SoftPuffBall
 	// (Opacity = Tex.R * Opacity * saturate(N.V)^RimPower) — no hard sphere silhouette, reads as a soft dust ball.
 	// Falls back to M_SoftSprite then to the old particle master.
+	// ── 柔边烟球母材质（Opacity = Tex.R × Opacity × saturate(N·V)^RimPower，消除硬球轮廓）；依次回退 M_SoftSprite、M_FuelParticle ──
 	UMaterialInterface* SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftPuffBall.M_SoftPuffBall"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!SoftMaster) SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftSprite.M_SoftSprite"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UTexture* SoftTex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_SoftPuff.T_SoftPuff"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	// P27: M_SoftPuffBall now blends four noise volumes (A silhouette / B lumps / C wisps / D grain) instead of the
 	// flat radial T_SoftPuff blob that read as a white half-disc.  Missing ones fall back to T_SoftPuff.
+	// ── P27 四张噪声体积贴图（A 轮廓 / B 团块 / C 丝缕 / D 颗粒），取代读起来像白色半圆的平面径向贴图 T_SoftPuff ──
 	UTexture* PuffA = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseA.T_PuffNoiseA"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UTexture* PuffB = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseB.T_PuffNoiseB"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UTexture* PuffC = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseC.T_PuffNoiseC"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -57,6 +87,7 @@ void AFuelWorld::BuildPuffPools()
 	if (!PuffD) PuffD = SoftTex;
 	if (!ParticleMaster) ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
 	UMaterialInterface* PuffMaster = SoftMaster ? SoftMaster : ParticleMaster.Get();
+	// ── 烟球材质 MID 工厂：绑定 Tex/TexB/TexC/TexD 四张噪声贴图，BaseColor 略提亮暖色，写入 Opacity ──
 	auto MakeMID = [this, SoftTex, PuffA, PuffB, PuffC, PuffD, PuffMaster](const FLinearColor& C, float Op)
 	{
 		if (!PuffMaster) return static_cast<UMaterialInstanceDynamic*>(nullptr);
@@ -79,6 +110,7 @@ void AFuelWorld::BuildPuffPools()
 		ParticleMIDs.Add(M);
 		return M;
 	};
+	// ── 粒子池 ISM 工厂：创建并注册实例化球体组件，预分配 Count 个实例（藏在 z=-50000cm），无碰撞/不投影/不影响距离场 ──
 	auto MakePoolISM = [this, Sphere](const TCHAR* Name, UMaterialInterface* Mat, int32 Count)
 	{
 		if (!Sphere) return static_cast<UInstancedStaticMeshComponent*>(nullptr);
@@ -99,10 +131,12 @@ void AFuelWorld::BuildPuffPools()
 		return ISM;
 	};
 
+	// ── 池容量：尘烟 880 个、信号弹烟雾 144 个 ──
 	const int32 DustCount = 880, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
 	// P19: 384 -> 512 -> 640 so the denser roostertail plume + gravel impact puffs never starve each other
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
 	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
+	// ── 尘烟材质与信号弹烟雾材质（信号弹烟雾更暗更淡），并初始化池数组与默认隐藏变换 ──
 	DustPuffMID = MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.95f);
 	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), DustPuffMID, DustCount);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
@@ -111,11 +145,24 @@ void AFuelWorld::BuildPuffPools()
 	for (int32 I = 0; I < DustCount; ++I) DustPoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	for (int32 I = 0; I < FlareCount; ++I) FlarePoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	// P19: gravel-chunk pools (4 tumbling scanned-stone ISMs) + sand-grain streak pool (FuelWorldWheelSpray.cpp)
+	// ── P19 车轮抛射池：四套翻滚砾石 HISM + 沙粒运动模糊条带池（FuelWorldWheelSpray.cpp）──
 	BuildWheelSprayPools();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateParticles
+// 作用：天气粒子与后处理相机参数每帧更新（在 Tick 中调用）。
+//   1) 取玩家相机位置/旋转/视场角与视口宽高比，算出前/右/上基向量与 TanH/TanV，写入 StarMID 与 CelestialMID
+//      （相机基向量），并计算 CelestialMID 的 SunVignette（视线越朝向太阳越大 × 太阳在地平线以上 × 晴天 1.0/其他天气 0.55）；
+//   2) Dt<=0 直接返回；累计 ParticleTime；
+//   3) 雷雨：650 个雨滴沿风向斜落（速度 2700..3900cm/s），在相机周围 ±38m×±18m 盒形区域折返（Wrap），
+//      用 MakeFromZ 对准速度方向、缩放 (0.018,0.018,0.8×尺寸) 拉成长条，批量写回 RainISM；
+//   4) 暴风雪：520 个雪花随风漂移并带正弦摆动（±55cm/s），速度 230..420cm/s 下落，随机旋转，批量写回 SnowISM；
+//   5) 沙尘暴视觉由 UFuelSandstormComponent 驱动（流沙条带、沙幕、飞石、游走龙卷风、地表沙粒堆积）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdateParticles(float Dt)
 {
+	// ── 取玩家相机位置（无相机时回退为玩家 Pawn 位置 + 4m 高），并记录到 LastCamPos 供粒子近相机淡出使用 ──
 	APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0);
 	FVector CamPos = LastCamPos;
 	if (PCM) CamPos = PCM->GetCameraLocation();
@@ -124,6 +171,7 @@ void AFuelWorld::UpdateParticles(float Dt)
 	// P14 starfield: hand the post-process blendable the live camera basis so each pixel can rebuild its world-space
 	// view ray (the material multiplies NDC by TanH/TanV and adds it to CamFwd along CamRight/CamUp).
 	// P27: the M_FuelCelestial blendable (sun/moon discs + facing-sun vignette) consumes the same basis.
+	// ── P14/P27：把实时相机基向量（前/右/上）与 TanH/TanV 写入星空与天体后处理材质，供每个像素重建世界空间视线 ──
 	if (StarMID || CelestialMID)
 	{
 		FRotator CamRot = FRotator::ZeroRotator;
@@ -157,6 +205,7 @@ void AFuelWorld::UpdateParticles(float Dt)
 			CelestialMID->SetScalarParameterValue(TEXT("TanH"), TanH);
 			CelestialMID->SetScalarParameterValue(TEXT("TanV"), TanV);
 			// P27 facing-sun vignette: ramps up as the view axis turns toward the sun while it is above the horizon
+			// ── P27 面向太阳晕影：视线与太阳夹角越小（Facing→1）越强，还需太阳在地平线以上；晴天满强度，其他天气 0.55 ──
 			const float Facing = FMath::Clamp(FVector::DotProduct(FwdAxis, SunDir), 0.f, 1.f);
 			const float SunUp = FMath::Clamp(SunElevationDeg / 5.f, 0.f, 1.f);
 			const float WxVig = (TargetWeather == EFuelWeather::Clear) ? 1.f : 0.55f;
@@ -164,11 +213,13 @@ void AFuelWorld::UpdateParticles(float Dt)
 			CelestialMID->SetScalarParameterValue(TEXT("SunVignette"), SunVig);
 		}
 	}
+	// ── Dt<=0（仅刷新相机参数）时不再推进粒子 ──
 	if (Dt <= 0.f) return;
 	ParticleTime += Dt;
 	const float T = ParticleTime;
 	const FVector Wind(CurWindX, CurWindY, 0.f);
 
+	// ── 环绕折返：粒子飞出以相机为中心（加 CenterOffset）的盒形区域后从另一侧回绕，保证相机周围始终粒子充足 ──
 	auto Wrap = [&CamPos](FVector& P, const FVector& Half, const FVector& CenterOffset)
 	{
 		const FVector C = CamPos + CenterOffset;
@@ -179,6 +230,7 @@ void AFuelWorld::UpdateParticles(float Dt)
 		P = C + O;
 	};
 
+	// ── 雷雨：650 个雨滴（拉伸立方体）随风斜落并折返，用 MakeFromZ 对齐速度方向 ──
 	if (TargetWeather == EFuelWeather::Thunder && RainISM && RainParts.Num() == 650)
 	{
 		for (int32 I = 0; I < 650; ++I)
@@ -195,6 +247,7 @@ void AFuelWorld::UpdateParticles(float Dt)
 		RainISM->BatchUpdateInstancesTransforms(0, RainTransforms, true, true, true);
 	}
 
+	// ── 暴风雪：520 个雪花（球体）随风流与正弦摆动飘落，绕 Z 自转，尺寸带呼吸变化 ──
 	if (TargetWeather == EFuelWeather::Blizzard && SnowISM && SnowParts.Num() == 520)
 	{
 		for (int32 I = 0; I < 520; ++I)
@@ -216,6 +269,11 @@ void AFuelWorld::UpdateParticles(float Dt)
 	// roaming tornado funnels and dynamic surface drifts), integrated in Tick.
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SpawnDustPuff
+// 作用：从尘烟池按循环游标 DustCursor 取下一个槽位并覆盖为新的活跃粒子（位置/初速度/寿命/起始与终止尺寸）。
+// 说明：池满时直接覆盖最旧的粒子（环形缓冲），保证发射永不失败、无动态分配。
+// ----------------------------------------------------------------------------
 void AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm)
 {
 	if (DustPool.Num() == 0) return;
@@ -224,6 +282,7 @@ void AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Lif
 	P.Pos = Pos; P.Vel = Vel; P.Age = 0.f; P.Life = Life; P.StartSize = StartSizeCm; P.EndSize = EndSizeCm; P.bActive = true;
 }
 
+// 信号弹烟雾池生成：同上，按 FlareCursor 环形覆盖（带发光色的细高烟雾柱）
 void AFuelWorld::SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm)
 {
 	if (FlarePool.Num() == 0) return;
@@ -232,6 +291,11 @@ void AFuelWorld::SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Li
 	P.Pos = Pos; P.Vel = Vel; P.Age = 0.f; P.Life = Life; P.StartSize = StartSizeCm; P.EndSize = EndSizeCm; P.bActive = true;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SpawnBurst
+// 作用：在 Pos 处向四周（随机方位角、水平 180..620cm/s、竖直 260..700cm/s，均按 Scale 缩放）一次性喷出 Count 个
+//   信号弹池烟雾粒子（寿命 0.8..1.5s，尺寸 16→46cm × Scale），用于撞击/落地/爆炸式尘烟爆发。
+// ----------------------------------------------------------------------------
 void AFuelWorld::SpawnBurst(const FVector& Pos, int32 Count, float Scale)
 {
 	for (int32 I = 0; I < Count; ++I)
@@ -243,6 +307,14 @@ void AFuelWorld::SpawnBurst(const FVector& Pos, int32 Count, float Scale)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdatePuffPool
+// 作用：推进尘烟池或信号弹池并写回 ISM：非活跃/寿命到期的粒子移到 z=-50000cm 隐藏；活跃粒子 aging、位置积分、
+//   速度按 exp(-1.15Dt) 衰减；P26 热浮力随风力变化（无风仅 8cm/s²、大风 70cm/s²），且风力 <0.30 时限制上升速度
+//   （“无风的情况下不要扬太高”，烟团贴近地面停留）；尺寸按 sqrt(寿命比) 从 StartSize 膨胀到 EndSize ×0.78；
+//   近相机淡出（尘烟池 3m→0.7m，信号弹池 7.5m→1.8m 内尺寸线性缩到 0，避免烟雾糊满镜头）；寿命最后 28% 线性缩小淡出；
+//   最终以 (S, S, 0.82S) 略压扁的缩放写入变换并批量更新 ISM。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt)
 {
 	if (!ISM || Pool.Num() == 0) return;
@@ -255,6 +327,7 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Xf[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 			continue;
 		}
+		// ── 更新年龄，超寿命则失活并隐藏 ──
 		P.Age += Dt;
 		if (P.Age >= P.Life)
 		{
@@ -263,32 +336,56 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			continue;
 		}
 		P.Pos += P.Vel * Dt;
+		// ── 空气阻力衰减速度 ──
 		P.Vel *= FMath::Exp(-1.15f * Dt);
 		// P26 ("无风的情况下不要扬太高"): thermal lift follows the wind — calm air barely lifts the plume (10 cm/s²
 		// vs 70), and with no wind the upward speed is capped while the puff still lingers low over the ground.
+		// ── P26 热浮力随风力：WindK = 风速/9m/s（0..1），加速度 8 + 62×WindK cm/s²（无风时几乎不上升）──
 		const float WindK = FMath::Clamp(FMath::Sqrt(CurWindX * CurWindX + CurWindY * CurWindY) / 900.f, 0.f, 1.f);
 		P.Vel.Z += (8.f + 62.f * WindK) * Dt;
+		// ── 微风/无风时钳制上升速度（0 风上限 50cm/s，随风力升到 230cm/s），烟团保持低矮贴近地面 ──
 		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(50.f, 230.f, WindK / 0.30f));
 		const float T = P.Age / P.Life;
 		float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T)) * 0.78f;
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
 		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
 		const bool bDustPool = (&Pool == &DustPool);
+		// ── 近相机淡出距离：尘烟池 300→70cm，信号弹池 750→180cm ──
 		const float FadeStart = bDustPool ? 300.f : 750.f;
 		const float FadeEnd = bDustPool ? 70.f : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		const float Fade = (T > 0.72f) ? FMath::Max(0.02f, 1.f - (T - 0.72f) / 0.28f) : 1.f;
 		const float S = (Size / 100.f) * Fade;
+		// ── 写入世界变换：无旋转，Z 方向压扁到 0.82 倍，更像贴地的烟团 ──
 		Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));
 	}
 	ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateWheelDustTrails
+// 作用：车轮“roostertail”拖尾三层发射器的主体（每帧在 Tick 中调用，FuelWorldWheelSpray.cpp 提供砾石/沙粒的生成与推进）。
+// 流程：1) 遍历所有 AFuelVehicle：车速 <3m/s、后轴双轮离地、距相机 >650m 的车辆跳过；用最近的后轮接地点查询西奈赛段
+//      并取该赛段的强度系数 SurfInten 与尺寸系数 SurfSize（SS1..SS10：海岸/沙丘/峡谷/珊瑚海岸/干谷/盐碱地/山地/迷宫/
+//      碎石/城市）；
+//   2) 计算速度因子 SpeedF（0..94km/h）、侧滑因子 SlipF（横向滑移 8m/s 封顶）、油门挖掘力 PowF（油门平滑值 + 氮气 0.35，
+//      AI 车 ×0.7），得到三层发射速率：尘烟 Rate = 48+92·速度+82·打滑+56·油门、砾石 GritRate = 9+38·速度+22·打滑+26·油门、
+//      沙粒 GrainRate = 110+540·速度+175·打滑+195·油门，再乘地表强度系数；
+//   3) 可选环境变量 FR_DUST_LOG=1 时每 0.5s 打印一层诊断（活跃尘烟/近距离数量/ youngest 年龄/尺寸/砾石与沙粒占用）；
+//   4) 按发射速率的加权随机挑选车辆（PickTrail），后轮左右交替（PickWheel，若该轮离地则切换另一轮），全部预算乘以
+//      P27 车辆单独画质倍率 FFuelGraphics::GetVehicleFxScale()，用累加器按整数发射（单帧上限防卡顿爆发）：
+//      - 尘烟层：在接地点上方抬升一个显示半径（避免球心低于地面被切出硬边椭圆）生成柔边烟团，速度 = 车速 9..21% +
+//        向后 100..260cm/s + 侧向（车速侧滑 35% + 侧扇 ±(55+70·打滑)）+ 向上 180..420cm/s + 风 35%；寿命 0.95..1.65s，
+//        膨胀 2.6..3.8 倍（P28 收紧增长与寿命，让拖尾在追尾视角下连续贴地而不是散成团块）；
+//      - 砾石层：EmitWheelGrit（FuelWorldWheelSpray.cpp）；
+//      - 沙粒层：EmitWheelGrain（FuelWorldWheelSpray.cpp）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdateWheelDustTrails(float Dt)
 {
 	if (Dt <= 0.f || DustPool.Num() == 0 || !GetWorld()) return;
 	// Sinai surface response SS1..SS10: coastal, dunes, canyon, coral coast, wadi, salt pan, mountain, maze, gravel, city.
+	// ── 西奈 SS1..SS10 地表响应系数：海岸/沙丘/峡谷/珊瑚海岸/干谷/盐碱地/山地/迷宫/碎石/城市 ──
 	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };
 	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
 	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
@@ -300,12 +397,15 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		AFuelVehicle* V = *It;
 		if (!V) continue;
 		const float Spd = V->GetVelocityM().Size(); // m/s
+		// ── 车速低于约 11km/h 或后轴双轮离地：不发射尾流 ──
 		if (Spd < 3.f) continue;                    // < ~11 km/h: no rooster tail
 		if (!V->IsWheelGrounded(2) && !V->IsWheelGrounded(3)) continue; // rear axle airborne
 		// keep the pool for cars near the camera (far AI cars must not eat the 384 slots)
+		// ── 只让距相机 650m 内的车辆参与（远处 AI 车不能抢光粒子池）──
 		if (FVector::DistSquared(V->GetActorLocation(), LastCamPos) > FMath::Square(65000.f)) continue;
 		int32 Sg = 0; float Dcm = 0.f;
 		const FVector C0 = V->GetWheelContactWorld(V->IsWheelGrounded(2) ? 2 : 3);
+		// ── 用后轮接地点查询所属西奈赛段（0..9），取该赛段的地表强度/尺寸系数（非西奈地图用 0.80/0.95）──
 		FFuelTerrain::SinaiNearest(C0.X, C0.Y, Sg, Dcm);
 		const bool bSinai = FFuelTerrain::IsSinaiX(C0.X);
 		Sg = FMath::Clamp(Sg, 0, 9);
@@ -314,10 +414,12 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);        // 0 .. ~94 km/h
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f); // lateral slide (m/s)
 		// digging force: throttle (+ boost) is what actually rips the surface up (launch / corner exit), coasting is calmer
+		// ── 油门挖掘力：油门 (+ 氮气 0.35) 决定刨起量（起步/出弯更猛，滑行时更小）；AI 车与地表系数再缩放 ──
 		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
 		const float CarK = (V->IsAIDriven() ? 0.7f : 1.f) * Inten;
 		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
 		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
+		// ── 三层发射速率（粒子/秒）：尘烟 / 砾石 / 沙粒，均随速度、打滑、油门增大 ──
 		const float Rate = (48.f + 92.f * SpeedF + 82.f * SlipF + 56.f * PowF) * CarK;
 		const float GritRate = (9.f + 38.f * SpeedF + 22.f * SlipF + 26.f * PowF) * CarK;
 		const float GrainRate = (110.f + 540.f * SpeedF + 175.f * SlipF + 195.f * PowF) * CarK;
@@ -348,6 +450,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; return; }
 
 	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains)
+	// ── 按指定层的发射速率加权随机挑选一台车 ──
 	auto PickTrail = [&Trail](int32 Layer) -> const FTrailVeh&
 	{
 		float Total = 0.f;
@@ -361,6 +464,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		return Trail.Last();
 	};
 	// alternate rear wheels; fall back to the other side / last contact if one wheel is light
+	// ── 后轮（2 左 / 3 右）交替选择；选中的轮子离地则回退到另一侧或最后接地点 ──
 	auto PickWheel = [](AFuelVehicle* V, int32& Counter) -> int32
 	{
 		int32 Wheel = 2 + (Counter++ & 1);
@@ -371,8 +475,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 
 	// ---- layer 1: soft dust plume ----
 	// P27: vehicle-only quality tier scales the whole wheel-FX emission budget (LOW 0.5x .. ULTRA 1.25x)
+	// ── P27 车辆单独画质档位：缩放全部车轮特效发射预算（LOW 0.5× .. ULTRA 1.25×）──
 	const float VehFx = FFuelGraphics::GetVehicleFxScale();
 	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 12.f * VehFx); // cap the burst after a long frame hitch
+	// ── 第 1 层：柔边尘烟团（每次累加器 ≥1 发射一个，单帧上限为速率×12×VehFx 防长帧卡顿后爆发）──
 	while (WheelDustAccum >= 1.f)
 	{
 		WheelDustAccum -= 1.f;
@@ -397,6 +503,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), 0.f);
 		// P19 pass 2: the puff is a depth-tested sphere — if its centre sits lower than its radius the sand slices it into a
 		// hard-edged ellipse. Spawn it a full radius above the contact point (displayed radius = 0.78 * StartSz * 0.5).
+		// ── P19 抬升：烟团的显示半径约 0.39×StartSz，出生时整体抬高一个半径以上，避免球心低于沙面被地形切成硬边 ──
 		const float Lift = StartSz * 0.39f * FMath::FRandRange(0.92f, 1.10f);
 		// P19 roostertail: more of the plume is thrown backwards + upwards off the tread, not left flat on the ground
 		const float SideFan = FMath::FRandRange(-1.f, 1.f) * (55.f + 70.f * SlipF);
@@ -405,11 +512,13 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			+ Right2D * (LatV * 0.35f + SideFan)
 			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(180.f, 420.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
 			+ FVector(CurWindX, CurWindY, 0.f) * 0.35f;
+		// ── 生成烟团：接地点 + 随机抖动 + 抬升；速度继承部分车速并向后/侧向/向上抛出 ──
 		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz);
 	}
 
 	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
 	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt * VehFx, 8.f * VehFx);
+	// ── 第 2 层：弹道砾石（翻滚扫描石网格，见 FuelWorldWheelSpray.cpp EmitWheelGrit）──
 	while (WheelGritAccum >= 1.f)
 	{
 		WheelGritAccum -= 1.f;
@@ -422,6 +531,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 
 	// ---- layer 3: motion-blurred sand grain streaks (FuelWorldWheelSpray.cpp) ----
 	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt * VehFx, 140.f * VehFx);
+	// ── 第 3 层：运动模糊沙粒条带（见 FuelWorldWheelSpray.cpp EmitWheelGrain）──
 	while (WheelGrainAccum >= 1.f)
 	{
 		WheelGrainAccum -= 1.f;
@@ -433,12 +543,18 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	}
 }
 
+// 设置信号弹烟雾位置列表：非空即激活（Tick 中沿每个位置持续喷出上升烟雾）
 void AFuelWorld::SetFlarePositions(const TArray<FVector>& Positions)
 {
 	FlarePositions = Positions;
 	bFlareActive = Positions.Num() > 0;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SetCheckpointMarker
+// 作用：显示/隐藏某赛事第 ControlIdx 个控制点的检查点标记：主世界/环道地图更新检查点门柱（PrimeMap::UpdateCheckpointPylons），
+//   同时在该点上方 40cm 处放置（或清空）信号弹烟雾柱（西奈地图的标记即信号弹烟雾）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVisible)
 {
 	const FVector CP = FFuelTracks::ControlPosCm(EventIdx, ControlIdx);
@@ -454,26 +570,31 @@ void AFuelWorld::SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVis
 	}
 }
 
+// 转发给 PrimeMap：显示/隐藏主世界全部燃料缓存（自由探索模式用）
 void AFuelWorld::SetCachesVisible(bool bVisible)
 {
 	if (PrimeMap) PrimeMap->SetCachesVisible(bVisible);
 }
 
+// 转发给 PrimeMap：把指定燃料缓存标记为已收集（隐藏并计入存档）
 void AFuelWorld::CollectCache(int32 Index)
 {
 	if (PrimeMap) PrimeMap->CollectCache(Index);
 }
 
+// 转发给 PrimeMap：按位掩码恢复已收集的燃料缓存状态（读档用）
 void AFuelWorld::SetCacheCollectedMask(int32 Mask)
 {
 	if (PrimeMap) PrimeMap->SetCacheCollectedMask(Mask);
 }
 
+// 转发给沙暴引擎：以 Tag 为标记把当前指标写入日志
 void AFuelWorld::LogSandstormMetrics(const FString& Tag) const
 {
 	if (Sandstorm) Sandstorm->LogMetrics(*Tag);
 }
 
+// 返回沙暴引擎的指标摘要行（无引擎返回空串），供 QA/调试显示
 FString AFuelWorld::GetSandstormDiag() const
 {
 	return Sandstorm ? Sandstorm->GetMetricsLine() : FString();

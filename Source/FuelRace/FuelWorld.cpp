@@ -1,3 +1,18 @@
+// ============================================================================
+// 文件：FuelWorld.cpp
+// 所属模块：世界（World 生命周期、分步构建入口与对外门面）
+// 文件职责：
+//   1. AFuelWorld 构造函数：创建场景根、太阳光/月亮补光、天空大气、天光、指数高度雾（含第二层远霾与定向内散射）、
+//      无界后处理体积、体积云层等默认组件与参数；
+//   2. BeginPlay：非手动构建模式直接调用 BuildWorld()；
+//   3. BuildStepName / BuildWorld / RunBuildStep：P5 把原单体 BuildWorld() 拆成 12 步（数据初始化与地图生成 ->
+//      主世界地形/路线/摆件 -> 光照 -> 西奈地形/地平线/海/道路/叠加层/摆件/装饰 -> 天气粒子与沙暴引擎 -> 收尾），
+//      交互式加载界面逐帧调用；也支持 -DayMinutes / -StartHour / -NoDynamicWeather / -BuildDevGrid / -AutoDiag 命令行；
+//   4. 门面转发：西奈赛段点/长度、QA 网格开关、路线显示 ShowRoute 等转给 SinaiMap / PrimeMap；
+//   5. Tick：固定顺序驱动 昼夜 -> 天气外观 -> 天气粒子 -> 沙暴引擎（含对每辆车的风推力/龙卷风吸力）->
+//      信号弹烟雾 -> 轮尘拖尾 -> 车轮抛射 -> 尘烟池 -> 被撞飞道具 -> 被撞断树 -> 被碾飞碎石 -> 屏幕沙粒。
+// ============================================================================
+
 #include "FuelWorld.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
@@ -35,6 +50,15 @@
 #include "Engine/GameViewportClient.h"
 #include "FuelWorldInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::AFuelWorld
+// 作用：构造世界 Actor 并创建全部默认场景组件与初始参数（均挂在 SceneRoot 下）：
+//   - SunLight 太阳平行光（Movable、大气太阳、投影；P28 动态阴影距离 320m 让中景散布岩石/树/路标也能投影）；
+//   - MoonLight 夜间冷色补光（背对太阳、不参与大气、不投影，太阳落山后淡入）；
+//   - SkyAtmosphere 天空大气、SkyLight 实时捕获天光、HeightFog 指数高度雾（体积雾 + P4 第二层远霾 + 定向内散射）；
+//   - PostProcess 无界后处理体积；CloudLayer P10 体积云（4.2km 底高、5.5km 厚、32km 追踪，半采样数保性能）。
+// 说明：此时不加载任何资产、不生成地图；真正的构建在 BeginPlay/BuildWorld/RunBuildStep 中进行。
+// ----------------------------------------------------------------------------
 AFuelWorld::AFuelWorld()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -43,6 +67,7 @@ AFuelWorld::AFuelWorld()
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	RootComponent = SceneRoot;
 
+	// ── 太阳光：初始角度 (-21°, -58°)，强度 8.5，参与大气散射，投射阴影；Tick 后由昼夜循环实时改写 ──
 	SunLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("SunLight"));
 	SunLight->SetupAttachment(SceneRoot);
 	SunLight->SetMobility(EComponentMobility::Movable);
@@ -52,9 +77,11 @@ AFuelWorld::AFuelWorld()
 	SunLight->SetCastShadows(true);
 	// P28 ("实现物件阴影"): CSM range 200 m -> 320 m so the streamed rocks / trees / markers in the mid field cast
 	// shadows too (the far silhouette layer stays lit by GTAO/atmosphere only, as its instances are sub-pixel there).
+	// ── P28 物件阴影：动态阴影距离由 200m 提到 320m，让流式散布的中景岩石/树/路标也投射阴影 ──
 	SunLight->SetDynamicShadowDistanceMovableLight(32000.f);
 
 	// Night fill / moon: opposite the sun, no atmosphere coupling, fades in as the sun drops below the horizon.
+	// ── 夜间补光/月光：初始不可见、强度 0，颜色偏冷蓝，不参与大气光照；入夜后由 UpdateDayCycle/UpdateWeatherVisuals 淡入 ──
 	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));
 	MoonLight->SetupAttachment(SceneRoot);
 	MoonLight->SetMobility(EComponentMobility::Movable);
@@ -75,6 +102,7 @@ AFuelWorld::AFuelWorld()
 	SkyLight->SourceType = ESkyLightSourceType::SLS_CapturedScene;
 	SkyLight->SetIntensity(1.25f);
 
+	// ── 指数高度雾：开启体积雾（散射分布 0.35、消光 1.2、距离 120m），起始距离 12m，最大不透明度 0.98 ──
 	HeightFog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("HeightFog"));
 	HeightFog->SetupAttachment(SceneRoot);
 	HeightFog->SetMobility(EComponentMobility::Movable);
@@ -89,6 +117,7 @@ AFuelWorld::AFuelWorld()
 	HeightFog->SetVolumetricFogDistance(12000.f);
 	// P4 depth layering: second fog layer = long-range suspended haze (slow height falloff) above the ground dust layer;
 	// directional inscattering = warm forward-scattered glow toward the sun so back-lit dune ridges separate from shadowed sand.
+	// ── P4 纵深分层：第二层雾 = 远距离悬浮霾（高度衰减极慢），定向内散射 = 面向太阳的暖色前向散射辉光，让逆光沙丘与阴影沙地分开 ──
 	HeightFog->SetSecondFogDensity(0.0001f);
 	HeightFog->SetSecondFogHeightFalloff(0.0012f);
 	HeightFog->SetSecondFogHeightOffset(0.f);
@@ -102,6 +131,8 @@ AFuelWorld::AFuelWorld()
 
 	// P10: volumetric cloud deck (engine sample material, physically lit by SunLight + SkyAtmosphere). Defaults are the
 	// desert fair-weather deck; UpdateWeatherVisuals re-tints / thickens it per weather and time of day.
+	// ── P10 体积云：默认参数为沙漠晴好云层（底高 4.2km、厚 5.5km、追踪 32km、阴影追踪 2.5km、逐采样大气透射，日落橙红/夜晚蓝），
+	// 各天气与时刻的覆盖度/密度/反照率/风暴云由 UpdateWeatherVisuals 每帧写入 ──
 	CloudLayer = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("CloudLayer"));
 	CloudLayer->SetupAttachment(SceneRoot);
 	CloudLayer->SetMobility(EComponentMobility::Movable);
@@ -119,23 +150,30 @@ AFuelWorld::AFuelWorld()
 	CloudLayer->StopTracingTransmittanceThreshold = 0.002f;
 }
 
+// BeginPlay：非手动构建模式（bManualBuild=false）时同步构建整个世界；手动模式等待加载界面逐帧调用 RunBuildStep
 void AFuelWorld::BeginPlay()
 {
 	Super::BeginPlay();
 	if (!bManualBuild) BuildWorld();
 }
 
+// 转发给 PrimeMap：获取全部自由探索燃料缓存点世界坐标（PrimeMap 为空时返回静态空数组）
 const TArray<FVector>& AFuelWorld::GetCachePositions() const
 {
 	static const TArray<FVector> Empty;
 	return PrimeMap ? PrimeMap->GetCachePositions() : Empty;
 }
 
+// 转发给 PrimeMap：按索引取单个缓存点位置（无 PrimeMap 返回零向量）
 FVector AFuelWorld::GetCachePosition(int32 Index) const
 {
 	return PrimeMap ? PrimeMap->GetCachePosition(Index) : FVector::ZeroVector;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::BuildStepName
+// 作用：返回分步构建某一步（0..11）在加载界面进度条下方显示的说明文本（ASCII、语言中立，直接逐字显示，不经过本地化表）。
+// ----------------------------------------------------------------------------
 const TCHAR* AFuelWorld::BuildStepName(int32 Step)
 {
 	// Captions are ASCII & language-neutral (the loading screen shows them verbatim under the progress bar).
@@ -156,6 +194,7 @@ const TCHAR* AFuelWorld::BuildStepName(int32 Step)
 	}
 }
 
+// 同步旧路径：按顺序一次性执行全部 12 个构建步（自动化截图巡回使用），结果与逐帧分步完全一致
 void AFuelWorld::BuildWorld()
 {
 	// Synchronous legacy path (automated capture tours): identical result to running every step back-to-back.
@@ -165,6 +204,13 @@ void AFuelWorld::BuildWorld()
 
 // P5: the former monolithic BuildWorld() split into 12 ordered steps so the interactive loading screen can advance
 // its progress bar and repaint between the heavy phases (same order as before: prime -> lighting -> sinai -> fx).
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::RunBuildStep
+// 作用：执行第 Step 步构建（0..11，每步只应执行一次、按升序；阻塞执行，重步骤可能耗时数秒）。
+// 说明：bWeatherBuilt 为 true（已收尾）后直接返回；各步内容见各分支内的中文注释。
+// 收尾步（default）还会解析命令行 -DayMinutes/-StartHour/-NoDynamicWeather，初始化天气为晴、隐藏缓存与路线，
+// 打印世界统计日志，并在指定 -AutoDiag=<路径> 时写出机器可读的碰撞诊断文件（供无日志的 Shipping 包排查）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::RunBuildStep(int32 Step)
 {
 	if (bWeatherBuilt) return;
@@ -172,6 +218,7 @@ void AFuelWorld::RunBuildStep(int32 Step)
 	{
 	case 0:
 	{
+		// ── 步 0：初始化赛事赛道采样；加载共享母材质（道具参数材质/粒子材质）与雷声音效；生成主世界地图与西奈地图两个子 Actor ──
 		FFuelTracks::EnsureInit();
 		ParamMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParam.M_FuelParam"));
 		ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
@@ -191,6 +238,7 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		{
 			const double T0 = FPlatformTime::Seconds();
 			PrimeMap->Host = this;
+			// ── 步 1：主世界 Prime Ridge 地形 + 全部赛事路线带（并打印耗时）──
 			PrimeMap->BuildTerrain();
 			const double T1 = FPlatformTime::Seconds();
 			for (int32 I = 0; I < FFuelEvents::Count() && I < PrimeMap->RouteMeshes.Num(); ++I) PrimeMap->BuildRouteRibbon(I);
@@ -201,18 +249,21 @@ void AFuelWorld::RunBuildStep(int32 Step)
 	case 2:
 		if (PrimeMap)
 		{
+			// ── 步 2：主世界摆件、燃料缓存、静态散布 ──
 			PrimeMap->BuildProps();
 			PrimeMap->BuildCaches();
 			PrimeMap->BuildScatter();
 		}
 		break;
 	case 3:
+		// ── 步 3：光照 / 天空 / 雾 / 后处理配置 ──
 		BuildLighting();
 		break;
 	case 4:
 		if (SinaiMap)
 		{
 			SinaiMap->Host = this;
+			// ── 步 4：西奈 40km 地形（2049² 顶点）与走廊细化网格 ──
 			SinaiMap->BuildTerrain();
 			SinaiMap->BuildCorridorMesh();
 		}
@@ -221,6 +272,7 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		if (SinaiMap)
 		{
 			const double T0 = FPlatformTime::Seconds();
+			// ── 步 5：西奈远景陆地（地平线外圈）与红海海面（并打印耗时）──
 			SinaiMap->BuildHorizonLand();
 			const double T1 = FPlatformTime::Seconds();
 			SinaiMap->BuildSea();
@@ -229,18 +281,22 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		}
 		break;
 	case 6:
+		// ── 步 6：西奈拉力道路带（路面网格/材质）──
 		if (SinaiMap) SinaiMap->BuildRoad();
 		break;
 	case 7:
+		// ── 步 7：地表叠加层（车辙、程序化印痕、盐碱/过渡贴花等）──
 		if (SinaiMap) SinaiMap->BuildOverlays();
 		break;
 	case 8:
+		// ── 步 8：西奈路标、旗帜、建筑、固定摆件 ──
 		if (SinaiMap) SinaiMap->BuildProps();
 		break;
 	case 9:
 		if (SinaiMap)
 		{
 			const double T0 = FPlatformTime::Seconds();
+			// ── 步 9：西奈装饰（低洼植被/碎石等）；命令行带 -BuildDevGrid 时额外构建 QA 网格 ──
 			SinaiMap->BuildDecor();
 			const double T1 = FPlatformTime::Seconds();
 			if (FParse::Param(FCommandLine::Get(), TEXT("BuildDevGrid"))) SinaiMap->BuildDevGrid();
@@ -251,6 +307,7 @@ void AFuelWorld::RunBuildStep(int32 Step)
 	case 10:
 	{
 		// Sandstorm engine + weather particles (puff pools / thunder sound are owned by this actor).
+		// ── 步 10：天气粒子组件 + 尘烟/信号弹粒子池 + 沙暴引擎组件（AddInstanceComponent 并 Build）──
 		BuildWeatherFX();
 		BuildPuffPools();
 		Sandstorm = NewObject<UFuelSandstormComponent>(this, TEXT("SandstormEngine"));
@@ -271,6 +328,7 @@ void AFuelWorld::RunBuildStep(int32 Step)
 			if (FParse::Param(CmdTxt, TEXT("NoDynamicWeather"))) bDynamicWeather = false;
 			WeatherSlotIndex = FMath::FloorToInt(TimeOfDayHours / 4.f);
 		}
+		// ── 收尾步：解析命令行环境参数 -> 设置初始晴天 -> 隐藏路线/缓存 -> 置 bWeatherBuilt=true 让 Tick 开始工作 -> 打印统计与诊断 ──
 		SetWeather(EFuelWeather::Clear, true);
 		ShowRoute(-1);
 		SetCachesVisible(false);
@@ -296,26 +354,36 @@ void AFuelWorld::RunBuildStep(int32 Step)
 // =================================================================================================
 // Map facades — the actual map content lives in FuelSinaiMap.cpp / FuelPrimeMap.cpp
 // =================================================================================================
+// 西奈门面：第 Stage 赛段中心线上 Fraction 处的世界坐标（转发 SinaiMap::StagePointCm；无地图返回零向量）
 FVector AFuelWorld::SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir) const
 {
 	return SinaiMap ? SinaiMap->StagePointCm(Stage, Fraction, OutDir) : FVector::ZeroVector;
 }
 
+// 西奈门面：第 Stage 赛段长度（米）（转发 SinaiMap::StageLengthM）
 float AFuelWorld::SinaiStageLengthM(int32 Stage) const
 {
 	return SinaiMap ? SinaiMap->StageLengthM(Stage) : 0.f;
 }
 
+// 开发 QA 网格显示开关（转发 SinaiMap；Shipping 版内为空操作）；IsDevGridVisible 读取
 void AFuelWorld::SetDevGridVisible(bool bVisible)
 {
 	if (SinaiMap) SinaiMap->SetDevGridVisible(bVisible);
 }
 
+// 是否显示 QA 网格（无西奈地图时返回 false）
 bool AFuelWorld::IsDevGridVisible() const
 {
 	return SinaiMap ? SinaiMap->IsDevGridVisible() : false;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::ShowRoute
+// 作用：切换当前显示的赛事路线（EventIdx，-1 表示自由探索/全部道路）。
+// 说明：西奈地图始终显示路网；但只构建“当前赛事”的路线带与走廊网格（四场西奈赛事路线重叠，
+//   若同时绘制会互相 z-fighting 出现黑色条纹）；主世界路线带交由 PrimeMap::ShowRoute。
+// ----------------------------------------------------------------------------
 void AFuelWorld::ShowRoute(int32 EventIdx)
 {
 	ActiveRouteView = EventIdx;
@@ -324,6 +392,7 @@ void AFuelWorld::ShowRoute(int32 EventIdx)
 	{
 		SinaiMap->SetRoadVisible(EventIdx == -1 || FFuelTracks::IsSinaiEvent(EventIdx));
 		// Only the active event's ribbon is built: drawing all four routes at once made overlapping ribbons z-fight (black streaks).
+		// ── 只构建当前激活赛事的路线带与走廊网格（非西奈赛事回退 Event 0）──
 		SinaiMap->BuildRoadForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
 		SinaiMap->BuildCorridorMeshForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
 	}
@@ -331,16 +400,26 @@ void AFuelWorld::ShowRoute(int32 EventIdx)
 	if (PrimeMap) PrimeMap->ShowRoute(EventIdx);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::Tick
+// 作用：世界每帧更新（仅 bWeatherBuilt 后运行；Dt 上限 0.05s 防止卡顿导致物理爆炸）。
+// 顺序：昼夜/天气日程 -> 天气外观 -> 天气粒子 -> 沙暴引擎（用玩家相机位置/朝向更新，并把风推力/龙卷风吸力
+//   通过 SetWindAccelM 施加给所有 AFuelVehicle）-> 信号弹烟雾柱（每 0.05s 每处位置喷 1 个上升烟雾，
+//   上限每帧 4 批）-> 轮尘拖尾 -> 车轮砂石抛射 -> 尘烟池/信号弹池 -> 被撞飞道具 -> 被撞断树 -> 被碾飞碎石 ->
+//   屏幕沙粒（沙暴吹打镜头）。
+// ----------------------------------------------------------------------------
 void AFuelWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!bWeatherBuilt) return;
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
+	// ── 1) 昼夜时钟与天气日程  2) 天气外观混合写入组件  3) 天气粒子（雨/雪/沙）──
 	UpdateDayCycle(Dt);
 	UpdateWeatherVisuals(Dt);
 	UpdateParticles(Dt);
 
 	// High-performance sandstorm engine (blowing sand + flying stones + tornadoes + surface sand accumulation).
+	// ── 4) 沙暴引擎：传入相机位置/前方、风向（XY）、是否处于沙尘暴天气；若为沙尘暴则对每辆车施加气动推力与龙卷风吸力（无风时为 0）──
 	if (Sandstorm)
 	{
 		APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0);
@@ -355,6 +434,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 		// Aerodynamic push + tornado vortex pull on every vehicle (zero when calm).
 		for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
 		{
+			// ── 把风场计算出的加速度（cm/s² 换算后的 m/s²）施加给车辆 ──
 			It->SetWindAccelM(Sandstorm->GetVehicleWindAccelM(It->GetActorLocation()));
 		}
 	}
@@ -362,6 +442,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	// Live tyre tracks + dev QA grid label LOD are ticked by AFuelSinaiMap itself (its own actor Tick).
 
 	// Flare smoke columns at the active checkpoint(s)
+	// ── 5) 信号弹烟雾柱：沿所有激活检查点持续喷出上升的发光烟雾（每 0.05s 一次，单帧最多补 4 次）──
 	if (bFlareActive && FlarePositions.Num() > 0)
 	{
 		FlareAccum += Dt;
@@ -378,6 +459,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	// ── 6) 轮尘拖尾与车轮砂石/沙粒抛射  7) 尘烟池与信号弹池  8) 可撞飞道具/树/碎石的物理推进  9) 屏幕沙粒 ──
 	UpdateWheelDustTrails(Dt);
 	UpdateWheelSpray(Dt);
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);

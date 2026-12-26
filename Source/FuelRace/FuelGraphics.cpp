@@ -1,3 +1,18 @@
+// ============================================================================
+// 文件：FuelGraphics.cpp
+// 所属模块：图形/显示设置（FFuelGraphics 实现）
+// 文件职责：
+//   实现 FuelGraphics.h 声明的全部图形设置逻辑。核心是 FFuelGraphics::Apply()：把 UFuelSaveGame 里的画质/显示选项翻译成
+//   UGameUserSettings 可缩放组（视距、阴影、GI、反射、抗锯齿、纹理、特效、后处理、植被、着色、地形）、分辨率缩放、垂直同步、
+//   帧率上限，再逐一覆盖关键控制台变量（动态模糊 r.MotionBlurQuality、Lumen GI/反射、SSR、虚拟阴影贴图 r.Shadow.Virtual.Enable、
+//   抗锯齿方法 r.AntiAliasingMethod、TSR 历史更新质量与历史分辨率、各向异性过滤 r.MaxAnisotropy、贴图清晰度 mip 偏置与流送池预算、
+//   以及 P3/P10 的 3A 画质档位 CVar 表），最后按需应用分辨率与窗口模式；全部使用 ECVF_SetByGameSetting 优先级，立即生效。
+//   其余函数：GetVehicleQuality/GetVehicleFxScale（P27 车辆独立画质档缓存与车轮特效倍率 0.5/0.8/1.0/1.25）、Resolutions（可选分辨率表）、
+//   ResetDefaults（出厂默认：HIGH 预设、4K、车辆画质 HIGH、动态模糊关、无边框、垂直同步开、不限帧）、EnsureValid（逐版本迁移存档
+//   v1→v6 并夹取全部字段）、CyclePreset（0..3 预设循环并同步所有对应行）、AdjustRow（各行左右调节/开关切换/语言切换即时生效）、
+//   RowConfirmable/RowConfirmToggles（确认键语义）。
+// ============================================================================
+
 #include "FuelGraphics.h"
 #include "FuelLoc.h"
 #include "FuelSaveGame.h"
@@ -10,13 +25,16 @@
 #include "FuelGraphicsInternal.h"
 
 // P27: live vehicle-only quality tier (set by Apply, read by the vehicle + wheel-FX systems every tick).
+// ── P27：全局生效中的“仅车辆”画质档缓存（默认 2=HIGH）；Apply() 写入，车辆与车轮特效系统每帧读取 ──
 static int32 GVehicleQuality = 2;
 
+// 函数：GetVehicleQuality —— 返回夹取到 0..3 的车辆画质档 ──
 int32 FFuelGraphics::GetVehicleQuality()
 {
 	return FMath::Clamp(GVehicleQuality, 0, 3);
 }
 
+// 函数：GetVehicleFxScale —— 按车辆画质档返回车轮烟尘/碎石/沙粒发射预算倍率：LOW 0.5 / MEDIUM 0.8 / HIGH 1.0 / ULTRA 1.25 ──
 float FFuelGraphics::GetVehicleFxScale()
 {
 	// LOW 0.5 / MEDIUM 0.8 / HIGH 1.0 / ULTRA 1.25 wheel dust + gravel + grain emission budget
@@ -29,6 +47,7 @@ float FFuelGraphics::GetVehicleFxScale()
 	}
 }
 
+// 函数：Resolutions —— 静态分辨率候选表（720p/900p/1080p/1440p/3440×1440 超宽/4K），供选项界面与 Apply() 使用 ──
 const TArray<FIntPoint>& FFuelGraphics::Resolutions()
 {
 	static const TArray<FIntPoint> List = {
@@ -42,6 +61,12 @@ const TArray<FIntPoint>& FFuelGraphics::Resolutions()
 	return List;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ResetDefaults —— 把所有图形字段恢复出厂默认：
+//   画质预设 HIGH(2) 及阴影/视距/特效/后处理/GI/反射/AA 全部 2、贴图 4K(2)、车辆画质 HIGH(2)、虚拟阴影开、缩放 100%、
+//   动态模糊关（P1：行驶中动态模糊会抹糊 4K 地面细节，可手动重开）、无边框全屏(1)、垂直同步开、不限帧率；
+//   分辨率用 PickDesktopDefaults 选不超过桌面的最大项；语言与驾驶偏好属于偏好不属于图形，保持不变；GraphicsVersion 置 6。
+// ----------------------------------------------------------------------------
 void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 {
 	if (!S) return;
@@ -68,6 +93,14 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->GraphicsVersion = 6;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：EnsureValid —— 校验/迁移存档中的图形字段，返回是否发生版本升级：
+//   v<1：整体 ResetDefaults；v<2：补语言字段（默认简体中文）；v<3：补贴图清晰度=4K；v<4：按 BaseQuality 补 GI/反射/AA 与 VSM；
+//   v<5：P1 驾驶选项默认值（FOV 82、转向灵敏度 1.0、死区 0.16、震动 1.0、辅助开、显示 FPS、难度 1）；v<6：动态模糊强制关。
+//   随后逐项夹取/归一：FOV 70..100、转向灵敏度 0.6..1.4、死区 0.08..0.28、震动 0..1、布尔归一、难度 0..2、音量 0..1、
+//   StageBests 补足 10 项（-1 表示无成绩）、Upgrades 补足 9 项并夹 0..3、TopTimes 最多 5 条、贴图/车辆/高级档夹取、
+//   分辨率缩放与帧限对齐到标准档位表、窗口模式 0..2、分辨率索引合法化。
+// ----------------------------------------------------------------------------
 bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 {
 	if (!S) return false;
@@ -168,6 +201,20 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	return bUpgraded;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：Apply —— 把存档图形设置推送到引擎，是整个图形配置的落点：
+//   1) EnsureValid 后，除非为 CUSTOM(4) 否则用 QualityPreset 作为 Base，读取各单项级别；
+//   2) 写入 GUS 的视距/阴影/GI/反射/AA/纹理/特效/后处理/植被/着色/地形质量、分辨率缩放、垂直同步、帧率上限并 ApplyNonResolutionSettings；
+//   3) 覆盖动态模糊开关；按 GI/反射/VSM/AA 显式设置 Lumen GI、Lumen Ref 反射、SSR 质量、虚拟阴影、抗锯齿方法与 TSR 历史更新/拒绝质量；
+//      HIGH 及以上收紧 TSR 速度钳制采样数、开高倍各向异性过滤（最大 16）、提高 TSR 历史分辨率百分比，保 4K 地面细节；
+//   4) 贴图清晰度：r.MipMapLODBias = ClarityMipBias（0/1/2 → 4K/2K/1K），r.Streaming.PoolSize 按清晰度档与平台给预算，
+//      r.Streaming.MipBias 固定 0（编辑器忽略且避免双倍模糊）；
+//   5) 3A 画质 CVar 表（P10 重新平衡）：Lumen 采样/降采样/辐射度缓存/八面体分辨率、反射降采样、VSM SMRT 光线数、体积雾网格、
+//      FastSkyLUT、Tonemapper/Bloom/景深/色散/接触阴影，按 Base>=2 取 Hi 或 Lo；
+//   6) QA 探针环境变量 FR_PROBE_CVARS（仅调测用，在最后强制覆盖 CVar 做 A/B 性能对比）；
+//   7) bApplyDisplay 时设置屏幕分辨率与窗口模式（0 独占全屏 / 1 无边框 / 2 窗口）并 ApplyResolutionSettings；
+//   8) 打印两行详细日志（实际生效的 CVar 值）便于排查。
+// ----------------------------------------------------------------------------
 void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 {
 	if (!S || !GEngine) return;
@@ -175,6 +222,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	if (!GUS) return;
 	EnsureValid(S);
 
+	// ── P27：把仅车辆画质档发布给车辆与车轮特效系统读取 ──
 	GVehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: publish the vehicle-only tier to the vehicle / wheel-FX systems
 
 	const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : S->BaseQuality;
@@ -187,6 +235,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	const int32 AA = ClampLevel(S->AntiAliasingQuality);
 	const int32 VSM = S->VirtualShadows ? 1 : 0;
 
+	// ── 把画质行写入引擎可缩放组（真实的 Scalability 组，随后的 CVar 覆盖在此基础上生效）──
 	GUS->SetViewDistanceQuality(ViewDist);
 	GUS->SetShadowQuality(Shadow);
 	GUS->SetGlobalIlluminationQuality(GI);
@@ -205,6 +254,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 
 	// Motion blur is a dedicated toggle: override whatever the post-process scalability level picked.
 	// ECVF_SetByGameSetting survives later scalability passes until Apply() runs again.
+	// ── 动态模糊独立开关：覆盖后处理可缩放组的取值（ECVF_SetByGameSetting 优先级，下次 Apply 前不会被可缩放组改回）──
 	if (IConsoleVariable* MB = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlurQuality")))
 	{
 		MB->Set(S->MotionBlur ? 3 : 0, ECVF_SetByGameSetting);
@@ -212,6 +262,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// ---- Advanced rendering overrides (live, each one independently switchable OFF) --------------------------
 	// Lumen GI: the scalability group already turns r.Lumen.DiffuseIndirect.Allow off at level 0; the explicit
 	// override keeps the state deterministic after a preset change or a console tweak.
+	// ── 高级渲染覆盖（实时、各自可独立关到 OFF）：Lumen GI、Lumen 反射/SSR、虚拟阴影贴图、抗锯齿方法、TSR 质量阶梯 ──
 	if (IConsoleVariable* GIAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow")))
 	{
 		GIAllow->Set(GI > 0 ? 1 : 0, ECVF_SetByGameSetting);
@@ -256,6 +307,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// v6 sharpness pass (4K textures): full anisotropic filtering on the ground / road / rock photo textures (the
 	// road ribbon and desert floor are viewed at very grazing angles, where trilinear filtering smeared them), and a
 	// higher TSR history resolution at HIGH/ULTRA so the temporal upscaler never softens the 4K detail.
+	// ── v6 清晰度强化：4K 贴图下 HIGH/ULTRA 开 16x、MEDIUM 8x、LOW 4x 各向异性过滤；同时按 AA 档提高 TSR 历史分辨率 ──
 	if (IConsoleVariable* AF = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MaxAnisotropy")))
 	{
 		AF->Set(Base >= 2 ? 16 : (Base == 1 ? 8 : 4), ECVF_SetByGameSetting);
@@ -270,6 +322,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// anisotropic filtering intact on the shared world sampler, and also covers never_stream textures (shader-side bias).
 	// r.Streaming.MipBias stays at 0 (it is ignored in editor builds and would double-blur cooked builds); the streamer pool
 	// budget is sized per tier so 1K / 2K also free VRAM instead of keeping every 4K mip resident.
+	// ── 4K 贴图清晰度控制（1K/2K/4K 三档）：全部贴图均为 4096px，靠全局材质 mip 偏置 r.MipMapLODBias（0=4K，1=2K，2=1K）实现，
+	//    每帧进入 View.MaterialTextureMipBias，编辑器 -game 与 Shipping 包都即时生效且保留共享采样器的各向异性过滤；流送池预算随档位缩放 ──
 	const int32 Clarity = FMath::Clamp(S->TextureClarity, 0, 2);
 	const float MipBias = ClarityMipBias(Clarity);
 	const int32 PoolMB = ClarityPoolMB(Base, Clarity);
@@ -297,6 +351,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	//    penumbra difference the desert sun angle makes invisible), shadow page LOD bias back to 0.
 	//  * Volumetric fog froxel grid 12 px / 96 slices at HIGH+ (8 px / 128 = 4.1 M froxels was the single biggest
 	//    full-screen cost; the fog volume is a 120 m dust shell, the coarser grid is visually indistinguishable).
+	// ── P3 3A 电影级画质 + P10 性能再平衡：同一功能集不降观感，只砍最浪费的排列组合（FastSkyLUT 全档开启、Lumen 收集/缓存/追踪
+	//    八面体用引擎默认分辨率、反射半分辨率、VSM SMRT 4×2、体积雾网格 16/12px×64/96、天空 LUT 128/256、Tonemapper/Bloom 3/5 等）──
 	struct FQCVar { const TCHAR* Name; float Lo; float Hi; };
 	static const FQCVar QCVars[] = {
 		{ TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 1.f, 1.f },
@@ -333,6 +389,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 
 	// P10 QA-only probe hook (never set in normal play): FR_PROBE_CVARS="name=value;name=value" forces console variables
 	// AFTER the preset / scalability pass, so perf QA runs can A/B individual GPU cost buckets (clouds, Lumen, VSM, fog...).
+	// ── P10 QA 专用探针：环境变量 FR_PROBE_CVARS="name=value;..." 在预设/可缩放组之后强制设置 CVar，用于性能 QA 对单个 GPU 开销
+	//    分项（云、Lumen、VSM、雾…）做 A/B 对比；正常游玩不会设置 ──
 	if (const FString Probe = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROBE_CVARS")); !Probe.IsEmpty())
 	{
 		TArray<FString> Items;
@@ -350,6 +408,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 			}
 		}
 	}
+	// ── 按需应用显示设置：窗口模式 0=独占全屏 / 1=无边框全屏 / 2=窗口化，SetScreenResolution 后 ApplyResolutionSettings ──
 	if (bApplyDisplay)
 	{
 		EWindowMode::Type Mode = EWindowMode::WindowedFullscreen;
@@ -365,6 +424,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetInt() : -1;
 	};
+	// ── 调试日志：打印所有已配置项以及从控制台变量读回的实际生效值，便于排查图形设置未生效问题 ──
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d"),
 		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, S->MotionBlur,
 		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
@@ -379,6 +439,10 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		CVal(TEXT("r.SkyAtmosphere.FastSkyLUT")), CVal(TEXT("r.Tonemapper.Quality")), CVal(TEXT("r.BloomQuality")));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：CyclePreset —— 切换世界画质预设：CUSTOM(4) 时从 BaseQuality 起步，按 Dir 在 0..3 之间循环，并同步阴影/视距/特效/后处理/
+//   GI/反射/AA 与 VSM（P>=1 开），预设档与各单项行保持一致。
+// ----------------------------------------------------------------------------
 void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
 {
 	if (!S || Dir == 0) return;
@@ -398,6 +462,15 @@ void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
 	S->VirtualShadows = P >= 1 ? 1 : 0;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AdjustRow —— 对选项列表某行应用一次左右调节（DX 为步进方向），返回存档值是否发生变化：
+//   RowPreset 调 CyclePreset；RowResolutionScale 在缩放档位表移动；阴影/视距/特效/后处理/高级渲染行步进后 SyncPresetFromRows
+//   反推预设（可能变为 CUSTOM）；RowTextureClarity 三态循环 1K→2K→4K；RowMotionBlur/RowVSync/RowAssist/RowShowFPS 为开关翻转；
+//   RowVehicleQuality 独立 4 档循环并立刻更新全局缓存（不影响世界预设与任何世界行）；RowResolution/RowWindowMode/RowFrameRateLimit/
+//   RowDifficulty 循环移动；RowLanguage 在中英文间切换并立即 SetLanguage（bLangChosen 标记用户显式选择，覆盖简体中文默认）；
+//   RowGI/RowReflections/RowAntiAliasing 四档 OFF→LOW→HIGH→EPIC；RowVirtualShadows 开关；RowFOV 每次 ±2° 夹 70..100、
+//   RowSteerSens 每次 ±0.05 夹 0.6..1.4、RowDeadzone 在 {0.08..0.28} 六档移动、RowRumble 在 {0,0.35,0.7,1} 四档移动；未知行返回 false。
+// ----------------------------------------------------------------------------
 bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 {
 	if (!S || DX == 0) return false;
@@ -568,6 +641,8 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 	}
 }
 
+// 函数：RowConfirmable / RowConfirmToggles —— 确认键语义：RowConfirmable 表示该行可按确认键执行动作（重置）或切换开关；
+//   RowConfirmToggles 表示确认时是“翻转/循环该行的值”而不是执行动作（如贴图清晰度、动态模糊、垂直同步、语言、高级渲染行、驾驶辅助、显示 FPS）──
 bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage

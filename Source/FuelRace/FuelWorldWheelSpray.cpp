@@ -1,3 +1,28 @@
+// ============================================================================
+// 文件：FuelWorldWheelSpray.cpp
+// 所属模块：世界（World P19 车轮卷起沙石向后甩——“roostertail”砾石与沙粒两层）
+// 文件职责：
+//   与 FuelWorldParticles.cpp 的软尘烟层共同组成车轮三层抛射；三层共用 UpdateWheelDustTrails 的车辆/车轮选择：
+//   1) EmitWheelGrit / UpdateWheelSpray 中的砾石段：
+//      - 四套扫描岩石网格 SM_Grit_01..04（约 200 三角面的分片，轴心在包围盒中心，1 倍缩放为 3..10.5cm 真实碎石），
+//        每套池容量 152/128/128/104 共 512 槽，用 M_SinaiGround 材质配原石 PBR（diff + _N + _arm），投射阴影；
+//      - 发射：按 30%/28%/24%/18% 概率选变体，环形游标覆盖槽位；尺寸以 (0.80..1.55) 幂分布 × 地表/油门系数；
+//        速度 = 车速惯性 12..42% + 车后 ±(24°+14°×侧滑) 扇形 300..800cm/s + 侧向散开 ±150 + 上抛 300..760cm/s；
+//        随机翻滚轴与 8..24rad/s 角速度；寿命 1.15..2.05s；
+//      - 模拟：重力 980 + 空气阻力 exp(-0.30Dt)；与地形高度 + 半径 做接触：入射 >85cm/s、反弹 <2 次且仍有水平速度时
+//        反弹（弹性 0.30..0.44，平面摩擦 ×0.52，重新随机翻滚，并受节流/距离限制生成落地尘）；否则逐渐停住；
+//        寿命最后 0.25s 缩放淡出；批量写回各变体 ISM。
+//   2) EmitWheelGrain / UpdateWheelSpray 中的沙粒段：
+//      - 1200 槽引擎 Plane + M_SandTwister 条带材质（T_TwisterPuff，暖沙金色，随昼夜/日照/风暴动态调色）；
+//      - 发射：更窄的扇形 ±(15°+11°×侧滑)，车速惯性 15..50% + 后抛 360..1150cm/s + 上抛 230..820cm/s，寿命 0.16..0.42s；
+//        条带长度按速度 12..88cm、半宽 1.8..4.2cm；
+//      - 模拟：重力 0.55g + 强阻力 exp(-1.45Dt)；正弦包络 pop-in/out；近相机 55..195cm 淡出；朝向为面向相机、
+//        长边沿速度在相机平面的投影；批量写回 GrainISM。
+//   3) 尘烟材质 DustPuffMID 的 BaseColor 每帧按“追尾相机脚下地面颜色 FFuelTerrain::ColorAt”动态着色（P26：沙地沙色、
+//      砾石灰色、峡谷红土，混合 26% 暖白并归一化亮度，夜间/风暴变暗），不再使用固定白色。
+//   所有池均为 ISM（一次绘制调用），在 BuildWheelSprayPools 中一次性创建，运行期不产生 UObject 分配。
+// ============================================================================
+
 // P19 wheel roostertail: the particles a rally car throws backwards off its rear wheels on loose ground.
 //
 // Three pooled layers share one emitter selection (AFuelWorld::UpdateWheelDustTrails):
@@ -27,6 +52,7 @@
 namespace FuelSprayLocal
 {
 	// Four gravel variants: SM_Grit_01..04 (pivot = bbox centre, real chunk size 3-10 cm at scale 1).
+	// ── 四种砾石变体的网格资源路径（SM_Grit_01..04）与对应扫描 PBR 贴图名前缀 ──
 	const TCHAR* const GritMeshPaths[4] = {
 		TEXT("/Game/FuelRace/Meshes/SM_Grit_01.SM_Grit_01"),
 		TEXT("/Game/FuelRace/Meshes/SM_Grit_02.SM_Grit_02"),
@@ -38,10 +64,12 @@ namespace FuelSprayLocal
 		TEXT("T_FH_Stone01_diff"), TEXT("T_FH_Rock09_diff"), TEXT("T_FH_Rock07_diff"), TEXT("T_FH_Stone01_diff"),
 	};
 	// Pool slots per variant (total 512 chunk slots; ~200 tris each -> cheap).
+	// ── 四种砾石变体的池槽位数（合计 512，约 200 三角面/块，开销很低）──
 	const int32 GritCounts[4] = { 152, 128, 128, 104 };
 	// Mean half-extent of each mesh at scale 1 (cm): contact radius so a tumbling chunk never sinks in the sand.
 	const float GritRadiusCm[4] = { 3.0f, 1.7f, 3.4f, 2.5f };
 	// Sand-grain streak slots (2-tri planes).
+	// ── 沙粒条带池槽位数（每粒为 2 三角面的 Plane）──
 	const int32 GrainCount = 1200;
 	const float HiddenZ = -50000.f;
 }
@@ -49,6 +77,16 @@ namespace FuelSprayLocal
 // ---------------------------------------------------------------------------------------------------------
 // Pool construction (called at the end of AFuelWorld::BuildPuffPools)
 // ---------------------------------------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::BuildWheelSprayPools
+// 作用：创建 P19 车轮抛射的全部粒子池（在 BuildPuffPools 末尾调用，分步构建第 10 步内完成）：
+//   1) 砾石：对 4 种变体分别创建 HISM（网格缺失时回退 SM_FH_Stone01），关闭碰撞、开启阴影（受光翻滚碎石的小阴影是写实关键）、
+//      BoundsScale 600 防误剔除；用 M_SinaiGround 母材质建 MID 并绑定 diff/_N/_arm 贴图（缺失回退 T_PH_Rubble）、
+//      Tint 暖沙色、UVScale 1.35；预分配全部实例藏在 z=-50000cm；GritPools/GritXfs/GritCursor 同步初始化；
+//   2) 沙粒：引擎 Plane + M_SandTwister 建 GrainISM 与 GrainMID（Tex=T_TwisterPuff，BaseColor 暖沙金 (0.80,0.62,0.36)，
+//      Opacity 0.62，Gain 1.0），预分配 1200 个隐藏实例；
+//   3) 复位所有发射累加器/轮索引/落地尘冷却，并打印池容量日志 [FR-SPRAY]。
+// ----------------------------------------------------------------------------
 void AFuelWorld::BuildWheelSprayPools()
 {
 	using namespace FuelSprayLocal;
@@ -58,6 +96,7 @@ void AFuelWorld::BuildWheelSprayPools()
 	UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 	UStaticMesh* FallbackStone = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/FuelRace/Meshes/SM_FH_Stone01.SM_FH_Stone01"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 
+	// ── 小工具：按贴图名加载 /Game/FuelRace/Textures/<Name>.<Name>（静默，缺失返回 nullptr）──
 	auto LoadTex = [](const FString& N) -> UTexture*
 	{
 		return LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *N, *N), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -65,6 +104,7 @@ void AFuelWorld::BuildWheelSprayPools()
 
 	GritISMs.Reset(); GritMIDs.Reset(); GritPools.Reset(); GritXfs.Reset(); GritCursor.Reset();
 	const FTransform Hidden(FVector(0.f, 0.f, HiddenZ));
+	// ── 逐变体创建砾石 HISM 与 PBR 材质 MID，并初始化 GritISMs/GritPools/GritXfs/GritCursor ──
 	for (int32 Vari = 0; Vari < 4; ++Vari)
 	{
 		const int32 Count = GritCounts[Vari];
@@ -82,12 +122,14 @@ void AFuelWorld::BuildWheelSprayPools()
 			ISM->SetMobility(EComponentMobility::Movable);
 			ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			ISM->SetGenerateOverlapEvents(false);
+			// ── 受光翻滚的碎石投射小阴影（写实感关键线索）；BoundsScale 600 避免实例飞出包围盒被误裁剪 ──
 			ISM->SetCastShadow(true); // sun-lit tumbling chunks throwing tiny shadows = the realism cue
 			ISM->SetReceivesDecals(false);
 			ISM->bAffectDistanceFieldLighting = false;
 			ISM->SetBoundsScale(600.f);
 			if (GroundMaster)
 			{
+				// ── 砾石 PBR 材质：Tex 反照率 / NormalTex 法线 / RoughTex 粗糙度（打包 _arm），暖沙 Tint，UVScale 1.35 ──
 				MID = UMaterialInstanceDynamic::Create(GroundMaster, this);
 				const FString TexName = GritTexNames[Vari];
 				UTexture* Tex = LoadTex(TexName);
@@ -118,6 +160,7 @@ void AFuelWorld::BuildWheelSprayPools()
 	// Sand-grain streak pool: engine plane + M_SandTwister (Tex * BaseColor emissive, Tex.A * Opacity * Gain opacity).
 	GrainISM = nullptr; GrainMID = nullptr;
 	GrainPool.Reset(); GrainXfs.Reset(); GrainCursor = 0;
+	// ── 沙粒条带池：引擎 Plane + M_SandTwister（自发光 = Tex×BaseColor，透明度 = Tex.A×Opacity×Gain），不投影不贴花 ──
 	if (Plane && StreakMaster)
 	{
 		GrainISM = NewObject<UInstancedStaticMeshComponent>(this, TEXT("WheelGrainISM"));
@@ -154,6 +197,16 @@ void AFuelWorld::BuildWheelSprayPools()
 // ---------------------------------------------------------------------------------------------------------
 // Emission (called from UpdateWheelDustTrails for each pooled emitter tick)
 // ---------------------------------------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::EmitWheelGrit
+// 作用：从指定后轮发射一颗弹道砾石（由 UpdateWheelDustTrails 的砾石层累加器按概率调用）。
+// 参数：V 车辆；Wheel 轮索引；Inten 地表强度；SizeK 地表尺寸系数；SpeedF 速度因子 (0..1)；SlipF 侧滑因子 (0..1)。
+// 流程：按 30%/28%/24%/18% 概率挑选变体 0..3 → 环形游标取槽 → 尺寸 Base = Lerp(0.80,1.55, rand^1.5) × (0.84+0.30·SizeK)
+//   × (0.85+0.35·PowF)（PowF=油门+氮气 0.35）并加各轴 ±14~18% 不规则比例 → 半径 = 变体基准半径×Base×0.92 →
+//   发射扇区绕后方向 ±(24°+14°·SlipF)，后抛 300..800cm/s ×(0.72+0.45·SpeedF+0.34·PowF)，上抛 300..760cm/s ×
+//   (0.70+0.45·SpeedF+0.25·SlipF) → 初速度 = 车速惯性 12..42% + 后抛 + 侧向 ±150cm/s，竖直 = 上抛 →
+//   出生位置在轮后 8..38cm、侧向 ±15cm、离地 半径+2cm → 随机翻滚轴与 8..24rad/s 角速度，初始随机朝向，寿命 1.15..2.05s。
+// ----------------------------------------------------------------------------
 void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF)
 {
 	using namespace FuelSprayLocal;
@@ -167,6 +220,7 @@ void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float 
 
 	// Variant pick: medium river stones dominate, the long shard + small pebbles fill the rest.
 	const float R = FMath::FRand();
+	// ── 变体分布：中等卵石（变体 0/1）为主 58%，长碎片与细小砾石占其余；环形游标覆盖槽位 ──
 	const int32 Vari = (R < 0.30f) ? 0 : (R < 0.58f) ? 1 : (R < 0.82f) ? 2 : 3;
 	if (!GritPools.IsValidIndex(Vari) || GritPools[Vari].Num() == 0) return;
 	const int32 Slot = GritCursor[Vari];
@@ -175,12 +229,14 @@ void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float 
 
 	// Chunk size: mesh at 1.0 is the real scanned stone (3..10.5 cm); a long tail of bigger fist-sized chunks sells the
 	// roostertail from the chase camera.
+	// ── 尺寸：幂分布偏向小尺寸但带长尾的“拳头大”石块，再乘地表尺寸与油门系数；三轴加 ±14~18% 不规则缩放 ──
 	const float Base = FMath::Lerp(0.80f, 1.55f, FMath::Pow(FMath::FRand(), 1.50f)) * (0.84f + 0.30f * SizeK) * (0.85f + 0.35f * PowF);
 	const FVector Sc(Base * FMath::FRandRange(0.86f, 1.14f), Base * FMath::FRandRange(0.86f, 1.14f), Base * FMath::FRandRange(0.82f, 1.18f));
 	const float Radius = GritRadiusCm[Vari] * Base * 0.92f;
 
 	// Launch: a tyre rolling over a stone squeezes it backwards and lifts it. It keeps a share of the car's velocity
 	// (inertia), gets kicked up + rearwards inside a ±(24°+14°) fan, with a sideways scatter that grows in a slide.
+	// ── 发射方向：绕正后方 ±(24°+14°×侧滑) 扇形；初速 = 车速惯性 + 后抛 + 侧向散开，竖直上抛 ──
 	const float Yaw = FMath::FRandRange(-1.f, 1.f) * FMath::DegreesToRadians(24.f + 14.f * SlipF);
 	const FVector Back = (-Fwd * FMath::Cos(Yaw) + Right * FMath::Sin(Yaw)).GetSafeNormal();
 	const float BackSpd = FMath::FRandRange(300.f, 800.f) * (0.72f + 0.45f * SpeedF + 0.34f * PowF);
@@ -203,6 +259,13 @@ void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float 
 	G.bActive = true;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::EmitWheelGrain
+// 作用：从指定后轮发射一颗运动模糊沙粒条带（由 UpdateWheelDustTrails 的沙粒层累加器调用）。
+//   比砾石更轻更快：扇形更窄 ±(15°+11°·SlipF)，后抛 360..1150cm/s ×(0.68+0.50·SpeedF+0.35·PowF)×(0.85+0.30·SizeK)，
+//   上抛 230..820cm/s ×(0.70+0.45·SpeedF)，继承车速 15..50%，侧向 ±120；出生在轮后 8..32cm、离地 4..24cm；
+//   寿命 0.16..0.42s（×尺寸系数）；条带长度 = 速度×0.012..0.023 夹在 12..88cm，半宽 1.8..4.2cm（×尺寸系数），随机种子。
+// ----------------------------------------------------------------------------
 void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF)
 {
 	using namespace FuelSprayLocal;
@@ -220,6 +283,7 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 
 	// Slower + lighter than gravel -> wider fan, higher share of the car's velocity, short life (0.16..0.42 s).
 	// Pass 2: narrower fan + longer life so the grains trail backwards like a spray sheet instead of a dandelion burst.
+	// ── 发射扇形比砾石更窄、寿命更长，让沙粒像一片水雾般拖在车后（而不是蒲公英式炸开）──
 	const float Yaw = FMath::FRandRange(-1.f, 1.f) * FMath::DegreesToRadians(15.f + 11.f * SlipF);
 	const FVector Back = (-Fwd * FMath::Cos(Yaw) + Right * FMath::Sin(Yaw)).GetSafeNormal();
 	const float BackSpd = FMath::FRandRange(360.f, 1150.f) * (0.68f + 0.50f * SpeedF + 0.35f * PowF) * (0.85f + 0.30f * SizeK);
@@ -231,6 +295,7 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 	G.Age = 0.f;
 	G.Life = FMath::FRandRange(0.16f, 0.42f) * (0.85f + 0.40f * SizeK);
 	const float Spd = G.Vel.Size();
+	// ── 条带长度与速度成正比（12..88cm），形成运动模糊拖影 ──
 	G.Len = FMath::Clamp(Spd * FMath::FRandRange(0.012f, 0.023f), 12.f, 88.f);
 	G.Wid = FMath::FRandRange(1.8f, 4.2f) * (0.8f + 0.4f * SizeK);
 	G.Seed = FMath::FRand();
@@ -240,6 +305,21 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 // ---------------------------------------------------------------------------------------------------------
 // Simulation + ISM upload (called every frame from AFuelWorld::Tick right after UpdateWheelDustTrails)
 // ---------------------------------------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateWheelSpray
+// 作用：每帧推进车轮抛射的砾石与沙粒并写回 ISM（Tick 中紧接 UpdateWheelDustTrails 调用）。
+//   1) 材质动态调色：GrainMID 按昼夜因子（0.10..1.0）× 日照色（与 CurSunColor 混 45%）× 风暴衰减（1.10-0.32·CloudStorm）
+//      与暖沙金 (1.04,0.82,0.52) 相乘，透明度 0.34..0.70 随昼夜，保证夜间不自发光、沙暴中不发白；
+//      DustPuffMID 取 FFuelTerrain::ColorAt(相机位置) 的地面主色，抬亮度 Lift（0.55..1.9 有界，防止曝白）并混 26% 暖白，
+//      再乘昼夜与风暴衰减（P26 烟尘随地面颜色动态调整）；
+//   2) 砾石：年龄/寿命（超时隐藏）；重力 980cm/s² + 空气阻力 exp(-0.30Dt)；地形高度 + 半径 为地板，触地时若入射速度 >85cm/s、
+//      反弹次数 <2 且水平速度² >900 则反弹（竖直 ×0.30..0.44、水平 ×0.52、±8..18rad/s 新翻滚轴），
+//      并（冷却 0.045s 且距相机 38m 内）生成一团落地尘 PS=半径×7（14..44cm）；否则竖直清零并按 exp(-5.5Dt)/exp(-4.0Dt)
+//      滑停；按 角轴×角速度×Dt 更新四元数自转；最后 0.25s 缩放淡出避免突然消失；批量写回并更新包围盒；
+//   3) 沙粒：重力 0.55g + 强阻力 exp(-1.45Dt)；包络 Env = sqrt(sin(π·age/life)) 淡入淡出；距相机 55..195cm 近距淡出；
+//      构造面向相机的条带矩阵（X 长边 = 速度在垂相机平面上的投影，Y 短边 = 相机方向 × 长边，Z 指向相机），缩放 (Len, Wid, 1)；
+//      批量写回并更新包围盒。
+// ----------------------------------------------------------------------------
 void AFuelWorld::UpdateWheelSpray(float Dt)
 {
 	using namespace FuelSprayLocal;
@@ -247,6 +327,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	const FVector Cam = LastCamPos;
 
 	// ---- sun / clock driven tint so the spray obeys the 24h cycle (no self-glowing grains or dust at night) ----
+	// ── 沙粒条带材质动态调色：昼夜 × 日照色 × 风暴衰减 × 暖沙金；M_SandTwister 无光照，故发光值需略高于受光地面亮度但仍为沙色 ──
 	if (GrainMID)
 	{
 		const float DayL = FMath::Lerp(0.10f, 1.0f, CurDayFactor);
@@ -262,6 +343,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Warm.R * SunTint.R * L, Warm.G * SunTint.G * L, Warm.B * SunTint.B * L, 1.f));
 		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.34f, 0.70f, CurDayFactor));
 	}
+	// ── P26 烟尘颜色跟随追尾相机脚下地面主色（FFuelTerrain::ColorAt）：沙地沙色、砾石灰、峡谷红土；抬亮度并混 26% 暖白，夜间/风暴变暗 ──
 	if (DustPuffMID)
 	{
 		// P26 ("烟尘是白色的且贴图不正确，应根据当前地面的贴图颜色动态调整"): the plume now takes the colour of the ground
@@ -278,6 +360,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 
 	// ---- gravel chunks: gravity + drag, terrain contact, 2 tumbling bounces, settle, fade ----
+	// ── 砾石段：逐变体推进池中活跃粒子（非激活槽位保持在 z=-50000 隐藏）──
 	for (int32 Vari = 0; Vari < GritPools.Num(); ++Vari)
 	{
 		TArray<FSprayGrit>& Pool = GritPools[Vari];
@@ -297,6 +380,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 				continue;
 			}
 			G.Vel.Z -= 980.f * Dt;
+			// ── 重力 980cm/s² + 空气阻力 exp(-0.30Dt)，位置积分 ──
 			G.Vel *= FMath::Exp(-0.30f * Dt); // air drag
 			G.Pos += G.Vel * Dt;
 
@@ -307,6 +391,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 				G.Pos.Z = Floor;
 				const float Vz = -G.Vel.Z; // downward impact speed
 				const float Horiz2 = G.Vel.X * G.Vel.X + G.Vel.Y * G.Vel.Y;
+				// ── 反弹条件：入射速度 >85cm/s、反弹未超 2 次且仍有水平速度（>30cm/s）：垂直 ×0.30..0.44、平面摩擦 ×0.52、重新随机翻滚 ──
 				if (Vz > 85.f && G.Bounces < 2 && Horiz2 > 900.f)
 				{
 					// bounce: restitution 0.30..0.44, planar friction x0.52, fresh random tumble
@@ -319,6 +404,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 					// impact puff (rate-limited + distance-gated so bounces never starve the wheel plume budget)
 					if (GritDustCooldown <= 0.f && FVector::DistSquared(G.Pos, Cam) < FMath::Square(3800.f))
 					{
+						// ── 落地尘：0.045s 冷却限流且仅 38m 内的反弹才冒尘，避免抢光车轮烟尘预算；尘团尺寸 PS = 半径×7（14..44cm），抬升 PS×0.39 ──
 						GritDustCooldown = 0.045f;
 						const float PS = FMath::Clamp(G.Radius * 7.f, 14.f, 44.f);
 						SpawnDustPuff(G.Pos + FVector(0.f, 0.f, PS * 0.39f),
@@ -341,6 +427,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 				G.Rot.Normalize();
 			}
 			// shrink away over the last 0.25 s so a dying chunk never pops out
+			// ── 寿命最后 0.25s 缩放淡出以免突然消失；写回实例变换（姿态、位置、缩放×Fade）──
 			const float Fade = FMath::Clamp((G.Life - G.Age) / 0.25f, 0.f, 1.f);
 			Xf[I] = FTransform(G.Rot, G.Pos, G.Scale * Fade);
 		}
@@ -352,6 +439,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	}
 
 	// ---- sand grain streaks: light gravity + strong drag, camera-facing quads aligned with velocity ----
+	// ── 沙粒条带段：轻重力 0.55g + 强阻力 exp(-1.45Dt)，面向相机、长边沿速度方向的四边形 ──
 	if (GrainISM && GrainPool.Num() > 0 && GrainXfs.Num() == GrainPool.Num())
 	{
 		bool bAny = false;
@@ -371,8 +459,10 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			S.Vel *= FMath::Exp(-1.45f * Dt);
 			S.Pos += S.Vel * Dt;
 			const float T = FMath::Clamp(S.Age / S.Life, 0.f, 1.f);
+			// ── 包络：sqrt(sin(π·T)) 出生淡入、死亡淡出；同时计算近相机淡出 NearFade ──
 			const float Env = FMath::Sqrt(FMath::Sin(PI * T)); // pop-in / pop-out envelope
 			const float CamDist = FVector::Dist(S.Pos, Cam);
+			// ── 距相机 55..195cm 内逐渐缩小，避免条带贴近镜头糊屏 ──
 			const float NearFade = FMath::Clamp((CamDist - 55.f) / 140.f, 0.f, 1.f);
 			const FVector ToCam = (Cam - S.Pos).GetSafeNormal();
 			FVector Long = S.Vel - ToCam * FVector::DotProduct(S.Vel, ToCam);
@@ -381,6 +471,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 				Long = FVector::CrossProduct(ToCam, FVector::UpVector).GetSafeNormal();
 				if (Long.IsNearlyZero()) Long = FVector::ForwardVector;
 			}
+			// ── 条带基向量：Long = 速度在相机平面的投影（归一化），Short = 相机方向 × Long；矩阵列 (Long, Short, ToCam, Pos) 即面向相机的条带 ──
 			const FVector Short = FVector::CrossProduct(ToCam, Long).GetSafeNormal();
 			const FMatrix M(FPlane(Long, 0.f), FPlane(Short, 0.f), FPlane(ToCam, 0.f), FPlane(S.Pos, 1.f));
 			FTransform Xf(M);

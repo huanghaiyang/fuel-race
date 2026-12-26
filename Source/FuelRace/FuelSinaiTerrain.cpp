@@ -1,3 +1,22 @@
+// ============================================================================
+// 文件：FuelSinaiTerrain.cpp
+// 所属模块：西奈地图（地形、走廊细化网格、远景地平线陆地、红海海面）
+// 文件职责：
+//   1. BuildTerrain：生成西奈 40km×40km、2049² 顶点地形（材质 M_SinaiTerrain，顶点色×中性沙粒底图）：
+//      - 预热懒加载单例（赛道库/高度场/路线几何）后在游戏线程外并行计算高度网格（行并行）；
+//      - 8×8 分块并行生成每个分块的顶点/法线（中心差分）/切线与多通道 UV：UV0 世界平面米制（÷4200）、
+//        UV1 沙丘/海岸权重、UV2 峡谷/干谷权重、UV3 盐碱/砾石权重、顶点色 RGB 基础色 + Alpha 碎石权重；
+//      - 逐块创建 ProceduralMesh 组件（独立包围盒便于视锥/阴影裁剪），写完即释放临时数组，并打印各阶段耗时；
+//   2. BuildCorridorMesh / BuildCorridorMeshForEvent：道路走廊细化条带（P0 起已永久退役，仅销毁旧分块并打印日志，
+//      原实现保留在 #if 0 中备查——它曾悬在粗地形上方 4-6cm 并投出 200m 黑带）；
+//   3. BuildHorizonLand：从 40km 边缘向 ±90km 延伸的低精度沙漠/海底裙边（4 条粗网格带）：
+//      SkirtHeight 在边界处精确衔接地形边缘高度（海面低于 -70cm 则继续加深形成大陆架缓坡，陆地则向外延长起伏并
+//      叠加沙丘链/岩山），避免高处俯瞰时方形地图像一块漂浮的板；无碰撞不投影；
+//   4. BuildSea：红海海面：外圈 140km 深海环（低 4cm 防 z-fighting）+ 512² 内圈网格（仅输出海面及低滩涂单元）；
+//      按 8 方向射线实测离岸距离着色（0.45km 浅绿松石 → 3km 中蓝 → 8km+ 深蓝，近岸 55m 白色浪花），
+//      UV.x 存离岸公里数供 M_Sea 做破浪带，顶点色 A 存距离渐变；并行求高度/离岸距离/颜色。
+// ============================================================================
+
 // Sinai desert rally map (Event 0) — every builder and runtime state that belongs to THIS map only.
 // Extracted from FuelWorld.cpp so each map lives in its own file / actor. AFuelWorld keeps shared services
 // (prop factory SpawnPropAt/ApplyPalette, scene collider registry, lighting, weather, sandstorm, particles).
@@ -28,6 +47,18 @@
 // =================================================================================================
 // Terrain / sea / road / overlays
 // =================================================================================================
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildTerrain
+// 作用：构建西奈 40km×40km 基础地形（2049×2049 顶点，8×8 分块 ProceduralMesh，材质 M_SinaiTerrain）。
+// 流程：1) 在游戏线程预热 FFuelTerrain 的懒加载单例（赛道库、高度场、每赛事路线几何），之后采样器即纯只读常量；
+//   2) 阶段 1：ParallelFor 行并行计算高度网格 Zs（HeightCm）；
+//   3) 阶段 2：ParallelFor 并行生成 64 个分块网格数据：顶点位置/高度、法线（左右/上下邻点中心差分归一化）、
+//      平面 UV0（X/4200, Y/4200）保证切线 +X（否则分层法线贴图会发黑）、UV1/UV2/UV3 打包 6 个层权重、顶点色 Alpha=碎石权重；
+//      每格两个三角形（A-C-B、B-C-D）；
+//   4) 阶段 3（游戏线程）：销毁旧分块组件，逐个创建 ProceduralMeshComponent、CreateMeshSection 写入数据并赋材质，
+//      写完立即释放分块临时数组；最后打印“高度/采样+法线/建段/总耗时”日志。
+// 说明：P8 并行化前单线程约 13 秒，是全流程加载条中最大的热点。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildTerrain()
 {
 	using namespace FuelSinaiLocal;
@@ -35,6 +66,7 @@ void AFuelSinaiMap::BuildTerrain()
 	// Sinai terrain uses its own vertex-colour x neutral sand-grain material (the PR M_Terrain detail is cracked
 	// mud, which made every Sinai lowland read as a wadi).
 	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
+	// ── 网格分辨率：Cells 格 × Cells 格（2049×2049 顶点），半边长 Half、原点 X 偏移 OX、格距 Step（约 19.5m）──
 	const int32 Cells = FuelConst::SinaiTerrainCells;
 	const int32 V = Cells + 1;
 	const float Half = FuelConst::SinaiHalfCm;
@@ -46,6 +78,7 @@ void AFuelSinaiMap::BuildTerrain()
 	// every core instead of one thread (single-threaded it was ~13 s of the loading bar). Warm the singletons on the
 	// game thread first: track store, height field, per-event route geometry.
 	{
+		// ── 预热懒加载单例：层权重/颜色/抓地采样各调一次，确保后续并行线程只读常量 ──
 		float WarmW[7];
 		FFuelTerrain::SinaiLayerWeightsAt(OX, 0.f, WarmW);
 		FFuelTerrain::SinaiColorAt(OX, 0.f);
@@ -56,6 +89,7 @@ void AFuelSinaiMap::BuildTerrain()
 	TArray<float> Zs;
 	Zs.SetNumUninitialized(V * V);
 	const float XBase = OX - Half;
+	// ── 阶段 1：行并行计算 2049 行高度值 Zs[IY*V+IX] ──
 	ParallelFor(V, [&Zs, V, XBase, Half, Step](int32 IY)
 	{
 		const float Y = -Half + IY * Step;
@@ -67,6 +101,7 @@ void AFuelSinaiMap::BuildTerrain()
 	// Phase 2: per-chunk mesh arrays (64 chunks in parallel, straight from the height grid — no global vertex/UV
 	// copies any more). 8x8 chunks over 40 km: each chunk owns 257^2 verts and independent bounds, so frustum
 	// culling drops the 3/4 of the map behind/beside the camera and the shadow pass only rasterises nearby chunks.
+	// ── 阶段 2：8×8 分块（每块 257² 顶点，独立包围盒便于视锥/阴影裁剪），64 块并行生成数据 ──
 	const int32 CPS = 8;
 	const int32 ChunkCells = Cells / CPS;
 	const int32 CV = ChunkCells + 1;
@@ -93,6 +128,7 @@ void AFuelSinaiMap::BuildTerrain()
 		const int32 X0 = CX * ChunkCells, Y0 = CY * ChunkCells;
 		// World-planar UV0 => tangent +X, bitangent derived from the terrain normal. Without an explicit tangent the
 		// procedural mesh tangent basis is degenerate and layered normal maps shade black.
+		// ── 世界平面 UV0 对应切线 +X、副切线由地形法线推导；不显式给切线时 ProceduralMesh 切线基退化，分层法线贴图会发黑 ──
 		const FProcMeshTangent FlatTan(FVector(1.f, 0.f, 0.f), false);
 		for (int32 LY = 0; LY < CV; ++LY)
 		{
@@ -110,6 +146,7 @@ void AFuelSinaiMap::BuildTerrain()
 				float W[7];
 				// P8: fused sampler — weights + colour from one 10-stage distance pass (was 2x DistToStageM).
 				FLinearColor C;
+				// ── P8 融合采样：一次 10 赛段距离场同时得到 7 层权重 W[0..6] 与基础色 C（原为两次 DistToStageM）；Alpha = 碎石权重 W[6] ──
 				FFuelTerrain::SinaiVertexAt(X, Y, W, C);
 				C.A = FMath::Clamp(W[6], 0.f, 1.f);
 				D.Colors[LI] = C;
@@ -121,6 +158,7 @@ void AFuelSinaiMap::BuildTerrain()
 				const int32 IXL = FMath::Max(GIX - 1, 0), IXR = FMath::Min(GIX + 1, V - 1);
 				const float DZx = (Zs[GIY * V + IXR] - Zs[GIY * V + IXL]) / (Step * static_cast<float>(IXR - IXL));
 				const float DZy = (Zs[IYU * V + GIX] - Zs[IYD * V + GIX]) / (Step * static_cast<float>(IYU - IYD));
+				// ── 法线：X/Y 方向中心差分（边界夹到 0..V-1）× -1 后与 +Z 合成归一化 ──
 				D.Normals[LI] = FVector(-DZx, -DZy, 1.f).GetSafeNormal();
 			}
 		}
@@ -137,6 +175,7 @@ void AFuelSinaiMap::BuildTerrain()
 	const double T2 = FPlatformTime::Seconds();
 
 	// Phase 3: components + sections (game thread; UObject / render state work).
+	// ── 阶段 3（游戏线程）：销毁旧分块，逐块创建 ProceduralMesh 组件并写入网格段 ──
 	for (UProceduralMeshComponent* Chunk : TerrainChunks) { if (Chunk) Chunk->DestroyComponent(); }
 	TerrainChunks.Reset();
 	for (int32 CI = 0; CI < CPS * CPS; ++CI)
@@ -149,9 +188,11 @@ void AFuelSinaiMap::BuildTerrain()
 		ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		ChunkComp->SetMobility(EComponentMobility::Movable);
 		ChunkComp->bUseAsyncCooking = false;
+		// ── 写入网格段（位置/三角形/法线/4 套 UV/顶点色/切线；不同步碰撞与烘焙）──
 		ChunkComp->CreateMeshSection_LinearColor(0, D.Verts, D.Tris, D.Normals, D.UV0, D.UV1, D.UV2, D.UV3, D.Colors, D.Tangents, false, false);
 		ChunkComp->SetMaterial(0, TerrainMat);
 		TerrainChunks.Add(ChunkComp);
+		// ── 网格段复制完成后立即释放该分块的临时数组（峰值内存减半）──
 		D = FChunkMeshData(); // free the transient arrays as soon as the section copied them
 	}
 	const double T3 = FPlatformTime::Seconds();
@@ -160,15 +201,24 @@ void AFuelSinaiMap::BuildTerrain()
 	(void)TerrainMat;
 }
 
+// 走廊细化网格入口：为当前激活赛事调用 BuildCorridorMeshForEvent
 void AFuelSinaiMap::BuildCorridorMesh()
 {
 	BuildCorridorMeshForEvent(FFuelTracks::GetActiveEvent());
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildCorridorMeshForEvent
+// 作用：构建指定赛事的 ±100m 道路走廊细化条带。P0 修复后该条带已“永久退役”：它曾悬空在粗地形上方 4-6cm、
+//   实际仍参与投影，从空中看沿每条路画出 200m 黑带（并被基础地形“穿洞”），且 2.5m 的行距无法跟随 19.5m 粗网格弦高；
+//   路面本身已直接贴合 max(HeightCm, 粗网格 Z+9)+3..5cm，严格高于基础网格。本函数仅销毁旧分块、打印日志并返回；
+//   原完整实现保留在下方 #if 0 中备查（如需恢复请连同阴影与高度问题一并评估）。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
 {
 	using namespace FuelSinaiLocal;
 	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
+	// ── 销毁旧的走廊分块并清空数组 ──
 	for (UProceduralMeshComponent* C : CorridorChunks) { if (C) C->DestroyComponent(); }
 	CorridorChunks.Reset();
 	// P0 fix: the 200 m detail strip floated 4-6 cm above the coarse terrain and (a) was still shadow-casting in practice,
@@ -176,6 +226,7 @@ void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
 	// (b) its 2.5 m rows could not follow the 19.5 m coarse mesh chords. The road ribbon itself already samples
 	// max(HeightCm, CoarseMeshZ+9)+3..5 cm, i.e. it is strictly above the rendered base mesh, so the strip is retired.
 	UE_LOG(LogTemp, Display, TEXT("[FuelRace] Corridor strip retired (road ribbon clears coarse mesh directly) event=%d"), EvIdx);
+	// ── P0：走廊条带永久退役，直接返回（以下代码不再编译）──
 	return; // P0: corridor detail strip permanently retired (it covered ~100-200 m beside every road and rendered black)
 #if 0
 	TArray<float> Offs;
@@ -242,6 +293,15 @@ void AFuelSinaiMap::BuildCorridorMeshForEvent(int32 EvIdx)
 #endif
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildHorizonLand
+// 作用：构建 40km 可玩方形地图之外的“地平线沙漠裙边”：4 条粗网格带（北/南/西/东）从地图边缘延伸到距原点 ±90km，
+//   无碰撞、不投影、复用 M_SinaiTerrain 材质。
+// 高度函数 SkirtHeight：先把点夹到 40km 边界内取精确地形边缘高度 EdgeZ；距边界外推距离 DOut 经 SmoothStep 到 14km 得
+//   T；若边缘是海（EdgeZ < -70cm）则按 T 继续加深 2200m×T 加正弦海底起伏（避免方形大陆架断崖）；
+//   若是陆地则在外圈叠加 1600m + 2300m×内陆系数 + 4 组正弦起伏 + 7200m×脊线项（沙丘链/岩山），再与边缘高度按 T 混合。
+// 说明：顶点法线统一用向上向量（远景不看细节光照），UV1 给 0.36 的沙丘层量做微弱色差，顶点色带正弦明暗变化。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildHorizonLand()
 {
 	using namespace FuelSinaiLocal;
@@ -252,6 +312,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 	const float OX = FuelConst::SinaiOriginXCm;
 	const float HalfCm = FuelConst::SinaiHalfCm;
 	const float HalfM = HalfCm * 0.01f;
+	// ── 外推范围：距原点 ±90km（40km 可玩边界之外 50km 的远景裙边）──
 	const float OutCm = 9000000.f; // 90 km from origin
 	if (HorizonLandMesh)
 	{
@@ -271,6 +332,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 	TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
 	TArray<FVector2D> UVs, UV1, UV2, UV3; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 
+	// ── 裙边高度函数：边界处精确衔接 40km 地形边缘高度；海面继续加深，陆地向外延续起伏并叠加沙丘链/岩山 ──
 	auto SkirtHeight = [&](float AX, float AY) -> float
 	{
 		const float LX = (AX - OX) * 0.01f, LY = AY * 0.01f;
@@ -279,6 +341,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 		const float DOut = FMath::Max(FMath::Abs(LX), FMath::Abs(LY)) - HalfM;
 		if (DOut <= 0.f) return EdgeZ;
 		const float T = FuelSinaiLocal::SS(0.f, 14000.f, DOut);
+		// ── 边缘为海：按 T 逐渐加深（约 2200m 水深 + 正弦海底起伏），消除方形大陆架边缘 ──
 		if (EdgeZ < -70.f)
 		{
 			// Sea continues out to the horizon with gently deepening bathymetry (no square shelf edge).
@@ -299,6 +362,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 		return FMath::Lerp(EdgeZ, EdgeZ * 0.35f + Outer, T);
 	};
 
+	// ── 追加一块 (NX+1)×(NY+1) 的粗网格带（高度由 SkirtHeight 采样，统一向上法线、切线 +X）──
 	auto AddGrid = [&](float X0, float X1, float Y0, float Y1, int32 NX, int32 NY)
 	{
 		const int32 Base = Verts.Num();
@@ -332,6 +396,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 	};
 
 	const float Inn = HalfCm;
+	// ── 生成北/南/西/东四条裙边带并写入 HorizonLandMesh 网格段 ──
 	AddGrid(OX - OutCm, OX + OutCm, Inn, OutCm, 220, 76);       // north
 	AddGrid(OX - OutCm, OX + OutCm, -OutCm, -Inn, 220, 76);     // south
 	AddGrid(OX - OutCm, OX - Inn, -Inn, Inn, 76, 90);           // west
@@ -341,6 +406,17 @@ void AFuelSinaiMap::BuildHorizonLand()
 	if (TerrainMat) HorizonLandMesh->SetMaterial(0, TerrainMat);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildSea
+// 作用：构建红海海面网格（材质 M_Sea，海面高度 Z=0）。
+//   - 外层深海环：从可玩区边缘外延到 140km 的 5 块大四边形，深蓝色，高度 -4cm 防与内圈网格共面 z-fighting，
+//     且必须先于内圈加入（半透明材质按深度混合，后加的不透明深海色会盖住浅海）；
+//   - 内圈 512² 网格（约 78m 格）：行并行采样高度场，只保留“最低角点 ≤160cm”的单元（海面与低滩涂）；
+//     顶点去重后并行计算每个顶点的实测离岸距离（8 方向射线步进，步长 ×1.34 直到 15km 内触陆地 HeightCm>40cm）；
+//     SeaColor 按离岸距离分带着色：<0.45km 浅水青绿(Aqua→Shelf)、<3km 陆架蓝(Shelf→Mid)、其余向深海过渡(Deep)，
+//     水线 55m 内白色浪花 Wash×0.75；UV.x = 离岸公里数（M_Sea 用于破浪带），顶点色 A = 离岸距离/16km；
+//   - 创建海面 MID（Tint 白色）并记录到 MapMIDs 防 GC。
+// ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildSea()
 {
 	using namespace FuelSinaiLocal;
@@ -356,6 +432,7 @@ void AFuelSinaiMap::BuildSea()
 	const FLinearColor Aqua(0.060f, 0.560f, 0.520f, 1.f);
 	const FLinearColor Foam(0.94f, 0.97f, 0.96f, 1.f);
 	// Real coastline distance in metres: sample the height field along 8 rays for the first land hit.
+	// ── 实测离岸距离（米）：8 个方向由近到远（60m 起，每步 ×1.34）探测首个陆地高度 >40cm 的位置，超 15km 记为 15km ──
 	auto ShoreDistM = [&](float LXM, float LYM) -> float
 	{
 		for (float D = 60.f; D < 15000.f; D *= 1.34f)
@@ -370,6 +447,7 @@ void AFuelSinaiMap::BuildSea()
 		}
 		return 15000.f;
 	};
+	// ── 海水颜色按离岸距离分带：浅绿松石 → 陆架青蓝 → 中蓝 → 深海蓝；近岸 55m 内混入白色水线浪花；A 存距离归一化值 ──
 	auto SeaColor = [&](float DistM) -> FLinearColor
 	{
 		const float Km = DistM * 0.001f;
@@ -387,6 +465,7 @@ void AFuelSinaiMap::BuildSea()
 	// Outer deep-water ring FIRST so the translucent material blends the inner shelf grid ON TOP of it.
 	// (With the ring appended last, its 93%-opaque Deep colour covered the turquoise shelf in draw order.)
 	{
+		// ── 外圈深海环（140km）：5 块深蓝色大四边形，Z=-4cm 防共面；必须最先加入以便半透明内圈浅海正确叠加 ──
 		const float OutM = 140000.f;
 		auto AddQuad = [&](float X0, float Y0, float X1, float Y1, const FLinearColor& Col)
 		{
@@ -411,6 +490,7 @@ void AFuelSinaiMap::BuildSea()
 	// before, so the resulting mesh (positions, UVs, colours, triangles) is identical.
 	const int32 GV = Cells + 1;
 	FFuelTerrain::HeightCm(OX - HalfM * 100.f, -HalfM * 100.f); // warm the lazy terrain singletons on the game thread
+	// ── 内圈 512² 高度网格（行并行采样主世界地形高度，预热懒加载单例后再并行）──
 	TArray<float> ZGrid;
 	ZGrid.SetNumUninitialized(GV * GV);
 	ParallelFor(GV, [&](int32 IY)
@@ -424,6 +504,7 @@ void AFuelSinaiMap::BuildSea()
 			Row[IX] = FFuelTerrain::HeightCm(OX + LXM * 100.f, PY);
 		}
 	});
+	// ── 单元筛选：最低角点高度 ≤160cm 的单元（海面或低滩涂）才输出 ──
 	TArray<uint8> CellEmit;
 	CellEmit.SetNumUninitialized(Cells * Cells);
 	ParallelFor(Cells, [&](int32 IY)
@@ -438,6 +519,7 @@ void AFuelSinaiMap::BuildSea()
 			Out[IX] = MinZ > 160.f ? 0 : 1;
 		}
 	});
+	// ── 顶点去重：把被多个单元共享的角点映射为唯一顶点下标（CornerIdx 缓存），避免重复顶点 ──
 	TArray<int32> VertKeys;
 	VertKeys.Reserve(131072);
 	TArray<int32> CornerIdx;
@@ -458,6 +540,7 @@ void AFuelSinaiMap::BuildSea()
 	const int32 NumSea = VertKeys.Num();
 	Verts.SetNumUninitialized(BaseIdx + NumSea); Normals.SetNumUninitialized(BaseIdx + NumSea);
 	UVs.SetNumUninitialized(BaseIdx + NumSea); Colors.SetNumUninitialized(BaseIdx + NumSea);
+	// ── 并行计算每个海面顶点的位置、离岸距离（UV.x 公里数）与颜色 ──
 	ParallelFor(NumSea, [&](int32 VIdx)
 	{
 		const int32 Key = VertKeys[VIdx];
@@ -484,9 +567,11 @@ void AFuelSinaiMap::BuildSea()
 	}
 	// (outer deep-water ring was added before the inner shelf grid above)
 	P->ClearAllMeshSections();
+	// ── 写入海面网格段（位置/三角形/法线/UV/顶点色；无切线）并创建海面材质实例 ──
 	P->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
 	if (SeaMaster)
 	{
+		// ── 海面材质 MID：Tint 置白（直接用顶点色与贴图），记录到 MapMIDs 防止被 GC ──
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(SeaMaster, this);
 		MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f, 1.f, 1.f, 1.f));
 		P->SetMaterial(0, MID);

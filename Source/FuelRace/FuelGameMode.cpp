@@ -1,3 +1,31 @@
+// ============================================================================
+// 文件：FuelGameMode.cpp
+// 所属模块：GameMode（启动初始化、P5 延迟加载管线、P7 严格入场门控、展厅/车辆生成、通用查询）
+// 文件职责：
+//   实现 AFuelGameMode 中与“启动与加载”相关的逻辑：
+//   - 通用查询：GetWeatherGrip/GetHeadlightFactor/GetWindVector 转发给 AFuelWorld（无世界时返回默认值）；GetNextControlForSeq 返回
+//     某进度序号对应的下一控制点（开放赛段取 GateControls[Seq]，闭环取 (Seq+1)%N）；GetCheckpointTotal 取检查点总数；ShowBanner 设置横幅；
+//     SaveProfile 写存档；PlayUISound 按名称加载并缓存 /Game/FuelRace/Audio/<名> 音效后 2D 播放。
+//   - 构造函数与 BeginPlay：设置 ControllerClass/HUDClass 等；解析命令行（-AutoDemo、-AutoMode=race/free/sinai/photo/ui/pitch/hit/col/storm/
+//     sandbox/cell/perf/overview/cycle/menutour/boot/wind/props/hud/garage2/spray/fhprobe/cel 映射为 1..23、-Cell/-CellOff/-CellYaw、
+//     -AutoEvent/-AutoRaceTime/-AutoShotEvery/-AutoShotDir）；加载存档并归一化调校/零件数组；图形配置（自动巡游用固定预设：照片/沙暴/
+//     沙盒/风场/摆件/抛射/FH 探针用 ULTRA，其余 HIGH；交互游戏用玩家存档并 EnsureValid 升级）；-TextureClarity 覆盖；P17 语言选择
+//     （命令行 -Lang 优先，其次存档显式选择 bLangChosen，否则默认简体中文）；P5：交互启动不构建世界（标题/菜单为纯 2D），
+//     自动巡游（除 boot 模式 16 外）走 BuildWorldImmediate 旧路径。
+//   - BuildWorldImmediate / SpawnShowcaseActors / SpawnAIVehicles / GetShowcasePos / GetShowcaseForward / ConfigureShowroom：生成世界、
+//     玩家展厅车（置于枢纽展位、可旋转展示、锁定控制并占有视角）、3 台隐藏冻结的 AI 车；
+//   - P5 加载管线：BeginLoading 初始化状态并进入 Loading 流程（重置门控、播放确认音效）；TickLoading 按阶段推进：
+//     WaitIndex（等待资产注册表扫描，最长 3s）→ Prefetch（高优先级异步请求 /Game/FuelRace 下全部包，句柄持有防止 GC，0.3s 宽限后与
+//     世界构建重叠）→ WorldBuild（延迟生成 AFuelWorld 并置 bManualBuild，每帧在 0.20s 时间片内连续执行廉价构建步，重步独占一帧）→
+//     SpawnActors（SpawnShowcaseActors）→ WaitReady（P7 门控 + 最短 1.25s/3 帧/进度≥97% 的可视条件后 FinishLoading）；进度以目标值
+//     单调平滑显示；FinishLoading 释放预取句柄并按目标启动自由驾驶/车库/赛事，若启动失败则防御性返回标题。
+//   - P7 门控：ResetEntryGate 清状态；QueryEntryGate 汇总世界/预取/资产/编辑器网格纹理编译/着色器/PSO/流送计数；TickEntryGate 分三阶段：
+//     0a 硬阻塞（世界/预取/资产+着色器编译）永不放行；0b 强制 flush 流送（每帧限 0.15s）并等 PSO 预缓存清零（连续 2 帧零阻塞进入下一阶段，
+//     若软阻塞超过 20s 作为安全阀忽略）；1 资源清零后要求渲染线程再完成 4 帧（RenderSettleFrames）才返回 true；
+//   - ReturnToMenu：回到菜单：清横幅/闪光/逆行计时、隐藏并冻结 AI 车；重置世界检查点/天气/缓存/路线显示；按目标页决定展厅配置
+//     （车库用旋转展示、赛事/地点页对齐选中地区与赛事并更新展示车、其他页面普通展厅）。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -35,12 +63,14 @@
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
 
+// 函数：GetWeatherGrip / GetHeadlightFactor / GetWindVector —— 转发给世界（天气抓地力、车灯亮度倍率、风向量 cm/s），无世界时返回安全默认值 ──
 float AFuelGameMode::GetWeatherGrip() const { return World ? World->GetWeatherGrip() : 1.f; }
 
 float AFuelGameMode::GetHeadlightFactor() const { return World ? World->GetHeadlightFactor() : 0.f; }
 
 FVector AFuelGameMode::GetWindVector() const { return World ? World->GetWindVectorCm() : FVector::ZeroVector; }
 
+// 函数：AFuelGameMode 构造 —— 开启 Tick；不设默认 Pawn，PlayerController 用 AFuelPlayerController，玩家以旁观者起步（自行 Possess 车辆），HUD 用 AFuelHUD ──
 AFuelGameMode::AFuelGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -50,16 +80,30 @@ AFuelGameMode::AFuelGameMode()
 	HUDClass = AFuelHUD::StaticClass();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：BeginPlay —— 游戏模式启动总入口：
+//   1) 命令行解析：AutoDemo 开关、AutoMode 名称→编号映射（race=1 … cel=23）、QA 网格单元参数（-Cell/-CellOff/-CellYaw，按逗号拆分偏移）、
+//      AutoEvent/AutoRaceTime/AutoShotEvery；自动模式下把截图目录设为 ProjectDir/Screenshots（或 -AutoShotDir）、存档槽改为
+//      FuelProfile_Auto、并禁用屏幕引擎提示以免污染截图。
+//   2) 读取/创建存档：校正 BestTimes/Medals 长度、选中车辆与涂装、归一化调校与零件数组。
+//   3) 图形：自动模式（除 AutoMode 5 UI 巡游外）用 ResetDefaults 固定预设（部分模式升到 ULTRA）；否则 EnsureValid + Apply 应用玩家存档，
+//      有升级则保存。随后处理 -TextureClarity 覆盖。
+//   4) P17 语言：命令行 -Lang 优先 → 存档显式选择 → 默认简体中文。
+//   5) P5：交互启动保持 Flow=Menu/Page=Root 且 World/Player 为空（延迟到玩家确认游玩）；自动巡游（除 boot=16）立即 BuildWorldImmediate。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// ── 命令行解析：是否处于 -AutoDemo 自动巡游模式，并读取 -AutoMode 字符串 ──
 	const TCHAR* Cmd = FCommandLine::Get();
 	bAutoDemo = FParse::Param(Cmd, TEXT("AutoDemo"));
 	FString ModeStr;
 	if (FParse::Value(Cmd, TEXT("AutoMode="), ModeStr))
 	{
 		ModeStr = ModeStr.ToLower();
+		// ── AutoMode 名称→编号表：1 race、2 free、3 sinai、4 photo、5 ui、6 pitch、7 hit、8 col、9 storm、10 sandbox、11 cell、12 perf、
+		//    13 overview、14 daycycle、15 menutour、16 boot(P5 延迟加载全流程)、17 wind、18 props、19 hud(P15)、20 garage2(P16)、21 spray(P19)、22 fhprobe(P21)、23 cel(P27) ──
 		if (ModeStr == TEXT("race")) AutoMode = 1;
 		else if (ModeStr == TEXT("free")) AutoMode = 2;
 		else if (ModeStr == TEXT("sinai")) AutoMode = 3;
@@ -86,6 +130,7 @@ void AFuelGameMode::BeginPlay()
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
+	// ── QA 网格跳转参数（-Cell=Q10、-CellOff=dx,dy 米、-CellYaw=度）；-CellOff 含逗号，故 bShouldStopOnSeparator 传 false 才能完整读出 ──
 	FParse::Value(Cmd, TEXT("Cell="), AutoCellName);
 	FParse::Value(Cmd, TEXT("CellYaw="), AutoCellYaw);
 	{
@@ -119,6 +164,7 @@ void AFuelGameMode::BeginPlay()
 	}
 
 	// Load or create profile
+	// ── 读取/创建存档对象，并校正最佳成绩、奖牌、选中车辆/涂装与 P16 调校/零件数组长度与范围 ──
 	Save = Cast<UFuelSaveGame>(UGameplayStatics::LoadGameFromSlot(SaveSlotName, 0));
 	if (!Save)
 	{
@@ -136,6 +182,8 @@ void AFuelGameMode::BeginPlay()
 	// Graphics / display profile. Captures always run on a fixed preset at the command-line resolution
 	// so screenshots stay deterministic: the Sinai photo tour (AutoMode 4) renders on ULTRA for the hero
 	// shots, every other automated capture runs on HIGH. The interactive game restores the player's saved setup.
+	// ── 图形配置分支：自动巡游固定预设（照片/沙暴/沙盒/风场/摆件/抛射/FH 探针切到 ULTRA，其余 HIGH；UI 巡游 AutoMode 5 用玩家存档），
+	//    确保截图在命令指定分辨率下确定性输出；交互游戏走 EnsureValid/Apply 并记录日志 ──
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
@@ -164,6 +212,7 @@ void AFuelGameMode::BeginPlay()
 	// P17 UI language: the game is Simplified Chinese out of the box, independent of the OS locale and of
 	// legacy profiles (which never recorded an explicit choice). `-Lang=en|zh` overrides everything; once the
 	// player flips Options > Language (Save->bLangChosen) that choice is remembered and wins on later boots.
+	// ── P17 语言选择：命令行 -Lang 覆盖一切；否则存档里玩家显式选过(bLangChosen)就用存档语言；否则用默认语言（简体中文）──
 	const int32 CmdLang = FFuelLoc::ParseCommandLineLanguage();
 	if (CmdLang >= 0) FFuelLoc::SetLanguage(CmdLang);
 	else if (Save->bLangChosen) FFuelLoc::SetLanguage(Save->Language);
@@ -178,6 +227,7 @@ void AFuelGameMode::BeginPlay()
 	Flow = EFuelFlow::Menu;
 	Page = EFuelPage::Root;
 	RootIndex = 0;
+	// ── P5：交互启动（含 boot 模式 16）不构建世界，标题/菜单为纯 2D；其余自动巡游保留旧式立即构建以维持固定时间线 ──
 	if (bAutoDemo && AutoMode != 16)
 	{
 		BuildWorldImmediate();
@@ -190,6 +240,7 @@ void AFuelGameMode::BeginPlay()
 	}
 }
 
+// 函数：BuildWorldImmediate —— 旧式立即构建路径（自动巡游用）：生成 AFuelWorld（其 BeginPlay 同步执行完整构建）再生成展厅车辆 ──
 void AFuelGameMode::BuildWorldImmediate()
 {
 	// Legacy eager path: spawn AFuelWorld (its BeginPlay runs the full BuildWorld synchronously), then the showcase.
@@ -199,6 +250,11 @@ void AFuelGameMode::BuildWorldImmediate()
 	SpawnShowcaseActors();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：SpawnShowcaseActors —— 生成展厅演员：玩家车先在空中生成，配置为 GarageVehicle/GarageColor 并“YOU”名字、放置到枢纽展位、
+//   进入展厅模式（关闭控制）、让首个 PlayerController 占有并设为视角目标；生成 3 台 AI 车；隐藏路线、设晴天、隐藏缓存与检查点标记，
+//   最后 ConfigureShowroom(false) 配置展厅。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::SpawnShowcaseActors()
 {
 	if (!World || Player) return;
@@ -236,6 +292,10 @@ void AFuelGameMode::SpawnShowcaseActors()
 // P5 loading pipeline
 // =====================================================================================================================
 
+// ----------------------------------------------------------------------------
+// 函数：BeginLoading —— P5 加载入口：已在 Loading 则忽略；记录目标、切到 Loading 流程与 WaitIndex 阶段，清零进度/资产计数/就绪帧、
+//   设置初始阶段文本、释放旧预取句柄、重置 P7 门控、播放 UI 确认音并记录日志。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::BeginLoading(EFuelLoadTarget Target)
 {
 	if (Flow == EFuelFlow::Loading) return;
@@ -264,6 +324,7 @@ void AFuelGameMode::BeginLoading(EFuelLoadTarget Target)
 // P7 strict entry gate: resources loaded + rendering settled before the track / countdown may start
 // =====================================================================================================================
 
+// 函数：ResetEntryGate —— 清空 P7 门控快照、资源就绪标记、阶段、静默帧、稳定帧起点与日志计时 ──
 void AFuelGameMode::ResetEntryGate()
 {
 	EntryGate = FFuelEntryGateStatus();
@@ -275,6 +336,9 @@ void AFuelGameMode::ResetEntryGate()
 	GateLogTimer = 0.f;
 }
 
+// 函数：QueryEntryGate —— 采集当前门控快照：世界是否已建、预取句柄是否完成、FAssetCompilingManager 剩余资产数、
+//   编辑器下额外统计剩余网格/纹理编译数、GShaderCompilingManager 剩余作业、ShaderPipelineCache 剩余 PSO 预编译数、
+//   IStreamingManager 等待中流送资源数，返回总阻塞数 ──
 int32 AFuelGameMode::QueryEntryGate(FFuelEntryGateStatus& Out) const
 {
 	FFuelEntryGateStatus S;
@@ -294,6 +358,15 @@ int32 AFuelGameMode::QueryEntryGate(FFuelEntryGateStatus& Out) const
 	return S.Total();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：TickEntryGate —— P7 严格入场门控每帧泵送（bCountdownWarmup 仅影响日志标签 ENTRY(warmup)/LOAD）：
+//   - 先 QueryEntryGate 更新 EntryGate；Stage 0a：硬条件未就绪（世界/预取/资产+着色器编译）时直接返回 false，阶段文本显示编译任务数，
+//     每 2.5s 打印一次排空日志；
+//   - Stage 0b：对流送中资源调用 StreamAllResources(0.15s) 限时强制 flush 并重新读取等待数；软阻塞 = PSO + 流送；连续 2 帧软阻塞
+//     为零才进入渲染稳定阶段；若硬就绪后超过 20s 软阻塞仍未清（驱动异常等），作为安全阀忽略软阻塞直接进入稳定阶段（仅打警告日志）；
+//   - Stage 1：要求渲染线程在资源清零后再完成 4 帧（GFrameCounterRenderThread 与 GateSettleFrame 比较），期间显示 RENDER SETTLE 帧数；
+//     满足后打印通过日志并返回 true。
+// ----------------------------------------------------------------------------
 bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 {
 	const float Now = (float)FPlatformTime::Seconds();
@@ -304,6 +377,7 @@ bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 	GateLogTimer -= Dt;
 
 	// ---- Stage 0a: hard blockers (world build / prefetch / asset + shader compilation) - never bypassed ----
+	// ── Stage 0a：硬阻塞（世界构建 / 预取 / 资产与着色器编译）——永不放行绕过 ──
 	if (!S.IsHardReady())
 	{
 		GateStage = 0;
@@ -321,6 +395,7 @@ bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 	if (GateHardReadySince <= 0.f) GateHardReadySince = Now;
 
 	// ---- Stage 0b: force-flush texture/mesh streaming (bounded per frame) and let PSO precache tasks finish ----
+	// ── Stage 0b：强制 flush 纹理/网格流送（每帧至多 0.15s，保证加载界面仍能动画）并等 PSO 预缓存完成；软阻塞连续 2 帧为零或硬就绪超 20s 安全阀后进入下一阶段 ──
 	int32 StreamBusy = S.StreamWant;
 	if (StreamBusy > 0 && !IStreamingManager::HasShutdown())
 	{
@@ -362,6 +437,7 @@ bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 		}
 	}
 
+	// ── Stage 1：资源清零后渲染线程必须再完成 4 帧，确保画面稳定后再进入玩法/倒计时 ──
 	const int32 RenderSettleFrames = 4; // frames the render thread must complete AFTER the resources went clear
 	if (GateStage == 1)
 	{
@@ -381,6 +457,14 @@ bool AFuelGameMode::TickEntryGate(float Dt, bool bCountdownWarmup)
 	return false;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：TickLoading —— P5 加载管线状态机（Flow==Loading 时每帧调用）：
+//   按 LoadPhase 分支：WaitIndex 等待资产注册表扫描完成（或超 3s 宽限）后进入 Prefetch；Prefetch 读取句柄进度映射到 5%..45%，
+//   完成或 0.3s 宽限后进入 WorldBuild 与之重叠；WorldBuild 延迟生成 AFuelWorld(bManualBuild=true) 并在 0.20s 时间片内连续执行
+//   构建步（Heavy 步耗时>0.20s 则让出下一帧），进度 45%..90%；SpawnActors 生成车辆演员（92%）；WaitReady 每帧 TickEntryGate
+//   并检查最短 1.25s/3 帧/显示进度≥97% 可视条件后 FinishLoading。
+//   最后把目标进度夹到 0..1，以 5.5/s 的速率平滑且单调地推向 LoadShownProgress（上限 0.985）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::TickLoading(float Dt)
 {
 	if (Flow != EFuelFlow::Loading) return;
@@ -390,6 +474,7 @@ void AFuelGameMode::TickLoading(float Dt)
 
 	switch (LoadPhase)
 	{
+	// ── WaitIndex 阶段：等待资产注册表首次扫描结束（最长 3 秒），随后收集 /Game/FuelRace 下全部唯一包路径 ──
 	case EFuelLoadPhase::WaitIndex:
 	{
 		Target = 0.03f;
@@ -420,6 +505,7 @@ void AFuelGameMode::TickLoading(float Dt)
 			LoadAssetLoaded = 0;
 			if (Paths.Num() > 0)
 			{
+				// ── 以高优先级异步预取全部游戏包；bManageActiveHandle=true 让句柄钉住已加载包直到 FinishLoading，避免世界构建期间被 GC ──
 				LoadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority, true, false, TEXT("FuelP5Preload"));
 			}
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD prefetch: %d packages requested (handle=%d) after %.2fs index wait (t=%.2fs)"), Paths.Num(), LoadHandle.IsValid() ? 1 : 0, PhaseElapsed, Now - LoadStartTime);
@@ -429,6 +515,7 @@ void AFuelGameMode::TickLoading(float Dt)
 		}
 		break;
 	}
+	// ── Prefetch 阶段：句柄进度映射到 5%..45%；完成（或宽限 0.30s）后切到 WorldBuild，让世界构建与后台包加载重叠 ──
 	case EFuelLoadPhase::Prefetch:
 	{
 		const bool bHas = LoadHandle.IsValid();
@@ -450,6 +537,7 @@ void AFuelGameMode::TickLoading(float Dt)
 		}
 		break;
 	}
+	// ── WorldBuild 阶段：首次进入时延迟生成 AFuelWorld 并置 bManualBuild 以免 BeginPlay 跑整体构建；每帧在 0.20s 时间片内连续执行构建步，重步独占一帧；进度 45%..90% ──
 	case EFuelLoadPhase::WorldBuild:
 	{
 		if (!World)
@@ -489,6 +577,7 @@ void AFuelGameMode::TickLoading(float Dt)
 		}
 		break;
 	}
+	// ── SpawnActors 阶段：生成展厅演员（进度 92%），随后进入 WaitReady ──
 	case EFuelLoadPhase::SpawnActors:
 	{
 		Target = 0.92f;
@@ -499,6 +588,7 @@ void AFuelGameMode::TickLoading(float Dt)
 		LoadStageText = TEXT("STREAMING TEXTURES & SHADERS");
 		break;
 	}
+	// ── WaitReady 阶段：P7 严格就绪门控（无超时绕过），进度在 92%..100% 缓升；当 TickEntryGate 通过且已过 1.25s、至少 3 帧、显示进度≥97% 时调用 FinishLoading ──
 	case EFuelLoadPhase::WaitReady:
 	{
 		// P7 strict ready gate: NO timeout bypass. The bar keeps its 92-100 % climb, but FinishLoading() only runs once
@@ -520,12 +610,17 @@ void AFuelGameMode::TickLoading(float Dt)
 	}
 
 	// Smooth, monotonic progress: ease towards the phase target (never backwards).
+	// ── 进度平滑：目标值夹到 0..1，按 5.5/s 速率向目标插值，LoadShownProgress 取历史最大值保证单调不回退（上限 0.985，完成时置 1）──
 	LoadProgress = FMath::Clamp(Target, 0.f, 1.f);
 	const float Rate = FMath::Clamp(Dt * 5.5f, 0.f, 1.f);
 	LoadShownProgress = FMath::Max(LoadShownProgress, FMath::Lerp(LoadShownProgress, LoadProgress, Rate));
 	LoadShownProgress = FMath::Clamp(LoadShownProgress, 0.f, 0.985f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：FinishLoading —— 加载完成：释放预取句柄（世界已自持引用）、清空加载阶段、进度置 1，按加载目标分派到 StartFreeRide / 车库展厅 /
+//   StartEvent(EventIndex)；若待办动作未能启动（流程仍为 Loading）则防御性提示并返回标题菜单。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::FinishLoading()
 {
 	const EFuelLoadTarget Target = LoadTarget;
@@ -556,6 +651,8 @@ void AFuelGameMode::FinishLoading()
 	}
 }
 
+// 函数：SpawnAIVehicles —— 生成 3 台 AI 车辆：按 GDriverVehicles/GDriverNames/GDriverSkill 配置，设为 AI 控制、隐藏、冻结、禁用 Tick，
+//   并排放在展厅位置附近（不显示），待开赛时再由比赛逻辑激活 ──
 void AFuelGameMode::SpawnAIVehicles()
 {
 	if (!GetWorld()) return;
@@ -577,6 +674,7 @@ void AFuelGameMode::SpawnAIVehicles()
 	}
 }
 
+// 函数：GetShowcasePos / GetShowcaseForward —— 展厅展位：由赛事 0 的起点位置沿其右方向偏移 27m、前向 1.5m 得到，朝向为起点方向 ──
 FVector AFuelGameMode::GetShowcasePos() const
 {
 	const FVector H0 = FFuelTracks::ControlPosCm(0, 0);
@@ -590,6 +688,11 @@ FVector AFuelGameMode::GetShowcaseForward() const
 	return FFuelTracks::ControlDir(0, 0);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ConfigureShowroom —— 配置展厅中的玩家车辆：非车库旋转模式时先从存档同步选中的车辆与颜色；取消隐藏、启用 Tick、关闭自动驾驶/
+//   AI 控制/冻结；重新 ConfigureVehicle；P16：调用 ApplyGarageSetupToShowroom 实时预览已保存的调校滑杆与零件套件；放置到展位并
+//   进入展厅模式（bGarageOrbit 决定是否自动旋转）；锁定控制；让首个 PlayerController 占有并设为视角目标。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 {
 	if (!Player) return;
@@ -616,6 +719,7 @@ void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 	}
 }
 
+// 函数：PlayUISound —— 按名称查 SoundCache 缓存，未命中则 LoadObject 加载 /Game/FuelRace/Audio/<名> 并缓存，随后以 2D 播放并设音量 ──
 void AFuelGameMode::PlayUISound(const TCHAR* SoundName, float Volume)
 {
 	const FString Key(SoundName);
@@ -629,6 +733,7 @@ void AFuelGameMode::PlayUISound(const TCHAR* SoundName, float Volume)
 	if (S) UGameplayStatics::PlaySound2D(this, S, Volume);
 }
 
+// 函数：ShowBanner / SaveProfile —— 设置横幅标题/副标题/时长（至少 0.1s）/颜色并把剩余时间重置为时长；SaveProfile 把存档写入当前槽 ──
 void AFuelGameMode::ShowBanner(const FString& Title, const FString& Sub, float Duration, FLinearColor Color)
 {
 	BannerTitle = Title;
@@ -643,6 +748,8 @@ void AFuelGameMode::SaveProfile()
 	if (Save) UGameplayStatics::SaveGameToSlot(Save, SaveSlotName, 0);
 }
 
+// 函数：GetNextControlForSeq / GetCheckpointTotal —— 进度序号 Seq 对应的下一个控制点（开放赛段取门控制表 GateControls[Seq]，
+//   闭环取 (Seq+1)%N）；检查点总数（开放=门数，闭环=控制点数-1 且至少 1）──
 int32 AFuelGameMode::GetNextControlForSeq(int32 Seq) const
 {
 	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
@@ -661,6 +768,12 @@ int32 AFuelGameMode::GetCheckpointTotal() const
 	return FMath::Max(1, Def.ControlMeters.Num() - 1);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ReturnToMenu —— 返回菜单页：切 Flow=Menu、设 Page、清暂停索引/横幅/GO 闪光/逆行计时；所有 AI 车关闭自动驾驶、锁控制、冻结、隐藏、
+//   停 Tick；世界侧清除检查点标记、恢复晴天、隐藏缓存，并按页面显示或隐藏路线（赛事/地点页显示当前赛事路线）；
+//   车库页同步存档选车/色并 ConfigureShowroom(true) 旋转展示；赛事/地点页对齐 EventIndex（地点页按 LocationEventAt 选该地区首场）并配展车；
+//   其他页面普通展厅配置。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 {
 	Flow = EFuelFlow::Menu;

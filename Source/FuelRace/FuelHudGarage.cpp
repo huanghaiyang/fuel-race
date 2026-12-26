@@ -1,3 +1,27 @@
+// ============================================================================
+// 文件：FuelHudGarage.cpp
+// 所属模块：HUD / 车库与赛前设置界面（车库选车与涂装、调校工坊、零件箱、赛事环境设置、选项界面）
+// 文件职责：
+//   实现 AFuelPlayerController 的车库/设置类界面绘制：
+//   - DrawGarage：车库展厅：左侧车辆列表卡（编号、名称、级别、标语，选中项高亮 + 橙色竖条）；左下 LIVERY 涂装面板（当前颜色名 +
+//     最多 8 个颜色圆点，选中色加纸白圆环）；右侧统计面板上方发动机/轮胎/氮气三栏升级条（级别金块 + 价格或 MAX）；
+//     统计面板 5 项条形图（ENGINE/NITRO/TOP SPEED/GRIP/HANDLING：区间归一化条 + 数值）；底部按键图例与展厅说明。
+//   - DrawTune：P16 调校工坊：左侧车辆卡（车名、级别、当前激活预设名（匹配预设为青色，自定义为金色）、由调校派生的 9 项性能摘要：
+//     动力、极速、抓地、转向、车身高度、弹簧、防倾杆、氮气、质量，带条形图）；右侧 BALANCE SHEET 8 根调校滑杆（选中行高亮，
+//     围绕原厂中点的双向胶囊条：向上为橙金、向下为青色；中点刻度线、圆形滑块、数值文本、相对原厂的 ±% 或 STOCK 标签）；底部提示。
+//   - DrawParts：P16 模块化零件箱：左侧车辆摘要卡（车名/级别/标语、由零件组装状态：已上线模块数与 10 个网格槽位在线绿点、
+//     当前空气动力套件及质量倍率、积分余额）；右侧 2 列×N 行零件槽卡片（SLOT 编号、槽位名、当前选项名与描述、升级级别金块与下一级
+//     价格/MAX LEVEL，或可切换选项计数 OPTION n/m）；底部按键图例。
+//   - DrawEventEnv：P16/P28 赛前赛事环境设置：左侧赛事卡（赛事编号、名称、天气//副标题、赛事签名时间与天气、当前状态条：
+//     金色“自定义覆盖生效”或绿色“遵循赛事签名”、发车线预览读数：时间/时段/天气/云量/风力/龙卷风/时间流速）；
+//     右侧 8 行设置行（时段、天气、云量、风力、龙卷风、时间流速、重置环境、开始比赛）：行含名称、当前值与操作提示，
+//     选中行高亮（开始比赛为绿色、重置为灰色、其余金色），底部按键图例。
+//   - DrawOptions：选项界面：暂停时全屏压暗；左侧图形设置列表（964×708 面板，12 行滚动窗口显示 FFuelGraphics 的 RowCount 行，
+//     每行：编号、标题、说明、0..1 能量条、右侧当前值与左右箭头；越界选择自动修正滚动；底部行范围读数 + 右侧比例滚动条）；
+//     右侧实时渲染遥测面板（预设名与说明、FPS/帧耗时/输出分辨率、10 项活动渲染特性开关灯、8 个引擎实时控制台变量读数）；
+//     底部按键图例与当前输入设备标识。
+// ============================================================================
+
 #include "FuelPlayerController.h"
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
@@ -19,6 +43,10 @@
 #include "Misc/Paths.h"
 #include "FuelHudInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：DrawGarage —— 车库主界面（详见文件头）：左列车辆卡片列表 + 涂装面板，右列升级条 + 车辆统计面板，底部图例与展厅提示。
+//   GarageVehicle 为当前选中车辆，GarageColor 为选中涂装索引；升级条由 GarageUpgradeSlot 选中的部件槽高亮。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
@@ -28,6 +56,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE")), 96.f, 176.f, 18.f, HC::Dim, 0);
 
 	const int32 VC = FFuelVehicles::Count();
+	// ── 左侧车辆列表：每车一张 540×152 卡片纵向排布（编号、名称、级别、标语，选中车高亮并加深橙底边与右侧橙色竖条）──
 	const float CX = 76.f, CY = 232.f, CW = 540.f, CH = 152.f, Gap = 14.f;
 	for (int32 i = 0; i < VC; ++i)
 	{
@@ -46,6 +75,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 GI = FMath::Clamp(GM->GarageVehicle, 0, VC - 1);
 	const FVehicleSpec& Sp = FFuelVehicles::Get(GI);
 	const int32 CI = FMath::Clamp(GM->GarageColor, 0, FMath::Max(0, Sp.Colors.Num() - 1));
+	// ── 左下 LIVERY 涂装面板：当前涂装名大字 + 最多 8 个颜色圆点（4 列两行），选中色有纸白底光与圆环 ──
 	const float PX = 76.f, PY = 734.f, PW = 540.f, PH = 258.f;
 	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Text(FFuelLoc::T(TEXT("LIVERY")), PX + 24.f, PY + 20.f, 13.f, HC::Dim, 6);
@@ -70,6 +100,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	// P1: upgrade strip (engine / tyres / nitro) above the stats panel - Q/E (pad LB/RB) select part, U (pad X) buy.
 	const float RX = P.DW - 560.f, RY = 592.f, RW = 500.f, RH = 400.f;
 	{
+		// ── P1：统计面板上方的升级条（ENGINE/TYRES/NITRO 三栏）：每栏显示名称、3 格等级金块、下一级价格（满级绿色 MAX），选中栏橙色高亮 ──
 		const float UY = RY - 72.f, UH = 62.f;
 		P.Panel(RX, UY, RW, UH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.4f, 0.f);
 		static const TCHAR* PartNames[3] = { TEXT("ENGINE"), TEXT("TYRES"), TEXT("NITRO") };
@@ -100,6 +131,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 		{ TEXT("GRIP"), Sp.Grip, 0.90f, 1.18f, FString::Printf(TEXT("%.2f"), Sp.Grip) },
 		{ TEXT("HANDLING"), Sp.Handling, 0.80f, 1.20f, FString::Printf(TEXT("%.2f"), Sp.Handling) }
 	};
+	// ── 右侧车辆统计面板：名称/级别 + 5 项属性条（数值按 MinV..MaxV 归一化，条色由橙渐变到金，右侧显示格式化数值）──
 	const float BarX = RX + 190.f, BarW = 200.f;
 	for (int32 r = 0; r < 5; ++r)
 	{
@@ -112,6 +144,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Bottom prompt
+	// ── 车库底部按键图例（手柄：D-PAD/LB-RB/X/A/B；键鼠：W/S/A/D/Q/E/U/T/P/ENTER）与展厅旋转预览提示 ──
 	const float BY = P.DH - 66.f;
 	if (bUsingGamepad)
 	{
@@ -128,6 +161,11 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 // =====================================================================================================================
 // P16: garage tuning workshop / parts bin / pre-event environment setup screens
 // =====================================================================================================================
+// ----------------------------------------------------------------------------
+// 函数：DrawTune —— P16 调校工坊（详见文件头）：读取当前车(GarageVehicle)的调校快照，MatchPreset 判断是否匹配某个预设；
+//   左列车辆卡 + 激活预设条 + 9 项派生性能摘要（前 8 项带条形图）；右列 BALANCE SHEET 面板绘制 FuelTune::NumSliders 根滑杆，
+//   TuneSlider 为当前选中行。底部按键图例（手柄 D-PAD/Y/X/B；键鼠 W/S/A/D/TAB/R/ENTER）与实时保存提示。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
@@ -140,6 +178,7 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 PresetIdx = FuelTune::MatchPreset(&GM->Save->VehicleTune[V * FuelTune::NumSliders]);
 	const int32 Sel = FMath::Clamp(GM->TuneSlider, 0, FuelTune::NumSliders - 1);
 
+	// ── 调校页标题区：橙色竖条 + GARAGE // CHASSIS SETUP 小标题 + TUNING WORKSHOP 大字 + 操作提示 ──
 	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Orange);
 	P.Text(FFuelLoc::T(TEXT("GARAGE  //  CHASSIS SETUP")), 116.f, 100.f, 15.f, HC::Orange, 6);
 	P.Text(FFuelLoc::T(TEXT("TUNING WORKSHOP")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
@@ -147,6 +186,7 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// ---- left: vehicle card + derived setup summary ----
 	const float LX = 84.f, LY = 232.f, LW = 520.f, LH = 720.f;
+	// ── 左侧车辆卡：编号/名称/级别；激活预设条（匹配预设为青色，自定义为金色）──
 	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 4.f, HC::Orange);
 	P.Text(FString::Printf(TEXT("0%d"), V + 1), LX + 28.f, LY + 22.f, 14.f, HC::Faint, 6);
 	P.Text(FFuelLoc::T(Sp.Name), LX + 26.f, LY + 42.f, 42.f, HC::Paper, 4);
@@ -172,6 +212,7 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 	Sum.Add({ FFuelLoc::T(TEXT("NITRO")), FString::Printf(TEXT("x%.2f"), Tn.Boost), FMath::Clamp((Tn.Boost - 0.85f) / 0.30f, 0.f, 1.f) });
 	Sum.Add({ FFuelLoc::T(TEXT("MASS")), FString::Printf(TEXT("%.0f KG"), MassKg), Tn.MassScale < 0.999f ? 0.35f : 0.5f });
 	{
+		// ── 性能摘要列表：每行 56 高（标签 + 300 宽条形图 + 右侧数值），由调校系数换算归一化比例（前 8 项画条，质量只显示数值）──
 		const float SY = LY + 206.f;
 		for (int32 i = 0; i < Sum.Num(); ++i)
 		{
@@ -187,9 +228,11 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float RX = 634.f, RY = 232.f, RW = 1202.f, RH = 720.f;
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, HC::Orange);
+	// ── 右侧 BALANCE SHEET 面板：顶部标题、0.5=原厂规格/0.0 与 1.0=极限 的说明行，下面逐根滑杆 ──
 	P.Text(FFuelLoc::T(TEXT("BALANCE SHEET")), RX + 32.f, RY + 24.f, 14.f, HC::Dim, 6);
 	P.Text(FFuelLoc::T(TEXT("0.5 = FACTORY SPEC    0.0 / 1.0 = LIMIT")), RX + RW - 32.f, RY + 24.f, 13.f, HC::Faint, 6, 2);
 
+	// ── 滑杆行循环（每行 78 高）：选中行橙底描边；左侧序号+滑杆名；中间胶囊轨道围绕原厂中点绘制向上(橙金)/向下(青)的偏差条与中点刻线；右侧数值与 ±% 标签 ──
 	const float RowH = 78.f, Top = RY + 66.f;
 	const float BarX = RX + 300.f, BarW = 620.f;
 	for (int32 i = 0; i < FuelTune::NumSliders; ++i)
@@ -219,6 +262,7 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 			P.RoundFill(MidX + BarW * 0.5f * Delta, BY, FMath::Max(8.f, -BarW * 0.5f * Delta), 14.f, 7.f, LerpC(HC::Cyan, HC::Cyan, 0.f), WithA(HC::Cyan, 0.55f), false);
 		}
 		P.Line(MidX, BY - 5.f, MidX, BY + 19.f, WithA(HC::Paper, 0.55f), 1.6f);
+		// ── 滑块（墨色外圈 + 纸白内芯）位置 = BarX + BarW*Norm；右侧大字为格式化当前值，下方为相对原厂的 ±% 或 STOCK 标签（正金负青）──
 		const float ThumbX = BarX + BarW * Norm;
 		P.Disc(ThumbX, BY + 7.f, 11.f, HC::Ink);
 		P.Disc(ThumbX, BY + 7.f, 8.5f, bSel ? HC::Paper : WithA(HC::Paper, 0.85f));
@@ -243,6 +287,11 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("CHANGES ARE LIVE  //  SAVED TO YOUR PROFILE")), P.DW - 96.f, BY2 + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawParts —— P16 模块化零件箱界面（详见文件头）：左列车辆摘要 + 组装模块在线状态（FuelParts::MeshSlotCount 个槽位）+
+//   当前空气动力套件与质量倍率 + 积分；右列 FuelParts::Count 个零件槽卡片（2 列网格，PartsSlot 为当前选中槽），
+//   可升级槽显示 3 级金块与下一级价格（积分不足显示红色），可选槽显示 OPTION n/m。底部按键图例与“未来零件可直接落入”提示。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
@@ -255,6 +304,7 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Cyan);
 	P.Text(FFuelLoc::T(TEXT("GARAGE  //  MODULAR ASSEMBLY")), 116.f, 100.f, 15.f, HC::Cyan, 6);
+	// ── 零件箱标题区：青色竖条 + GARAGE // MODULAR ASSEMBLY 小标题 + PARTS BIN 大字 + 操作提示 ──
 	P.Text(FFuelLoc::T(TEXT("PARTS BIN")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
 	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN SLOT   D-PAD LEFT/RIGHT OPTION   A EQUIP / BUY   B BACK") : TEXT("W/S SLOT   A/D OPTION   ENTER EQUIP / BUY   ESC BACK")), 118.f, 194.f, 17.f, HC::Dim, 0);
 
@@ -266,6 +316,7 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(Sp.ClassLabel), LX + 28.f, LY + 102.f, 17.f, HC::Cyan, 2);
 	P.Text(FFuelLoc::T(Sp.Tagline), LX + 28.f, LY + 130.f, 14.f, HC::Dim, 0);
 	{
+		// ── 组装状态：若玩家车辆由零件组装（IsPartAssembled）显示在线模块数（绿色），否则显示 REFERENCE MESH；逐槽位画在线(绿点)/离线(灰点) ──
 		const int32 Assembled = (GM->Player && GM->Player->IsPartAssembled()) ? GM->Player->GetPartComponentCount() : 0;
 		P.Text(FFuelLoc::T(TEXT("ASSEMBLED FROM PARTS")), LX + 28.f, LY + 186.f, 13.f, HC::Dim, 6);
 		P.Text(Assembled > 0 ? FFuelLoc::Tf(TEXT("%d MODULES ONLINE"), Assembled) : FFuelLoc::T(TEXT("REFERENCE MESH")), LX + 28.f, LY + 208.f, 22.f, Assembled > 0 ? HC::Green : HC::Faint, 3);
@@ -280,6 +331,7 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 	{
 		const float CX = LX + 26.f, CY = LY + 420.f, CW = LW - 52.f, CH = 62.f;
+		// ── 当前空气动力套件栏（青色高亮）：套件名 + 该套件对应的调校质量倍率 × 质量标签 ──
 		const int32 Aero = GM->GetPartOption(V, FuelParts::AeroKit);
 		P.Tile(CX, CY, CW, CH, WithA(HC::Cyan, 0.10f));
 		P.Tile(CX, CY, 4.f, CH, HC::Cyan);
@@ -294,6 +346,7 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float RX = 634.f, RY = 232.f, RW = 1202.f, RH = 720.f;
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, HC::Cyan);
+	// ── 右侧零件槽网格：2 列 × Rows 行等分面板，卡片含 SLOT 编号、槽位名、当前选项名与描述、底部升级级别/价格或可切换选项计数，选中卡青色高亮 ──
 	const int32 Cols = 2, Rows = (FuelParts::Count + 1) / 2;
 	const float Gap = 14.f;
 	const float CardW = (RW - 2 * 24.f - Gap) / Cols;
@@ -339,6 +392,11 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("FUTURE PARTS DROP INTO THESE SLOTS")), P.DW - 96.f, BY2 + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawEventEnv —— P16/P28 赛前赛事环境设置页（详见文件头）：BuildEventEnv() 得到最终将生效的环境（自定义或赛事签名）；
+//   左列赛事卡（签名时间/天气、自定义覆盖状态条、发车线预览读数）；右列 8 行设置行（时段、天气、云量、风力、龙卷风、时间流速、
+//   重置环境、开始比赛），EnvRow 为当前选中行，行右侧显示当前值与操作提示。底部按键图例与“赛事开始时生效”提示。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
@@ -352,6 +410,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Gold);
 	P.Text(FFuelLoc::T(TEXT("EVENT  //  BEFORE THE GREEN LIGHT")), 116.f, 100.f, 15.f, HC::Gold, 6);
+	// ── 环境设置页标题区：金色竖条 + EVENT // BEFORE THE GREEN LIGHT 小标题 + EVENT SETUP 大字 + 操作提示 ──
 	P.Text(FFuelLoc::T(TEXT("EVENT SETUP")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
 	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN ROW   D-PAD LEFT/RIGHT ADJUST   A CYCLE / CONFIRM   X RESET   B BACK") : TEXT("W/S ROW   A/D ADJUST   ENTER CYCLE / CONFIRM   R RESET   ESC BACK")), 118.f, 194.f, 17.f, HC::Dim, 0);
 
@@ -362,6 +421,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(Def.Name), LX + 26.f, LY + 42.f, 40.f, HC::Paper, 4);
 	P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), LX + 28.f, LY + 102.f, 16.f, Def.Accent, 2);
 	{
+		// ── 赛事签名区块：赛事默认时间（格式化小时 + 时段名）与签名天气 ──
 		const EFuelWeather SigW = Def.Weather;
 		P.Text(FFuelLoc::T(TEXT("EVENT SIGNATURE")), LX + 28.f, LY + 156.f, 12.f, HC::Dim, 6);
 		P.Text(FuelEnv::FormatHour(GM->GetEventDefaultHour(EI)) + TEXT("  ·  ") + FuelEnv::PhaseName(GM->GetEventDefaultHour(EI)), LX + 28.f, LY + 178.f, 24.f, HC::Paper, 3);
@@ -369,6 +429,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 	// live status chip: custom override vs signature
 	{
+		// ── 状态条：自定义覆盖生效时为金色，遵循赛事签名时为绿色 ──
 		const FLinearColor SC = Env.bCustom ? HC::Gold : HC::Green;
 		P.Tile(LX + 26.f, LY + 276.f, LW - 52.f, 54.f, WithA(SC, 0.13f));
 		P.Tile(LX + 26.f, LY + 276.f, 4.f, 54.f, SC);
@@ -377,6 +438,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 	// preview readout: what the stage will look like
 	{
+		// ── 发车线预览：显示起跑时将采用的时间/时段/天气/云量偏差/风力倍率/龙卷风模式/时间流速 ──
 		const float SY = LY + 362.f;
 		P.Text(FFuelLoc::T(TEXT("AT THE START LINE")), LX + 28.f, SY, 12.f, HC::Dim, 6);
 		const float HourNow = Env.bCustom ? Env.Hour : GM->GetEventDefaultHour(EI);
@@ -396,6 +458,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	struct FEnvRowDef { const TCHAR* Label; FString Value; FString Hint; bool bAction; };
 	const float HourV = Env.bCustom ? Env.Hour : GM->GetEventDefaultHour(EI);
 	const EFuelWeather WeatherV = Env.bCustom ? Env.Weather : Def.Weather;
+	// ── 构造 8 行设置数据（标签/当前值/操作提示/是否为动作行）：时段、天气、云量、风力、龙卷风、时间流速（P28：暂停/1x..32x）、重置环境、开始比赛 ──
 	TArray<FEnvRowDef> Rows;
 	Rows.Add({ TEXT("TIME OF DAY"), FuelEnv::FormatHour(HourV) + TEXT("  ·  ") + FuelEnv::PhaseName(HourV), FFuelLoc::T(TEXT("A/D  -/+ 15 MIN")), false });
 	Rows.Add({ TEXT("WEATHER"), FFuelText::WeatherName(WeatherV), FFuelLoc::T(TEXT("A/D  SWITCH FRONT")), false });
@@ -408,6 +471,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	Rows.Add({ TEXT("RESET ENVIRONMENT"), Env.bCustom ? FFuelLoc::T(TEXT("BACK TO EVENT SIGNATURE")) : FFuelLoc::T(TEXT("ALREADY ON EVENT SIGNATURE")), FFuelLoc::T(TEXT("ENTER  RESET")), false });
 	Rows.Add({ TEXT("START RACE"), FFuelLoc::T(TEXT("CONFIRM & LAUNCH")), FFuelLoc::T(TEXT("ENTER  START")), true });
 
+	// ── 设置行循环（每行高 82）：选中行高亮（开始比赛绿色 30%、其余金色 20%，重置行灰色）、行间细分隔线；左侧标签，右侧当前值与提示 ──
 	const float Top = RY + 26.f;
 	const float RowH = 82.f;
 	for (int32 r = 0; r < Rows.Num(); ++r)
@@ -442,6 +506,13 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("APPLIES WHEN THE EVENT STARTS")), P.DW - 96.f, BY2 + 7.f, 13.f, WithA(HC::Paper, 0.45f), 6, 2);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawOptions —— 选项界面（详见文件头）：左列图形设置滚动列表（FFuelGraphics::RowCount 行、可见 12 行、每行 50 高），
+//   选中行有高亮条/左侧强调竖条/顶边线（重置金色、高级渲染青色、其余随预设色）；每行绘制序号、标题、提示、能量条(若 RowMeter>=0)、
+//   当前值与选中时的左右箭头；滚动窗口越界时自动修正 OptionsScroll；底部行范围读数与比例滚动条；
+//   右列实时渲染遥测：预设名与说明、FRAME RATE/FRAME TIME/OUTPUT 三项实时读数、10 项活动渲染特性开关灯（GI/反射/VSM/TSR 等）、
+//   8 个引擎实时控制台变量读数；底部按键图例与当前输入设备标识。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
@@ -474,12 +545,14 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 Base = (Preset <= 3) ? Preset : FMath::Clamp(S->BaseQuality, 0, 3);
 
 	// ------------------------------------------------ Left: settings list ------------------------------------------------
+	// ── 左侧设置列表面板（964×708）：左侧竖条随当前预设着色；PresetColor 把 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 映射为灰/青/绿/金/橙 ──
 	const float LX = 72.f, LY = 216.f, LW = 964.f, LH = 708.f;
 	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(LX, LY, 6.f, LH, Accent);
 
 	// 18 rows share the panel through a scrolling window: 12 rows visible at once
 	// (6 px top inset + 11 * 50 px pitch + 45 px row = 601 px) + a 107 px footer with scroll position.
+	// ── 列表滚动窗口：Visible=12 行一次显示，FirstRow 为窗口首行；若选中项滚出窗口则修正 OptionsScroll 保证选中项始终可见 ──
 	const int32 Rows = FFuelGraphics::RowCount;
 	const int32 Visible = FFuelGraphics::VisibleRows;
 	const int32 First = FMath::Clamp(GM->OptionsScroll, 0, FMath::Max(0, Rows - Visible));
@@ -508,6 +581,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 23.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
 
 		// meter
+		// ── 行内能量条（若该行有）：400 宽 3 高，填充比例 RowMeter（选中时更亮）──
 		const float Meter = FFuelGraphics::RowMeter(S, i);
 		if (Meter >= 0.f)
 		{
@@ -517,6 +591,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		}
 
 		// value + arrows
+		// ── 右侧当前值与箭头：选中且非重置行显示橙色左右箭头 "<" ">"，选中重置行显示金色 ">>" 提示确认──
 		const FString Val = FFuelGraphics::RowValue(S, i);
 		const float ValuePx = 21.f;
 		const float VW = P.TextW(Val, ValuePx, 4);
@@ -544,6 +619,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		{
 			P.Text(FFuelLoc::T(TEXT("SCROLL  //  MORE SETTINGS BELOW")), LX + LW - 46.f, LY + 626.f, 12.f, HC::Faint, 6, 2);
 		}
+		// ── 滚动页脚：行范围读数(ROWS xx-yy OF zz)、向下滚动提示、面板右缘的细轨道与按可见比例计算的滑块及上下指示符 ──
 		const float TrackX = LX + LW - 16.f, TrackY = LY + 12.f, TrackH = LH - 24.f;
 		const float ThumbH = FMath::Max(46.f, TrackH * (float)Visible / (float)Rows);
 		const float ThumbY = TrackY + (TrackH - ThumbH) * ((float)FirstRow / (float)FMath::Max(1, Rows - Visible));
@@ -554,6 +630,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// ------------------------------------------------ Right: live renderer telemetry ------------------------------------------------
+	// ── 右侧实时渲染遥测面板（788×708）：预设名大字 + 预设说明 + 分隔线 + 三项实时统计 + 活动渲染特性 + 引擎实时 CVar ──
 	const float RX = 1060.f, RY = 216.f, RW = 788.f, RH = 708.f;
 	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
 	P.Tile(RX, RY, RW, 4.f, Accent);
@@ -565,6 +642,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Line(RX + 30.f, RY + 158.f, RX + RW - 30.f, RY + 158.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live stats
+	// ── 实时统计三项：FRAME RATE（平滑 FPS）、FRAME TIME（平滑帧耗时毫秒）、OUTPUT（实际输出宽 x 高）──
 	const int32 OutW = FMath::RoundToInt(P.DW * P.S);
 	const int32 OutH = FMath::RoundToInt(P.DH * P.S);
 	struct FStat { const TCHAR* Label; FString Value; FLinearColor Col; };
@@ -601,6 +679,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 VSM = S->VirtualShadows ? 1 : 0;
 	const int32 ShadowQ = FMath::Clamp(S->ShadowQuality, 0, 3);
 	struct FFeat { const TCHAR* Name; FString Value; bool bOn; };
+	// ── 活动渲染特性列表（10 项，两列五行）：Lumen GI、Lumen 反射、虚拟阴影、TSR 抗锯齿、TSR 升采样、视距缩放、后处理、特效、动态模糊、贴图清晰度；开启绿色灯，关闭灰灯 ──
 	const FFeat Feats[10] =
 	{
 		{ TEXT("LUMEN GLOBAL ILLUMINATION"), AdvName(GIQ), GIQ > 0 },
@@ -634,6 +713,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		if (const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) return V->GetString();
 		return FString(TEXT("-"));
 	};
+	// ── 引擎实时控制台变量读数（8 项，两列四行，直接从 IConsoleManager 读取）：证明设置确实落入引擎 ──
 	const TCHAR* CVarNames[8] = {
 		TEXT("r.Lumen.DiffuseIndirect.Allow"), TEXT("r.Lumen.Reflections.Allow"),
 		TEXT("r.Shadow.Virtual.Enable"), TEXT("r.AntiAliasingMethod"),
@@ -650,6 +730,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("F2 QUICK-CYCLES THE QUALITY PRESET FROM ANY SCREEN  //  ESC / B RETURNS")), RX + 32.f, RY + RH - 38.f, 12.f, HC::Faint, 6);
 
 	// ------------------------------------------------ Legend ------------------------------------------------
+	// ── 选项页底部按键图例（手柄/键鼠）与右下角当前输入设备标识（XINPUT 手柄绿色点 / 键鼠青色点）──
 	const float CY = 1012.f;
 	if (bUsingGamepad)
 	{

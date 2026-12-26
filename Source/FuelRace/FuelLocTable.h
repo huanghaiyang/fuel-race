@@ -1,3 +1,16 @@
+// ============================================================================
+// 文件：FuelLocTable.h
+// 所属模块：本地化 / 中英对照数据表
+// 文件职责：
+//   定义 FuelLocData::FLocEntry { En, Zh } 与静态数组 GZhTable[] —— 全部 UI 英文源串到
+//   简体中文的逐条对照（约 470 条，按界面分区用注释分隔：品牌/主菜单、HUD、车库、设置等）。
+// 维护规则：
+//   - 键（En）必须与代码/数据表中的英文字面量逐字符一致（含双空格、大小写、标点）；
+//   - 新增界面英文文案时，必须在此补充对应中文，否则中文模式下该条会回退显示英文；
+//   - 带占位符的条目（%d %s %.1f 等）中文也须保留相同数量/顺序的占位符；
+//   - 运行时由 FuelLoc.cpp 的 GetTable() 构建成 FStringView -> 中文 的哈希表。
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -5,6 +18,7 @@
 // English -> Simplified Chinese UI string table (keys match the code literals verbatim).
 namespace FuelLocData
 {
+	// 单条本地化记录：En 为代码中的英文源串，Zh 为简体中文译文（均为静态常量 TCHAR 指针）
 	struct FLocEntry
 	{
 		const TCHAR* En;
@@ -13,6 +27,7 @@ namespace FuelLocData
 
 	// English source string -> Simplified Chinese. Keys must match the literals used in the code
 	// (and the data tables in FuelTypes.cpp) character for character, including the double spaces.
+	// 全量中英对照表（按界面分区注释组织；键必须与代码字面量逐字符一致，含双空格）
 	const FLocEntry GZhTable[] = {
 		// ---------------------------------------------------------------- brand / root menu
 		{ TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER"), TEXT("原创致敬  //  UE 5.9 + BLENDER") },

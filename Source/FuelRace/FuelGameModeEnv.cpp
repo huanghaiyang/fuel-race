@@ -1,3 +1,22 @@
+// ============================================================================
+// 文件：FuelGameModeEnv.cpp
+// 所属模块：GameMode（P16/P28 赛前环境设置：读取最终环境、赛事签名发车时刻、实时预览、行调节与确认）
+// 文件职责：
+//   - BuildEventEnv：从存档组装最终生效的环境 FFuelEventEnv：bCustom（是否自定义覆盖）、Hour(0..23.75)、Weather(0..3)、CloudBias(-0.4..0.5)、
+//     WindScale(0.5..1.5)、Tornado(0 关/1 标准/2 强)、TimeScale(0 暂停..32x)，全部夹取到合法范围；无存档返回默认结构。
+//   - GetEventDefaultHour：赛事签名发车小时：西奈(IsSinaiEvent) 四场分别为 8.4（清晨晴天）、6.15（日出耐力）、12.3（正午冲刺）、
+//     16.6（黄金时刻沙暴）；非西奈赛事沿用世界当前时刻（无世界时 10 点）。
+//   - ApplyEventEnvPreview：把当前设置实时预览到世界：推送环境覆盖(云量/风力/龙卷风)与时间流速；自定义时应用 Hour 与 Weather，否则用
+//     赛事签名时间与天气；bInstant 决定是否是瞬时切换（false 为 P28 渐进过渡：锋面渐变推入、沙暴逐步增强）。
+//   - AdjustEnvRow：调节环境设置行（0..5）：首次手动编辑时 SeedCustom 把赛事签名环境作为自定义覆盖的种子；各行方向/步进：
+//     0 TIME 小时 ±0.25 循环 24h；1 WEATHER 0..3 循环；2 CLOUDS 云量偏差 ±0.1 夹 -0.4..0.5；3 WIND 风力倍率 ±0.1 夹 0.5..1.5；
+//     4 TORNADO 0..2 循环；5 TIME SPEED 时间流速档位循环（FuelEnv::TimeScaleStepIndex/Step，0 暂停、1x..32x）；随后播放移动音并
+//     调用 ApplyEventEnvPreview(false) 渐变预览。
+//   - ConfirmEnvRow：确认环境设置行：0..5 立即循环/加一（AdjustEnvRow(Row,1)）；6=RESET 清除自定义覆盖（云量 0、风力 1、龙卷风标准、
+//     时间流速 1）并渐变回赛事签名、保存、弹 ENVIRONMENT RESET 横幅；7=START 保存并开始当前赛事（世界已就绪直接 StartEvent，
+//     否则走 BeginLoading(Event) 加载管线）。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -35,6 +54,7 @@
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
 
+// 函数：BuildEventEnv —— 组装最终环境：bCustom 来自 Save->bEnvCustom，各字段从存档读取并夹到合法范围（时 0..23.75、天气 0..3、云量偏差 -0.4..0.5、风力 0.5..1.5、龙卷风 0..2、时间流速 0..32）──
 FFuelEventEnv AFuelGameMode::BuildEventEnv() const
 {
 	FFuelEventEnv E;
@@ -49,12 +69,14 @@ FFuelEventEnv AFuelGameMode::BuildEventEnv() const
 	return E;
 }
 
+// 函数：GetEventDefaultHour —— 赛事签名发车小时：西奈四场见 case 表；非西奈赛事返回世界当前时刻（无世界返回 10 点）──
 float AFuelGameMode::GetEventDefaultHour(int32 EventIdx) const
 {
 	if (FFuelTracks::IsSinaiEvent(EventIdx))
 	{
 		switch (EventIdx)
 		{
+		// ── 西奈赛事签名时刻表：0=Sinai Rally Raid 8.4h 清爽清晨、3=Sinai Endurance 6.15h 日出、4=Sinai Sprint Cup 12.3h 正午、5=Khamsin Rush 16.6h 黄金时刻沙暴 ──
 		case 0: return 8.4f;    // Sinai Rally Raid: clear desert morning
 		case 3: return 6.15f;   // Sinai Endurance: sunrise
 		case 4: return 12.3f;   // Sinai Sprint Cup: high noon
@@ -65,6 +87,10 @@ float AFuelGameMode::GetEventDefaultHour(int32 EventIdx) const
 	return World ? World->GetTimeOfDayHours() : 10.f;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ApplyEventEnvPreview —— 把最终环境实时预览到世界：推送 SetEnvOverride(云量偏差/风力倍率/龙卷风) 与时间流速（自定义用 EnvTimeScale，
+//   否则 1x），再按是否自定义设置时间与天气（自定义 → Hour/Weather；否则 → 赛事签名时刻/天气）；bInstant=false 时天气渐变过渡。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ApplyEventEnvPreview(bool bInstant)
 {
 	if (!World || !Save) return;
@@ -86,12 +112,17 @@ void AFuelGameMode::ApplyEventEnvPreview(bool bInstant)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AdjustEnvRow —— 左右调节环境设置行（0..5，Dir 为 ±1）：首次编辑调用 SeedCustom 以赛事签名环境为种子开启自定义覆盖，然后各行
+//   按固定步进/循环修改存档值；最后播放移动音并 ApplyEventEnvPreview(false) 渐变预览。非法行直接返回。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 {
 	if (!Save) return;
 	const int32 EI = FMath::Clamp(EventIndex, 0, FFuelEvents::Count() - 1);
 	const FFuelEventDef& Def = FFuelEvents::Get(EI);
 	// First manual edit seeds the custom override from the event's signature environment.
+	// 函数（lambda）：SeedCustom —— 若尚未处于自定义覆盖，则以赛事签名时刻/天气为种子开启 bEnvCustom，并把云量偏差/风力/龙卷风/时间流速归为默认 ──
 	auto SeedCustom = [&]()
 	{
 		if (Save->bEnvCustom) return;
@@ -105,6 +136,7 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 	};
 	switch (Row)
 	{
+	// ── 行 0..5 的步进规则：0 时间 ±0.25h 按 24h 回绕；1 天气 0..3 循环；2 云量偏差 ±0.1；3 风力倍率 ±0.1；4 龙卷风 0/1/2 循环；5 时间流速按档位表循环 ──
 	case 0: // TIME (0.25 h steps)
 		SeedCustom();
 		Save->EnvHour = FMath::Fmod(Save->EnvHour + Dir * 0.25f + 24.f, 24.f);
@@ -125,6 +157,7 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 		SeedCustom();
 		Save->EnvTornado = ((Save->EnvTornado + Dir) % 3 + 3) % 3;
 		break;
+	// ── 时间流速：用 FuelEnv::TimeScaleStepIndex 找当前档位，按 Dir 循环到下一档再写回档位数值 ──
 	case 5: // TIME SPEED (day-cycle multiplier: PAUSED, 1x, 2x, 4x, 8x, 16x, 32x)
 		SeedCustom();
 		{
@@ -137,11 +170,17 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 	default:
 		return;
 	}
+	// ── 任一行发生改变：播放移动音，并以渐进方式(非瞬切)预览到世界 ──
 	PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 	// P28: preview changes fade in gradually (weather front rolling in, sandstorm ramping up) instead of snapping
 	ApplyEventEnvPreview(false);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ConfirmEnvRow —— 确认环境设置行：0..5 直接循环/推进一格；6=RESET 恢复赛事签名（清 bEnvCustom，云量/风力/龙卷风/时间流速归默认）
+//   并渐变预览、保存、弹 ENVIRONMENT RESET 横幅与确认音；7=START 保存、播放确认音并开始当前赛事（世界与玩家就绪则 StartEvent，
+//   否则 BeginLoading(Event) 经加载管线进入）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ConfirmEnvRow(int32 Row)
 {
 	if (!Save) return;
@@ -149,6 +188,7 @@ void AFuelGameMode::ConfirmEnvRow(int32 Row)
 	{
 		AdjustEnvRow(Row, 1);
 	}
+	// ── 行 6 = RESET：回到赛事签名的时间与天气，保存并弹 ENVIRONMENT RESET 横幅 ──
 	else if (Row == 6)
 	{
 		// RESET: back to the event's signature time + weather
@@ -162,6 +202,7 @@ void AFuelGameMode::ConfirmEnvRow(int32 Row)
 		PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 		ShowBanner(FFuelLoc::T(TEXT("ENVIRONMENT RESET")), FFuelLoc::T(TEXT("EVENT SIGNATURE TIME & WEATHER RESTORED")), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
 	}
+	// ── 行 7 = START：提交设置并进入赛事（世界未加载时走 P5 加载管线）──
 	else if (Row == 7)
 	{
 		// START: commit the setup and enter the event (through the loading pipeline when no world exists yet)

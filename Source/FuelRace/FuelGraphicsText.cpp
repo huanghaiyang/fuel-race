@@ -1,3 +1,18 @@
+// ============================================================================
+// 文件：FuelGraphicsText.cpp
+// 所属模块：图形/显示设置（选项界面文本与数值展示）
+// 文件职责：
+//   负责图形选项界面所需的全部本地化文本与数值读数，由 FuelGraphics.h 声明的 FFuelGraphics 接口在此实现：
+//   - 名称函数：PresetName/PresetDesc（LOW..ULTRA/CUSTOM 预设名与说明）、QualityName（LOW..EPIC）、OnOffName（ON/OFF）、
+//     WindowModeName（FULLSCREEN/BORDERLESS/WINDOWED）、FrameLimitName（N FPS 或 UNLIMITED）、ResolutionName（宽 x 高）、
+//     ResolutionScaleName（百分比）；全部经 FFuelLoc::T / Tf 取当前语言文本（默认简体中文）。
+//   - RowLabel/RowHint：每个选项行的标题与一行说明提示。
+//   - RowValue：按存档当前值返回该行的显示值（画质名、百分比、度数、倍率、EASY/NORMAL/HARD 等）。
+//   - RowMeter：返回该行背后分段能量条的 0..1 填充（无能量条的返回 -1），把档位映射为 (档位+1)/档数之类的比例。
+//   - RowCvar：能量条下方打印该行对应的渲染器映射（如 r.ScreenPercentage / sg.ShadowQuality / r.MipMapLODBias /
+//     r.Shadow.Virtual.Enable 等），便于玩家与排查者确认设置最终落到哪个引擎变量；行值经 FuelGraphicsInternal.h 的辅助函数换算。
+// ============================================================================
+
 #include "FuelGraphics.h"
 #include "FuelLoc.h"
 #include "FuelSaveGame.h"
@@ -9,6 +24,7 @@
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
 
+// 函数：PresetName / PresetDesc —— 世界画质预设 0..3（LOW/MEDIUM/HIGH/ULTRA）与 4（CUSTOM）的本地化名称与一行风格化说明 ──
 FString FFuelGraphics::PresetName(int32 P)
 {
 	switch (P)
@@ -33,6 +49,7 @@ FString FFuelGraphics::PresetDesc(int32 P)
 	}
 }
 
+// 函数：QualityName / OnOffName —— 单项画质级别（夹到 0..3 → LOW/MEDIUM/HIGH/EPIC）与开/关的本地化名称 ──
 FString FFuelGraphics::QualityName(int32 Q)
 {
 	switch (ClampLevel(Q))
@@ -46,6 +63,8 @@ FString FFuelGraphics::QualityName(int32 Q)
 
 FString FFuelGraphics::OnOffName(int32 B) { return FFuelLoc::T(B ? TEXT("ON") : TEXT("OFF")); }
 
+// 函数：WindowModeName / FrameLimitName / ResolutionName / ResolutionScaleName —— 窗口模式（0 独占全屏 / 1 无边框 / 2 窗口化）、
+//   帧率上限（>0 显示 "N FPS"，0 显示 UNLIMITED）、分辨率（越界返回 "--"，否则 "宽 x 高"）、缩放百分比（"N%"）──
 FString FFuelGraphics::WindowModeName(int32 W)
 {
 	switch (W)
@@ -73,6 +92,8 @@ FString FFuelGraphics::ResolutionScaleName(int32 Pct)
 	return FString::Printf(TEXT("%d%%"), Pct);
 }
 
+// 函数：RowLabel —— 每个选项行的本地化标题（QUALITY PRESET、RESOLUTION SCALE、…、VEHICLE QUALITY、LUMEN GLOBAL ILLUMINATION、
+//   CAMERA FIELD OF VIEW、AI DIFFICULTY、RESET TO DEFAULTS 等），未知行返回空串 ──
 FString FFuelGraphics::RowLabel(int32 Row)
 {
 	switch (Row)
@@ -107,6 +128,8 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	}
 }
 
+// 函数：RowHint —— 每个选项行的一行说明提示（如贴图清晰度对应 r.MipMapLODBias 的 1K/2K/4K、车辆画质独立于世界预设、
+//   虚拟阴影关闭时回退级联阴影贴图、语言即时生效并写入存档、难度影响 AI 配速与追赶系数等）──
 FString FFuelGraphics::RowHint(int32 Row)
 {
 	switch (Row)
@@ -140,6 +163,11 @@ FString FFuelGraphics::RowHint(int32 Row)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：RowValue —— 根据存档中该行当前值返回界面显示的数值文本：预设名、缩放百分比、各级画质名、贴图 1K/2K/4K、车辆画质、
+//   开关 ON/OFF、分辨率、窗口模式、帧限、语言名、高级渲染档 OFF..EPIC、FOV 度数("%.0f DEG")、转向灵敏度("%.2fx")、
+//   手柄死区("%.2f")、震动百分比、难度 EASY/NORMAL/HARD，重置行提示 PRESS CONFIRM；S 为空或未知行返回空串。
+// ----------------------------------------------------------------------------
 FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 {
 	if (!S) return TEXT("");
@@ -183,6 +211,12 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：RowMeter —— 返回选项行背后分段能量条的 0..1 填充比例（无能量条的行如开关/语言返回 -1）：
+//   预设/阴影/视距/特效/后处理/车辆画质/GI/反射/AA 为 (档位+1)/4，贴图清晰度 (档+1)/3，分辨率缩放 (值-40)/60，
+//   虚拟阴影开=1 关=0.25，分辨率/帧限为 (索引+1)/总数，FOV (值-66)/38，转向灵敏度 (值-0.5)/1.0，死区 (值-0.04)/0.28，
+//   震动 值*0.75+0.25，驾驶辅助/显示 FPS 开关，难度 (值+1)/3。
+// ----------------------------------------------------------------------------
 float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 {
 	if (!S) return -1.f;
@@ -217,6 +251,12 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：RowCvar —— 返回能量条下方的渲染器映射说明（把当前行值换算为实际生效的引擎控制台变量/接口，如
+//   sg.ShadowQuality、r.ScreenPercentage、r.MipMapLODBias 与 r.Streaming.PoolSize、r.MotionBlurQuality、车辆画质对应的阴影与
+//   车轮特效倍率、r.VSync、t.MaxFPS、r.Lumen.DiffuseIndirect.Allow、r.Lumen.Reflections.Allow、r.Shadow.Virtual.Enable、
+//   r.AntiAliasingMethod、CameraComponent::SetFieldOfView、XInput 死区/震动、HUD FPS、AI 速度系数 0.94/1.0/1.045 等）。
+// ----------------------------------------------------------------------------
 FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 {
 	if (!S) return TEXT("");

@@ -1,3 +1,19 @@
+// ============================================================================
+// 文件：FuelAutoDemoPad.h
+// 所属模块：自动化巡游（P17：合成虚拟 XInput 手柄输入脚本，仅用于 `-AutoDemo -AutoMode=ui` UI 巡游）
+// 文件职责：
+//   以 inline 形式在命名空间 FuelAutoPad 中提供“脚本化虚拟手柄”：BuildAutoUiPad(T) 根据运行时间 T（秒）从两张脚本表合成一份 FFuelPadRaw：
+//   - FAutoPadPress 按键表 Presses：{ 起始时间 T0, 持续时长 Dur, 按键位掩码 Bits（与 XINPUT_GAMEPAD_* 一致） }——按时间线模拟整套操作：
+//     Root 菜单下移到 OPTIONS 并打开 → 下移到 TEXTURE CLARITY 切 4K→2K→1K→2K→4K → 回到 PRESET 切 HIGH→MEDIUM→LOW→MEDIUM→HIGH→ULTRA →
+//     RESOLUTION SCALE 90→100 → 下移到 RENDER RESOLUTION 切 2560×1440→1920×1080 → DISPLAY MODE 无边框↔窗口化 → 滚到高级渲染行，
+//     将抗锯齿/虚拟阴影/Lumen 反射/Lumen GI 逐一关到 OFF（预设变 CUSTOM）→ 下移到 RESET 确认恢复默认 → B 返回 Root → 上移到 FREE RIDE 启动 →
+//     驾驶（X 氮气、A 手刹、Y 切相机、START 暂停进菜单再恢复）→ 再进 EVENTS 开西奈 0 号赛事 → START 暂停并打开暂停态选项再返回恢复比赛；
+//   - FAutoPadHold 持续输入表 Holds：{ T0, T1, LX, LY, LT, RT }——在时间窗内提供左摇杆位置与右/左扳机量（如自由驾驶直线加速、左转、右转、回正）；
+//   - BuildAutoUiPad：遍历两张表按时间叠加合成 FFuelPadRaw（bConnected=true，Buttons 按位或，摇杆/扳机取时间窗内有效值），
+//     交由真实的 FFuelGamepad::ProcessRaw 做边沿检测与死区，从而在无人工操作下完整走通 UI/手柄流程并截图。
+//   （使用命名空间内 inline 定义，避免 unity build 合并 FuelAutoDemo*.cpp 时出现重复定义。）
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -5,16 +21,23 @@
 
 // P17: scripted virtual XInput pad used by `-AutoDemo -AutoMode=ui` (AutoMode 5). Single inline definition in a
 // named namespace so unity builds (which merge the FuelAutoDemo*.cpp translation units) do not see duplicates.
+// ── 命名空间 FuelAutoPad：合成手柄脚本（inline 定义，防止 unity build 重复符号）──
 namespace FuelAutoPad
 {
+	// ── 脚本条目结构：FAutoPadPress（起始时间、持续时长、按键位）、FAutoPadHold（起止时间、左摇杆 XY、左右扳机）──
 	struct FAutoPadPress { float T0; float Dur; uint32 Bits; };
 	struct FAutoPadHold { float T0; float T1; int16 LX; int16 LY; uint8 LT; uint8 RT; };
 
 	// Scripted virtual XInput pad for `-AutoDemo -AutoMode=ui`: navigates the whole options flow with the
 	// gamepad, changes quality presets / resolution / window mode, then starts Free Ride and drives with
 	// the right trigger + left stick. Everything goes through the real FFuelGamepad edge detection.
+	// ----------------------------------------------------------------------------
+	// 函数：BuildAutoUiPad —— 给定运行时间 T 合成虚拟手柄原始状态：遍历 Presses 把处于 [T0, T0+Dur) 的按键位按位或进 Buttons；
+	//   遍历 Holds 对处于 [T0,T1) 的持续输入写入左摇杆位置与扳机最大值；返回 bConnected=true 的 FFuelPadRaw。
+	// ----------------------------------------------------------------------------
 	inline FFuelPadRaw BuildAutoUiPad(float T)
 	{
+		// ── 按键时间线：按键位 0x0001/2/4/8=方向键上/下/左/右，0x1000=A、0x2000=B、0x4000=X、0x8000=Y、0x0010=Start；注释标明每一步对应的界面操作 ──
 		static const FAutoPadPress Presses[] =
 		{
 			// Root: walk down to OPTIONS (index 3)
@@ -80,6 +103,7 @@ namespace FuelAutoPad
 			// START resumes the race
 			{ 57.20f, 0.12f, 0x0010u },
 		};
+		// ── 持续输入时间窗：自由驾驶段踩满油门直行(36.9..41.3s)，随后向右打方向(14000)、左转(-9000)、回正(6000) 同时保持油门 ──
 		static const FAutoPadHold Holds[] =
 		{
 			{ 36.90f, 41.30f, 0, 0, 0, 255 },
@@ -89,6 +113,7 @@ namespace FuelAutoPad
 		};
 		FFuelPadRaw R;
 		R.bConnected = true;
+		// ── 合成：时间落在按下窗口内的按键位或进 Buttons；落在持续窗口内的写摇杆与扳机 ──
 		for (const FAutoPadPress& P : Presses)
 		{
 			if (T >= P.T0 && T < P.T0 + P.Dur) R.Buttons |= P.Bits;

@@ -1,3 +1,24 @@
+// ============================================================================
+// 文件：FuelWorld.h
+// 所属模块：世界（World，全局场景服务）
+// 文件职责：
+//   定义 AFuelWorld —— 整个游戏共享的“世界服务”Actor，负责：
+//   1. 光照 / 天空 / 雾 / 后处理 / 体积云 / 星空 / 日月与晕影 / 热浪 / 风场 MPC；
+//   2. 24 小时昼夜循环（太阳/月亮轨迹、时段外观、时间流速倍率）与 4 小时天气日程；
+//   3. 天气表现与粒子（雨/雪/沙尘/尘烟/信号弹/车轮尘烟拖尾/车轮砂石抛射/屏幕沙粒）；
+//   4. 沙暴引擎组件 FUELSandstormComponent 的驱动与诊断；
+//   5. 道具生成与材质工厂（SpawnProp / SpawnPropAt / ApplyPalette / GetXxxMID）与建筑 PBR 材质；
+//   6. 解析式场景碰撞注册表（实心碰撞体 + 可撞飞小道具 + 可碾压植被碎石 + 可撞断的流式树木 + 被碾飞的碎石）；
+//   7. P5 分步构建：RunBuildStep(0..11) 逐帧推进加载条；以及西奈地图对外门面接口。
+// 与之协作的文件：
+//   - 地图内容：FuelSinaiMap.* （AFuelSinaiMap：西奈 40km 地图）与 FuelPrimeMap.*（主世界 Prime Ridge）；
+//   - 实现拆分：FuelWorld.cpp（生命周期/构建入口/API 转发）、FuelWorldMaterials.cpp（材质与道具生成）、
+//     FuelWorldAtmosphere.cpp（光照/昼夜/天气/云/风）、FuelWorldCollision.cpp（碰撞与碾压）、
+//     FuelWorldParticles.cpp（粒子池与车轮烟尘）、FuelWorldWheelSpray.cpp（砂石/沙粒抛射池）、
+//     FuelWorldScreenSand.cpp（沙暴吹打屏幕）、FuelWorldTreeKnock.cpp（树木撞断与碎石飞溅）。
+// 说明：AFuelSinaiMap 与 AFuelPrimeMap 是友元类，可以直接访问本类的道具生成/材质工厂等内部接口。
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -33,6 +54,11 @@ class AFuelVehicle;
  * This actor only spawns them, forwards the small public API surface and provides the shared services.
  */
 UCLASS()
+// ============================================================================
+// AFuelWorld —— 全局世界服务 Actor（完整职责见文件头注释）
+//   本 Actor 只负责共享服务与对外门面：具体地图内容（地形/海面/道路/贴花/摆件）由 SinaiMap 与
+//   PrimeMap 两个子 Actor 各自管理；Tick 中按顺序驱动碰撞、粒子、天气、昼夜、沙暴与树木/碎石物理。
+// ============================================================================
 class FUELRACE_API AFuelWorld : public AActor
 {
 	GENERATED_BODY()
@@ -46,31 +72,42 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	// 一次性同步构建整个世界（非分步模式；编辑器/旧流程用）。分步模式见 RunBuildStep
 	void BuildWorld();
 
 	// ---- P5 staged world build (deferred loading) ------------------------------------------------------------
 	// The interactive boot spawns this actor only when the player commits to play and then drives the build from
 	// the loading screen: RunBuildStep(0) .. RunBuildStep(NumBuildSteps()-1), one per frame, so the loading bar
 	// advances between the heavy phases. bManualBuild must be set (via SpawnActorDeferred) before BeginPlay.
+	// P5 手动构建开关：须在 BeginPlay 之前通过 SpawnActorDeferred 设为 true，BeginPlay 不会自动构建，
+	// 由加载界面逐帧调用 RunBuildStep(0..NumBuildSteps()-1) 推进；交互式启动只在玩家确认开赛后才生成本 Actor
 	bool bManualBuild = false;
 	/** True once the final build step ran (lighting / weather / particles / sandstorm alive); Tick guards on it. */
+	// 最终构建步完成（光照/天气/粒子/沙暴已就绪）后为 true；Tick 以此作为守卫
 	bool IsWorldBuilt() const { return bWeatherBuilt; }
 	/** Number of incremental build steps (heavy phases are split: prime terrain / prime props / lighting / sinai ...). */
+	// 分步构建总步数（固定 12 步）；BuildStepName 返回某步在加载界面显示的中文/英文说明；RunBuildStep 同步执行一步（阻塞，重步骤可能耗时数秒）
 	static int32 NumBuildSteps() { return 12; }
 	/** Human-readable caption for step (shown on the loading screen). */
 	static const TCHAR* BuildStepName(int32 Step);
 	/** Runs build step Step (0-based, once each, in ascending order). Blocking: heavy steps can take seconds. */
 	void RunBuildStep(int32 Step);
+	// 设置目标天气（Clear/Sandstorm/Thunder/Blizzard）并过渡过去；bInstant=true 跳过渐变立即生效
 	void SetWeather(EFuelWeather InWeather, bool bInstant);
 	/** P16 pre-event environment override: cloud coverage bias (-0.4..+0.5), wind multiplier (0.5..1.5) and tornado mode
 	 *  (0 OFF / 1 STANDARD / 2 STRONG). Persists across later SetWeather calls (the bias is re-applied to the target). */
+	// P16 赛前环境覆盖：云量偏移（-0.4..+0.5）、风力倍率（0.5..1.5）、龙卷风模式（0 关/1 标准/2 强）。
+	// 设置后会持续保留（后续 SetWeather 时云量偏移仍会重新叠加到目标参数上）
 	void SetEnvOverride(float InCloudBias, float InWindScale, int32 InTornadoMode);
+	// 小地图/路线显示：ShowRoute 切换当前显示的赛事路线；SetCheckpointMarker 显示/隐藏指定赛事控制点的检查点标记；
+	// SetCachesVisible / CollectCache / SetCacheCollectedMask 控制自由探索燃料缓存可见性与已收集状态；GetCachePositions/GetCachePosition 查询缓存位置
 	void ShowRoute(int32 EventIdx);
 	void SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVisible);
 	void SetCachesVisible(bool bVisible);
 	void CollectCache(int32 Index);
 	void SetCacheCollectedMask(int32 Mask);
 	const TArray<FVector>& GetCachePositions() const;
+	// 天气/状态只读访问器：当前目标天气、当前抓地系数、大灯系数、当前风向风速（cm/s，XY）、当前雾浓度、当前路线视图索引
 	FVector GetCachePosition(int32 Index) const;
 
 	EFuelWeather GetWeather() const { return TargetWeather; }
@@ -84,49 +121,71 @@ public:
 	// a 24h clock drives an astronomical sun/moon trajectory; sun elevation picks the look (night / twilight / golden /
 	// day) and a deterministic 4-hour weather schedule blends clear / sandstorm / thunder through the existing weather rig).
 	float GetTimeOfDayHours() const { return TimeOfDayHours; }
+	// 把当前 24 小时制时间格式化为显示字符串（"HH:MM"）
 	FString GetTimeString() const;
 	/** Jump the 24h clock (hours in [0,24)); re-syncs the 4-hour weather slot so manual/event weather is kept to its boundary. */
+	// 直接跳到指定时刻（0..24）；会重新同步 4 小时天气槽，保持手动/赛事天气在其时段边界内
 	void SetTimeOfDayHours(float Hours);
 	/** Real minutes for a full 24h cycle (default 24 → 1 real second = 1 game minute; QA: -DayMinutes=). */
+	// 现实时间多少分钟走完 24 小时（默认 24 分钟 → 现实 1 秒 = 游戏 1 分钟；QA 可用 -DayMinutes= 覆盖）；范围 0.5..600
 	void SetDayMinutes(float InMinutes) { DayMinutes = FMath::Clamp(InMinutes, 0.5f, 600.f); }
 	/** P28 (user: "环境菜单支持调整时间流速"): day-cycle speed multiplier. 0 freezes the clock, 1 = normal 24 min day. */
+	// P28 环境菜单“时间流速”倍率：0 冻结时钟，1 = 正常（24 分钟一天），最大 32 倍；GetEnvTimeScale 读取
 	void SetEnvTimeScale(float Scale) { EnvTimeScale = FMath::Clamp(Scale, 0.f, 32.f); }
 	float GetEnvTimeScale() const { return EnvTimeScale; }
+	// 是否启用 4 小时自动天气日程（默认开启）；IsDynamicWeatherEnabled 读取；SetDayMinutes/SetTimeOfDayHours 配合使用
 	void SetDynamicWeatherEnabled(bool bEnable) { bDynamicWeather = bEnable; }
 	bool IsDynamicWeatherEnabled() const { return bDynamicWeather; }
 	float GetSunElevationDeg() const { return SunElevationDeg; }
+	// 天体方向与光照只读量：太阳高度角（度，夜间为负）、太阳方向（地→日单位向量）、月亮方向、当前太阳颜色
 	FVector GetSunDirection() const { return SunDir; }
 	FVector GetMoonDirection() const { return MoonDir; }
 	FLinearColor GetCurrentSunColor() const { return CurSunColor; }
 	// P4 atmosphere depth layering + desert heat shimmer (0 at night / storms, ~1 at hot noon)
+	// P4 大气纵深与沙漠热浪：热浪强度（夜间/风暴为 0，正午最热约 1）、远景空气透视倍率、第二层（远距离悬浮霾）雾浓度
 	float GetHeatHazeStrength() const { return CurHeatHazeStrength; }
 	float GetAerialPerspectiveScale() const { return CurAerialFinal; }
 	float GetSecondFogDensity() const { return CurSecondFogFinal; }
 
+	// 粒子池接口：生成一团尘土烟（DustPool）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
 	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
+	// 在 Pos 处一次性生成 Count 个尘烟粒子（尺寸按 Scale 缩放），用于撞击/落地/爆发效果
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
 	// P19 wheel roostertail: launch one ballistic gravel chunk / one motion-blurred sand grain from a grounded rear
 	// wheel (called by the pooled wheel-dust emitter in FuelWorldParticles.cpp; pools live in FuelWorldWheelSpray.cpp).
+	// P19 车轮抛射（“roostertail”）：从接地后轮发射一颗弹道砾石（EmitWheelGrit）或一颗带运动模糊的沙粒（EmitWheelGrain）；
+	// 参数：车辆、轮索引（0..3）、强度、尺寸倍率、车速系数、打滑系数。由 FuelWorldParticles.cpp 的轮尘发射器调用
 	void EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
 	void EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
+	// 设置信号弹（Flare）位置列表：Tick 会沿这些位置生成带上升/横向漂移的发光烟雾粒子
 	void SetFlarePositions(const TArray<FVector>& Positions);
 	/** Sandstorm engine diagnostics (QA): log the current particle / drift / timing metrics line. */
+	// 沙暴引擎诊断：把当前粒子数/漂移/耗时等指标写入日志（Tag 为标记）；GetSandstormDiag 返回诊断摘要串
 	void LogSandstormMetrics(const FString& Tag) const;
 	FString GetSandstormDiag() const;
 
 	// Sinai map facade (AFuelSinaiMap owns the implementation):
 	// World-cm point on the Sinai stage centreline at Fraction (0..1) of that stage's length, on the carved terrain.
+	// 西奈地图门面：返回第 Stage 赛段中心线上 Fraction（0..1）处的世界厘米坐标（贴合地形），OutDir 可选输出切向
 	FVector SinaiStagePointCm(int32 Stage, float Fraction, FVector* OutDir = nullptr) const;
 	// Dev-only QA grid matrix (100 m cells A1..S20) visibility toggle; no-op in Shipping builds.
+	// 开发用 QA 网格（100m 格子 A1..S20）显示开关；Shipping 构建中为空操作（no-op）。IsDevGridVisible 读取状态
 	void SetDevGridVisible(bool bVisible);
 	bool IsDevGridVisible() const;
 	// Length of Sinai sampler stage K (ctrl GateControl[K-1] -> GateControl[K]); stage 0 = SS1 ... stage 9 = SS10. Metres.
+	// 西奈某赛段（0=SS1..9=SS10）的长度（米）
 	float SinaiStageLengthM(int32 Stage) const;
 
 	// ---------------------------------------------------------------------------------------------------------
 	// Scene collision (vehicle body vs static world + knockable small props)
 	// ---------------------------------------------------------------------------------------------------------
+	// ============================================================================
+	// 一次碰撞求解的结果（ResolveVehicleCollisions 返回）
+	//   ImpactMps 本步最强法向撞击速度（m/s）；bStaticHit 撞到实心碰撞体（墙/门架/建筑/崖壁/树）；
+	//   bPropKnocked 撞飞了可撞飞小道具；HitCol 撞到的实心碰撞体下标（-1 无），
+	//   HitCenterCm / HitRadiusCm / HitZMinCm / HitZMaxCm 该碰撞体中心/半径/高度范围（QA 命中日志用）。
+	// ============================================================================
 	struct FFuelVehicleHit
 	{
 		float ImpactMps = 0.f;      // strongest normal impact speed resolved this step
@@ -144,21 +203,35 @@ public:
 	 *  along the chassis (front / centre / rear). Solid colliders push the car out and reflect its velocity;
 	 *  knockable small props (barriers, markers, flag poles, tire stacks, roadside boards, small containers) are
 	 *  launched away and stop blocking the car. PosM / VelM / OmegaW use the vehicle's units (m, m/s, rad/s). */
+	// ----------------------------------------------------------------------------
+	// 函数：ResolveVehicleCollisions
+	// 作用：把车体与所有已注册的场景碰撞体做碰撞求解。车体简化为沿底盘纵向排列的 3 个圆（前/中/后）。
+	//   实心碰撞体：把车推出去并反射速度（法向速度衰减）；可撞飞小道具（路障、路标、旗杆、轮胎堆、路边广告牌、
+	//   小容器等）：直接击飞并停止阻挡车辆。
+	// 参数：PosM/VelM/OmegaW —— 车辆位置(m)/速度(m/s)/角速度(rad/s)（世界系，原地修改）；
+	//   RotQ 车辆朝向四元数；HalfWidthM 半宽；FrontM/RearM 前/后圆相对质心距离；MassKg 质量。
+	// 返回：FFuelVehicleHit 本步碰撞摘要。
+	// ----------------------------------------------------------------------------
 	FFuelVehicleHit ResolveVehicleCollisions(FVector& PosM, FVector& VelM, FVector& OmegaW, const FQuat& RotQ,
 		float HalfWidthM, float FrontM, float RearM, float MassKg);
 
 	/** Integrate every knocked prop (gravity, tumbling, ground bounce, friction). Called from Tick. */
+	// 推进所有被撞飞道具的运动（重力、翻滚、落地反弹、摩擦停止），由 Tick 每帧调用；ResetKnockables 复位所有可撞飞物到静止姿态并重新启用碰撞
 	void UpdateKnockables(float Dt);
 	/** Restore every knockable prop to its rest pose and re-arm its collider (new event / free ride / reset). */
 	void ResetKnockables();
+	// 只读统计：碰撞体总数、可撞飞物总数、已撞飞数量（CountKnockedProps）
 	int32 GetColliderCount() const { return Colliders.Num(); }
 	int32 GetKnockableCount() const { return Knockables.Num(); }
 	int32 CountKnockedProps() const;
+	// QA：把 FromCm 半径 RadiusCm 内的已启用碰撞体打印到日志
 	void LogCollidersNear(const FVector& FromCm, float RadiusCm) const;
 	/** QA: scans every enabled collider against the Event-0 (Sinai) racing line and logs those that intrude into the
 	 *  drivable lane (road half width + vehicle half width). Used to find static colliders that block the route. */
+	// QA：扫描所有已启用碰撞体与 Event 0（西奈拉力）赛车线的距离，打印侵入可行驶车道（路面半宽+车半宽）内的静态碰撞体，用于排查挡路物
 	void LogRouteClearance(float RoadHalfWidthM, float VehicleHalfWidthM) const;
 	/** Centre (cm) + current transform (cm) of the nearest knockable prop, for QA scripting. */
+	// QA 脚本用：取距 FromCm 最近（MaxDistCm 内）的可撞飞道具的中心（cm）与当前朝向；找不到返回 false
 	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
 	// ---------------------------------------------------------------------------------------------------------
@@ -170,6 +243,12 @@ public:
 	// ---------------------------------------------------------------------------------------------------------
 	/** Reserve a round solid collider slot (pooled inside Colliders). Returns the slot index for ReleaseDynamicColliders.
 	 *  TreeKnockIdx >= 0 links the slot to a streamed scatter tree that can be uprooted by a hard hit (P26). */
+	// ----------------------------------------------------------------------------
+	// P24 动态散布碰撞（随流式散布 cell 创建/销毁）：以下接口均为增量式注册/注销。
+	//   AcquireDynamicRoundCollider：从 Colliders 的空闲槽池里申请一个圆形实心碰撞体槽位，返回槽位下标；
+	//     TreeKnockIdx >= 0 时把该碰撞体关联到一棵可被撞断的流式树（见 RegisterScatterTree）。
+	//   ReleaseDynamicColliders：停用并回收一组槽位（散布 cell 卸载时调用）。
+	// ----------------------------------------------------------------------------
 	int32 AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 TreeKnockIdx = -1);
 	/** Disable + recycle the given collider slots (a streamed scatter cell being unloaded). */
 	void ReleaseDynamicColliders(const TArray<int32>& Slots);
@@ -178,33 +257,56 @@ public:
 	 *  P28: InstanceBase = index of the first instance of this batch inside the HISM (streamed cells append to a
 	 *  pooled slot, so the batch no longer starts at instance 0); bAffectsSuspension: flat slab rocks are neither
 	 *  flattened nor flung — they jolt the suspension instead (ResolveCrushables reports their touch points). */
+	// ----------------------------------------------------------------------------
+	// 函数：RegisterISMCrushableBatch
+	// 作用：把一个 HISM 实例批次注册为“可碾压物”（草、碎石、低矮灌木、小石头等），返回批次 ID。
+	// 参数：ISM 所属植被/杂物组件；Xf 该批实例的静息变换；RadiusFactor 网格 XY 包围盒 → 触碰半径的系数；
+	//   FlattenZScale 碾平后的 Z 缩放；bFlingable 是否为可被“碾飞”的碎石/砾石类（转弯时侧向踢飞而不是压扁）；
+	//   InstanceBase 该批在 HISM 中的首个实例下标（流式 cell 追加到共享池时不再从 0 开始）；
+	//   bAffectsSuspension 片状岩板：既不压扁也不飞，而是冲击悬挂（ResolveCrushables 通过 OutSlabHits 报告触点）。
+	// ----------------------------------------------------------------------------
 	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false, int32 InstanceBase = 0, bool bAffectsSuspension = false);
 	/** Unregister a batch and free every grid entry it owns (a streamed scatter cell being unloaded). */
+	// 注销可碾压批次并释放它占用的全部 12m 哈希网格条目（流式散布 cell 卸载时调用）
 	void UnregisterCrushableBatch(int32 BatchId);
 	/** Flatten / flick every uncrushed instance touched by the three chassis circles this physics step. Returns the count.
 	 *  Slab batches (bAffectsSuspension) append their touch point to OutSlabHits (if given) instead. */
+	// ----------------------------------------------------------------------------
+	// 函数：ResolveCrushables
+	// 作用：本物理步内把车体三个圆（前/中/后）碰到的尚未碾压的实例逐个压扁（Z 缩到 FlattenZScale）或踢飞（bFlingable 且正在转弯）；
+	//   返回本步处理的实例数量。片状岩板批次则把触点追加到 OutSlabHits（非空时），供悬挂产生冲击。
+	// 参数补充：LateralSlipMps 车辆横向滑移速度；YawRateRad 偏航角速度（用于决定踢飞方向与强度）。
+	// ----------------------------------------------------------------------------
 	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps = 0.f, float YawRateRad = 0.f, TArray<FVector>* OutSlabHits = nullptr);
 
 	// ---- P26: uprootable streamed trees + flicked pebbles ----------------------------------------------------
 	/** Register the rest pose of one streamed tree instance. Returns the tree index stored on its collider. */
+	// P26 可撞断流式树：RegisterScatterTree 记录一棵树的静息姿态并返回树索引（存在对应碰撞体槽上）；
+	// 车辆撞到树碰撞体时由 TryKnockTree 判断冲击是否足够大——足够则连根拔起（绕树根倾倒、沿撞击方向飞出、弹一次、躺平）
 	int32 RegisterScatterTree(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& Xf, float HeightCm);
 	/** Called by the collision resolver when the car hits a tree collider: uproots it if the impact is hard enough. */
 	bool TryKnockTree(int32 TreeIdx, const FVector& Normal, float ImpactMps, const FVector& VehicleVelCmS, const FVector& HitPosCm);
 	/** Integrate uprooted trees: topple about the trunk base, fly with the hit velocity, bounce once, settle. */
+	// 推进所有被撞断树木的物理（绕树根倾倒、平动飞行、一次落地反弹、最终躺稳），由 Tick 调用
 	void UpdateTreeKnocks(float Dt);
+	// 把一颗可碾压的碎石/砾石实例从静息姿态弹出（设置初始速度、旋转轴与角速度），加入 FlyingRocks 列表；UpdateFlyingRocks 每帧推进它们的抛体运动
 	void FlingCrushableRock(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& RestXf, float RadiusCm, float HalfHeightCm, const FVector& Vel, const FVector& AngAxis, float AngSpeed);
 	void UpdateFlyingRocks(float Dt);
+	// 延迟释放的树碰撞体槽位列表（避免在碰撞求解过程中直接回收槽位，Tick 末统一处理）
 	TArray<int32> DeferredTreeFree;
 	int32 GetCrushableCount() const { return CrushableItemCount; }
 
 protected:
+	// ──【组件】根组件；SinaiMap 西奈地图子 Actor；PrimeMap 主世界（Prime Ridge）子 Actor ──
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	// Maps (each map owns its meshes / materials / runtime state in its own class + file).
 	UPROPERTY() TObjectPtr<AFuelSinaiMap> SinaiMap;
 	UPROPERTY() TObjectPtr<AFuelPrimeMap> PrimeMap;
 
 	// Shared prop material factory (used by both maps through SpawnPropAt / ApplyPalette).
+	// 共享道具材质母版（路牌/岩石/霓虹等调色板材质，两个地图通过 SpawnPropAt/ApplyPalette 共用）
 	UPROPERTY() TObjectPtr<UMaterialInterface> SignMaster;
+	// ──【光照/天空/大气】太阳平行光、夜间冷色补光（月亮光，太阳落山后淡入）、天光、天空大气、指数高度雾、后处理体积 ──
 	UPROPERTY() TObjectPtr<UDirectionalLightComponent> SunLight;
 	// Soft bluish night fill light (opposite the sun; no atmosphere light). Fades in when the sun drops below the horizon.
 	UPROPERTY() TObjectPtr<UDirectionalLightComponent> MoonLight;
@@ -214,10 +316,12 @@ protected:
 	UPROPERTY() TObjectPtr<UPostProcessComponent> PostProcess;
 	// P10: volumetric cloud deck (engine sample material /Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst).
 	// Per-weather coverage / density / albedo tint / storm layer are written every frame from UpdateWeatherVisuals.
+	// P10 体积云层（引擎示例材质 m_SimpleVolumetricCloud_Inst 实例）：覆盖度/密度/反照率/风暴层参数每帧由 UpdateWeatherVisuals 写入
 	UPROPERTY() TObjectPtr<UVolumetricCloudComponent> CloudLayer;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CloudMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CloudMID;
 	// P4: post-process heat-haze blendable (M_HeatHaze MID) attached to the unbound FUEL post process volume.
+	// P4 热浪后处理混合材质（M_HeatHaze）；P14 夜空星野（M_FuelStars）；P27 日月圆盘与面向太阳晕影（M_FuelCelestial）——均为后处理材质动态实例 MID
 	UPROPERTY() TObjectPtr<UMaterialInterface> HeatHazeMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
 	// P14: night-sky starfield post-process blendable (M_FuelStars MID; Night + camera basis written every frame).
@@ -228,9 +332,11 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CelestialMID;
 	// P6: wind-driven sand-flow shader driver (MPC_FuelWind, sampled by M_SinaiTerrain for ripple creep / gust sheets /
 	// saltation streaks / spindrift). Written every frame in UpdateWeatherVisuals from the weather wind vector.
+	// P6 风场材质参数集合（MPC_FuelWind 及其实例）：每帧写入天气风向量/阵风/风沙相位，供 M_SinaiTerrain 做流沙蠕动、阵风波纹、跃移条纹与雪雾 ──
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> WindMPC;
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> WindMPCInst;
 
+	// ──【天气粒子组件】雨、雪、飞沙、尘烟、信号弹烟雾的 ISM 以及沙暴引擎组件 ──
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> SnowISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustISM;
@@ -239,9 +345,11 @@ protected:
 	UPROPERTY() TObjectPtr<UFuelSandstormComponent> Sandstorm;
 
 	// Every standalone prop component spawned through SpawnPropAt (both maps' props end up here for collision / QA).
+	// 经 SpawnPropAt 生成的全部独立道具组件（两个地图的道具都在这里，供碰撞注册与 QA 使用）
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PropComponents;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaletteMIDs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> ParticleMIDs;
+	// 道具参数化母材质与粒子母材质、建筑 PBR 母材质（M_BuildingPBR）、MID 缓存表、雷声音效 ──
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParamMaster;
 	UPROPERTY() TObjectPtr<UMaterialInterface> ParticleMaster;
 	// City building master material (M_BuildingPBR: Poly Haven CC0 plaster / clay / white render / sandstone / concrete)
@@ -250,6 +358,12 @@ protected:
 	UPROPERTY() TObjectPtr<USoundBase> ThunderSound;
 
 private:
+	// ============================================================================
+	// 一种天气的完整外观/物理参数（MakeWeatherParams 生成，UpdateWeatherVisuals 在 Cur/Tgt 之间插值）
+	//   太阳强度/颜色/俯仰/偏航，天光强度/颜色，雾浓度/颜色/衰减，Mie/Rayleigh 散射系数，曝光偏移，
+	//   大灯系数，抓地，风向分量；
+	//   P10 体积云：CloudCoverage 覆盖度偏移、CloudDensity 消光/km、CloudAlbedo 反照率（A 为吸收色调）、CloudStorm 风暴云（暗砧+闪电胞）
+	// ============================================================================
 	struct FWeatherParams
 	{
 		float SunIntensity = 9.f;
@@ -275,6 +389,7 @@ private:
 		float CloudStorm = 0.f;                             // StormClouds scalar (dark anvil + lightning cells)
 	};
 
+	// 通用烟雾粒子（尘烟/信号弹共用池元素）：位置、速度、年龄/寿命、起止尺寸、是否激活
 	struct FPuff
 	{
 		FVector Pos = FVector::ZeroVector;
@@ -288,6 +403,11 @@ private:
 
 	// P19 wheel roostertail particles (FuelWorldWheelSpray.cpp) ------------------------------------------------
 	// Ballistic gravel chunk: real (decimated scanned) rock mesh, gravity + air drag + ground bounce + tumble.
+	// ============================================================================
+	// P19 车轮抛射——弹道砾石（真实扫描碎石网格，重力 + 空气阻力 + 落地反弹 + 翻滚）
+	//   Pos/Vel（cm，cm/s）、AngAxis/Rot/AngSpeed 翻滚姿态、Scale 各轴不规则比例、Radius 接触半径、Age/Life、
+	//   GroundZ 地面高度、Bounces 已反弹次数、Variant 对应 GritPools 里哪一套网格池、bActive 是否激活
+	// ============================================================================
 	struct FSprayGrit
 	{
 		FVector Pos = FVector::ZeroVector;   // world cm (geometric centre of the chunk)
@@ -305,6 +425,10 @@ private:
 		bool bActive = false;
 	};
 	// Motion-blurred sand grain: camera-facing streak quad along its velocity (M_SandTwister, warm sun-lit sand).
+	// ============================================================================
+	// P19 车轮抛射——运动模糊沙粒：朝向相机的条带四边形（材质 M_SandTwister，暖色阳照沙粒）
+	//   Pos/Vel/Age/Life、Len 出生时条带长度（cm）、Wid 半宽单位、Seed 随机种子
+	// ============================================================================
 	struct FSprayGrain
 	{
 		FVector Pos = FVector::ZeroVector;
@@ -319,6 +443,11 @@ private:
 
 	/** Analytic collision primitive (world cm). Round = vertical cylinder (HalfExt.X = radius), otherwise an
 	 *  upright oriented box (HalfExt = local half extents, YawRad around Z). ZMin / ZMax bound the vertical span. */
+	// ============================================================================
+	// 解析式碰撞体（世界厘米）：bRound=true 为竖直圆柱（HalfExt.X = 半径），否则为竖直有向盒
+	//   （HalfExt 本地半尺寸，YawRad 绕 Z 偏航）；ZMin/ZMax 为竖直范围；BoundRadius 包围球半径；
+	//   KnockIdx 关联的可撞飞道具下标；TreeIdx 关联的可撞断树下标；bEnabled 是否启用（动态槽回收时置 false）
+	// ============================================================================
 	struct FFuelCollider
 	{
 		FVector Center = FVector::ZeroVector;
@@ -334,6 +463,13 @@ private:
 	};
 
 	/** Small prop that can be launched away by a vehicle impact (ISM instance or standalone component). */
+	// ============================================================================
+	// 可被车辆撞飞的小道具（ISM 实例或独立组件）
+	//   ISM/InstanceIdx 或 Comp 指向来源；ColliderIdx 对应碰撞体；RestXf 原始世界变换；
+	//   HalfExtCm 车体坐标系半尺寸；LocalCenterCm 网格本地包围盒中心；Scale 缩放；
+	//   RestCenter/RestQ 静息中心与朝向；CurCenter/CurQ 当前；LinVel(cm/s)/AngVel(rad/s)；MassKg 质量；
+	//   bActive 是否被撞飞中；bSettled 是否已落地静止
+	// ============================================================================
 	struct FFuelKnockable
 	{
 		UInstancedStaticMeshComponent* ISM = nullptr;
@@ -357,6 +493,12 @@ private:
 
 	/** P26: streamed scatter tree uprooted by a hard hit: pivots on its trunk base, topples along the hit direction,
 	 *  flies a little, bounces once and settles lying on the ground. Reuses the HISM instance transform. */
+	// ============================================================================
+	// P26 可撞断流式树：ISM + InstanceIdx 指向实例；ColliderIdx 对应碰撞体；RestXf 静息变换；
+	//   Pivot 树根世界坐标；LinVel 根部速度；TiltAxis 倾倒轴、FallDir 倒向；HeightCm 缩放后树高；
+	//   Tilt 当前倾角（0 直立 .. PI/2 躺平）、TiltRate 倾角速度(rad/s)；GroundZ 树根地形高度；
+	//   bActive 是否被撞倒中；bSettled 是否已躺稳
+	// ============================================================================
 	struct FFuelTreeKnock
 	{
 		UInstancedStaticMeshComponent* ISM = nullptr;
@@ -375,6 +517,11 @@ private:
 		bool bSettled = false;
 	};
 	/** P26: crushed pebble / gravel instance kicked sideways while the car corners over it. */
+	// ============================================================================
+	// P26 被车碾飞的碎石/砾石实例：ISM + InstanceIdx + RestXf 静息姿态；CenterCm 几何中心；
+	//   Vel 速度；AngAxis/Spin/AngSpeed 自转；RadiusCm/HalfHeightCm 尺寸；GroundZ 地面高度；
+	//   Age 存活时间、Bounces 已反弹次数、bActive 是否激活
+	// ============================================================================
 	struct FFuelFlyingRock
 	{
 		UInstancedStaticMeshComponent* ISM = nullptr;
@@ -395,8 +542,10 @@ private:
 	TArray<FFuelTreeKnock> TreeKnocks;
 	TArray<FFuelFlyingRock> FlyingRocks;
 
+	// ──【碰撞注册辅助】添加有向盒碰撞体（AddBoxCollider）与圆柱碰撞体（AddRoundCollider），返回碰撞体下标 ──
 	int32 AddBoxCollider(const FVector& CenterCm, const FVector& HalfExtCm, float YawRad, float ZMinCm, float ZMaxCm, int32 KnockIdx = -1, bool bEnabled = true);
 	int32 AddRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 KnockIdx = -1, bool bEnabled = true);
+	// 由静态网格组件包围盒自动生成实心 OBB 碰撞体（RegisterPropCollider）或指定半径圆柱体（RegisterPropRoundCollider）；RegisterPropKnockable 生成可撞飞 OBB
 	void RegisterPropCollider(UStaticMeshComponent* Comp);                 // solid OBB from the mesh bounds
 	void RegisterPropRoundCollider(UStaticMeshComponent* Comp, float RadiusCm);
 	void RegisterPropKnockable(UStaticMeshComponent* Comp, float MassKg); // knockable OBB from the mesh bounds
@@ -404,22 +553,36 @@ private:
 	/** Large rock slabs (cliffs / mesas / spires / scanned cliffs): the mesh AABB is up to 30 x 60 m and, once rotated onto a
 	 *  canyon rim, its box corners used to wall off the road on bends. This derives a handful of round colliders from the
 	 *  mesh's actual plan-view vertex footprint instead (tighter than the AABB, still solid where the rock really is). */
+	// ----------------------------------------------------------------------------
+	// 大型岩板（崖壁/台地/石柱/扫描崖壁）专用碰撞：网格 AABB 可达 30×60m，旋转后在峡谷弯道会封死道路；
+	// 本函数按网格实际俯视顶点足迹推导若干圆形碰撞体（比 AABB 贴合，且该实心处依然实心）。
+	// NudgeRocksClearOfRoute：把岩板实例（按地形裁剪的车辆高度足迹）水平推开赛道，直到距车道 LaneClearCm。
+	// ----------------------------------------------------------------------------
 	void RegisterRockISM(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, int32 MaxCirclesPerInstance = 4);
 	/** Pushes rock instances (terrain-clipped, car-height footprint) horizontally away from the racing line until they clear
 	 *  the lane by LaneClearCm — canyon-rim slabs that used to cut across hairpin apexes no longer wall off the road. */
 	void NudgeRocksClearOfRoute(TArray<FTransform>& Xf, const TCHAR* MeshName, int32 MaxCirclesPerInstance, float LaneClearCm);
+	// 为 ISM 的全部实例注册可撞飞碰撞体（每个实例一个）；RegisterGantryLegs 为门架两侧立柱注册盒碰撞体；RegisterBillboardPosts 为广告牌立柱注册碰撞体
 	void RegisterISMKnockables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float MassKg);
 	void RegisterGantryLegs(UStaticMeshComponent* Comp, float HalfSpanM, float LegHalfXM, float LegHalfYM, float LegHeightM);
 	void RegisterBillboardPosts(UStaticMeshComponent* Comp);
+	// 触发某个可撞飞物被击飞：按法向/撞击速度/触点/车速设置初速度与角速度并激活运动；RawRegisterKnockable/ApplyKnockableTransform 为底层登记与变换应用
 	void KnockProp(int32 KnockIdx, const FVector& Normal, float ImpactCmS, const FVector& ContactCm, const FVector& VehicleVelCmS);
 	void RawRegisterKnockable(UInstancedStaticMeshComponent* ISM, UStaticMeshComponent* Comp, int32 InstanceIdx, const FTransform& WorldXf, float MassKg);
 	void ApplyKnockableTransform(FFuelKnockable& K, const FVector& CenterCm, const FQuat& Q);
 
+	// ──【碰撞与物理状态】碰撞体数组、可撞飞物数组 ──
 	TArray<FFuelCollider> Colliders;
 	TArray<FFuelKnockable> Knockables;
 	// P24: recycled slots inside Colliders owned by streamed scatter cells (free list).
+	// P24 流式散布 cell 占用的碰撞体空闲槽位表（释放后槽位可被复用）
 	TArray<int32> DynColliderFreeList;
 	// P24: crushable scatter batches + hashed 12 m grid (one TMap bucket per grid cell; entry = BatchId << 32 | item).
+	// ============================================================================
+	// 可碾压批次（一个 HISM 中连续的若干实例）：ISM、RestXf（下标==批内项号）、RadiusCm/HalfHeightCm 每项尺寸、
+	//   bCrushed 是否已压扁、GridKeys 该批占用的 12m 网格键（注销用）、FlattenZ 压扁后的 Z 缩放、bFlingable 可踢飞、
+	//   InstanceBase 该批在 HISM 中首个实例下标、bAffectsSuspension 片状岩板（不压扁不踢飞，只冲击悬挂）
+	// ============================================================================
 	struct FFuelCrushableBatch
 	{
 		UInstancedStaticMeshComponent* ISM = nullptr;
@@ -433,18 +596,21 @@ private:
 		int32 InstanceBase = 0;       // P28: first HISM instance index owned by this batch (appended streamed cells)
 		bool bAffectsSuspension = false; // P28: flat slab rocks: never flattened / flung, they jolt the suspension
 	};
+	// 可碾压批次表（BatchId -> 批次）与 12m 网格哈希索引（键 = 网格单元，值 = (BatchId<<32)|item）；NextCrushBatchId 自增 ID；CrushableItemCount 总项数；CrushMaxRadiusCm 最大半径
 	TMap<int32, FFuelCrushableBatch> CrushBatches;
 	TMap<int64, TArray<uint64>> CrushGrid;
 	int32 NextCrushBatchId = 1;
 	int32 CrushableItemCount = 0;
 	float CrushMaxRadiusCm = 0.f;
 	// Footprint-collider diagnostics (dumped to a text file when `-AutoDiag=<path>` is passed, since Shipping builds have no log).
+	// 岩板足迹碰撞诊断计数（网格数/实例数/顶点数/无 CPU 数据数/生成的圆数）；Shipping 无日志时由 -AutoDiag=<path> 导出到文本文件
 	int32 DiagRockMeshes = 0;
 	int32 DiagRockInstances = 0;
 	int32 DiagRockVerts = 0;
 	int32 DiagRockNoCpuData = 0;
 	int32 DiagRockCircles = 0;
 
+	// ──【构建阶段】构建光照/天空/雾/后处理（BuildLighting）、天气粒子组件（BuildWeatherFX）、尘烟/信号弹池（BuildPuffPools）、车轮抛射池（BuildWheelSprayPools）──
 	void BuildLighting();
 	void BuildWeatherFX();
 	void BuildPuffPools();
@@ -454,11 +620,16 @@ private:
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
 	// P11: rally wheel dust trail — pooled soft puffs emitted from grounded rear wheels (rate = speed x drift/slip x surface)
+	// P11 拉力轮尘拖尾：由接地后轮按“车速 × 打滑/漂移 × 地表”的速率发射带透明度的柔边烟团 ──
 	void UpdateWheelDustTrails(float Dt);
 	void UpdateWeatherVisuals(float Dt);
+	// 推进 24h 时钟（受 EnvTimeScale 缩放）与 4h 天气日程，更新太阳/月亮方向、月相与时相因子；UpdateWeatherVisuals 再把时钟外观与天气参数混合写入渲染组件；MakeWeatherParams 返回某天气的目标参数表
 	void UpdateDayCycle(float Dt);
 	FWeatherParams MakeWeatherParams(EFuelWeather W) const;
 
+	// ──【道具生成与材质工厂】按资源路径在指定位置生成静态网格道具，并按调色板生成/复用材质 MID：
+	// SpawnProp（自动贴地）、SpawnPropAt（完整旋转）、ApplyPalette（套用配色/雪盖/路牌变体）、
+	// GetPaletteMID / GetBuildingPBRMID / GetSignMID（三类材质实例缓存）──
 	UStaticMeshComponent* SpawnProp(const FString& AssetPath, const FVector& PosCm, float YawDeg, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor = FLinearColor(1.f, 0.24f, 0.025f), bool bOnGround = true, float ExtraYaw = 0.f, bool bSnowCap = false, int32 SignVariant = -1);
 	UStaticMeshComponent* SpawnPropAt(const FString& AssetPath, const FVector& PosCm, const FRotator& Rot, float Scale, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap = false, int32 SignVariant = -1);
 	void ApplyPalette(UStaticMeshComponent* Comp, const FLinearColor& RockColor, const FLinearColor& NeonColor, bool bSnowCap, int32 SignVariant = -1);
@@ -466,14 +637,18 @@ private:
 	UMaterialInstanceDynamic* GetBuildingPBRMID(const FString& Key);
 	UMaterialInstanceDynamic* GetSignMID(const FString& SlotKey, int32 Variant);
 
+	// 信号弹位置列表及发射状态（bFlareActive、FlareAccum、FlareSideAccum 为累计计时器）
 	TArray<FVector> FlarePositions;
 	bool bFlareActive = false;
 	float FlareAccum = 0.f;
 	float FlareSideAccum = 0.f;
 	// P11 wheel dust trail emission state
+	// P11 轮尘拖尾发射累加器与当前轮索引（WheelDustWheel）
 	float WheelDustAccum = 0.f;
 	int32 WheelDustWheel = 0;
 	// P19 wheel roostertail pools (FuelWorldWheelSpray.cpp): 4 tumbling gravel-chunk ISMs + 1 sand-grain streak ISM
+	// P19 车轮抛射池：4 套砾石 HISM 及其材质实例（GritISMs/GritMIDs）、沙粒条带 ISM 与材质（GrainISM/GrainMID）、尘烟材质（DustPuffMID）；
+	// GritPools/GrainPool 粒子对象池、GritXfs/GrainXfs 变换缓存、游标与各轮发射累加器（WheelGritAccum/WheelGrainAccum/WheelGritWheel/WheelGrainWheel/GritDustCooldown）
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> GritISMs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> GritMIDs;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> GrainISM;
@@ -491,20 +666,25 @@ private:
 	int32 WheelGrainWheel = 0;
 	float GritDustCooldown = 0.f;
 	// P26 sandstorm "sand stinging the lens": camera-space streak quads (FuelWorldScreenSand.cpp)
+	// P26 沙暴“沙粒吹打镜头”：相机空间条带四边形的状态（相对右/前/上坐标 RelR/RelF/RelU 及其速度，条带长 Len、半宽 Wid、bActive）
 	struct FScreenGrain { float RelR = 0.f, RelF = 0.f, RelU = 0.f; float VelF = 0.f, VelR = 0.f, VelU = 0.f; float Len = 24.f, Wid = 2.6f; bool bActive = false; };
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> ScreenSandISM;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ScreenSandMID;
 	TArray<FScreenGrain> ScreenSandPool;
 	TArray<FTransform> ScreenSandXfs;
 	float ScreenSandAlpha = 0.f;
+	// 更新屏幕沙粒（相机空间生成/漂移/回收），alpha 由 Sandstorm 引擎的扬沙强度驱动（ScreenSandAlpha），仅在强沙尘天气可见
 	void UpdateScreenSand(float Dt);
 
+	// ──【天气状态】目标天气与 P16 赛前环境覆盖（云量偏移/风力倍率/龙卷风模式） ──
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
 	// P16 pre-event environment override (see SetEnvOverride): cloud coverage bias, wind multiplier, tornado mode.
 	float EnvCloudBias = 0.f;
 	float EnvWindScale = 1.f;
 	int32 EnvTornadoMode = 1;
 	// ---- 24h clock + weather schedule state ----
+	// ──【昼夜与天气日程】当前游戏时刻 [0,24)、一天对应的现实分钟数（默认 24）、时间流速倍率（P28，0 冻结）、
+	// 4 小时自动天气日程开关、已过天数（种子）、当前 4 小时天气槽（0..5）、太阳高度角/方向、月亮方向与月相角 ──
 	float TimeOfDayHours = 8.5f;       // game hours [0,24)
 	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)
 	float EnvTimeScale = 1.f;          // P28: Event Setup "TIME SPEED" multiplier (0 = clock frozen)
@@ -516,6 +696,7 @@ private:
 	FVector MoonDir = FVector(0.3f, 0.2f, 0.9f); // unit vector toward the moon disc (opposite sun, clamped above horizon)
 	float MoonPhaseRad = 0.6f;         // P27: lunar phase angle driving the M_FuelCelestial terminator (0 = full)
 	// Clock-derived look blended with the weather params every frame (see UpdateWeatherVisuals).
+	// ──【时钟派生的外观】白昼/黑夜因子（0 夜..1 昼）、夜间大灯下限、太阳强度/颜色、天光强度/颜色、雾浓度/颜色、曝光、Rayleigh/Mie 散射 ──
 	float CurDayFactor = 1.f;          // 0 night .. 1 full day
 	float CurNightFactor = 0.f;        // 1 - day
 	float CurHeadlightNight = 0.f;     // night/twilight headlight floor
@@ -530,19 +711,23 @@ private:
 	float CurMieFinal = 0.5f;
 	// P4 aerial depth layering: far-distance aerial perspective scale, long-range suspended haze (2nd fog layer),
 	// sun-facing directional fog glow and desert heat-shimmer strength (all derived from sun elevation + weather).
+	// ──【P4 大气纵深】远景空气透视倍率、远距离悬浮霾（第二层雾）浓度、面向太阳的定向雾内散射颜色、热浪强度 ──
 	float CurAerialFinal = 2.15f;
 	float CurSecondFogFinal = 0.0007f;
 	FLinearColor CurDirInscatterFinal = FLinearColor(0.85f, 0.72f, 0.55f);
 	float CurHeatHazeStrength = 0.f;
 	// P10 volumetric cloud state (cross-faded with the weather like the rest of FWeatherParams, tinted by clock).
+	// ──【P10 体积云】当前覆盖度偏移、密度、反照率、风暴云强度（与天气参数一样平滑过渡并按时刻染色）──
 	float CurCloudCoverage = -0.30f;
 	float CurCloudDensity = 0.008f;
 	FLinearColor CurCloudAlbedo = FLinearColor(0.98f, 0.98f, 0.98f, 0.5f);
 	float CurCloudStorm = 0.f;
 	// P6 wind shader state: integrated advection distance (metres) handed to the material, gust envelope clock, level.
+	// ──【P6 风场着色器】累计平流距离（米）、阵风包络时钟、当前风力等级 ──
 	float WindPhaseM = 0.f;
 	float WindGustT = 0.f;
 	float CurWindStrength = 0.f;
+	// 当前/目标天气参数（平滑插值）；CurGrip/CurFogDensity/CurHeadlightFactor/CurWindX/CurWindY 为对外读取的当前生效值；LightningTimer/FlashTimer/FlashIntensity 为雷雨闪电计时与闪光强度
 	FWeatherParams CurParams;
 	FWeatherParams TgtParams;
 	float CurGrip = 1.f;
@@ -554,7 +739,9 @@ private:
 	float FlashTimer = 0.f;
 	float FlashIntensity = 0.f;
 
+	// 天气粒子（雨/雪/沙）的单个粒子：位置、速度、相位、种子、尺寸
 	struct FParticle { FVector Pos; FVector Vel; float Phase; float Seed; float Size; };
+	// 雨/雪/沙粒粒子数组及对应的每帧变换缓存（Transforms）
 	TArray<FParticle> RainParts;
 	TArray<FParticle> SnowParts;
 	TArray<FParticle> SandParts;
@@ -562,6 +749,7 @@ private:
 	TArray<FTransform> SnowTransforms;
 	TArray<FTransform> SandTransforms;
 
+	// 尘烟池/信号弹池及其变换缓存与循环游标（DustCursor/FlareCursor） ──
 	TArray<FPuff> DustPool;
 	TArray<FPuff> FlarePool;
 	TArray<FTransform> DustPoolTransforms;
@@ -569,6 +757,7 @@ private:
 	int32 DustCursor = 0;
 	int32 FlareCursor = 0;
 
+	// ──【杂项】上一帧相机位置（判断相机移动/传送）、世界是否已构建完成、粒子累计时间、当前激活路线视图 ──
 	FVector LastCamPos = FVector::ZeroVector;
 	bool bWeatherBuilt = false;
 	float ParticleTime = 0.f;

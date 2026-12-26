@@ -1,3 +1,21 @@
+// ============================================================================
+// 文件：FuelTypesInternal.h
+// 所属模块：基础类型 / 地形引擎内部实现（仅 FuelTypes*.cpp 包含）
+// 文件职责（P17 从 FuelTypes.cpp 拆出的头内实现，全部 inline，放到具名命名空间
+//   FuelTypesLocal 中而不是匿名命名空间，原因是这些 inline 函数持有进程级单例：
+//   高度场、西奈几何缓存、赛道采样仓库，必须被所有编译单元共享同一份）：
+//   1. 数学与噪声：SS（smoothstep）、HashInt/Hash01（整数哈希）、ValueNoise、Fbm、Ridged、CatmullRom；
+//   2. 赛道常量与仓库：TrackHalfWidth / TrackShoulder、FTrackStore、Store()；
+//   3. 静态数据构造：BuildEvents()（6 场赛事定义，含 4 场西奈 40km 开放赛）、BuildVehicles()（3 台车规格）；
+//   4. 西奈赛段几何：FSinaiStageGeom / FSinaiGeom、SinaiGeomFor / SinaiGeom（按赛事缓存）、
+//      DistToStageM（到控制折线距离）、SinaiNearestStageM、CurveDistToStageM（到样条曲线距离）；
+//   5. 西奈地表着色与物理：SinaiColorCore / SinaiColorM / SinaiGripM / SinaiMaskM；
+//   6. 烘焙高度场：FSinaiHeightField（读取 Content/Data/SinaiHeight.bin，v1=int16 / v2=int32 厘米）、
+//      SinaiField()、SinaiGridCmImpl（细网格三角插值）、SinaiCoarseGridCmImpl（渲染用粗网格三角插值）。
+// 坐标约定：西奈内部统一用“本地米”(lx, ly)，世界厘米 = (SinaiOriginXCm + lx×100, ly×100)；
+//   海岸线为直线 lx + ly = 0，西南侧是红海、东北侧是陆地。
+// ============================================================================
+
 #pragma once
 
 // P17: terrain engine tables + samplers shared by FuelTypes*.cpp. Named namespace (NOT anonymous) on purpose:
@@ -5,6 +23,7 @@
 // shared by every translation unit.
 namespace FuelTypesLocal
 {
+// smoothstep 平滑插值：X 在 [A,B] 内返回 0..1（3t²-2t³），两端导数为 0；A≈B 时退化为阶跃
 inline 	float SS(float A, float B, float X)
 	{
 		if (FMath::IsNearlyEqual(A, B)) return X >= B ? 1.f : 0.f;
@@ -12,6 +31,7 @@ inline 	float SS(float A, float B, float X)
 		return T * T * (3.f - 2.f * T);
 	}
 
+// 整数哈希：把 (X,Y,Seed) 混洗成 32 位无符号哈希值（乘法+异或右移，用于确定性噪声）
 inline 	uint32 HashInt(uint32 X, uint32 Y, uint32 Seed)
 	{
 		uint32 H = X * 374761393u + Y * 668265263u + Seed * 2147483647u;
@@ -19,12 +39,14 @@ inline 	uint32 HashInt(uint32 X, uint32 Y, uint32 Seed)
 		return H ^ (H >> 16);
 	}
 
+// 整数坐标 + 种子 -> [0,1) 浮点伪随机数：先加偏移使负坐标变为正，再取哈希低 24 位归一化
 inline 	float Hash01(int32 X, int32 Y, int32 Seed)
 	{
 		const uint32 H = HashInt(static_cast<uint32>(X + 32768), static_cast<uint32>(Y + 32768), static_cast<uint32>(Seed + 4096));
 		return static_cast<float>(H & 0xFFFFFFu) / 16777215.f;
 	}
 
+// 二维值噪声：对 (X,Y) 所在格子的 4 个角点取 Hash01，用 smoothstep 权重做双线性插值（结果 0..1）
 inline 	float ValueNoise(float X, float Y, int32 Seed)
 	{
 		const int32 IX = FMath::FloorToInt(X);
@@ -41,6 +63,7 @@ inline 	float ValueNoise(float X, float Y, int32 Seed)
 	}
 
 	// Returns [-1, 1]
+// 分形布朗运动（fBm）：叠加 Octaves 层值噪声，频率每层 ×2.03、振幅每层减半，归一化到 [-1,1]
 inline 	float Fbm(float X, float Y, int32 Octaves, int32 Seed)
 	{
 		float Sum = 0.f;
@@ -58,6 +81,7 @@ inline 	float Fbm(float X, float Y, int32 Octaves, int32 Seed)
 	}
 
 	// Returns [0, 1], sharp ridges near 1
+// 脊状噪声：每层取 1-|2·noise-1| 再平方（在 1 附近形成尖锐山脊），叠加后归一化到 [0,1]
 inline 	float Ridged(float X, float Y, int32 Octaves, int32 Seed)
 	{
 		float Sum = 0.f;
@@ -75,6 +99,8 @@ inline 	float Ridged(float X, float Y, int32 Octaves, int32 Seed)
 		return Norm > 0.f ? Sum / Norm : 0.f;
 	}
 
+// Catmull-Rom 样条插值：给定相邻 4 个控制点 P0..P3，返回 P1→P2 段上参数 T∈[0,1] 处的点
+// （曲线经过 P1、P2，切线由相邻点确定，用于赛道控制点加密成平滑路线）
 inline 	FVector2D CatmullRom(const FVector2D& P0, const FVector2D& P1, const FVector2D& P2, const FVector2D& P3, float T)
 	{
 		const float T2 = T * T;
@@ -82,27 +108,44 @@ inline 	FVector2D CatmullRom(const FVector2D& P0, const FVector2D& P1, const FVe
 		return 0.5f * ((2.f * P1) + (-P0 + P2) * T + (2.f * P0 - 5.f * P1 + 4.f * P2 - P3) * T2 + (-P0 + 3.f * P1 - 3.f * P2 + P3) * T3);
 	}
 
+	// 赛道几何常量：路面半宽 900cm（TrackHalfWidth）、路肩/地形压平过渡外沿 1950cm（TrackShoulder）
 	constexpr float TrackHalfWidth = 900.f;
 	constexpr float TrackShoulder = 1950.f;
 
+	// 赛道采样仓库：保存全部赛事生成的 FTrackData 以及是否已初始化标记 bReady（全局单例，见 Store()）
 	struct FTrackStore
 	{
 		bool bReady = false;
 		TArray<FTrackData> Tracks;
 	};
 
+// 返回进程级唯一的 FTrackStore 单例（局部静态变量，C++11 起线程安全）
 inline 	FTrackStore& Store()
 	{
 		static FTrackStore S;
 		return S;
 	}
 
+// ----------------------------------------------------------------------------
+// 函数：BuildEvents
+// 作用：构建全部 6 场赛事定义（静态数据表，首次调用 FFuelEvents::All() 时执行一次）。
+// 内容：
+//   [0] SINAI RALLY RAID   西奈拉力赛：开放点对点，10 赛段（海湾海岸→北沙海→峡谷门→东干谷→高原砾石→盐盆→山口→沙丘迷宫→砾石突击→沙姆沙伊赫）
+//   [1] STORM CHASE        风暴追击：主世界黑盆地 2 圈环道（雷雨）
+//   [2] WHITEOUT           极地白障：主世界雪岭单程（暴风雪）
+//   [3] SINAI ENDURANCE    西奈耐力赛：反向穿越 10 赛段（沙姆→海湾）
+//   [4] SINAI SPRINT CUP   西奈冲刺杯：4 赛段短程冲刺
+//   [5] KHAMSIN RUSH       喀新风突袭：8 赛段沙尘暴路线
+// 坐标：西奈系控制点 X 均加上 OX（=22000 米，即 SinaiOriginXCm/100）再以“米”存储。
+// 说明：GateControls 为各赛段终点门的控制点下标（最后一个即终点线），GateRadiusCm=3600（门触发半径 36m）。
+// ----------------------------------------------------------------------------
 inline 	TArray<FFuelEventDef> BuildEvents()
 	{
 		TArray<FFuelEventDef> E;
 
 		// Event 0: Sinai desert rally raid, 10 point-to-point stages from the Gulf of Suez to Sharm El-Sheikh.
 		// Local layout metres (HALF=2000 around the origin) are offset onto the world X axis by 3800 m.
+		// ── 赛事 0：西奈拉力赛（10 赛段开放赛，金/银/铜目标 1500/1650/1820 秒，天气晴）──
 		FFuelEventDef Sinai;
 		Sinai.Name = TEXT("SINAI RALLY RAID");
 		Sinai.Subtitle = TEXT("GULF OF SUEZ  //  SHARM EL-SHEIKH  //  10 STAGES");
@@ -153,6 +196,7 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 			{OX + 16367.f, -16641.f}, {OX + 16868.f, -16710.f}, {OX + 17422.f, -16908.f}, {OX + 17891.f, -16931.f},
 			{OX + 18198.f, -16642.f}, {OX + 18331.f, -16819.f},
 		};
+		// ── 10 个门（下标对应上面的控制点）把 121 段路线分成 10 个赛段：SS1..SS10 ──
 		Sinai.GateControls = { 6, 21, 37, 51, 61, 82, 92, 101, 111, 121 };
 		Sinai.StageNames = {
 			TEXT("SS1 · GULF COAST START"),
@@ -166,8 +210,10 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 			TEXT("SS9 · GRAVEL ATTACK"),
 			TEXT("SS10 · SHARM EL-SHEIKH FINISH")
 		};
+		// ── 赛事索引顺序：0 西奈拉力、1 风暴追击、2 极地白障、3 西奈耐力、4 西奈冲刺杯、5 喀新风突袭 ──
 		E.Add(Sinai);
 
+		// 赛事 1：风暴追击（主世界黑盆地 2 圈环道，雷雨，目标 128/148/174 秒）
 		FFuelEventDef Storm;
 		Storm.Name = TEXT("STORM CHASE");
 		Storm.Subtitle = TEXT("BLACK BASIN  //  2 LAP CIRCUIT");
@@ -186,6 +232,7 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 		};
 		E.Add(Storm);
 
+		// 赛事 2：极地白障（主世界雪岭单程，暴风雪，目标 152/176/205 秒）
 		FFuelEventDef Whiteout;
 		Whiteout.Name = TEXT("WHITEOUT");
 		Whiteout.Subtitle = TEXT("ALPINE PASS  //  BLIZZARD");
@@ -210,6 +257,7 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 		// Coordinates mirror Tools/sinai_events.py (local metres + OX); each event has its own gates,
 		// stage names, par times, start/finish and corridor grading baked into SinaiHeight.bin.
 		// ---------------------------------------------------------------------------------------------
+		// 赛事 3：西奈耐力赛（同一 40km 地图反向点对点，10 赛段，目标 1360/1500/1660 秒）
 		FFuelEventDef Endurance;
 		Endurance.Name = TEXT("SINAI ENDURANCE");
 		Endurance.Subtitle = TEXT("SHARM EL-SHEIKH  //  GULF COAST  //  10 STAGES");
@@ -277,6 +325,7 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 		};
 		E.Add(Endurance);
 
+		// 赛事 4：西奈冲刺杯（40km 地图短程 4 赛段，正午，目标 620/690/770 秒）
 		FFuelEventDef Sprint;
 		Sprint.Name = TEXT("SINAI SPRINT CUP");
 		Sprint.Subtitle = TEXT("SHARM  //  SALT BASIN  //  4 STAGES");
@@ -315,6 +364,7 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 		};
 		E.Add(Sprint);
 
+		// 赛事 5：喀新风突袭（40km 地图 8 赛段沙尘暴路线，目标 1180/1300/1450 秒）
 		FFuelEventDef Khamsin;
 		Khamsin.Name = TEXT("KHAMSIN RUSH");
 		Khamsin.Subtitle = TEXT("NORTH RIM  //  SOUTH DUNES  //  8 STAGES");
@@ -377,10 +427,20 @@ inline 	TArray<FFuelEventDef> BuildEvents()
 		return E;
 	}
 
+// ----------------------------------------------------------------------------
+// 函数：BuildVehicles
+// 作用：构建 3 台可选车辆的静态规格表（首次调用 FFuelVehicles::All() 时执行一次）。
+//   [0] DUNE REAPER     Baja 奖杯卡车（1450kg，极速 300km/h，加速最强，抓地 1.04）
+//   [1] RIDGE BREAKER   拉力突袭 4x4（1750kg，极速 303km/h，抓地最好 1.12，操控偏稳）
+//   [2] SAND VIPER      中置引擎沙丘越野车（1050kg，极速 297km/h，操控最灵活 1.14，氮气最强）
+// 说明：包含质量、引擎/氮气加速度、极速(m/s)、操控、抓地、悬挂、几何尺寸、转动惯量，
+//       以及 UI 星级文本、4 种涂装颜色（Colors）与颜色名（ColorNames）。
+// ----------------------------------------------------------------------------
 inline 	TArray<FVehicleSpec> BuildVehicles()
 	{
 		TArray<FVehicleSpec> V;
 
+		// ── 车辆 0：DUNE REAPER（Baja 奖杯卡车：重、动力强、极速 300km/h、4 色涂装）──
 		FVehicleSpec Dune;
 		Dune.Name = TEXT("DUNE REAPER");
 		Dune.ClassLabel = TEXT("BAJA TROPHY TRUCK");
@@ -396,6 +456,7 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Dune.ColorNames = { TEXT("SOLAR ORANGE"), TEXT("ION CYAN"), TEXT("ACID LIME"), TEXT("GHOST WHITE") };
 		V.Add(Dune);
 
+		// ── 车辆 1：RIDGE BREAKER（拉力 4x4：最重最稳、抓地最高、极速 303km/h）──
 		FVehicleSpec Ridge;
 		Ridge.Name = TEXT("RIDGE BREAKER");
 		Ridge.ClassLabel = TEXT("RALLY RAID 4X4");
@@ -411,6 +472,7 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM YELLOW") };
 		V.Add(Ridge);
 
+		// ── 车辆 2：SAND VIPER（轻量沙丘越野车：最轻、操控最灵活、氮气容量最小但加速最强）──
 		FVehicleSpec Viper;
 		Viper.Name = TEXT("SAND VIPER");
 		Viper.ClassLabel = TEXT("MID-ENGINE DUNE BUGGY");
@@ -435,6 +497,8 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 	// Red Sea to the south-west and land to the north-east.
 	// ============================================================================================
 
+	// 单个赛段的几何信息：FirstSeg/EndSeg 为该赛段在控制点折线中所占的线段下标范围（EndSeg 不含），
+	// HalfWidthCm 为该赛段路面半宽（厘米，各赛段不同：0=600,1=500,2=420,3=450,4=550,5=500,6=450,7=500,8=550,9=850）
 	struct FSinaiStageGeom
 	{
 		int32 FirstSeg = 0;
@@ -442,6 +506,14 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		float HalfWidthCm = 500.f;
 	};
 
+	// ============================================================================
+	// 西奈赛事几何缓存（按赛事索引各存一份，见 SinaiGeomFor）
+	//   EventIdx 赛事下标；NumStages 赛段数（= 门数量）；Ctrl 控制点（本地米）；
+	//   Gates 各赛段终点控制点下标（最后一个是终点线）；NumSeg 线段数量（N-1）；
+	//   SegStage 每条线段所属赛段下标；Stages[10] 各赛段几何；
+	//   Stage2CurveGapM 第 3 赛段（SS3）样条曲线与控制折线之间 Hausdorff 距离的上界（米）——
+	//     用于着色时剪枝：若到折线距离已 ≥150m+Gap，则可确定到曲线距离也 ≥150m，无需再算 16 倍细分的曲线距离。
+	// ============================================================================
 	struct FSinaiGeom
 	{
 		bool bReady = false;
@@ -461,6 +533,15 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 
 	// Builds (once) the local-metre geometry of one Sinai event. Events 0/3/4/5 share the 40 km map:
 	// 0 = Rally Raid (10 stages), 3 = Endurance (10), 4 = Sprint Cup (4), 5 = Khamsin Rush (8).
+// ----------------------------------------------------------------------------
+// 函数：SinaiGeomFor
+// 作用：惰性构建并缓存指定赛事（仅 0/3/4/5 为西奈赛事，其它一律回退 0）的本地米几何数据。
+// 步骤：1) 控制点 X 减去 OX（= SinaiOriginXCm/100）转为本地米，拷贝 Gates；
+//      2) 设置各赛段半宽 HalfW[10]（SS10 城市段最宽 850cm，SS3 峡谷最窄 420cm）；
+//      3) 按门下标把线段 [Prev, End) 划给赛段 K，并写入 SegStage[]；
+//      4) 以 16 段/控制点细分 SS3 的 Catmull-Rom 曲线，量测其偏离控制折线的最大距离，
+//         得到 Stage2CurveGapM（含采样间隔余量 + 1m 安全量）。
+// ----------------------------------------------------------------------------
 inline 	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 	{
 		static FSinaiGeom GCache[6];
@@ -479,6 +560,7 @@ inline 	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 			G.NumStages = FMath::Clamp(G.Gates.Num(), 1, FuelConst::SinaiStageCount);
 			G.NumSeg = FMath::Max(0, N - 1);
 			G.SegStage.SetNumZeroed(G.NumSeg);
+			// ── 10 个赛段的路面半宽（厘米）：SS1 600、SS2 500、SS3 420、SS4 450、SS5 550、SS6 500、SS7 450、SS8 500、SS9 550、SS10 850 ──
 			static const float HalfW[FuelConst::SinaiStageCount] = { 600.f, 500.f, 420.f, 450.f, 550.f, 500.f, 450.f, 500.f, 550.f, 850.f };
 			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) G.Stages[K].HalfWidthCm = HalfW[K];
 			int32 Prev = 0;
@@ -498,6 +580,7 @@ inline 	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 					G.Stages[K].EndSeg = G.NumSeg;
 				}
 			}
+			// ── 预计算 SS3 曲线相对控制折线的最大偏移上界（用于 SinaiColorCore 中跳过不必要的曲线距离计算）──
 			G.Stage2CurveGapM = 0.f;
 			{
 				const FSinaiStageGeom& St = G.Stages[2];
@@ -531,6 +614,7 @@ inline 	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 	}
 
 	// Geometry of the event currently selected in gameplay (defaults to Event 0 / Rally Raid).
+// 返回当前激活赛事的西奈几何（经 FFuelTracks::GetActiveEvent()，默认 Event 0 西奈拉力赛）
 inline 	const FSinaiGeom& SinaiGeom()
 	{
 		return SinaiGeomFor(FFuelTracks::GetActiveEvent());
@@ -538,6 +622,12 @@ inline 	const FSinaiGeom& SinaiGeom()
 
 	// Closest point on the control polyline of stage K. Returns the distance in metres; OutT is the
 	// normalised position along that stage (0 = stage start, 1 = stage end).
+// ----------------------------------------------------------------------------
+// 函数：DistToStageM
+// 作用：求本地米坐标 (LX,LY) 到第 K 赛段“控制点折线”的最短距离（米）；
+// OutT（可选）输出最近点在该赛段上的归一化位置（0=赛段起点，1=赛段终点）。
+// 说明：对赛段内每条线段 A→B 做点到线段投影取最小；空赛段返回 1e6f。
+// ----------------------------------------------------------------------------
 inline 	float DistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY, float* OutT = nullptr)
 	{
 		const FSinaiStageGeom& St = G.Stages[K];
@@ -562,6 +652,11 @@ inline 	float DistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY, flo
 	}
 
 	// Closest stage to a local point; returns the centreline distance in metres.
+// ----------------------------------------------------------------------------
+// 函数：SinaiNearestStageM
+// 作用：给定已算好的 10 个赛段距离 Dists[]，选出最近的赛段下标 OutStage 并返回其距离（米）；
+// OutT 非空时再算一次该赛段上的归一化位置（复用调用方传入的 Dists，避免重复计算）。
+// ----------------------------------------------------------------------------
 inline 	float SinaiNearestStageM(const FSinaiGeom& G, float LX, float LY, int32& OutStage, const float* Dists, float* OutT = nullptr)
 	{
 		float Best = 1e9f;
@@ -576,6 +671,7 @@ inline 	float SinaiNearestStageM(const FSinaiGeom& G, float LX, float LY, int32&
 	}
 
 	// Distance (m) to the actual Catmull-Rom racing curve of a stage (defined below; used by the SS3 canyon masks).
+	// 前向声明：到第 K 赛段“实际 Catmull-Rom 竞速曲线”的距离（米，定义在本文件下方），供 SS3 峡谷贴地着色使用
 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY);
 
 	// (Legacy analytic Sinai relief removed: the desert now comes from the Gaea-eroded height field baked
@@ -583,6 +679,17 @@ inline 	float SinaiNearestStageM(const FSinaiGeom& G, float LX, float LY, int32&
 
 	// P8: colour core that takes the stage distances computed by the caller, so a terrain vertex samples the
 	// 10-stage distance field once for both the layer weights and the colour (was 2x DistToStageM per vertex).
+// ----------------------------------------------------------------------------
+// 函数：SinaiColorCore
+// 作用：西奈地表顶点着色核心算法（P8：复用调用方已算好的 10 段距离 DRaw[]，一次计算同时服务权重与颜色）。
+// 参数：G 几何；LX/LY 本地米；H 高度（米）；DRaw[10] 到各赛段折线的距离（米）。
+// 流程：1) 复制 D[] 并叠加低频噪声抖动 J（±20m），让各赛段色带边界呈自然有机形状而非硬圆环；
+//      2) 基础暖沙色 -> 海床/海滩 -> SS2 深橙沙丘 -> SS3 红岩峡谷（曲线距离精确贴线，含地层条带与浅红砾石谷底）->
+//         SS4 珊瑚砾石陆架 -> SS5 干谷（龟裂泥床+沙岸）-> SS6 近白盐壳 -> SS7 灰褐条带山岩 ->
+//         SS8 金色迷宫沙丘 -> SS9 灰色碎石台地 -> SS10 浅色铺装城基；
+//      3) 40km 外缘山墙深色 -> 内陆砂岩山体/高地（距路线≥80m 且高度≥24m 的赭红岩层）-> 贴近路线 30m 内的灰尘路肩；
+//      4) 结果钳制到 0..1 返回。
+// ----------------------------------------------------------------------------
 inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, float H, const float DRaw[FuelConst::SinaiStageCount])
 	{
 		float D[FuelConst::SinaiStageCount];
@@ -599,6 +706,7 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		}
 
 		// Warm Sinai desert sand base.
+		// ── 基础色：西奈暖沙漠沙 → 水下海床 → 浅色海滩带 ──
 		FLinearColor Col(0.69f + 0.11f * N1, 0.46f + 0.08f * N1 + 0.015f * N3, 0.235f + 0.035f * N2, 1.f);
 		// Underwater sea floor.
 		Col = FMath::Lerp(Col, FLinearColor(0.03f + 0.02f * N1, 0.10f + 0.03f * N1, 0.11f + 0.03f * N2, 1.f), SS(10.f, -110.f, CoastD));
@@ -606,6 +714,7 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		Col = FMath::Lerp(Col, FLinearColor(0.82f + 0.06f * N2, 0.70f + 0.05f * N2, 0.50f + 0.04f * N1, 1.f), SS(-70.f, 15.f, CoastD) * (1.f - SS(20.f, 95.f, CoastD)) * 0.9f);
 		// SS2 dunes: deep orange.
 		{
+			// ── SS2 高沙丘：深橙色 ──
 			const float W = 1.f - SS(170.f, 420.f, D[1]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.80f + 0.10f * N1, 0.52f + 0.07f * N1, 0.215f + 0.03f * N2, 1.f), W * 0.85f);
 		}
@@ -613,6 +722,7 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		{
 			// P8: exact skip. If the control-polyline distance already exceeds 150 m + the curve/polyline gap bound,
 			// the racing curve is >= 150 m away too -> SS(95, 150, DC) == 1 -> canyon weight 0 (same colour).
+			// ── SS3 红岩峡谷：用精确的样条曲线距离 DC（折线距离远超阈值时可安全跳过）；岩壁带地层条带，谷底为浅红砾石 ──
 			const float DC = (DRaw[2] >= 150.f + G.Stage2CurveGapM) ? 1e6f : CurveDistToStageM(G, 2, LX, LY);
 			const float W = 1.f - SS(95.f, 150.f, DC);
 			if (W > 0.f)
@@ -625,11 +735,13 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		}
 		// SS4 coastal shelf: pale coral gravel.
 		{
+			// ── SS4 海岸陆架：浅色珊瑚砾石 ──
 			const float W = 1.f - SS(70.f, 230.f, D[3]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.74f + 0.07f * N1, 0.63f + 0.06f * N1, 0.46f + 0.04f * N2, 1.f), W * 0.8f);
 		}
 		// SS5 wadi: cracked mud bed inside sandy banks.
 		{
+			// ── SS5 干谷：沙岸包围的龟裂泥床（两段权重：120m 内渐入，40m 内为泥床）──
 			const float W = 1.f - SS(45.f, 120.f, D[4]);
 			if (W > 0.f)
 			{
@@ -640,11 +752,13 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		}
 		// SS6 salt pan: near-white crust.
 		{
+			// ── SS6 盐盆：近白色盐壳（与 SinaiSaltWeight 相同的 125..195m 衰减带）──
 			const float W = 1.f - SS(125.f, 195.f, D[5]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.87f + 0.07f * N1, 0.89f + 0.06f * N1, 0.90f + 0.05f * N2, 1.f), W);
 		}
 		// SS7 mountain: banded grey-brown rock above the sand apron.
 		{
+			// ── SS7 山区：高于沙地裙（12..55m 渐显）的灰褐条带山岩 ──
 			const float W = (1.f - SS(130.f, 380.f, D[6])) * SS(12.f, 55.f, H);
 			if (W > 0.f)
 			{
@@ -655,21 +769,25 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		}
 		// SS8 maze dunes: golden.
 		{
+			// ── SS8 沙丘迷宫：金色沙 ──
 			const float W = 1.f - SS(70.f, 190.f, D[7]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.82f + 0.08f * N1, 0.60f + 0.06f * N1, 0.28f + 0.03f * N2, 1.f), W * 0.85f);
 		}
 		// SS9 gravel shelf: grey crushed stone.
 		{
+			// ── SS9 砾石台地：灰色碎石 ──
 			const float W = 1.f - SS(70.f, 180.f, D[8]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.42f + 0.08f * N3, 0.395f + 0.07f * N3, 0.36f + 0.06f * N3, 1.f), W * 0.9f);
 		}
 		// SS10 city shelf: packed pale paving base.
 		{
+			// ── SS10 城市段：浅色压实铺装基底 ──
 			const float W = 1.f - SS(100.f, 215.f, D[9]);
 			if (W > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.66f + 0.05f * N2, 0.56f + 0.04f * N2, 0.42f + 0.03f * N1, 1.f), W * 0.85f);
 		}
 		// Rim mountains: dark rock around the full 40 km map edge.
 		{
+			// ── 40km 地图外缘山墙：max(|lx|,|ly|) 在 17..19.7km 处渐变为深色岩石（海岸线外侧除外）──
 			const float Edge = FMath::Max(FMath::Abs(LX), FMath::Abs(LY));
 			const float BW = SS(17000.f, 19700.f, Edge) * SS(-280.f, 140.f, CoastD);
 			if (BW > 0.f) Col = FMath::Lerp(Col, FLinearColor(0.31f + 0.07f * N1, 0.24f + 0.05f * N1, 0.185f + 0.04f * N2, 1.f), BW * 0.9f);
@@ -679,6 +797,7 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		{
 			float DRoute = D[0];
 			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DRoute = FMath::Min(DRoute, D[K]);
+			// ── 内陆砂岩山体/高崖：近处（距所有路线 ≥75..170m、非盐盆/城区、高度≥16..40m）与远处（高度≥72..145m）的赭红岩层 ──
 			const float NearRouteW = 1.f - SS(2200.f, 4800.f, DRoute);
 			const float NearRock = SS(16.f, 40.f, H) * (1.f - SS(125.f, 195.f, D[5])) * (1.f - SS(100.f, 215.f, D[9])) * SS(75.f, 170.f, DRoute) * NearRouteW;
 			const float FarRock = SS(72.f, 145.f, H) * 0.95f;
@@ -694,12 +813,14 @@ inline 	FLinearColor SinaiColorCore(const FSinaiGeom& G, float LX, float LY, flo
 		{
 			float DAll = D[0];
 			for (int32 K = 1; K < FuelConst::SinaiStageCount; ++K) DAll = FMath::Min(DAll, D[K]);
+			// ── 贴路灰尘路肩：距任一路线 9..30m 内叠加 55% 的浅灰尘土色 ──
 			const float TM = 1.f - SS(9.f, 30.f, DAll);
 			Col = FMath::Lerp(Col, FLinearColor(0.68f + 0.06f * N2, 0.53f + 0.05f * N2, 0.35f + 0.04f * N1, 1.f), TM * 0.55f);
 		}
 		return FLinearColor(FMath::Clamp(Col.R, 0.f, 1.f), FMath::Clamp(Col.G, 0.f, 1.f), FMath::Clamp(Col.B, 0.f, 1.f), 1.f);
 	}
 
+// 西奈地表颜色入口（本地米坐标）：计算 10 段折线距离后委托 SinaiColorCore
 inline 	FLinearColor SinaiColorM(float LX, float LY, float H)
 	{
 		const FSinaiGeom& G = SinaiGeom();
@@ -708,6 +829,12 @@ inline 	FLinearColor SinaiColorM(float LX, float LY, float H)
 		return SinaiColorCore(G, LX, LY, H, D);
 	}
 
+// ----------------------------------------------------------------------------
+// 函数：SinaiGripM
+// 作用：西奈各赛段的抓地系数（米坐标）：先查 10 段距离找最近赛段，路面内取该赛段基准抓地
+//   StageGrip[10]（SS1 高速 1.08、SS6 盐盘 1.03、SS10 城市 1.08，其余沙地 0.90–0.96）；
+//   超出路面（从 0.85×半宽过渡到半宽+5m）向 0.87 衰减；海岸线外（CoastD<5m）再向 0.80 过渡（湿沙更滑）。
+// ----------------------------------------------------------------------------
 inline 	float SinaiGripM(float LX, float LY)
 	{
 		const FSinaiGeom& G = SinaiGeom();
@@ -723,6 +850,7 @@ inline 	float SinaiGripM(float LX, float LY)
 		return Grip;
 	}
 
+// 西奈路面遮罩（米坐标）：距最近赛段中心线 < 半宽 为 1，半宽..半宽+6m 内平滑衰减到 0
 inline 	float SinaiMaskM(float LX, float LY)
 	{
 		const FSinaiGeom& G = SinaiGeom();
@@ -736,6 +864,12 @@ inline 	float SinaiMaskM(float LX, float LY)
 
 	// Distance (m) to the actual Catmull-Rom racing curve of stage K (16 sub-steps per control span, exactly the
 	// samples FFuelTracks drives on). Used where a terrain feature must hug the racing line precisely (SS3 canyon).
+// ----------------------------------------------------------------------------
+// 函数：CurveDistToStageM
+// 作用：求点到第 K 赛段“实际 Catmull-Rom 竞速曲线”的最短距离（米）。
+// 说明：每两个控制点间按 16 等分细分（与 FFuelTracks 采样一致），逐小段做点到线段投影取最小，
+//   精度足以让 SS3 峡谷红岩贴住赛车实际走线（折线距离误差可达数米）。
+// ----------------------------------------------------------------------------
 inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY)
 	{
 		const FSinaiStageGeom& St = G.Stages[K];
@@ -766,6 +900,13 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 	// Binary layout v2 (2026-12-22): char[4]="FSHR", int32 version=2, int32 N (4097), float stepCm (976.5625),
 	// int32 heights[N*N] in cm (real Copernicus DEM + Gaea tiles reach 1200 m, beyond int16 cm range).
 	// Row 0 = south (ly = -20000 m), column 0 = west (lx = -20000 m).
+	// ============================================================================
+	// 西奈烘焙高度场（Content/Data/SinaiHeight.bin）
+	// 二进制布局：char[4]="FSHR"、int32 version（1=int16 厘米 / 2=int32 厘米）、int32 N（网格边长，v2=4097）、
+	//   float stepCm（格距，约 976.5625cm = 9.77m），随后 N×N 个高度（厘米）；
+	//   行 0 = 最南（ly=-20000m），列 0 = 最西（lx=-20000m）。数据来源：真实 Copernicus DEM + Gaea 侵蚀分块。
+	// 字段：bTried 是否已尝试加载（只尝试一次，失败则保持空并记录错误日志）；Num 节点边长；StepCm 格距；H 高度数组。
+	// ============================================================================
 	struct FSinaiHeightField
 	{
 		bool bTried = false;
@@ -773,6 +914,8 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 		float StepCm = 0.f;
 		TArray<int32> H;
 
+		// 惰性加载高度场文件：检查文件头 "FSHR"、版本 1/2、网格尺寸与字节数，v2 直接 memcpy int32，v1 从 int16 扩展成 int32；
+		// 任一步失败都会 UE_LOG(Error) 并在后续查询中返回 0 高度。
 		void Ensure()
 		{
 			if (bTried) return;
@@ -795,6 +938,7 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			FMemory::Memcpy(&Ver, &Raw[4], 4);
 			FMemory::Memcpy(&GridN, &Raw[8], 4);
 			FMemory::Memcpy(&InStep, &Raw[12], 4);
+			// ── 校验负载长度：头部 16 字节 + N×N×(v2:4 字节 / v1:2 字节) ──
 			const int64 Need = 16 + static_cast<int64>(GridN) * GridN * (Ver == 2 ? 4 : 2);
 			if ((Ver != 1 && Ver != 2) || GridN < 2 || static_cast<int64>(Raw.Num()) < Need)
 			{
@@ -804,6 +948,7 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			Num = GridN;
 			StepCm = InStep;
 			H.SetNumUninitialized(GridN * GridN);
+			// ── 按版本解码高度数组：v2 为 int32 厘米（可达 1200m+），v1 为 int16 ──
 			if (Ver == 2)
 			{
 				FMemory::Memcpy(H.GetData(), &Raw[16], static_cast<SIZE_T>(GridN) * GridN * 4);
@@ -817,12 +962,20 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 		}
 	};
 
+// 返回进程级唯一的高度场单例
 inline 	FSinaiHeightField& SinaiField()
 	{
 		static FSinaiHeightField F;
 		return F;
 	}
 
+// ----------------------------------------------------------------------------
+// 函数：SinaiGridCmImpl
+// 作用：在 4097×4097 细高度场网格上，对世界坐标 (X,Y) 做“三角面”插值得到高度（厘米）。
+// 说明：把 (X,Y) 换算为浮点格坐标 (FX,FY)，取所在格四角 ZA/ZB/ZC/ZD；
+//   以对角线 B(IX+1,IY)—C(IX,IY+1) 把格子分成两个三角形（U+V≤1 取左下三角，否则右上三角），
+//   在对应三角形平面内线性插值；越界坐标夹到网格内。
+// ----------------------------------------------------------------------------
 inline 	float SinaiGridCmImpl(float X, float Y)
 	{
 		FSinaiHeightField& F = SinaiField();
@@ -840,6 +993,7 @@ inline 	float SinaiGridCmImpl(float X, float Y)
 		const float U = FX - IX;
 		const float V = FY - IY;
 		const int32* G = F.H.GetData();
+		// ── 取格子四角高度（ZA 左下、ZB 右下、ZC 左上、ZD 右上）──
 		const float ZA = static_cast<float>(G[IY * F.Num + IX]);
 		const float ZB = static_cast<float>(G[IY * F.Num + IX + 1]);
 		const float ZC = static_cast<float>(G[(IY + 1) * F.Num + IX]);
@@ -852,6 +1006,14 @@ inline 	float SinaiGridCmImpl(float X, float Y)
 	// the 4097^2 height field, 19.5 m cells, diagonal B(IX+1,IY) -> C(IX,IY+1)). Every ground-hugging element — vehicle
 	// physics, road ribbon, verge strips, aprons, sidewalks, props and particles — samples THIS so nothing sinks into
 	// or floats above the visible triangles (the fine bilinear field differs from the triangles by up to +-45 cm / 1.5 m).
+// ----------------------------------------------------------------------------
+// 函数：SinaiCoarseGridCmImpl
+// 作用：返回“实际渲染的西奈地形三角面”高度（厘米）。
+// 原理：BuildTerrain 只取细网格的偶数节点（2049² 顶点，格距约 19.5m，单元格对角线 B→C），
+//   本函数把 (X,Y) 映射到粗格，采样四角原始细网格节点 ZA/ZB/ZC/ZD 后做与渲染一致的三角插值。
+// 说明：若高度场不是 2×(粗格数)+1 的尺寸（数据不匹配）则回退到细网格插值 SinaiGridCmImpl。
+//   车辆物理、路面带、路肩、摆件、粒子全部用此高度，避免与可见三角面相差 ±45cm~1.5m 而穿模/悬浮。
+// ----------------------------------------------------------------------------
 inline 	float SinaiCoarseGridCmImpl(float X, float Y)
 	{
 		FSinaiHeightField& F = SinaiField();
@@ -872,6 +1034,7 @@ inline 	float SinaiCoarseGridCmImpl(float X, float Y)
 		const float V = FY - IY;
 		const int32* G = F.H.GetData();
 		const int32 S = F.Num;
+		// ── 粗格四角对应细网格下标 (2·IX, 2·IY)，即渲染顶点实际使用的高度 ──
 		const int32 X0 = IX * 2, Y0 = IY * 2;
 		const float ZA = static_cast<float>(G[Y0 * S + X0]);
 		const float ZB = static_cast<float>(G[Y0 * S + X0 + 2]);

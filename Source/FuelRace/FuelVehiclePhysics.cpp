@@ -1,3 +1,51 @@
+// ============================================================================
+// 文件：FuelVehiclePhysics.cpp
+// 所属模块：载具物理（AFuelVehicle::SimulateStep 单步车辆动力学解算 + AFuelVehicle::Tick 每帧驱动/状态机/遥测）
+// 文件职责：
+//   一、SimulateStep(Dt) —— 纯物理积分子步（Tick 每帧固定切 3 步，本文件不涉及渲染与输入采集）：
+//     1. 调校解码：把 FVehicleTuning（P16 车库手动调校，默认 0.5 归一化=原厂值）乘到质量/动力/氮气/极速/转向/抓地/
+//        弹簧刚度/阻尼/自由长上；初始化合力（重力）与合力矩。
+//     2. 转向：最大锁角随速度从 36° 线性过渡到 11.5°（0.62 次幂衰减），悬空时效力 45%；转向角 = 平滑输入×锁角×调校。
+//     3. 油门/刹车/倒车仲裁：前进中踩刹车→制动；刹车踩到底且无油门→倒车（-0.55）；控制禁用时强制满刹车。
+//     4. AI 限速：AI 车手按技能把极速压到 68%~72%，玩家 100%（P23 玩家极速提到 300km/h 后保持 AI 约 215 的节奏）；
+//        氮气状态额外 ×1.10。
+//     5. P23 自动变速箱：按档位齿比上限 TopFrac 判升档（>UpShiftR）与降档（<DownShiftR，滞回），换挡有 ShiftCutS 的扭矩
+//        切断与方向标记；GearRatio 为当前档位转速占比 0..1。
+//     6. 驱动加速度：前进档加速度 = 引擎加速度×档位扭矩系数 Mul×Envelope(1-r²)×换挡切断×油门；
+//        (1+0.06×引擎升级)×(1-0.22×车损) + 氮气附加（×(1+0.14×氮气升级)）；倒车 -60%；松油门时按档位施加发动机制动。
+//     7. 四轮循环（I=0..3，前轮 0/1 后轮 2/3）：锚点=轴距/轮距变换到世界；地面高度/法线来自 FFuelTerrain；加 SlabBump（P28
+//        片状岩石瞬时颠簸）；算悬挂压缩、接地判定、悬挂长度；接地方位切平面上的前进/侧向速度；
+//        - 弹簧+两级渐进阻尼（P23/P26）：拐点 0.90m/s 之上只透传 35%（压缩 100%、回弹 150%）+ 最后 18% 行程渐进辅助弹簧
+//          ×2.4 + 单轮载荷上限（默认 2.6g，避免过坎弹飞）；
+//        - 侧向力：-VLat×侧向刚度（7.8×质量），夹在 μ×Fz（手刹时后轮 μ×0.4 漂移）；
+//        - 纵向力：驱动 24%/26% 前后分配（手刹时后轮无驱动）、制动力前 30%/后 20%、手刹 18%、滚阻；
+//        - 汇总轮力与绕质心力矩累加进合力/合力矩。
+//     8. 防倾杆（≥2 轮接地）：滚转超过 0.055rad 死区后施加回正刚度与阻尼（按接地轮数 7.5/3.5 阻尼）。
+//     9. 俯仰稳定（PitchFix 开关）：接地时俯仰阻尼（+可选死区姿态弹簧）；腾空时朝落点地形法线自动调平（AirK/AirC）。
+//    10. 空气阻力：系数按 质量×引擎加速度/TopSpeed² 标定，使极速收敛到规格值（P23 按 300km/h 重新标定）。
+//    11. 车底 8 探针护板（skid plates）：非常硬的弹簧（5200×M）+阻尼（150×M）+最多 10g 力 + 刮擦摩擦，防车身骑坡/扎沙。
+//    12. 积分：线速度/位置（叠加沙暴风场加速度 WindAccelM）；角速度按机体系惯量张量（Roll/Pitch/Yaw 惯量）积分，
+//        地面阻尼 1.15、空中 0.35，角速度上限 6rad/s，接地时 PitchFix.RateCap 限制俯仰角速度；四元数积分旋转。
+//    13. 车体中心不得低于地面 +0.34m（轻微反弹）；随后 2 轮“积分后穿地钳制”：用最终姿态重算 8 探针，把车身整体抬出地面
+//        直到全部探针在地表之上（残差记入 QaMaxBodyPenCm）。
+//    14. 场地硬边界：西奈地图内用 SinaiPlayHalf（以 SinaiOriginX 为中心）反弹，否则旧地图 PlayHalf 反弹（速度反向×0.25）。
+//    15. 场景碰撞：调用 AFuelWorld::ResolveVehicleCollisions（静态碰撞体推开并回弹、撞到触发 CameraShake；可撞飞小物件计
+//        QaKnockHits/QaMaxImpactMps；玩家实撞输出 [P25QA] PlayerHit 日志）；再对可碾压散布物调用 ResolveCrushables（草/
+//        碎石/小灌木/小石→轻减速+镜头震动），片状岩石不飞但给最近车轮 SlabBump 颠簸（P28）。
+//   二、Tick(DeltaSeconds) —— 每帧入口：
+//     - dt 夹在 0.1ms..45ms；车辆单独画质变化时实时重应用（P27）；展厅模式只更新姿态/镜头/音频/车灯并复位仪表状态；
+//     - 输入：AI/自动驾驶 → UpdateAIInput，否则 ReadPlayerInput；右摇杆视角（PadLookX→CamLookYawDeg ±115°，松开回中）；
+//     - 冻结时清零输入；否则把转向/油门/刹车向目标平滑（转向速率 AI 8.0/玩家 11.0）；
+//     - 氮气：需控制启用、未冻结、按住氮气、油门>0.1 且余量>0.5；消耗 23/s，否则回充 8/s 到 MaxBoost；冻结不消耗不回充；
+//     - 未冻结时跑 3 个 SimulateStep 子步，衰减 SlabBump，记录俯仰 QA 峰值、极速/滞空峰值；
+//     - 遥测：前向速度/SpeedKmh/侧滑 SlipAmount；引擎转速由档位比+油门+氮气合成；生物群系/赛道遮罩/积雪→当前区域与
+//       地表名称（本地化）；腾空计时与落地记录；翻车计时（车顶朝下 2.1s 玩家/1.15s AI 触发 RecoverToTrack）；卡死计时
+//       （玩家油门/刹车但速度<1.15m/s 判卡住，AI 超 3.2s 自动恢复）；逆行检测相对下一控制点（偏移 >60m 且夹角>110° 累计
+//       1.4s）；最后 SetActorLocationAndRotation 同步外观。
+//     - 冻结分支：不推进模拟但保留动量，继续上报真实车速（P23 修复“打开菜单车速归零”）。
+//     - 帧末：UpdateVisuals / UpdateCamera / UpdateAudio / UpdateHeadlights，并衰减 CameraShakeTime。
+// ============================================================================
+
 #include "FuelVehicle.h"
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
@@ -21,6 +69,12 @@
 #include "Misc/CommandLine.h"
 #include "FuelVehicleInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::SimulateStep
+// 作用：车辆动力学单子步（详见文件头“一、SimulateStep”15 条）：输入转向/油门/刹车状态已在 Tick 中平滑好，本函数负责
+//   转向锁角、自动换挡、驱动力、四轮弹簧阻尼/轮胎力、防倾杆、俯仰稳定、风阻、底部护板、积分、穿地钳制、场地边界与场景碰撞。
+// 参数：Dt —— 子步时长（秒，Tick 中为帧时长/3）
+// ----------------------------------------------------------------------------
 void AFuelVehicle::SimulateStep(float Dt)
 {
 	const FVehicleSpec& Spec = GetSpec();
@@ -28,6 +82,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const FVector BodyRight = RotQ.GetRightVector();
 
 	// P16: garage tuning modifiers decoded once per step (all default to the stock spec values at 0.5 norm).
+	// ── P16 调校系数解码一次（默认 0.5 归一化即原厂规格）：质量/动力/氮气/极速/转向/抓地/弹簧刚度/阻尼/自由长 ──
 	const float TuneMass = Spec.Mass * Tuning.MassScale;
 	const float TuneEngineAccel = Spec.EngineAccel * Tuning.Power;
 	const float TuneBoostAccel = Spec.BoostAccel * Tuning.Boost;
@@ -38,20 +93,25 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const float TuneSpringC = Spec.SpringC * Tuning.SpringCDamp;
 	const float TuneRestLen = Spec.RestLength + Tuning.RideHeightCm * 0.01f;
 
+	// ── 本子步合力（初始为重力）与绕质心合力矩 ──
 	FVector ForceSum(0.f, 0.f, -9.81f * TuneMass);
 	FVector TorqueSum = FVector::ZeroVector;
 
 	FVector Fwd2D(BodyFwd.X, BodyFwd.Y, 0.f);
 	if (!Fwd2D.Normalize()) Fwd2D = FVector::ForwardVector;
+	// ── 车身水平前向速度（m/s，带符号：负值=倒车），后面转向衰减/换挡/刹车仲裁都用它 ──
 	const float SpeedAlong = FVector::DotProduct(VelM, Fwd2D);
 
 	const float SpeedAbs = FMath::Abs(SpeedAlong);
 	// P26 ("让车辆转弯更容易些"): more lock (34 -> 36 deg), keeps steering effort at speed (7.5 -> 11.5 deg at top speed)
 	// and a gentler fall-off exponent (0.7 -> 0.62) so hairpins are still steerable at 100+ km/h.
+	// ── P26 更易转弯：最大锁角 34°→36°、高速保留 11.5°、速度衰减指数 0.7→0.62，使 100+km/h 发卡弯仍可转；乘转向调校 ──
 	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(36.f, 11.5f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.62f))) * TuneHandling;
+	// ── 实际前轮转角：平滑输入×最大锁角，四轮腾空时效力降为 45%（不能凭空转向）──
 	SteerAngleRad = SteerSmoothed * SteerMaxRad * (NumGrounded > 0 ? 1.f : 0.45f);
 
 	// Throttle / brake / reverse arbitration
+	// ── 油门/刹车/倒车仲裁：前进中踩刹车→制动；倒车中踩油门→先制动；刹车踩到底且基本无油门→倒车；控制禁用时强制满刹车 ──
 	float DriveCmd = 0.f;
 	float BrakeCmd = 0.f;
 	const float Th = bControlsEnabled ? ThrottleSmoothed : 0.f;
@@ -74,13 +134,16 @@ void AFuelVehicle::SimulateStep(float Dt)
 
 	// P23: AI rivals keep their pre-P23 pace (the player's top speed went to 300 km/h; the AI envelope is scaled to ~215
 	// so the rally stays racy without the bots overshooting every bend).
+	// ── P23：AI 按技能系数（0.68..0.72）压低极速，玩家 1.0（极速已提升到 300km/h）──
 	const float AISpeedScale = bAIControlled ? FMath::Lerp(0.68f, 0.72f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f)) : 1.f;
+	// ── 当前有效极速 = 规格极速×调校×AI 系数×氮气加成(1.10) ──
 	const float TopSpeed = TuneTopSpeed * AISpeedScale * (bBoosting ? 1.10f : 1.f);
 
 	// ---- P23: automatic gearbox state machine ------------------------------------------------------------
 	// Runs on forward speed: shift up near the redline of the current gear while on throttle, and drop a gear as
 	// soon as the car falls below 42 % of the gear below's rpm band (engine braking / braking into a corner).
 	{
+		// ── P23 自动变速箱状态机：换挡冷却 GearShiftT 归零后，前进油门中速度超过当前档上限×UpShiftR 则升档（切扭矩 ShiftCutS），低于降档阈值×DownShiftR 则降档（更短切断）；下面再把速度换算为当前档转速比 GearRatio（0..1）──
 		const float VRef = FMath::Max(TopSpeed, 1.f);
 		const float SpeedPos = FMath::Max(SpeedAlong, 0.f);
 		if (GearShiftT <= 0.f)
@@ -99,6 +162,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 		}
 		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
+		// ── 当前档转速占比 0..1（驱动包络与引擎转速表都基于它）──
 		GearRatio = FMath::Clamp(SpeedPos / FMath::Max(VRef * FuelGear::TopFrac[Gi], 1.f), 0.f, 1.f);
 	}
 
@@ -108,8 +172,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
 		// Per-gear torque curve: strong at low rpm in a short gear, fading toward that gear's redline, then the
 		// up-shift drops the rpm back down and the next gear pulls again.
+		// ── 每档扭矩曲线：低档低速扭矩强，接近红线 Envelope 衰减到 0（升档后转速回落、下一档重新拉起来）；换挡冷却期 ×ShiftCutTorque ──
 		const float Envelope = FMath::Max(0.f, 1.f - GearRatio * GearRatio);
 		const float ShiftCut = GearShiftT > 0.f ? FuelGear::ShiftCutTorque : 1.f;
+		// ── 转向输入先乘灵敏度并夹紧；驾驶辅助开启且踩油门时，高速下把转向输入轻度压缩（最高 0.78 倍），键盘玩家更稳 ──
 		InSteer = FMath::Clamp(InSteer * TunedSens, -1.f, 1.f);
 		// Drive assist: gently tames full-lock steering at speed for keyboard players (off = raw steering).
 		if (bAssist && InThrottle > 0.1f)
@@ -117,11 +183,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 			const float Sp = FMath::Clamp(VelM.Size() / 50.f, 0.f, 1.f);
 			InSteer *= FMath::Lerp(1.f, 0.78f, Sp);
 		}
+		// ── 引擎加速度：AI 按技能插值 0.86..1.0；玩家 ×(1+0.06×引擎升级)×(1-0.22×车损)；氮气时再加 BoostAccel×(1+0.14×氮气升级)；最后乘档位扭矩 Mul×包络×换挡切断×油门开度 → DriveAccel ──
 		const float Eng = TuneEngineAccel * (bAIControlled ? FMath::Lerp(0.86f, 1.0f, Skill) : (1.f + 0.06f * UpgEngine) * (1.f - 0.22f * Damage)) + (bBoosting ? TuneBoostAccel * (bAIControlled ? 1.f : 1.f + 0.14f * UpgNitro) : 0.f);
 		DriveAccel = Eng * FuelGear::Mul[Gi] * Envelope * ShiftCut * DriveCmd;
 	}
 	else if (DriveCmd < 0.f)
 	{
+		// ── 倒车驱动：倒车极速为正向的 40%，加速度按 (1-比²) 衰减并 ×2 补偿倒车档短齿比 ──
 		const float RevRatio = FMath::Clamp(-SpeedAlong / (TuneTopSpeed * 0.40f), 0.f, 1.25f);
 		DriveAccel = -TuneEngineAccel * 0.60f * (1.f - RevRatio * RevRatio) * (-DriveCmd) * 2.f;
 	}
@@ -130,12 +198,15 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// Off-throttle engine braking: short gears brake the car noticeably, top gear just trickles down. This
 		// replaces the old oversized aero drag that was only there to cap the top speed.
 		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
+		// ── 松油门发动机制动：低档制动力明显、高档轻微，替代旧版为压极速而设的过大空气阻力（直接扣到合力上）──
 		const float EngBrake = TuneEngineAccel * 0.085f * FuelGear::Mul[Gi] * (0.55f + GearRatio);
 		ForceSum -= Fwd2D * (TuneMass * EngBrake);
 	}
 
+	// ── 车辆当前世界坐标（米→厘米，地形查询接口用 cm）──
 	const float PosXcm = PosM.X * 100.f;
 	const float PosYcm = PosM.Y * 100.f;
+	// ── 地面抓地系数 = 地形 Grip（沙地/岩石/盐碱等）×调校×（玩家：轮胎升级×(1+0.05×等级)，辅助+5%）──
 	const float TerrainGrip = FFuelTerrain::GripAt(PosXcm, PosYcm) * TuneGrip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f));
 	float WeatherGrip = 1.f;
 	if (AFuelGameMode* GM = GetWorld()->GetAuthGameMode<AFuelGameMode>())
@@ -143,8 +214,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 		WeatherGrip = GM->GetWeatherGrip();
 	}
 	const float SurfaceMu = TerrainGrip * WeatherGrip;
+	// ── 轮胎摩擦系数 μ = 1.46 × 地表抓地（P26 1.17→1.32 让车头咬地更愿意入弯；P28 提高抓地力 1.32→1.46）──
 	const float Mu = 1.46f * SurfaceMu; // P26: 1.17 -> 1.32, front tyres bite harder so the car turns in; P28: 1.32 -> 1.46 ("提高车辆抓地力")
 
+	// ── 四轮循环（0=左前 1=右前 2=左后 3=右后）：逐轮计算悬挂接地、弹簧阻尼载荷与轮胎纵向/侧向力，并累计合力与力矩 ──
 	int32 Grounded = 0;
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -180,7 +253,9 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 
 		// P28: flat slab rocks never move — the wheel rides up over the slab for a moment (suspension jolt)
+		// ── P28：片状岩石不移动，车轮压上去瞬间抬升地面高度（向该轮悬挂注入一次颠簸），下方衰减逻辑会把冲击抹平 ──
 		GroundZ += SlabBump[I];
+		// ── 悬挂几何：原始长度 = 锚点高度 - 地面高度 - 轮半径；压缩量 = 自由长 - 原始长；压缩>0 且锚点未低/高过阈值即接地；悬挂长度夹 0.06..自由长+0.14，记录轮底接地点 ──
 		const float RawSuspLen = AnchorW.Z - GroundZ - Spec.WheelRadius;
 		const float Compression = TuneRestLen - RawSuspLen;
 		const bool bContact = Compression > 0.f && (AnchorW.Z - GroundZ) < (TuneRestLen + Spec.WheelRadius) && AnchorW.Z > GroundZ - 0.25f;
@@ -215,16 +290,20 @@ void AFuelVehicle::SimulateStep(float Dt)
 		//   * softer progressive helper spring (4.5 -> 2.4 x K) and a lower single-wheel load ceiling (2.6 g);
 		//   * a longer, firmer damper knee: knee speed 0.55 -> 0.90 m/s, only 35 % blow-off above it (was 58 %);
 		//   * bump valving 100 % / rebound 150 % (rebound pulls the body back down quickly -> no secondary hop).
+		// ── P26 减震降弹跳：阻尼拐点 0.55→0.90 m/s，超过拐点只透传 35%（旧 58%）；压缩行程 100% / 回弹 150%（回弹更快把车身拉回，避免二次弹跳）──
 		const float KneeVel = 0.90f; // m/s: above this the damper is in blow-off
+		// ── 两级（渐进式）阻尼：拐点以下全阻尼（细碎颠簸/制动姿态受控），拐点以上 blow-off 只给 35%，尖石和重落地由减震器吸收而不是打到限位把车弹飞 ──
 		const float DampShape = FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.35f;
 		const float Damper = TuneSpringC * (VComp > 0.f ? 1.00f : 1.50f) * (VComp >= 0.f ? DampShape : -DampShape);
 		float Fz = TuneSpringK * CompClamped + Damper;
+		// ── 渐进式辅助弹簧：最后 18% 行程刚度逐渐 +2.4×K（软限位，取代旧版硬截断）；弹簧力 Fz = K×压缩 + 阻尼 ──
 		const float BumpStart = TuneRestLen * 0.82f;
 		if (CompClamped > BumpStart)
 		{
 			Fz += TuneSpringK * 2.4f * (CompClamped - BumpStart);
 		}
 		// Per-wheel load ceiling: a single crest bump can no longer launch the nose with an unlimited spring spike.
+		// ── 单轮载荷上限（默认 2.6g，可由 PitchFix 覆盖），弹簧尖峰无法再抬起车头；载荷夹 0..MaxWheelLoad 并记入 WheelLoad[I] ──
 		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 2.6f;
 		const float MaxWheelLoad = TuneMass * 9.81f * LoadCapG;
 		Fz = FMath::Clamp(Fz, 0.f, MaxWheelLoad);
@@ -245,6 +324,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		float MuWheel = Mu;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
 		const float MaxLat = MuWheel * Fz;
+		// ── 侧向轮胎力：-VLat×LatStiff，夹在 ±MaxLat(μ×Fz) 内（P26 5.8→7.2，P28 7.2→7.8 抓地更强）；手刹时后轮 μ×0.40 甩尾 ──
 		const float LatStiff = TuneMass * 7.8f; // P26: 5.8 -> 7.2; P28 (user: "提高车辆抓地力"): 7.2 -> 7.8
 		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
 
@@ -260,6 +340,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * Bias;
 		}
 
+		// ── 制动力：前 30%/后 20% 分配，最大 26×M×偏置×刹车量，且不超过“一个子步内停下”的力（+8N 下限），避免倒车 ──
 		if (BrakeCmd > 0.f)
 		{
 			const float Bias = bFront ? 0.30f : 0.20f;
@@ -275,9 +356,11 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 
 		// Rolling resistance keeps a stationary car planted and bleeds a little off-road speed.
+		// ── 滚动阻力：上限随 |VLong| 缩放（不会过冲反向），实际取 0.016×Fz+15N 与上限的较小值；保持静止车辆稳定并轻微削减非铺装速度 ──
 		const float RollCap = TuneMass * 0.25f * FMath::Abs(VLong) / FMath::Max(Dt, 1e-4f);
 		FLong -= FMath::Sign(VLong) * FMath::Min(RollCap, 0.016f * Fz + 15.f);
 
+		// ── 汇总单个车轮受力（法向 + 侧向 + 纵向）并累加到合力与绕质心力矩 ──
 		const FVector WheelForce = GN * Fz + WR2 * FLat + WF2 * FLong;
 		ForceSum += WheelForce;
 		TorqueSum += FVector::CrossProduct(R, WheelForce);
@@ -292,6 +375,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const FVector RightW = RotQ.GetRightVector();
 		const float SinRoll = FVector::DotProduct(RightW, GN0); // >0: right side dipped below the ground plane
 		const float RollExcess = FMath::Sign(SinRoll) * FMath::Max(0.f, FMath::Abs(SinRoll) - 0.055f);
+		// ── 防倾杆（≥2 轮接地）：车体相对地面法线的侧倾超过 0.055rad 死区才介入，回正刚度 = 侧倾惯量×60×调校；阻尼按接地轮数取 7.5/3.5×√调校 ──
 		const float RollRate = FVector::DotProduct(OmegaW, Fwd2D);
 		const float RollK = Spec.RollInertia * 60.f * Tuning.AntiRoll;
 		const float RollC = Spec.RollInertia * (Grounded >= 3 ? 7.5f : 3.5f) * FMath::Sqrt(Tuning.AntiRoll);
@@ -304,6 +388,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// into the ground. Airborne cars (dune launches, jumps) keep their full pitch freedom.
 	if (VehicleLocal::PitchFix().bEnabled)
 	{
+		// ── 俯仰稳定（PitchFix，开关由 VehicleLocal 控制）：与防倾杆对偶的纵轴稳定器，防止碎石/沙丘坎把车头甩上天或扎进地；腾空车辆保留完整俯仰自由度 ──
 		const VehicleLocal::FPitchFixParams& PF = VehicleLocal::PitchFix();
 		const FVector RightAxis = RotQ.GetRightVector();
 		const float PitchRate = FVector::DotProduct(OmegaW, RightAxis);
@@ -339,6 +424,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 
 	// Aerodynamic drag tuned so the envelope + drag converge around the spec top speed (P23: calibrated for the
 	// 300 km/h top gear; off-throttle deceleration now comes mostly from engine braking above).
+	// ── 空气阻力：DragCoeff = M×引擎加速度/TopSpeed²，使动力包络与风阻在规格极速附近收敛（P23 已按 300km/h 标定）；松油门减速主要由上面发动机制动承担 ──
 	const float Speed3D = VelM.Size();
 	if (Speed3D > 0.05f)
 	{
@@ -363,6 +449,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 			FVector(Fx2, -SideHalf, BottomZ), FVector(Fx2, SideHalf, BottomZ),
 			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
 			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
+		// ── 车底护板探针（8 个：前后端中点、前后轴两侧、车侧中段两侧；位于轮底面之上 6cm，正常悬挂行程不触发）：K=5200×M、C=150×M、最大 10g；穿透时加法向力并绕质心产生力矩，接触时再叠加 7×M 的地面刮擦摩擦 ──
 		const float ProbeK = TuneMass * 5200.f;
 		const float ProbeC = TuneMass * 150.f;
 		const float MaxProbeForce = TuneMass * 9.81f * 10.f;
@@ -393,11 +480,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 	}
 
 	// Integrate linear motion (external wind / vortex acceleration from the sandstorm engine, m/s^2)
+	// ── 线运动积分：a = 合力/质量 + 外部风场/龙卷风加速度（来自沙暴引擎），更新速度与位置 ──
 	const FVector Accel = ForceSum / TuneMass + WindAccelM;
 	VelM += Accel * Dt;
 	PosM += VelM * Dt;
 
 	// Integrate angular motion using the body-aligned inertia tensor
+	// ── 角运动积分：合力矩转到机体系，按 Roll/Pitch/Yaw 三轴惯量求角加速度；角速度按接地(1.15)/腾空(0.35)指数阻尼，上限 6rad/s；用轴角四元数积分姿态并归一化 ──
 	const FVector TorqueLocal = RotQ.UnrotateVector(TorqueSum);
 	const FVector AngAccLocal(TorqueLocal.X / Spec.RollInertia, TorqueLocal.Y / Spec.PitchInertia, TorqueLocal.Z / Spec.YawInertia);
 	const FVector AngAccW = RotQ.RotateVector(AngAccLocal);
@@ -405,6 +494,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const float AngDamp = Grounded > 0 ? 1.15f : 0.35f;
 	OmegaW *= FMath::Exp(-AngDamp * Dt);
 	if (OmegaW.SizeSquared() > 36.f) OmegaW = OmegaW.GetSafeNormal() * 6.f;
+	// ── 接地时俯仰角速度安全上限（PitchFix.RateCap）；空中翻滚不受限 ──
 	if (Grounded >= 2 && VehicleLocal::PitchFix().bEnabled && VehicleLocal::PitchFix().RateCap > 0.f)
 	{
 		// Safety cap on chassis pitch rate while the wheels are planted (airborne flips are untouched).
@@ -425,6 +515,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	}
 
 	// Chassis never sinks through the terrain; soft bounce if it bottoms out.
+	// ── 车体中心不得低于地表 +0.34m：触底时把 Z 抬回、向下速度反弹 12%、水平速度与角速度略衰减 ──
 	const float GroundHere = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
 	const float MinCenter = GroundHere + 0.34f;
 	if (PosM.Z < MinCenter)
@@ -473,11 +564,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 			OmegaW *= 0.88f;
 			ResidualPen = 0.f;
 		}
+		// ── 积分后二次穿地钳制：复用上面 8 个护板探针的本地坐标（BottomZ/侧半宽/前后 X），最多 2 轮：若最深穿透>4mm 则整车抬升该量、清零向下速度、角速度×0.88；残留穿透记入 QaMaxBodyPenCm 作为渲染可见的最大穿地量 ──
 		QaMaxBodyPenCm = FMath::Max(QaMaxBodyPenCm, ResidualPen * 100.f);
 		PosM.Z = FMath::Max(PosM.Z, MinCenter);
 	}
 
 	// Hard play-area boundary (inside the enclosing mountain wall / Sinai massif rim).
+	// ── 硬性可玩区边界：西奈地图以东经原点 ±SinaiPlayHalf 为界，其它地图用 ±PlayHalf；越界则拉回并把法向速度反向×0.25 ──
 	if (PosM.X > FuelConst::SinaiThresholdXCm * 0.01f)
 	{
 		const float OX = FuelConst::SinaiOriginXCm * 0.01f;
@@ -499,12 +592,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// Scene collision: solid colliders (terrain ridges, gantry legs, walls, grandstands, cliffs, trees...) push
 	// the car out and bounce it; knockable small props (water barriers, markers, flag poles, tire stacks, boards)
 	// are launched away and stop blocking the car.
+	// ── 场景碰撞：调用 AFuelWorld::ResolveVehicleCollisions（静态碰撞体推开回弹、可撞飞小道具被抛飞、触发镜头抖动与玩家碰撞日志）；随后在非 AI/非展厅/未冻结时调用 ResolveCrushables 碾平草丛/碎石/小灌木（轻微减速+镜头微震）──
 	if (AFuelGameMode* GM2 = GetWorld()->GetAuthGameMode<AFuelGameMode>())
 	{
 		if (AFuelWorld* W = GM2->World)
 		{
 			const float HalfW = Spec.TrackHalf + 0.10f;
 			const AFuelWorld::FFuelVehicleHit Hit = W->ResolveVehicleCollisions(PosM, VelM, OmegaW, RotQ, HalfW, Spec.FrontAxle, Spec.RearAxle, TuneMass);
+			// ── 静态碰撞命中：计 QaStaticHits、记录最大撞击速度、按冲击大小（>2m/s）设置 0.12..0.42s 镜头抖动；玩家 >1.5m/s 输出 [P25QA] PlayerHit 遥测日志 ──
 			if (Hit.bStaticHit)
 			{
 				++QaStaticHits;
@@ -518,6 +613,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 						Hit.HitCol, Hit.HitCenterCm.X, Hit.HitCenterCm.Y, Hit.HitCenterCm.Z, Hit.HitRadiusCm, Hit.HitZMinCm, Hit.HitZMaxCm);
 				}
 			}
+			// ── 可撞飞小道具（水马/路标/旗杆/轮胎堆/广告牌等）被撞飞：计 QaKnockHits、更新最大撞击速度、>3m/s 设 0.08..0.22s 镜头抖动 ──
 			if (Hit.bPropKnocked)
 			{
 				++QaKnockHits;
@@ -526,6 +622,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 			// P23: soft scatter (grass / gravel / low scrub / small rocks) gets flattened under the chassis.
 			// It never blocks the car — just a light scrub drag plus a faint chassis / camera rumble.
+			// ── P23 软性散布物（草/碎石/低灌木/小石）在车底被压平：不挡车，只给轻微阻力与车身/镜头微震；P26 传入侧滑速度与偏航角速度，转弯时碎石会被横向踢飞 ──
 			if (!bAIControlled && !bShowroom && !bFrozen)
 			{
 				// P26: pass the car's lateral slip + yaw rate so pebbles / gravel get flicked sideways when cornering
@@ -543,6 +640,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 					CameraShakeTime = FMath::Max(CameraShakeTime, 0.045f);
 				}
 				// P28: slab rocks (never flung / flattened) kick the suspension at the wheel nearest the touch point.
+				// ── P28 片状岩石（永不飞、永不压平）：按碰撞点相对车身的前后/左右方向选最近车轮，给该轮注入 0.06..0.15m 的 SlabBump（随车速增大，×0.8..1.2 随机）并设 0.05s 镜头抖动，模拟车轮被石板顶起的一下悬挂冲击 ──
 				for (int32 SI = 0; SI < SlabHits.Num(); ++SI)
 				{
 					const FVector D = SlabHits[SI] - PosM * 100.f;
@@ -558,14 +656,22 @@ void AFuelVehicle::SimulateStep(float Dt)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::Tick
+// 作用：车辆每帧主循环（详见文件头“二、Tick”）：dt 夹取 → 车辆画质热同步 → 展厅分支 → 输入采集/右摇杆视角 → 控制平滑 →
+//   氮气消耗/回充 → 3 个物理子步 → 遥测/仪表/翻车/卡死/逆行检测 → 同步 Actor 变换 → 外观/镜头/音频/车灯更新 → 抖动衰减。
+// 参数：DeltaSeconds —— 本帧时长（秒）
+// ----------------------------------------------------------------------------
 void AFuelVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const float Dt = FMath::Min(FMath::Max(DeltaSeconds, 0.0001f), 0.045f);
 
 	// P27: live-sync the vehicle-only quality tier when it was changed in the options menu.
+	// ── P27：选项菜单改动车辆单独画质后实时同步 ──
 	if (AppliedVehQuality != FFuelGraphics::GetVehicleQuality()) { ApplyVehicleQuality(); }
 
+	// ── 展厅模式：四轮悬挂取自由长、不接地，只同步位置/车轮外观，隐藏氮气火焰，仪表归零（转速怠速 0.12、1 档），不跑物理 ──
 	if (bShowroom)
 	{
 		ShowroomTime += Dt;
@@ -582,11 +688,13 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		return;
 	}
 
+	// ── 输入来源：AI/自动驾驶走 UpdateAIInput，玩家走 ReadPlayerInput（键盘/手柄写 InThrottle/InBrake/InSteer/PadLookX 等）──
 	if (bAIControlled || bAutoPilot) UpdateAIInput(Dt);
 	else ReadPlayerInput(Dt);
 
 	// P23: right-stick look-around yaw (smoothed; springs back to centre when the stick is released)
 	{
+		// ── P23 右摇杆水平看视野：目标偏航 ±115°，推杆时 9/s 逼近、松开时 5.5/s 回中；同时衰减换挡计时 GearShiftT ──
 		const float LookTarget = FMath::Clamp(PadLookX, -1.f, 1.f) * 115.f;
 		const float LookRate = FMath::Abs(PadLookX) > 0.05f ? 9.f : 5.5f;
 		CamLookYawDeg = FMath::FInterpTo(CamLookYawDeg, LookTarget, Dt, LookRate);
@@ -595,6 +703,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 
 	if (!bFrozen)
 	{
+		// ── 控制输入平滑（P26 转向齿条更快 7.0/8.5→8.0/11.0）：转向 8.0(AI)/11.0(玩家)、油门 9、刹车 12 的指数逼近 ──
 		const float SteerRate = (bAIControlled || bAutoPilot) ? 8.0f : 11.0f; // P26: faster steering rack (was 7.0 / 8.5)
 		SteerSmoothed = FMath::FInterpTo(SteerSmoothed, InSteer, Dt, SteerRate);
 		ThrottleSmoothed = FMath::FInterpTo(ThrottleSmoothed, InThrottle, Dt, 9.f);
@@ -607,6 +716,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		SteerSmoothed = ThrottleSmoothed = BrakeSmoothed = 0.f;
 	}
 
+	// ── 氮气状态：需控制启用+未冻结+按住氮气+油门>0.1+余量>0.5；激活时每秒消耗 23，否则每秒回充 8 到 MaxBoost ──
 	const bool bWantBoost = bControlsEnabled && !bFrozen && bInBoost && InThrottle > 0.1f && BoostMeter > 0.5f;
 	bBoosting = bWantBoost;
 	if (bBoosting)
@@ -620,6 +730,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 
 	if (!bFrozen)
 	{
+		// ── 物理固定 3 子步积分（提升高速碰撞稳定性）；随后让 SlabBump 以 1.1/s 衰减（约 0.1s 消退，一块石板只颠一下）──
 		const int32 Steps = 3;
 		const float SDt = Dt / static_cast<float>(Steps);
 		for (int32 S = 0; S < Steps; ++S) SimulateStep(SDt);
@@ -627,6 +738,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		for (int32 I = 0; I < 4; ++I) SlabBump[I] = FMath::Max(0.f, SlabBump[I] - Dt * 1.1f);
 
 		// QA telemetry: chassis pitch relative to the terrain plane under the car (wheelie / nose-dive magnitude).
+		// ── QA 遥测：车身相对车下地形平面的俯仰角（抬头/点头幅度）峰值与均值、俯仰角速度峰值，供 QA 报告评估稳定性 ──
 		if (NumGrounded >= 2)
 		{
 			const FVector GN0 = FFuelTerrain::NormalAt(PosM.X * 100.f, PosM.Y * 100.f);
@@ -648,9 +760,11 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		SlipAmount = FMath::Abs(FVector::DotProduct(VelM, Right2D));
 		const FVehicleSpec& Spec = GetSpec();
 		// P23: engine rpm follows the gearbox (saw-tooth across shifts) instead of raw road speed.
+		// ── P23 引擎转速跟随变速箱（换挡呈锯齿波）而非单纯路速：0.16 怠速 + 0.74×档位比 + 0.10×油门 + 0.08 氮气 ──
 		EngineRPM = FMath::Clamp(0.16f + GearRatio * 0.74f + ThrottleSmoothed * 0.10f + (bBoosting ? 0.08f : 0.f), 0.1f, 1.05f);
 
 		const float PX = PosM.X * 100.f, PY = PosM.Y * 100.f;
+		// ── 地表信息：生物群系名、赛道遮罩（>0.62 判定在赛道上）、积雪量→当前区域/地表显示名（本地化），并按规格/调校/地形计算 SurfaceGrip ──
 		const EFuelBiome Biome = FFuelTerrain::BiomeAt(PX, PY);
 		CurrentZone = FFuelTerrain::BiomeName(Biome);
 		const float TM = FFuelTerrain::TrackMaskAt(PX, PY);
@@ -664,6 +778,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		else if (Biome == EFuelBiome::Basalt) SurfaceName = FFuelLoc::T(TEXT("WET BASALT"));
 		else SurfaceName = FFuelLoc::T(TEXT("LOOSE SAND"));
 
+		// ── 腾空计时：四轮离地累计 AirborneTimer/AirTime；落地时若滞空>0.25s 记入 LastLanding ──
 		if (NumGrounded == 0)
 		{
 			AirborneTimer += Dt;
@@ -676,6 +791,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 			AirTime = 0.f;
 		}
 
+		// ── 翻车检测：车顶朝下（up.z<0.12）持续计时，超过阈值（玩家 2.1s / AI 1.15s）触发 RecoverToTrack 归位并计 Resets ──
 		if (RotQ.GetUpVector().Z < 0.12f) FlipTimer += Dt;
 		else FlipTimer = FMath::Max(0.f, FlipTimer - Dt * 2.5f);
 		const float FlipThreshold = bAIControlled ? 1.15f : 2.1f;
@@ -687,6 +803,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		}
 
 		const bool bTryingToMove = bControlsEnabled && (InThrottle > 0.3f || InBrake > 0.3f);
+		// ── 卡住检测：玩家踩油门/刹车但速度<1.15m/s 且未氮气时累计 StuckTimer；AI 超过 3.2s 自动 RecoverToTrack 脱困 ──
 		if (bTryingToMove && VelM.Size() < 1.15f && !bBoosting) StuckTimer += Dt;
 		else StuckTimer = 0.f;
 		if (bAIControlled && StuckTimer > 3.2f)
@@ -699,6 +816,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		// Wrong-way detection is relative to the active checkpoint target.
 		if (!bAIControlled && bControlsEnabled)
 		{
+			// ── 逆行检测：以当前检查点目标控制点为基准，距离>60m 且车头与目标方向夹角>110° 持续 1.4s 置 bWrongWay；否则计时回落 ──
 			const FVector AimCm = FFuelTracks::ControlPosCm(EventIdx, TargetControlIdx);
 			FVector ToC(AimCm.X - PX, AimCm.Y - PY, 0.f);
 			if (ToC.Size() > 6000.f && FVector::DotProduct(ToC.GetSafeNormal(), Fwd2D) < -0.35f)
@@ -730,6 +848,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::None);
 	}
 
+	// ── 帧末：更新车身/车轮外观与氮气火焰、镜头跟随、音频音量音高、车灯开关；递减镜头抖动计时 ──
 	UpdateVisuals(Dt);
 	UpdateCamera(Dt);
 	UpdateAudio(Dt);

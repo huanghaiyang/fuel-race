@@ -1,3 +1,30 @@
+// ============================================================================
+// 文件：FuelAutoDemoDrive.cpp
+// 所属模块：GameMode / 自动巡游实现（驾驶、比赛、测试类巡游：-AutoDemo 的各 AutoMode 驾驶相关流程）
+// 文件职责（每个函数对应一个 -AutoMode 编号的自动巡游，由 TickAutoDemo 分发，用 AutoStage/AutoPhase 状态机 + AutoStageTime 计时 + TakeShot 截图）：
+//   - AutoDemoRace（AutoMode=1 race）：跳过菜单直接 StartEvent(AutoEvent) 并启用玩家自动驾驶；比赛中每秒打印 P23 遥测日志（速度/档位/转速/
+//     碾压与撞击计数/赛段），-AutoShotEvery 定时截 Drive_NN，在 3/9.5/17/25 秒截 Auto_Race_01..04；超时 AutoRaceCaptureTime+1.6s 退出；
+//     进入 Results 时截 Auto_Race_Result 并延后 1.2s 退出。
+//   - AutoDemoFreeRide（AutoMode=2 free）：StartFreeRide 后自动驾驶，按时间线依次截 晴→沙暴→雷暴→暴雪 四张图（每次 CycleFreeRideWeather 后
+//     留 2.4~2.5s 让天气稳定），最后退出。
+//   - AutoDemoSinai（AutoMode=3 sinai）：0 号西奈 10 赛段拉力全程自动驾驶巡游：若翻转>1.2s 或卡住>2.6s 自动 RecoverToTrack 并计重置次数；
+//     每 2s 打印诊断日志（赛段/最近采样/坐标/速度/翻转/卡住/重置数）；延迟 AutoStartDelay 后截 SS01_Start；每当 RaceSeq 前进则 1.5s 后截
+//     SSxx_Stage；超时 AutoRaceCaptureTime（默认 430s）或进入 Results 截 SS10_Finish_Result 后退出。
+//   - AutoDemoPitch（AutoMode=6 pitch）：单赛段俯仰/稳定性测量：-AutoEvent 或 -PitchStage= 指定赛段（0..9），-PitchAtM= 指定赛段内米数瞬移点
+//     （默认 1.5% 处）；把玩家放到赛段入口、设置对应门目标与控制台脚本输入（油门全开、自动驾驶），Phase1 计时 16s：期间同样自动复位，
+//     5s/11s 各截 Pitch_Sxx_A/B；16s 后输出峰值/平均俯仰、峰值角速度、最大滞空、最高速度、最大车身穿透与重置数日志，再 0.35s 退出。
+//   - AutoDemoHit（AutoMode=7 hit）：碰撞 QA（4 个 Phase）：0/1 = 撞击 SS2 起点直道两侧的可撞护栏排（-16° 斜切驶入，2.8s 内截 Hit_A1_Barriers /
+//     Hit_A2_Knock 并记录撞击计数与撞倒物件数）；2/3 = 驶向 SS10 终点龙门架塔腿（静态碰撞体：沿终点直道切线在终点前 42m、右侧 11m 处起步），
+//     截 Hit_B1_Approach / Hit_B2_Impact，记录接触前后速度与静态撞击计数以验证停车/反弹；最后 0.4s 退出。
+//   - AutoDemoDayCycle（AutoMode=14 daycycle）：24 小时昼夜与天气巡游：8 个时刻表（06:05 日出、08:30 上午、12:30 正午、15:30 下午、
+//     17:05 黄金时刻、18:25 黄昏、21:00 夜晚、00:30 午夜城市）分别传送到指定赛段与位置、设时间、停 3.2s 截 Day_xxxx 图；完成后退出。
+//   - AutoDemoCelestial（AutoMode=23 cel）：P27 太阳/月亮 QA：6 个镜头表（17:00 面向太阳、17:00 背向太阳无晕影、12:30 正午太阳、18:15 日落、
+//     21:00 月亮、00:30 月亮）；每个镜头在 SS2 中点附近生成一台自由相机（FOV 76°）对准太阳/月亮/背离方向，隐藏 HUD 并暂停玩家，
+//     3.2s 后截 Cel_xxxx 图并打印太阳/月亮高度角日志；完成后退出。
+//   - AutoDemoWind（AutoMode=17 wind）：P6 风场/沙流探针：在 SS02 沙丘观景点（赛段 1 的 12% 处、赛段序号设 1）停住玩家，间隔 2.2s 连截
+//     Wind_A/B/C 三帧（配合 FR_WIND_BOOST 验证地形着色器的沙波纹流动、阵风层与飞沙条带在相机/车辆/HUD 不动时仍在动画）；完成后退出。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -46,10 +73,16 @@
 
 
 	// Direct race capture mode: skip menus, start the chosen event with autopilot.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoRace（AutoMode=1）—— 直接开赛截图巡游（详见文件头）：首次调用 StartEvent(AutoEvent) 并开玩家自动驾驶；比赛中每秒输出
+//   P23 遥测（速度/档位/转速/碾压/静态碰撞/撞倒/赛段/位置），按 -AutoShotEvery 定时截 Drive_NN，并在 3/9.5/17/25s 截 Auto_Race_01..04；
+//   超时退出；进入结算页截 Auto_Race_Result 后延 1.2s 退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoRace(float Dt)
 {
 	if (AutoStage == 0)
 	{
+		// ── Stage 0：直接开始指定赛事并启用自动驾驶，重置计时与截图序号 ──
 		StartEvent(AutoEvent);
 		if (Player) Player->SetAutoPilot(true);
 		AutoStage = 1;
@@ -62,6 +95,7 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 		AutoStageTime += Dt;
 		// P23 QA telemetry: speed / gear / rpm / crash + crush counters once a second.
 		{
+			// ── P23 QA 遥测：比赛中每秒打印一次 [FR-P23] 日志（时间、km/h、档位、转速比、碾压/静态/撞倒计数、赛段、位置）──
 			AutoStatB += Dt;
 			if (AutoStatB >= 1.f && Player)
 			{
@@ -73,6 +107,7 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 			}
 		}
 		// Debug: periodic drive screenshots (`-AutoShotEvery=<sec>`): Drive_NNN_SEC.
+		// ── 调试：-AutoShotEvery=<秒> 时定时截图 Drive_NN 并记录所在网格单元 ──
 		if (AutoShotEvery > 0.1f)
 		{
 			AutoShotEveryTimer += Dt;
@@ -86,12 +121,14 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 				TakeShot(FString::Printf(TEXT("Drive_%02d"), FMath::RoundToInt(AutoStageTime)));
 			}
 		}
+		// ── 固定时间点截图：Auto_Race_01..04 ──
 		static const float Times[4] = { 3.0f, 9.5f, 17.0f, 25.0f };
 		if (AutoShotIdx < 4 && AutoStageTime >= Times[AutoShotIdx])
 		{
 			TakeShot(FString::Printf(TEXT("Auto_Race_%02d"), AutoShotIdx + 1));
 			AutoShotIdx++;
 		}
+		// ── 超时（AutoRaceCaptureTime+1.6s）直接退出巡游 ──
 		if (AutoStageTime > AutoRaceCaptureTime + 1.6f)
 		{
 			ExitAutoDemo();
@@ -99,6 +136,7 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 	}
 	else if (Flow == EFuelFlow::Results)
 	{
+		// ── 进入结算流程：截 Auto_Race_Result，转入阶段 9，1.2s 后退出 ──
 		TakeShot(TEXT("Auto_Race_Result"));
 		AutoShotIdx++;
 		AutoStage = 9;
@@ -112,10 +150,16 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 }
 
 	// Free ride weather tour
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoFreeRide（AutoMode=2）—— 自由驾驶天气巡游（详见文件头）：StartFreeRide + 自动驾驶，按 AutoShotIdx 时间线交替
+//   “等待天气稳定（2.4~2.5s）→ 截图”与“切换下一天气并等 0.5s”；首图前额外留 4.2s 让引擎启动提示消失；依次截 Auto_Free_Clear /
+//   Sandstorm / Thunder / Blizzard，最后 1.4s 退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoFreeRide(float Dt)
 {
 	if (AutoStage == 0)
 	{
+		// ── Stage 0：进入自由驾驶并启用自动驾驶 ──
 		StartFreeRide();
 		if (Player) Player->SetAutoPilot(true);
 		AutoStage = 1;
@@ -127,6 +171,7 @@ void AFuelGameMode::AutoDemoFreeRide(float Dt)
 	{
 		AutoStageTime += Dt;
 		// Give the engine startup on-screen notices time to clear, and let each weather settle before the next cycle.
+		// ── 时间线各步：AutoShotIdx 0→1 截 Clear；随后奇数步切天气、偶数步等 2.4~2.5s 截 Sandstorm/Thunder/Blizzard；最终步 1.4s 后退出 ──
 		if (AutoShotIdx == 0 && AutoStageTime >= 4.2f)
 		{
 			TakeShot(TEXT("Auto_Free_Clear"));
@@ -177,6 +222,11 @@ void AFuelGameMode::AutoDemoFreeRide(float Dt)
 	return;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoSinai（AutoMode=3）—— 西奈 10 赛段自动驾驶全程巡游（详见文件头）：StartEvent(0) 并开自动驾驶、默认时长 430s；
+//   比赛中自动复位翻转/卡住车辆、每 2s 打诊断日志、开局 AutoStartDelay 后截 SS01_Start、每通过一个门 1.5s 后截 SSxx_Stage、超时退出；
+//   进入 Results 截 SS10_Finish_Result 并 1.5s 后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoSinai(float Dt)
 {
 	if (AutoStage == 0)
@@ -184,6 +234,7 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 		AutoEvent = 0;
 		StartEvent(0);
 		if (Player) Player->SetAutoPilot(true);
+		// ── Stage 0：开始 0 号西奈赛事并启用自动驾驶；未指定更长时长时默认 430s；AutoStartDelay=4.2s 让起跑画面稳定 ──
 		if (AutoRaceCaptureTime < 120.f) AutoRaceCaptureTime = 430.f;
 		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0; AutoLastSeq = 0; AutoStartDelay = 4.2f;
 		return;
@@ -198,6 +249,7 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 			const FVector RPM = Player->GetChassisWorldPosM();
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] sinai RESET seq=%d cell=%s pos=(%.0f,%.0f,%.0f) flipTime=%.2f stuckTime=%.2f spd=%.1f"),
 				Player->RaceSeq, *FFuelTerrain::SinaiGridNameCm(RPM.X * 100.f, RPM.Y * 100.f), RPM.X, RPM.Y, RPM.Z, Player->FlipTimer, Player->StuckTimer, Player->GetForwardSpeed());
+			// ── 自动复位：翻转>1.2s 或卡住>2.6s 时打印复位日志、输出附近碰撞体、RecoverToTrack 并重置计时与增加重置计数 ──
 			if (World) World->LogCollidersNear(FVector(RPM.X * 100.f, RPM.Y * 100.f, RPM.Z * 100.f), 1600.f);
 			Player->RecoverToTrack(true);
 			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
@@ -208,16 +260,19 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 		{
 			AutoDiagTimer = 2.f;
 			const FVector PM = Player->GetChassisWorldPosM();
+			// ── 每 2s 诊断日志：当前赛段、最近路线采样索引/总数、位置、速度、翻转/卡住计时、重置次数 ──
 			const int32 NS = FFuelTracks::NearestSampleIndex(0, FVector(PM.X * 100.f, PM.Y * 100.f, 0.f));
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] sinai diag seq=%d sample=%d/%d pos=(%.0f,%.0f,%.0f) spd=%.1f flip=%.1f stuck=%.1f resets=%d"),
 				Player->RaceSeq, NS, FFuelTracks::Get(0).Samples.Num(), PM.X, PM.Y, PM.Z,
 				Player->GetForwardSpeed(), Player->FlipTimer, Player->StuckTimer, Player->Resets);
 		}
+		// ── 起跑稳定后截 SS01_Start 图 ──
 		if (AutoShotIdx == 0 && AutoStageTime >= AutoStartDelay)
 		{
 			TakeShot(TEXT("SS01_Start"));
 			AutoShotIdx = 1;
 		}
+		// ── 通过新赛段门：若未到最后一个赛段，安排 1.5s 后截 SSxx_Stage（等通过画面稳定）──
 		if (Player->RaceSeq > AutoLastSeq)
 		{
 			AutoLastSeq = Player->RaceSeq;
@@ -227,6 +282,7 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 				AutoPendingShotTimer = 1.5f;
 			}
 		}
+		// ── 待截：倒计时结束即截图并清空名称 ──
 		if (AutoPendingShotTimer > 0.f)
 		{
 			AutoPendingShotTimer -= Dt;
@@ -237,12 +293,14 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 				AutoShotIdx++;
 			}
 		}
+		// ── 超时保护：记录超时日志并退出 ──
 		if (AutoStageTime > AutoRaceCaptureTime)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] Sinai tour timeout at seq=%d stageTime=%.1f"), Player->RaceSeq, AutoStageTime);
 			ExitAutoDemo();
 		}
 	}
+	// ── 完赛进入结算：截 SS10_Finish_Result，转阶段 9，1.5s 后退出 ──
 	else if (Flow == EFuelFlow::Results && AutoStage != 9)
 	{
 		AutoStage = 9;
@@ -260,6 +318,11 @@ void AFuelGameMode::AutoDemoSinai(float Dt)
 	// Sinai 10-stage autopilot tour: drive Event 0 end to end, one shot at the start grid and one whenever a gate is cleared.
 	// Pitch / stability measurement on one Sinai stage: -AutoMode=pitch -AutoEvent=<stage 0..9> [-NoPitchFix].
 	// Teleports the player to the stage entry, hands control to the QA autopilot for 16 s and logs peak/mean body pitch.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoPitch（AutoMode=6）—— 赛段俯仰/稳定性测量巡游（详见文件头）：Phase0 把玩家传送到指定赛段入口（-PitchStage / -PitchAtM），
+//   设定门目标、镜头标记与脚本油门+自动驾驶并重置 QA 统计；Phase1 计时 16s：自动复位翻转/卡住，5s 与 11s 各截一张 Pitch_Sxx_A/B，
+//   16s 后输出峰值/平均俯仰、峰值角速度、最大滞空、最高速度、最大穿透与重置数日志并清空脚本输入；Phase2 0.35s 后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoPitch(float Dt)
 {
 	if (AutoStage == 0)
@@ -270,9 +333,11 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 		return;
 	}
 	if (Flow != EFuelFlow::Racing || !Player) return;
+	// ── Phase 0：解析赛段/瞬移点，传送到赛段入口（默认 1.5% 处）并设置对应门目标与自动驾驶脚本输入 ──
 	if (AutoPhase == 0)
 	{
 		int32 Stage = AutoEvent;
+		// ── 读取 -PitchStage=（未给则用 -AutoEvent）并夹到 0..9 ──
 		FParse::Value(FCommandLine::Get(), TEXT("PitchStage="), Stage);
 		Stage = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
 		AutoPitchStage = Stage;
@@ -289,6 +354,7 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 		Player->SetControlsEnabled(true);
 		Player->PlaceOnGround(P.X, P.Y, Dir, true);
 		// Put the QA driver at the entry of this stage with the matching gate target so the autopilot follows the stage.
+		// ── 与赛段匹配的赛段序号和目标门，让自动驾驶沿该赛段行驶；重置 QA 统计 ──
 		Player->RaceSeq = Stage;
 		const int32 TargetGate = FFuelTracks::GateControl(0, Stage);
 		Player->SetTargetControl(TargetGate);
@@ -299,6 +365,7 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 		AutoPhase = 1; AutoPhaseTime = 0.f; AutoShotIdx = 0;
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] PitchTest start stage=%d pitchFix=%d"), Stage, FParse::Param(FCommandLine::Get(), TEXT("NoPitchFix")) ? 0 : 1);
 	}
+	// ── Phase 1：16 秒测量窗口：自动复位（翻转>1.2s 或卡住>2.6s）→ 5s 截 A 图 → 11s 截 B 图 → 16s 汇总输出 QA 统计日志并清除脚本输入 ──
 	else if (AutoPhase == 1)
 	{
 		AutoPhaseTime += Dt;
@@ -311,6 +378,7 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
 			++Player->Resets;
 		}
+		// ── 5 秒截 Pitch_Sxx_A，11 秒截 Pitch_Sxx_B ──
 		if (AutoPhaseTime >= 5.0f && AutoShotIdx == 0)
 		{
 			TakeShot(FString::Printf(TEXT("Pitch_S%02d_A"), AutoPitchStage + 1));
@@ -321,6 +389,7 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 			TakeShot(FString::Printf(TEXT("Pitch_S%02d_B"), AutoPitchStage + 1));
 			++AutoShotIdx;
 		}
+		// ── 16 秒测量结束：输出峰值/平均俯仰、峰值角速度、最大滞空、最高速度、最大车身穿透与重置次数，停止脚本输入 ──
 		if (AutoPhaseTime >= 16.0f)
 		{
 			const float Mean = Player->QaPitchTime > 0.05f ? Player->QaPitchSumDeg / Player->QaPitchTime : 0.f;
@@ -334,6 +403,7 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 	else
 	{
 		AutoPhaseTime += Dt;
+		// ── Phase 2：0.35 秒后退出巡游 ──
 		if (AutoPhaseTime >= 0.35f) ExitAutoDemo();
 	}
 	return;
@@ -341,6 +411,11 @@ void AFuelGameMode::AutoDemoPitch(float Dt)
 
 	// Collision QA: (A) plough across the SS1 barrier line / flag poles (knockable props),
 	// (B) drive into the SS10 finish-gantry tower leg (static collider) and verify the stop/bounce.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoHit（AutoMode=7）—— 碰撞 QA 巡游（详见文件头）：Phase0/1 撞击 SS2 起点直道护栏排（可撞倒物件），截 Hit_A1_Barriers /
+//   Hit_A2_Knock 并打印撞倒数量；Phase2/3 驶向 SS10 终点龙门架塔腿（静态碰撞体），截 Hit_B1_Approach / Hit_B2_Impact 并输出接触前后速度
+//   与静态撞击计数；Default 阶段 0.4s 后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoHit(float Dt)
 {
 	if (AutoStage == 0)
@@ -351,6 +426,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 		return;
 	}
 	if (Flow != EFuelFlow::Racing || !Player) return;
+	// ── 按 AutoPhase 分阶段：0 布置 A 测试、1 执行 A、2 布置 B 测试、3 执行 B、其余收尾退出 ──
 	switch (AutoPhase)
 	{
 	case 0:
@@ -364,6 +440,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 		const FVector P0 = World->SinaiStagePointCm(0, 34.f / LenM, &D);
 		D.Z = 0.f; D = D.GetSafeNormal();
 		const FVector R(-D.Y, D.X, 0.f);
+		// ── A 测试布置：从 SS2 起点 34m 处、右侧护栏线内侧 2.45m 起步，朝与直道成 16° 的方向斜切撞向护栏排；开启脚本油门并记录基线撞倒数 ──
 		const float Ang = FMath::DegreesToRadians(16.f);
 		const FVector Aim = (D * FMath::Cos(Ang) + R * FMath::Sin(Ang)).GetSafeNormal();
 		const FVector S = P0 + R * ((LineLat - 2.45f) * 100.f);
@@ -388,6 +465,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 		AutoPhaseTime += Dt;
 		AutoDiagTimer -= Dt;
 		Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+		// ── A 执行：持续油门，记录最高速度；1.05s 截 Hit_A1_Barriers、1.70s 截 Hit_A2_Knock；每 0.25s 打印追踪日志（位置/速度/撞击/遮挡/最近可撞物）──
 		AutoStatA = FMath::Max(AutoStatA, Player->GetForwardSpeed());
 		if (AutoPhaseTime >= 1.05f && AutoShotIdx == 0) { TakeShot(TEXT("Hit_A1_Barriers")); ++AutoShotIdx; }
 		if (AutoPhaseTime >= 1.70f && AutoShotIdx == 1) { TakeShot(TEXT("Hit_A2_Knock")); ++AutoShotIdx; }
@@ -402,6 +480,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 				AutoPhaseTime, PM.X, PM.Y, PM.Z, Player->GetForwardSpeed(), Player->QaKnockHits, Player->QaStaticHits, World->CountKnockedProps(),
 				NearC.X, NearC.Y, NearC.Z);
 		}
+		// ── A 结束：输出撞飞/静态撞击/最大冲击/最高速度/车身穿透与被撞倒物件数日志，清输入进入 Phase 2 ──
 		if (AutoPhaseTime >= 2.8f)
 		{
 			const int32 KnockedNow = World->CountKnockedProps();
@@ -418,6 +497,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 		// flank the finish straight, so line up on the +7.9 m lane that meets only the right-hand tower leg.
 		// Finish gantry (SS10 end, stage 9 of the route sampler): follow the real finish-straight tangent so the
 		// approach lane is measured against the boulevard instead of the control-point chord.
+		// ── B 测试布置：在 SS10（赛段 9）终点前 42m 处沿切线右侧偏移 11m 起步，正对终点龙门架塔腿（静态碰撞体）──
 		const float Len9 = FMath::Max(100.f, World->SinaiStageLengthM(9));
 		FVector Dg;
 		const FVector Pend = World->SinaiStagePointCm(9, 1.0f, &Dg);
@@ -443,6 +523,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 		AutoPhaseTime += Dt;
 		Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
 		const float Spd = Player->GetForwardSpeed();
+		// ── B 执行：持续油门直线驶向塔腿；2.10s 截 Hit_B1_Approach；检测到静态撞击后记录接触前后速度并截 Hit_B2_Impact ──
 		if (AutoPhaseTime >= 2.10f && AutoShotIdx == 0) { TakeShot(TEXT("Hit_B1_Approach")); ++AutoShotIdx; }
 		if (Player->QaStaticHits == 0)
 		{
@@ -454,6 +535,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 			TakeShot(TEXT("Hit_B2_Impact"));
 			AutoShotIdx = 2;
 		}
+		// ── B 结束：输出静态撞击/撞飞/最大冲击/接触前后速度/车身穿透/撞倒物件数日志，进入收尾阶段 ──
 		if (AutoPhaseTime >= 4.3f)
 		{
 			const int32 KnockedNow = World->CountKnockedProps();
@@ -467,6 +549,7 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 	default:
 	{
 		AutoPhaseTime += Dt;
+		// ── 收尾：0.4 秒后退出巡游 ──
 		if (AutoPhaseTime >= 0.4f) ExitAutoDemo();
 		break;
 	}
@@ -475,8 +558,13 @@ void AFuelGameMode::AutoDemoHit(float Dt)
 }
 
 	// 24h day/night + dynamic weather tour: one parked camera per clock hour (sunrise → noon → golden hour → night).
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoDayCycle（AutoMode=14）—— 24 小时昼夜+天气巡游（详见文件头）：StartEvent(0) 后固定 12:00、关动态天气、晴天、冻结玩家；
+//   对 8 个时刻表依次瞬移到指定赛段比例处、设时间、停 3.2s 截 Day_xxxx 图；全部完成后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoDayCycle(float Dt)
 {
+	// ── 8 个镜头表：时刻 DcHour、所在赛段 DcStage、赛段比例 DcT、截图名 DcName（日出/上午/正午/下午/黄金时刻/黄昏/夜晚/午夜城市）──
 	static const float DcHour[8] = { 6.05f, 8.5f, 12.4f, 15.4f, 17.05f, 18.25f, 21.0f, 0.4f };
 	static const int32 DcStage[8] = { 1, 2, 4, 3, 1, 8, 1, 9 };
 	static const float DcT[8] = { 0.5f, 0.5f, 0.5f, 0.92f, 0.62f, 0.5f, 0.5f, 0.35f };
@@ -503,6 +591,7 @@ void AFuelGameMode::AutoDemoDayCycle(float Dt)
 				if (AutoStageTime <= 0.f)
 				{
 					FVector P, D;
+					// ── 每个镜头开始：取赛段点位与朝向，贴地传送玩家、同步赛段序号、设置时刻，并进入 3.2s 稳定等待 ──
 					if (World) P = World->SinaiStagePointCm(DcStage[AutoShotIdx], DcT[AutoShotIdx], &D);
 					else { P = FFuelTracks::ControlPosCm(0, 5); D = FFuelTracks::ControlDir(0, 5); }
 					Player->PlaceOnGround(P.X, P.Y, D, true);
@@ -513,6 +602,7 @@ void AFuelGameMode::AutoDemoDayCycle(float Dt)
 				AutoStageTime -= Dt;
 				if (AutoStageTime <= 0.f)
 				{
+					// ── 稳定后截图并进入下一镜头 ──
 					TakeShot(DcName[AutoShotIdx]);
 					AutoShotIdx++;
 					AutoStageTime = 0.f;
@@ -532,8 +622,14 @@ void AFuelGameMode::AutoDemoDayCycle(float Dt)
 	// P27 celestial QA (`-AutoDemo -AutoMode=cel`): a free camera aimed straight at the sun / moon, so the
 	// M_FuelCelestial discs and the facing-sun scene vignette can be inspected — the chase camera only reaches
 	// ~ +6° above the horizon and never frames a daytime sun.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoCelestial（AutoMode=23）—— P27 太阳/月亮 QA 巡游（详见文件头）：6 个镜头表（时刻、瞄准目标：0 太阳 / 1 背向太阳 / 2 月亮、
+//   截图名）；每个镜头在 SS2 中点附近、背向目标方向水平后退 11m 抬升 3m 处生成自由相机（FOV 76°）对准太阳/月亮或背离方向，
+//   隐藏 HUD 并把玩家控制器视角切到该相机，3.2s 后截图并打印太阳/月亮高度角与相机俯仰日志；完成后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoCelestial(float Dt)
 {
+	// ── 6 个天体镜头表：CelHour 时刻、CelAim 瞄准（0 太阳、1 水平背向太阳、2 月亮）、CelName 截图名 ──
 	static const float CelHour[6] = { 17.0f, 17.0f, 12.4f, 18.15f, 21.0f, 0.4f };
 	static const int32 CelAim[6] = { 0, 1, 0, 0, 2, 2 }; // 0 = sun, 1 = horizontally away from the sun, 2 = moon
 	static const TCHAR* CelName[6] = {
@@ -550,6 +646,7 @@ void AFuelGameMode::AutoDemoCelestial(float Dt)
 		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
 		return;
 	}
+	// ── 取玩家控制器；后续镜头需要它来切换视角与隐藏 HUD ──
 	APlayerController* CPC = UGameplayStatics::GetPlayerController(this, 0);
 	if (!CPC || !World) return;
 	if (AutoStage == 1 && Flow == EFuelFlow::Racing && Player)
@@ -559,9 +656,11 @@ void AFuelGameMode::AutoDemoCelestial(float Dt)
 			if (AutoStageTime <= 0.f)
 			{
 				FVector P, D;
+				// ── 每个镜头：以 SS2 中点为目标参考，设置时刻，按 CelAim 选择看向太阳/月亮/背向方向 ──
 				P = World->SinaiStagePointCm(1, 0.5f, &D);
 				World->SetTimeOfDayHours(CelHour[AutoShotIdx]);
 				FVector Tgt(0.f, 1.f, 0.5f);
+				// ── 瞄准方向：0=太阳方向，2=月亮方向，1=水平背向太阳且略抬头（无晕影对照）──
 				if (CelAim[AutoShotIdx] == 0) Tgt = World->GetSunDirection();
 				else if (CelAim[AutoShotIdx] == 2) Tgt = World->GetMoonDirection();
 				else { const FVector S = World->GetSunDirection(); Tgt = FVector(-S.X, -S.Y, 0.24f).GetSafeNormal(); }
@@ -571,6 +670,7 @@ void AFuelGameMode::AutoDemoCelestial(float Dt)
 				FVector CamPos(P.X + Hn.X * 1100.f, P.Y + Hn.Y * 1100.f, FFuelTerrain::HeightCm(P.X + Hn.X * 1100.f, P.Y + Hn.Y * 1100.f) + 300.f);
 				FActorSpawnParameters SP;
 				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				// ── 相机位置：在参考点水平背向目标后退 11m、离地 3m（由地形高度求 Z），朝向目标生成相机（FOV 76°），切换视角并关闭 HUD；随后停 3.2s 截图 ──
 				ACameraActor* Cam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), CamPos, Tgt.Rotation(), SP);
 				if (Cam)
 				{
@@ -585,6 +685,7 @@ void AFuelGameMode::AutoDemoCelestial(float Dt)
 			AutoStageTime -= Dt;
 			if (AutoStageTime <= 0.f)
 			{
+				// ── 截图并进入下一镜头 ──
 				TakeShot(CelName[AutoShotIdx]);
 				AutoShotIdx++;
 				AutoStageTime = 0.f;
@@ -603,8 +704,14 @@ void AFuelGameMode::AutoDemoCelestial(float Dt)
 	// P6 wind/sand-flow probe (`-AutoDemo -AutoMode=17|wind`): parked on the SS02 dune vantage, three frames 2.2 s apart.
 	// With FR_WIND_BOOST amplifying the wind level, consecutive frames prove the terrain-shader flow is animating (ripple
 	// creep, gust sheets, saltation streaks, spindrift) while the camera, car and HUD stay fixed between captures.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoWind（AutoMode=17）—— P6 风场/沙流探针（详见文件头）：StartEvent(0) 后冻结玩家（不开自动驾驶），站在 SS02 沙丘观景点
+//   （赛段 1 的 12% 处，赛段序号设 1），停 3.2s 后连拍 Wind_A/B/C 三帧（间距 2.2s），最后 1.2s 退出；用于证明相机/车辆/HUD 静止时
+//   地形着色器的沙流动画仍在推进。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoWind(float Dt)
 {
+	// ── 三帧截图名 ──
 	static const TCHAR* WindShot[3] = { TEXT("Wind_A"), TEXT("Wind_B"), TEXT("Wind_C") };
 	if (AutoStage == 0)
 	{
@@ -624,6 +731,7 @@ void AFuelGameMode::AutoDemoWind(float Dt)
 		if (AutoShotIdx == 0 && AutoStageTime <= 0.f)
 		{
 			FVector P, D;
+			// ── 镜头落点：SS02 沙丘观景点（12% 处），进入 3.2s 纹理流送稳定等待 ──
 			if (World) { P = World->SinaiStagePointCm(1, 0.12f, &D); } // SS02 dunes hero vantage
 			else { P = FFuelTracks::ControlPosCm(0, 5); D = FFuelTracks::ControlDir(0, 5); }
 			Player->PlaceOnGround(P.X, P.Y, D, true);
@@ -633,6 +741,7 @@ void AFuelGameMode::AutoDemoWind(float Dt)
 		AutoStageTime -= Dt;
 		if (AutoStageTime <= 0.f)
 		{
+			// ── 截图一帧，再等 2.2s 截下一帧；三帧完成后进入收尾阶段（1.2s 后退出）──
 			TakeShot(WindShot[AutoShotIdx]);
 			++AutoShotIdx;
 			if (AutoShotIdx >= 3) { AutoStage = 9; AutoStageTime = 0.f; }

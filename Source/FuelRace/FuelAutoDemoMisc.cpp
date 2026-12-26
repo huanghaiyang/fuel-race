@@ -1,3 +1,34 @@
+// ============================================================================
+// 文件：FuelAutoDemoMisc.cpp
+// 所属模块：GameMode / 自动巡游实现（拍照、性能、网格、全景、摆件、沙暴、沙盒、默认巡游、车轮抛射等杂项巡游）
+// 文件职责（每个函数对应一个 -AutoMode 编号或默认巡游，由 TickAutoDemo 分发，用 AutoStage/AutoPhase 状态机 + 倒计时/定时器 + TakeShot）：
+//   - AutoDemoPhoto（AutoMode=4 photo）：西奈 12 张确定性风景照：12 个镜头表（控制点/赛段/比例/名称：SS01 起点→SS02 沙丘→SS03 峡谷→SS04 海岸
+//     (转向 -46°)→SS05 干谷→SS06 盐滩→SS07 山地→SS08 迷宫→SS09 砾石→SS10 城市→终点→终点线），每次传送到赛段采样点并保持 3.2s 让纹理流送稳定后截图。
+//   - AutoDemoCol（AutoMode=8 col）：路线净空审计：调用 World->LogRouteClearance(6.0, 1.15) 输出 BLOCK/TIGHT 条目后 0.6s 退出。
+//   - AutoDemoCell（AutoMode=11 cell）：单网格单元 QA：开启开发网格、等待倒计时结束，按 -Cell= 单元名（A1..S20）+ -CellOff= 米偏移 + -CellYaw=
+//     （可选朝向）瞬移，朝向默认取最近路线采样点的切向；停 2.4s 后截 Cell_<名> 图，正常/非法单元处理，1.0s 后退出。
+//   - AutoDemoFHProbe（AutoMode=22 fhprobe）：P21 空心散布近景探针：在 -ProbeStage=（默认 7=SS8 迷宫，夹 0..9）赛段上按 -ProbeFracs=（逗号分隔，
+//     默认 {0.40,0.43,0.45,0.47,0.49,0.52}）多个比例沿中线停车，每处停 2.6s 截 FH_S<赛段>_f<千分比> 近景，用于检查 FH 岩石/植物反照率与 AO。
+//   - AutoDemoPerf（AutoMode=12 perf）：固定视角性能审计：传送到 SS2 16% 处自动驾驶 5~AutoRaceCaptureTime 秒，按原始帧时间（不做 50ms 夹取）
+//     统计平均帧耗时/FPS，并采 GPU 帧时间（RHIGetGPUFrameCycles）；可选环境变量 FR_PROFILE_GPU=1 在启动约 3s 时触发 ProfileGPU 表，
+//     FR_PERF_SHOTS=1 定时截 4 张 PERF_driveN 图（默认不开启以免卡顿污染计时）；结束时输出 PERF avg/gpu/cpu 日志并退出。
+//   - AutoDemoOverview（AutoMode=13 overview）：40km 地图尺度巡游：生成高空调自由相机 OverviewCam 并隐藏 HUD，按阶段依次移动相机截
+//     Overview_Coast_40km（红海海岸）、Overview_Erg_40km（远景沙海）、Overview_RouteFootprint_40km（拉力走廊）、DuneRidge_SS02_Air（SS2 沙丘空中）、
+//     DuneRidge_SS08_Air（SS8 沙丘空中），最后 0.9s 退出。
+//   - AutoDemoProps（AutoMode=18 props）：Sculta 摆件近景巡游：以起点/前向/右向为基准，在 PADDOCK 区域 4 个机位（宽景/摆件排/燃油/赛段锥桶）
+//     传送到位停 2.6s 截 SP01..SP04。
+//   - AutoDemoStorm（AutoMode=9 storm）：沙暴引擎巡游：SS2 22% 处停车冻结、强制沙暴（瞬时），Phase1 静止 15.5s 观察沙暴渐强、飞沙与沙堆堆积并每 4s
+//     截 Storm_01..07；15.5s 后解锁自动驾驶穿过沙暴；28s 输出沙暴指标与帧统计并退出。
+//   - AutoDemoSandbox（AutoMode=10 sandbox）：P0 沙暴算法沙盒：SS2 22% 处停车晴天，相机稳定 0.6s 后在视野前右方生成 AFuelSandboxActor 并
+//     InitSandbox（并排三个模型：GPU 沙床、局部 3D 欧拉尘体积+光线步进、TwisterForge 风格龙卷风粒子平流）；2.5s 起每 3s 截 Sandbox_01..06 并
+//     记录诊断，19.5s 输出帧统计并退出。
+//   - AutoDemoDefault：未指定 -AutoMode 时的默认巡游：标题(01_Title)→车库(02_Garage)→赛事路线(03_Events)→开赛自动驾驶(04..07_Race_Action)→
+//     结算(08_Results)→退出。
+//   - AutoDemoSpray（AutoMode=21 spray）：P19 车轮沙石抛射 QA：SS2 16% 处自动驾驶全油门；Phase A（Stage2）原车追尾相机截 Spray_chase1..4；
+//     7.6s 后生成后侧低机位跟随相机 SprayCam（车后 6.6m、左侧 3.4m、上方 1.75m，注视车身上方 42cm，隐藏 HUD），把车放回起点重跑；
+//     Phase B（Stage3）每帧更新相机位置朝向，按时间截 Spray_rear1..6，6.4s 后输出完成日志并退出。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -45,8 +76,13 @@
 
 
 	// Sinai deterministic photo tour: park the player at each stage's signature point and capture it.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoPhoto（AutoMode=4）—— 西奈 12 张风景照巡游（详见文件头）：StartEvent(0) 后冻结玩家；每张先把玩家贴地传到赛段采样点（SS4 额外
+//   转向 -46°），赛段序号同步，停 3.2s 等 4K 地面/道路贴图流送完成（避免 SS03/SS05 低 mip 模糊）再截图，全部完成后 1.2s 退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoPhoto(float Dt)
 {
+	// ── 12 个镜头表：回退控制点 ShotCtrl、赛段 ShotStage、截图名 ShotName（SS01_Start .. SS10_FinishLine）──
 	static const int32 ShotCtrl[12] = { 0, 5, 13, 30, 32, 39, 46, 51, 57, 62, 64, 64 };
 	static const int32 ShotStage[12] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9 };
 	static const TCHAR* ShotName[12] = {
@@ -83,6 +119,7 @@ void AFuelGameMode::AutoDemoPhoto(float Dt)
 					// P2: every shot rides the re-laid Sinai route via the stage sampler. The old control-point table
 					// (indices 39..64) was stale after the Gaea re-layout and clamped to the last control for four shots,
 					// which is why SS06 / SS08 / SS09 / SS10 all parked on the same off-route flat and showed a grid floor.
+					// ── P2：统一使用赛段采样器的比例表 ShotFrac（旧控制点索引在 Gaea 重排路线后失效）；SS4(索引3) 朝向额外右转 46° 面向海岸 ──
 					static const float ShotFrac[12] = { 0.012f, 0.12f, 0.30f, 0.92f, 0.35f, 0.45f, 0.52f, 0.40f, 0.42f, 0.56f, 0.90f, 0.86f };
 					if (World) { P = World->SinaiStagePointCm(ShotStage[AutoShotIdx], ShotFrac[AutoShotIdx], &D); if (AutoShotIdx == 3) D = FRotator(0.f, -46.f, 0.f).RotateVector(D); }
 					else { P = FFuelTracks::ControlPosCm(0, Ctrl); D = FFuelTracks::ControlDir(0, Ctrl); }
@@ -92,11 +129,13 @@ void AFuelGameMode::AutoDemoPhoto(float Dt)
 					Player->RaceSeq = ShotStage[AutoShotIdx];
 					// P1: 3.2 s settle so freshly revealed 4K ground / road textures finish streaming before the capture
 					// (1.6 s caught low mips on teleports to a brand-new stage: SS03 / SS05 came out blurry).
+					// ── P1：每张镜头前 3.2 秒稳定等待，让新赛段的 4K 贴图完成流送后再截 ──
 					AutoStageTime = 3.2f;
 				}
 				AutoStageTime -= Dt;
 				if (AutoStageTime <= 0.f)
 				{
+					// ── 稳定后截图并进入下一镜头 ──
 					TakeShot(ShotName[AutoShotIdx]);
 					AutoShotIdx++;
 					AutoStageTime = 0.f;
@@ -117,11 +156,13 @@ void AFuelGameMode::AutoDemoPhoto(float Dt)
 }
 
 	// QA: static collider clearance audit against the Sinai racing line (logs BLOCK / TIGHT entries, then exits).
+// 函数：AutoDemoCol（AutoMode=8）—— 路线净空审计：输出 World->LogRouteClearance(6.0f, 1.15f) 的 BLOCK/TIGHT 日志后 0.6s 退出 ──
 void AFuelGameMode::AutoDemoCol(float Dt)
 {
 	if (AutoStage == 0)
 	{
 		AutoStage = 1;
+		// ── 运行净空审计（路线两侧 6m 范围、1.15 倍车宽余量）──
 		if (World) World->LogRouteClearance(6.0f, 1.15f);
 	}
 	AutoStageTime += Dt;
@@ -131,12 +172,17 @@ void AFuelGameMode::AutoDemoCol(float Dt)
 
 	// Dev cell jump: park on one QA-matrix cell and take a single shot, so a defect inside one 100 m cell can be
 	// inspected in ~20 s instead of replaying the whole 10-stage rally.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoCell（AutoMode=11）—— 单 QA 网格单元巡游（详见文件头）：开启开发网格、等待倒计时结束后按 -Cell/-CellOff/-CellYaw 传送，
+//   停 2.4s 截 Cell_<单元名>，随后 1.0s 退出；非法单元名直接报错退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoCell(float Dt)
 {
 	if (AutoStage == 0)
 	{
 		AutoEvent = 0;
 		StartEvent(0);
+		// ── 开启开发网格（按需懒构建）以便截图中可见单元标签 ──
 		if (World) World->SetDevGridVisible(true); // P8: builds the lazy dev grid for cell QA
 		if (Player)
 		{
@@ -155,12 +201,14 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 		{
 			AutoStageTime = 2.4f;
 			float CX = 0.f, CY = 0.f;
+			// ── 解析单元名（A1..S20），非法则报错并退出 ──
 			if (!FFuelTerrain::SinaiGridCenterCm(AutoCellName, CX, CY))
 			{
 				UE_LOG(LogTemp, Error, TEXT("[FuelRace] cell jump: bad -Cell=%s (expected A1..S20)"), *AutoCellName);
 				ExitAutoDemo();
 				return;
 			}
+			// ── 单元中心 + 偏移（米→厘米）；朝向默认取最近路线采样点前后两点的切向，-CellYaw 非零时覆盖为指定角度 ──
 			const FVector P(CX + AutoCellOffM.X * 100.f, CY + AutoCellOffM.Y * 100.f, 0.f);
 			// Face along the nearest point of the Sinai racing line unless -CellYaw overrides it.
 			FVector Dir(1.f, 0.f, 0.f);
@@ -177,6 +225,7 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 				}
 				Dir = (Samples[FMath::Min(BestI + 2, Samples.Num() - 1)] - Samples[FMath::Max(BestI - 2, 0)]).GetSafeNormal2D();
 			}
+			// ── 朝向覆盖：把 +X 旋转到 -CellYaw 角度 ──
 			if (AutoCellYaw != 0.f) Dir = FRotator(0.f, AutoCellYaw, 0.f).RotateVector(FVector(1.f, 0.f, 0.f));
 			int32 NearStage = 0; float NearDist = 0.f;
 			FFuelTerrain::SinaiNearest(P.X, P.Y, NearStage, NearDist);
@@ -189,6 +238,7 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 		AutoStageTime -= Dt;
 		if (AutoStageTime <= 0.f)
 		{
+			// ── 稳定 2.4s 后截 Cell_<单元名>.png，进入收尾阶段 ──
 			TakeShot(FString::Printf(TEXT("Cell_%s"), *AutoCellName));
 			AutoStage = 9; AutoStageTime = 0.f;
 		}
@@ -204,8 +254,13 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 // P21 hollow-scatter close-up probe (`-AutoDemo -AutoMode=fhprobe [-ProbeStage=7] [-ProbeFracs=0.42,0.44,0.46]`):
 // parks on the stage centreline at several fractions around the SS8 maze hollows and captures the FH rock / plant
 // scatter at reading distance, so the albedo calibration / AO can be checked instead of only far silhouettes.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoFHProbe（AutoMode=22）—— P21 FH 岩石/植物散布近景探针（详见文件头）：解析 -ProbeStage / -ProbeFracs，冻结玩家，
+//   每个比例点沿赛段中线 PlaceOnGround 停 2.6s 后截图 FH_S<st>_f<frac*1000>，完成 1.2s 后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoFHProbe(float Dt)
 {
+	// ── 探针状态：比例列表（静态保留跨帧）与默认探针赛段 7（SS8 迷宫）──
 	static TArray<float> Fracs;
 	static int32 ProbeStage = 7;
 	if (AutoStage == 0)
@@ -220,6 +275,7 @@ void AFuelGameMode::AutoDemoFHProbe(float Dt)
 		}
 		Fracs.Reset();
 		FString FracStr;
+		// ── 解析 -ProbeFracs= 逗号分隔列表；未给则用默认 {0.40,0.43,0.45,0.47,0.49,0.52} ──
 		if (FParse::Value(FCommandLine::Get(), TEXT("ProbeFracs="), FracStr, false))
 		{
 			TArray<FString> Parts;
@@ -239,11 +295,13 @@ void AFuelGameMode::AutoDemoFHProbe(float Dt)
 	{
 		if (Flow == EFuelFlow::Racing && Player && World)
 		{
+			// ── 逐点拍摄：赛段中线点 + 切向 → 贴地传送、同步赛段、等 2.6s → 截图并进入下一点 ──
 			if (AutoShotIdx < Fracs.Num())
 			{
 				if (AutoStageTime <= 0.f)
 				{
 					FVector D;
+					// ── 取该赛段指定比例处的位置与切向 ──
 					const FVector P = World->SinaiStagePointCm(ProbeStage, Fracs[AutoShotIdx], &D);
 					Player->PlaceOnGround(P.X, P.Y, D, true);
 					Player->RaceSeq = ProbeStage;
@@ -252,6 +310,7 @@ void AFuelGameMode::AutoDemoFHProbe(float Dt)
 				AutoStageTime -= Dt;
 				if (AutoStageTime <= 0.f)
 				{
+					// ── 截图命名：FH_S<赛段>_f<比例千分位> ──
 					TakeShot(FString::Printf(TEXT("FH_S%d_f%03d"), ProbeStage, FMath::RoundToInt(Fracs[AutoShotIdx] * 1000.f)));
 					++AutoShotIdx; AutoStageTime = 0.f;
 				}
@@ -271,6 +330,11 @@ void AFuelGameMode::AutoDemoFHProbe(float Dt)
 
 	// P1: fixed-vantage performance audit (`-AutoDemo -AutoMode=perf [-AutoRaceTime=12]`): drives the SS2 hero
 // straight on autopilot for N seconds, logs average frame time / FPS and exits.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoPerf（AutoMode=12）—— 固定视角性能审计（详见文件头）：Stage1 传送到 SS2 16% 处自动驾驶；Stage2 每帧累计原始 delta（毫秒）、
+//   帧数、GPU 帧时间；约 3s/3.5s 时若 FR_PROFILE_GPU 非空触发 ProfileGPU；FR_PERF_SHOTS 非空时定时截 PERF_driveN；达到窗口后输出
+//   PERF 平均/GPU/CPU 帧耗时日志并退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoPerf(float Dt)
 {
 	if (AutoStage == 0)
@@ -278,6 +342,7 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 		AutoEvent = 0;
 		StartEvent(0);
 		AutoStage = 1; AutoShotIdx = 0;
+		// ── Stage 0：开始赛事并清零帧时间累加器（AutoStatA=总毫秒、AutoStatB=帧数、AutoPhaseTime=GPU 总毫秒）──
 		AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
 		return;
 	}
@@ -299,11 +364,13 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	AutoStageTime += Dt;
 	// P10: measure the RAW frame delta (UWorld delta, not the 50 ms gameplay-clamped Dt). The old metric saturated at
 	// 50.00 ms / 20.0 fps whenever the frame took longer, which hid every change in the slow (>50 ms) regime.
+	// ── P10：使用 UWorld 原始 delta（不做 50ms 玩法夹取），否则慢帧 (>50ms) 会被截断掩盖性能变化 ──
 	const float RawDt = GetWorld() ? GetWorld()->GetDeltaSeconds() : Dt;
 	AutoStatA += RawDt * 1000.f;
 	AutoStatB += 1.f;
 	AutoPhaseTime += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()); // GPU frame time (last completed frame)
 	// P10 QA-only: env FR_PROFILE_GPU=1 → fire the engine's ProfileGPU table ~3 s into the perf window (needs WITH_PROFILEGPU).
+	// ── P10 QA：环境变量 FR_PROFILE_GPU 非空时在 3.0s 与 3.5s 各触发一次引擎 ProfileGPU 表（需 WITH_PROFILEGPU）──
 	if (AutoShotIdx < 2 && AutoStageTime >= 3.0f + 0.5f * AutoShotIdx)
 	{
 		++AutoShotIdx;
@@ -315,6 +382,7 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	}
 	// P11 QA: optional driving screenshots (`FR_PERF_SHOTS=1`) to inspect wheel dust trails / scatter while moving.
 	// Env-gated so the plain perf metric path stays untouched (no screenshot hitch in the timing window).
+	// ── P11 QA：环境变量 FR_PERF_SHOTS 非空时行驶中每 1.7s 截 PERF_driveN（最多 4 张）；默认关闭以免截图卡顿污染计时 ──
 	if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PERF_SHOTS")).IsEmpty())
 	{
 		static float PerfShotNext = 2.6f;
@@ -325,6 +393,7 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 			PerfShotNext = AutoStageTime + 1.7f;
 		}
 	}
+	// ── 统计窗口结束：输出平均帧耗时/FPS/GPU/CPU 日志并退出 ──
 	if (AutoStageTime >= FMath::Max(5.f, AutoRaceCaptureTime))
 	{
 		const float AvgMs = AutoStatA / FMath::Max(1.f, AutoStatB);
@@ -338,6 +407,10 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 
 	// 40 km map scale tour (`-AutoMode=overview`): high free cameras showing the Red Sea shelf, far ergs,
 	// Gaea mountain rim and the rally corridor footprint. Uses the same single-instance QA harness.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoOverview（AutoMode=13）—— 40km 全景巡游（详见文件头）：生成高空调相机 OverviewCam 并隐藏 HUD；依次在 6 个机位等待并截图
+//   （海岸 40km / 沙海 40km / 路线走廊 40km / SS2 沙丘空中 / SS8 沙丘空中），各机位间用 0.7s 移动；最后 0.9s 退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoOverview(float Dt)
 {
 	if (AutoStage == 0)
@@ -353,11 +426,13 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
 		return;
 	}
+	// ── 取玩家控制器（用于切换视角与隐藏 HUD）──
 	APlayerController* OPC = UGameplayStatics::GetPlayerController(this, 0);
 	if (!OPC) return;
 	if (AutoStage == 1)
 	{
 		if (Flow != EFuelFlow::Racing) return;
+		// ── 首次进入 Stage 1：在红海海岸上空生成自由相机（Sinai 原点西侧 12km、高 6.5km、俯角 -18°、朝向 45°）并设为视角 ──
 		if (!OverviewCam)
 		{
 			FActorSpawnParameters SP;
@@ -375,6 +450,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 2 && OverviewCam)
 	{
 		AutoStageTime += Dt;
+		// ── 机位 1：海岸 40km 全景（停 2.2s 后截 Overview_Coast_40km）──
 		if (AutoStageTime >= 2.2f) { TakeShot(TEXT("Overview_Coast_40km")); AutoStage = 3; AutoStageTime = 0.f; }
 		return;
 	}
@@ -383,6 +459,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 		AutoStageTime += Dt;
 		if (AutoStageTime >= 0.7f)
 		{
+			// ── 机位 2：远景沙海（原点东 2km、南 5km、高 8.8km，俯角 -17°、朝向 28°），停 1.6s 截 Overview_Erg_40km ──
 			OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 200000.f, -500000.f, 880000.f), FRotator(-17.f, 28.f, 0.f));
 			AutoStage = 4; AutoStageTime = 0.f;
 		}
@@ -391,6 +468,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 4 && OverviewCam)
 	{
 		AutoStageTime += Dt;
+		// ── 截 Overview_Erg_40km ──
 		if (AutoStageTime >= 1.6f) { TakeShot(TEXT("Overview_Erg_40km")); AutoStage = 5; AutoStageTime = 0.f; }
 		return;
 	}
@@ -399,6 +477,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 		AutoStageTime += Dt;
 		if (AutoStageTime >= 0.7f)
 		{
+			// ── 机位 3：拉力路线走廊（原点东 0.8km、南 1.8km、高 3km，俯角 -40°），停 1.6s 截 Overview_RouteFootprint_40km ──
 			OverviewCam->SetActorLocationAndRotation(FVector(FuelConst::SinaiOriginXCm + 80000.f, -180000.f, 300000.f), FRotator(-40.f, 12.f, 0.f));
 			AutoStage = 6; AutoStageTime = 0.f;
 		}
@@ -407,6 +486,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 6 && OverviewCam)
 	{
 		AutoStageTime += Dt;
+		// ── 截 Overview_RouteFootprint_40km ──
 		if (AutoStageTime >= 1.6f) { TakeShot(TEXT("Overview_RouteFootprint_40km")); AutoStage = 7; AutoStageTime = 0.f; }
 		return;
 	}
@@ -425,6 +505,7 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 8 && OverviewCam)
 	{
 		AutoStageTime += Dt;
+		// ── 机位 4：SS2 沙丘脊空中（沿赛段切线后退 900m、抬升 800m，俯视前方），1.6s 后截 DuneRidge_SS02_Air ──
 		if (AutoStageTime >= 1.6f) { TakeShot(TEXT("DuneRidge_SS02_Air")); AutoStage = 9; AutoStageTime = 0.f; }
 		return;
 	}
@@ -443,20 +524,27 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 10 && OverviewCam)
 	{
 		AutoStageTime += Dt;
+		// ── 机位 5：SS8 沙丘脊空中（沿切线后退 900m、抬升 750m），1.6s 后截 DuneRidge_SS08_Air ──
 		if (AutoStageTime >= 1.6f) { TakeShot(TEXT("DuneRidge_SS08_Air")); AutoStage = 11; AutoStageTime = 0.f; }
 		return;
 	}
 	if (AutoStage == 11)
 	{
 		AutoStageTime += Dt;
+		// ── 全部机位完成：0.9 秒后退出巡游 ──
 		if (AutoStageTime >= 0.9f) ExitAutoDemo();
 	}
 	return;
 }
 
 	// Sculta prop close-up tour: paddock shots at the start line + one stage-side shot.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoProps（AutoMode=18）—— Sculta 摆件近景巡游（详见文件头）：起点位置/前向/右向为基准，4 个 PADDOCK 机位（宽景、摆件排、
+//   燃油区、赛段锥桶）逐个贴地传送、停 2.6s、截 SP01..SP04，最后 1.2s 退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoProps(float Dt)
 {
+	// ── 4 张摆件截图名 ──
 	static const TCHAR* PName[4] = { TEXT("SP01_PaddockWide"), TEXT("SP02_PaddockRow"), TEXT("SP03_PaddockFuel"), TEXT("SP04_StageCones") };
 	const int32 PCount = 4;
 	if (AutoStage == 0)
@@ -475,10 +563,12 @@ void AFuelGameMode::AutoDemoProps(float Dt)
 			{
 				if (AutoStageTime <= 0.f)
 				{
+					// ── 机位基准：赛事 0 号起点位置 P0、前向 D0、右向 R0 ──
 					const FVector P0 = FFuelTracks::ControlPosCm(0, 0);
 					const FVector D0 = FFuelTracks::ControlDir(0, 0).GetSafeNormal2D();
 					const FVector R0(-D0.Y, D0.X, 0.f);
 					FVector P, D;
+					// ── 四个机位的偏移与朝向：0 起点后 3m 右 5m 斜看宽景；1 后 11.8m 右 9m；2 后 15m 右 13.5m（燃油区）；3 控制点 5（赛段锥桶）──
 					if (AutoShotIdx == 0) { P = P0 - D0 * 300.f + R0 * 500.f; D = (D0 * 0.7f + R0 * 0.7f).GetSafeNormal2D(); }
 					else if (AutoShotIdx == 1) { P = P0 - D0 * 1180.f + R0 * 900.f; D = (D0 * 0.55f + R0 * 0.84f).GetSafeNormal2D(); }
 					else if (AutoShotIdx == 2) { P = P0 - D0 * 1500.f + R0 * 1350.f; D = (D0 * 0.85f + R0 * 0.35f).GetSafeNormal2D(); }
@@ -489,6 +579,7 @@ void AFuelGameMode::AutoDemoProps(float Dt)
 				AutoStageTime -= Dt;
 				if (AutoStageTime <= 0.f)
 				{
+					// ── 停 2.6s 后截当前机位并进入下一机位 ──
 					TakeShot(PName[AutoShotIdx]);
 					AutoShotIdx++;
 					AutoStageTime = 0.f;
@@ -507,8 +598,14 @@ void AFuelGameMode::AutoDemoProps(float Dt)
 
 	// Sandstorm engine capture: SS2 dunes vantage, parked hero frame while the storm ramps up + tornado approaches,
 	// sand drifts / flying stones accumulate, then autopilot drives through the storm. Logs engine + frame metrics.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoStorm（AutoMode=9）—— 沙暴引擎巡游（详见文件头）：Phase0 传送到 SS2 22% 处冻结、强制瞬时沙暴并记录沙暴诊断；
+//   Phase1 静止 15.5s 观察沙暴增强/飞沙/堆积，期间从 0.8s 起统计帧时间，每 4s（2.6/6.6/10.6/14.6/18.6/22.6/26.6）记录沙暴指标并截 Storm_01..07；
+//   15.5s 后解锁自动驾驶穿过沙暴；28s 输出最终沙暴指标与平均/最差帧耗时/FPS 日志并退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoStorm(float Dt)
 {
+	// ── 帧时间采样数组（毫秒）──
 	static TArray<double> StormFrameMs;
 	if (AutoStage == 0)
 	{
@@ -531,6 +628,7 @@ void AFuelGameMode::AutoDemoStorm(float Dt)
 		Player->RaceSeq = 1;
 		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
 		World->SetCheckpointMarker(SelectedEvent, FFuelTracks::GateControl(0, 1), true);
+		// ── 强制瞬时沙暴天气并记录起始沙暴诊断字符串 ──
 		World->SetWeather(EFuelWeather::Sandstorm, true);
 		AutoPhase = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA start pos=(%.0f,%.0f,%.0f) fx=%s"), P.X, P.Y, P.Z,
@@ -538,7 +636,9 @@ void AFuelGameMode::AutoDemoStorm(float Dt)
 		return;
 	}
 	AutoStageTime += Dt;
+	// ── 跳过前 0.8s 抖动后开始累计帧时间 ──
 	if (AutoStageTime > 0.8f) StormFrameMs.Add((double)Dt * 1000.0);
+	// ── 15.5 秒后：解冻车辆、开放控制并启用自动驾驶穿过沙暴，转入 Phase 2 ──
 	if (AutoPhase == 1 && AutoStageTime >= 15.5f)
 	{
 		Player->SetFrozen(false);
@@ -547,6 +647,7 @@ void AFuelGameMode::AutoDemoStorm(float Dt)
 		AutoPhase = 2;
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] StormQA autopilot engaged at t=%.1f"), AutoStageTime);
 	}
+	// ── 7 个截图时间点：每次先 LogSandstormMetrics 记录沙暴指标再截 Storm_NN ──
 	static const float StormShotTimes[7] = { 2.6f, 6.6f, 10.6f, 14.6f, 18.6f, 22.6f, 26.6f };
 	if (AutoShotIdx < 7 && AutoStageTime >= StormShotTimes[AutoShotIdx])
 	{
@@ -554,6 +655,7 @@ void AFuelGameMode::AutoDemoStorm(float Dt)
 		TakeShot(FString::Printf(TEXT("Storm_%02d"), AutoShotIdx + 1));
 		++AutoShotIdx;
 	}
+	// ── 28 秒结束：输出最终沙暴指标与帧数/平均帧耗时/平均 FPS/最差帧耗时日志并退出 ──
 	if (AutoStageTime >= 28.0f)
 	{
 		World->LogSandstormMetrics(TEXT("storm final"));
@@ -571,8 +673,14 @@ void AFuelGameMode::AutoDemoStorm(float Dt)
 
 	// P0 sandstorm algorithm sandbox (AutoMode=sandbox): SS2 dunes vantage, parked car, three side-by-side dioramas
 	// (GPU sand bed, local 3D Eulerian dust volume + raymarch, TwisterForge-style tornado particle advection).
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoSandbox（AutoMode=10）—— P0 沙暴算法沙盒巡游（详见文件头）：Phase0 传送到 SS2 22% 处冻结、设晴天；Phase1 等 0.6s 相机稳定后
+//   取当前相机位置/前向生成 AFuelSandboxActor 并 InitSandbox（并排三套沙暴算法模型）；Phase2 起统计帧时间，从 2.5s 每 3s 记录诊断并截
+//   Sandbox_01..06；19.5s 输出最终诊断与帧统计并退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoSandbox(float Dt)
 {
+	// ── 沙盒帧时间采样数组（毫秒）──
 	static TArray<double> SbFrameMs;
 	if (AutoStage == 0)
 	{
@@ -595,12 +703,14 @@ void AFuelGameMode::AutoDemoSandbox(float Dt)
 		Player->RaceSeq = 1;
 		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
 		World->SetCheckpointMarker(SelectedEvent, FFuelTracks::GateControl(0, 1), true);
+		// ── 沙盒巡游使用晴天，便于单独观察沙盒模型 ──
 		World->SetWeather(EFuelWeather::Clear, true);
 		AutoPhase = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] SandboxQA start pos=(%.0f,%.0f,%.0f)"), P.X, P.Y, P.Z);
 		return;
 	}
 	AutoStageTime += Dt;
+	// ── 相机在停车后已稳定：取玩家相机位置与朝向，在沙盒演员中按其初始化并排沙床/尘体积/龙卷风模型 ──
 	if (AutoPhase == 1 && AutoStageTime >= 0.6f)
 	{
 		// Camera has settled on the parked car now; anchor the sandbox diorama in front-right of the view.
@@ -615,6 +725,7 @@ void AFuelGameMode::AutoDemoSandbox(float Dt)
 		}
 		FActorSpawnParameters Sp2;
 		Sp2.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		// ── 生成沙盒演员并调用 InitSandbox(CamLoc, CamFwd) 完成场景定位 ──
 		SandboxActor = GetWorld()->SpawnActor<AFuelSandboxActor>(AFuelSandboxActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, Sp2);
 		if (SandboxActor) SandboxActor->InitSandbox(CamLoc, CamFwd);
 		AutoPhase = 2; AutoStageTime = 0.f;
@@ -622,8 +733,10 @@ void AFuelGameMode::AutoDemoSandbox(float Dt)
 			CamLoc.X, CamLoc.Y, CamLoc.Z, CamFwd.X, CamFwd.Y, CamFwd.Z);
 		return;
 	}
+	// ── Phase 2：统计帧时间（>1.0s 后开始），按 6 个时间点记录诊断并截 Sandbox_NN ──
 	if (AutoPhase < 2 || !SandboxActor) return;
 	if (AutoStageTime > 1.0f) SbFrameMs.Add((double)Dt * 1000.0);
+	// ── 6 个沙盒截图时间点：每次 LogDiag 记录诊断并截 Sandbox_NN ──
 	static const float SbShotTimes[6] = { 2.5f, 5.5f, 8.5f, 11.5f, 14.5f, 17.5f };
 	if (AutoShotIdx < 6 && AutoStageTime >= SbShotTimes[AutoShotIdx])
 	{
@@ -631,6 +744,7 @@ void AFuelGameMode::AutoDemoSandbox(float Dt)
 		TakeShot(FString::Printf(TEXT("Sandbox_%02d"), AutoShotIdx + 1));
 		++AutoShotIdx;
 	}
+	// ── 19.5 秒结束：输出最终诊断与帧统计日志并退出 ──
 	if (AutoStageTime >= 19.5f)
 	{
 		SandboxActor->LogDiag(TEXT("sandbox final"));
@@ -646,11 +760,16 @@ void AFuelGameMode::AutoDemoSandbox(float Dt)
 	return;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoDefault —— 默认自动巡游（未指定或未知 -AutoMode）：标题(01_Title)→设置车库页并旋转展示(02_Garage)→赛事路线(03_Events)→
+//   开始赛事自动驾驶并按时截 04..07_Race_Action（超时退出）→结算页截 08_Results→1.8s 后退出。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoDefault(float Dt)
 {
 	// Default: title -> garage -> events -> race -> results tour
 	switch (AutoStage)
 	{
+	// ── Stage 0（标题）：2.8s 截 01_Title，4.4s 后切到车库页（选中 1 号车 1 号涂装并旋转展示）──
 	case 0: // Title
 	{
 		AutoStageTime += Dt;
@@ -671,6 +790,7 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 		}
 		break;
 	}
+	// ── Stage 1（车库）：2.4s 截 02_Garage，4.2s 后切到赛事页并显示当前赛事路线 ──
 	case 1: // Garage
 	{
 		AutoStageTime += Dt;
@@ -691,6 +811,7 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 		}
 		break;
 	}
+	// ── Stage 2（赛事路线总览）：2.2s 截 03_Events，3.8s 后开始赛事并启用自动驾驶 ──
 	case 2: // Events route overview
 	{
 		AutoStageTime += Dt;
@@ -709,6 +830,7 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 		}
 		break;
 	}
+	// ── Stage 3（比赛）：2.8/9.0/16.5/25.0s 截 04..07_Race_Action，超时退出；进入结算截 08_Results 并转 Stage 8 ──
 	case 3: // Race
 	{
 		if (Flow == EFuelFlow::Racing)
@@ -734,6 +856,7 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 		}
 		break;
 	}
+	// ── Stage 8（结算停留）：1.8s 后退出巡游 ──
 	case 8: // Results hold
 	{
 		AutoStageTime += Dt;
@@ -750,6 +873,12 @@ void AFuelGameMode::AutoDemoDefault(float Dt)
 //   phase B (stage 3): low rear-quarter follow camera (~7.2 m back, 1.9 m up, off to the left) — both rear wheels and
 //                      the whole gravel / grain fan in frame, HUD hidden
 // Add FR_DUST_LOG=1 in the environment to get [FR-DUST] live-particle counts in Saved/Logs/FuelRace.log.
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoSpray（AutoMode=21）—— P19 车轮沙石抛射 QA 巡游（详见文件头）：Stage1 传送到 SS2 16% 处全油门自动驾驶；Stage2 追尾相机
+//   按 1.7/3.1/4.5/5.9s 截 Spray_chase1..4，7.6s 后创建后侧低机位跟随相机 SprayCam 并隐藏 HUD、把车放回起点重跑；Stage3 每帧更新
+//   SprayCam 位置朝向（车后 6.6m、左侧 3.4m、上方 1.75m，注视车身上方 42cm），按 1.5..5.5s 截 Spray_rear1..6，6.4s 输出日志退出；
+//   若相机丢失则直接退出避免卡死。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AutoDemoSpray(float Dt)
 {
 	if (AutoStage == 0)
@@ -782,9 +911,11 @@ void AFuelGameMode::AutoDemoSpray(float Dt)
 	}
 	if (!Player || !World) return;
 
+	// ── Phase A（Stage 2）：追尾相机视角按 4 个时间点截 Spray_chase1..4；7.6s 后创建跟随相机、隐藏 HUD 并把车放回起点开始 Phase B ──
 	if (AutoStage == 2)
 	{
 		AutoStageTime += Dt;
+		// ── Phase A 截图时间点 ──
 		static const float ShotAtA[4] = { 1.7f, 3.1f, 4.5f, 5.9f };
 		if (AutoShotIdx < 4 && AutoStageTime >= ShotAtA[AutoShotIdx])
 		{
@@ -798,6 +929,7 @@ void AFuelGameMode::AutoDemoSpray(float Dt)
 			{
 				FActorSpawnParameters SP;
 				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				// ── 在车上方生成跟随相机（位置每帧在 Stage 3 更新），切为视角目标并关闭 HUD ──
 				SprayCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Player->GetActorLocation() + FVector(0.f, 0.f, 250.f), FRotator::ZeroRotator, SP);
 			}
 			if (SprayCam && SPC)
@@ -816,21 +948,25 @@ void AFuelGameMode::AutoDemoSpray(float Dt)
 		}
 		return;
 	}
+	// ── Phase B（Stage 3）：每帧把 SprayCam 放到车后左后侧低位（车后 6.6m、左侧 3.4m、高 1.75m），看向车身上方 42cm；按 6 个时间点截 Spray_rear1..6 ──
 	if (AutoStage == 3 && SprayCam)
 	{
 		const FVector F = Player->GetForward2D();
 		const FVector R = Player->GetRight2D();
 		const FVector CarLoc = Player->GetActorLocation();
+		// ── 跟随相机位置：车位置 - 前向×6.6m - 右向×3.4m + 高度 1.75m；朝向 = 看向车位置上方 42cm ──
 		const FVector CamLoc = CarLoc - F * 660.f - R * 340.f + FVector(0.f, 0.f, 175.f);
 		const FRotator CamRot = (CarLoc + FVector(0.f, 0.f, 42.f) - CamLoc).Rotation();
 		SprayCam->SetActorLocationAndRotation(CamLoc, CamRot);
 		AutoStageTime += Dt;
+		// ── Phase B 截图时间点（可见双后轮与完整碎石/沙粒扇形）──
 		static const float ShotAtB[6] = { 1.5f, 2.3f, 3.1f, 3.9f, 4.7f, 5.5f };
 		if (AutoShotIdx < 6 && AutoStageTime >= ShotAtB[AutoShotIdx])
 		{
 			TakeShot(FString::Printf(TEXT("Spray_rear%d"), AutoShotIdx + 1));
 			++AutoShotIdx;
 		}
+		// ── Phase B 结束：输出 SPRAY QA 完成日志与当前速度并退出 ──
 		if (AutoStageTime >= 6.4f)
 		{
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] SPRAY QA done shots=%d speed=%.1f kmh"), AutoShotIdx + 4, Player->GetSpeedKmh());

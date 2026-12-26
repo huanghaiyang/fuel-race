@@ -1,7 +1,21 @@
+// ============================================================================
+// 文件：FuelWorldInternal.h
+// 所属模块：世界（World 内部公共工具，仅 World 相关 .cpp 包含）
+// 文件职责：
+//   - SlotKey：把材质槽名规范化为小写去分隔符的键（用于材质/MID 缓存查找）；
+//   - MeshPath：按模型名拼出 /Game/FuelRace/Meshes/<Name>.<Name> 并缓存；
+//   - SunDirectionFromHour：按 24 小时制时刻与纬度/赤纬计算太阳方向与高度角（简化 NOAA/Meeus 天文公式）；
+//   - PickAutoWeather：按“天序号 + 4 小时时段”确定性挑选自动天气（西奈：晴/沙尘暴/雷雨，无暴风雪）；
+//   - FFootCircle / RockFootprintCircles：从岩石网格俯视顶点足迹推导紧凑的圆形碰撞体
+//     （只统计地形上方 30cm..420cm 高度带内的顶点，避免埋在地下的岩板下半部分也生成碰撞）。
+// 说明：函数放在 FuelWorldLocal 命名空间，inline 供多个编译单元包含；匿名命名空间部分为文件内私有。
+// ============================================================================
+
 #pragma once
 
 namespace FuelWorldLocal
 {
+	// 规范化材质槽名：转小写并去掉空格、下划线、连字符、点号（如 "Sign Front" -> "signfront"），作为 MID 缓存的键
 	inline FString SlotKey(FName Slot)
 	{
 		FString S = Slot.ToString().ToLower();
@@ -12,6 +26,7 @@ namespace FuelWorldLocal
 		return S;
 	}
 
+	// 按模型名拼出资源对象路径 /Game/FuelRace/Meshes/<Name>.<Name>，用静态 TMap 缓存并返回稳定指针
 	inline const TCHAR* MeshPath(const TCHAR* Name)
 	{
 		static TMap<FString, FString> Cache;
@@ -27,6 +42,12 @@ namespace FuelWorldLocal
 		// Astronomical sun position for a 24h clock (low-precision NOAA/meeus-style formula used by Simple Day/Night Cycle):
 		// hour angle H = (Hour - 12) * 15 deg; sin(elev) = sin(lat) sin(dec) + cos(lat) cos(dec) cos(H);
 		// azimuth from north, clockwise (+X east, +Y north, +Z up).  OutDirToSun points from the ground toward the sun.
+		// ----------------------------------------------------------------------------
+		// 函数：SunDirectionFromHour
+		// 作用：由 24 小时制时刻、纬度、太阳赤纬计算太阳方向（地→日单位向量，+X 东、+Y 北、+Z 上）与太阳高度角（度）。
+		// 公式：时角 H = (Hour-12)×15°；sin(高度角) = sin(纬)sin(赤纬) + cos(纬)cos(赤纬)cos(H)；
+		//       方位角自北顺时针：由 cos(方位) 反余弦后再按 H 的符号修正（下午 H>0 位于西半天）。
+		// ----------------------------------------------------------------------------
 		inline void SunDirectionFromHour(float Hour, float LatitudeDeg, float DeclDeg, FVector& OutDirToSun, float& OutElevDeg)
 		{
 			const float H = FMath::DegreesToRadians((Hour - 12.f) * 15.f);
@@ -36,12 +57,20 @@ namespace FuelWorldLocal
 			const float Elev = FMath::Asin(SinElev);
 			const float CosAz = FMath::Clamp((FMath::Sin(Dec) - SinElev * FMath::Sin(Lat)) / FMath::Max(1e-4f, FMath::Cos(Elev) * FMath::Cos(Lat)), -1.f, 1.f);
 			float Az = FMath::Acos(CosAz);
+			// 下午时角为正：方位角镜像到西半天（2π - Az）
 			if (H > 0.f) Az = 2.f * PI - Az; // afternoon -> western sky
 			OutDirToSun = FVector(FMath::Cos(Elev) * FMath::Sin(Az), FMath::Cos(Elev) * FMath::Cos(Az), FMath::Sin(Elev));
 			OutElevDeg = FMath::RadiansToDegrees(Elev);
 		}
 
 		// Deterministic per-day, per-4h-slot weather pick (Sinai: Clear / Sandstorm / Thunder; no blizzard in the desert).
+		// ----------------------------------------------------------------------------
+		// 函数：PickAutoWeather
+		// 作用：按“已过天数 + 4 小时时段起点”做确定性哈希，生成 0..1 随机数并按概率表挑选该时段的自动天气：
+		//   0-4 时 必晴；4-8 时 10% 沙尘暴；8-12 时 78% 晴/15% 沙尘/7% 雷雨；
+		//   12-16 时 52% 晴/30% 沙尘（午后喀新风）/18% 雷雨；16-20 时 50% 晴/22% 沙尘/28% 雷雨；20-24 时 72% 晴/28% 雷雨。
+		// 说明：西奈沙漠不出现暴风雪。
+		// ----------------------------------------------------------------------------
 		inline EFuelWeather PickAutoWeather(int32 SlotStartHour, int32 InDayIndex)
 		{
 			uint32 Hash = ::GetTypeHash(InDayIndex * 2654435761u + SlotStartHour * 40503u + 0x5bd1e995u);
@@ -60,11 +89,22 @@ namespace FuelWorldLocal
 	}
 
 	// A single plan-view collision circle derived from a rock mesh's terrain-clipped vertex footprint (mesh-local cm).
+	// 岩石俯视足迹推导出的单个圆形碰撞体（网格本地坐标系，厘米）：圆心 X/Y 与半径 R
 	struct FFootCircle { float X = 0.f; float Y = 0.f; float R = 0.f; };
 
 	// Plan-view footprint of ONE rock instance: the mesh vertices are binned into a grid and clipped to the band
 	// [terrain + 30 cm, terrain + 420 cm] (terrain = carved Sinai mesh height), so the buried lower half of canyon-rim
 	// slabs (seated ~13 m deep) never produces colliders. Occupied cells are grouped into <= MaxC compact circles.
+	// ----------------------------------------------------------------------------
+	// 函数：RockFootprintCircles
+	// 作用：由岩石实例（变换 T、本地包围盒 LB、顶点缓冲 PB）的俯视足迹推导最多 MaxC 个紧凑圆形碰撞体（Out）。
+	// 算法：1) 把包围盒 XY 分成 4..48 × 4..48 的网格（格子尺寸 ≥25cm），预采样每格处的西奈渲染地形高度；
+	//      2) 遍历网格顶点，把落在“地形 +30cm .. +420cm”高度带内的格子标记为占用（埋在地下的下半岩体不产生碰撞）；
+	//      3) 对占用格做 4 邻域连通分量；
+	//      4) 若分量数 < MaxC，反复把跨度最大的分量沿长轴一分为二，直到达到上限或无大分量（跨度<1.5 格）；
+	//      5) 每个簇取格点质心为圆心、质心到最远格点距离 + 余量（0.55 格）为半径，换算回网格本地坐标。
+	// 备注：相比 AABB，能紧贴岩壁真实形状，避免大岩板旋转后矩形角把弯道封死。
+	// ----------------------------------------------------------------------------
 	inline void RockFootprintCircles(const FTransform& T, const FBoxSphereBounds& LB, const FPositionVertexBuffer* PB, int32 MaxC, TArray<FFootCircle>& Out)
 	{
 		Out.Reset();
@@ -73,6 +113,7 @@ namespace FuelWorldLocal
 		if (NV == 0) return;
 		const float HalfX = FMath::Max(LB.BoxExtent.X, 50.f), HalfY = FMath::Max(LB.BoxExtent.Y, 50.f);
 		const FVector Origin = LB.Origin;
+		// ── 网格划分：格子边长取 25cm 与（半宽/16）的较大值，格数夹到 4..48 ──
 		const float Cell = FMath::Max(25.f, FMath::Max(HalfX, HalfY) / 16.f);
 		const int32 NX = FMath::Clamp(FMath::CeilToInt(2.f * HalfX / Cell), 4, 48);
 		const int32 NY = FMath::Clamp(FMath::CeilToInt(2.f * HalfY / Cell), 4, 48);
@@ -95,9 +136,11 @@ namespace FuelWorldLocal
 			if (Occ[IY * NX + IX]) continue;
 			const FVector W = T.TransformPosition(FVector(P.X, P.Y, P.Z));
 			const float H = CellH[IY * NX + IX];
+			// ── 只统计地形上方 30cm..420cm 高度带内的格子：埋在地下的岩体下半部分不产生碰撞 ──
 			if (W.Z > H + 30.f && W.Z < H + 420.f) Occ[IY * NX + IX] = 1;
 		}
 		// Connected components (4-neighbour) of occupied cells.
+		// ── 4 邻域连通分量标记：每个连通分量先作为一个簇 ──
 		TArray<int32> Comp; Comp.Init(-1, NX * NY);
 		TArray<TArray<int32>> Cells;
 		for (int32 I = 0; I < NX * NY; ++I)
@@ -134,6 +177,7 @@ namespace FuelWorldLocal
 		for (const TArray<int32>& CC : Cells)
 		{
 			TArray<TArray<int32>> Clusters; Clusters.Add(CC);
+			// ── 簇数不足上限时，把跨度（X 或 Y 方向）最大的簇沿长轴二分，直到达到 MaxC 或无法再分 ──
 			while (Clusters.Num() < MaxCClamp)
 			{
 				int32 Pick = -1; float BestR = -1.f;
@@ -170,6 +214,7 @@ namespace FuelWorldLocal
 					const float DX = (C % NX) + 0.5f - SX, DY = (C / NX) + 0.5f - SY;
 					R = FMath::Max(R, FMath::Sqrt(DX * DX + DY * DY));
 				}
+				// ── 输出圆：质心为圆心，最远格点距 + 0.55 格余量为半径，换算为网格本地厘米坐标 ──
 				FFootCircle F;
 				F.X = Origin.X - HalfX + SX * CellX;
 				F.Y = Origin.Y - HalfY + SY * CellY;

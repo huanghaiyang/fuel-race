@@ -1,3 +1,20 @@
+// ============================================================================
+// 文件：FuelGameModeGarage.cpp
+// 所属模块：GameMode（P1 难度/升级/自由冲刺 + P16 车库调校工坊、零件箱、赛前环境设置的数据读写与预览接口）
+// 文件职责：
+//   - P1 难度与升级：GetDifficultyScale 按存档难度(0 简单/1 普通/2 困难)返回 AI 技巧倍率 0.94 / 1.0 / 1.045；GetUpgradeLevel 读某车某槽
+//     (0 发动机/1 轮胎/2 氮气)升级级别(0..3)；GetUpgradeCost 返回下一级价格（900/1800/3200）；CycleUpgradeSlot 循环选中升级槽；
+//     TryBuyUpgrade 校验未满级与积分是否足够，扣款升级、保存、实时刷新展车属性并弹横幅/音效/日志。
+//   - P1 自由冲刺：StartFreeRideSprint 仅在自由驾驶流程且未激活时启动 90 秒计时、记录起始已收集缓存数并弹横幅。
+//   - P16 调校：GetTuningFor 由存档该车滑杆数组(经 DecodeTuning 并叠加已装备空气动力套件影响)解码出物理调校 FVehicleTuning；
+//     AdjustTuneSlider 把选中滑杆按 Delta 调整并夹到 0..1（步进 0.01 四舍五入），有变化即实时更新展车；ApplyTunePreset 将预设值
+//     （或按 bCycle 循环到下一个预设：MatchPreset 判断当前匹配项）写入滑杆并弹横幅；ResetGarageTuning 恢复原厂（全部 0.5）。
+//   - P16 零件：GetPartOption/SetPartOption 读写某车某槽选项（夹到 OptionCount 范围，写入前归一化数组）；
+//     ApplyGarageSetupToShowroom 把当前车的升级等级、调校、空气动力套件推送到展厅玩家车实时预览；CyclePartOption 在可多选槽位循环
+//     选项并刷新展车/保存/音效/日志；ConfirmPartSlot 确认槽位：升级类槽位(Track>=0)调用 TryBuyUpgrade 并刷新展车，套件类槽位（空力套件/
+//     车身套件）确认即循环到下一选项。
+// ============================================================================
+
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelSandbox.h"
@@ -39,6 +56,7 @@
 // P1: difficulty, garage upgrades, free-ride sprint
 // ---------------------------------------------------------------------------------------------
 
+// 函数：GetDifficultyScale —— 难度倍率（AI 技巧缩放）：0=EASY 0.94、1=NORMAL 1.0、2=HARD 1.045（存档缺失时按 NORMAL）──
 float AFuelGameMode::GetDifficultyScale() const
 {
 	switch (Save ? FMath::Clamp(Save->Difficulty, 0, 2) : 1)
@@ -49,6 +67,7 @@ float AFuelGameMode::GetDifficultyScale() const
 	}
 }
 
+// 函数：GetUpgradeLevel / GetUpgradeCost —— 读某车某槽升级等级（越界返回 0，夹到 0..3）；下一级价格表 {900, 1800, 3200}（按当前等级索引）──
 int32 AFuelGameMode::GetUpgradeLevel(int32 Vehicle, int32 Slot) const
 {
 	if (!Save || !Save->Upgrades.IsValidIndex(Vehicle * 3 + Slot)) return 0;
@@ -61,12 +80,17 @@ int32 AFuelGameMode::GetUpgradeCost(int32 Level) const
 	return Costs[FMath::Clamp(Level, 0, 2)];
 }
 
+// 函数：CycleUpgradeSlot —— 在 3 个升级槽间循环移动并播放移动音 ──
 void AFuelGameMode::CycleUpgradeSlot(int32 Dir)
 {
 	GarageUpgradeSlot = ((GarageUpgradeSlot + Dir) % 3 + 3) % 3;
 	PlayUISound(TEXT("SFX_UIMove"), 0.7f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：TryBuyUpgrade —— 尝试购买指定槽（<0 用当前选中槽）的下一级升级：已满级或积分不足时弹提示横幅+失败音并返回 false；
+//   否则扣积分、等级+1、保存、实时刷新玩家车升级属性，弹升级成功横幅、确认音并记日志，返回 true。
+// ----------------------------------------------------------------------------
 bool AFuelGameMode::TryBuyUpgrade(int32 Slot)
 {
 	if (!Save) return false;
@@ -103,6 +127,7 @@ bool AFuelGameMode::TryBuyUpgrade(int32 Slot)
 	return true;
 }
 
+// 函数：StartFreeRideSprint —— 启动 P1 90 秒自由冲刺：仅在自由驾驶且未激活时；置激活、计时 90s、记录起始缓存数、弹横幅与音效 ──
 void AFuelGameMode::StartFreeRideSprint()
 {
 	if (!Save || Flow != EFuelFlow::FreeRide || bSprintActive) return;
@@ -119,6 +144,7 @@ void AFuelGameMode::StartFreeRideSprint()
 // P16: garage tuning workshop, modular part packs and pre-event environment setup
 // =====================================================================================================================
 
+// 函数：GetTuningFor —— 解码某车物理调校：无存档或数组不足时返回默认调校；否则把该车滑杆段与空气动力套件选项传给 FuelTune::DecodeTuning ──
 FVehicleTuning AFuelGameMode::GetTuningFor(int32 Vehicle) const
 {
 	const int32 V = FMath::Clamp(Vehicle, 0, FMath::Max(0, FFuelVehicles::Count() - 1));
@@ -126,6 +152,7 @@ FVehicleTuning AFuelGameMode::GetTuningFor(int32 Vehicle) const
 	return FuelTune::DecodeTuning(&Save->VehicleTune[V * FuelTune::NumSliders], GetPartOption(V, FuelParts::AeroKit));
 }
 
+// 函数：GetPartOption / SetPartOption —— 读写某车某槽的零件选项：索引 = 车×槽总数+槽，夹到该槽 OptionCount 合法范围；写入前先归一化数组 ──
 int32 AFuelGameMode::GetPartOption(int32 Vehicle, int32 Slot) const
 {
 	if (!Save) return 0;
@@ -149,6 +176,7 @@ void AFuelGameMode::SetPartOption(int32 Vehicle, int32 Slot, int32 Option)
 	}
 }
 
+// 函数：ApplyGarageSetupToShowroom —— P16 展厅实时预览：归一化数组后把当前车的三槽升级等级、调校、空气动力套件推送到展厅玩家车 ──
 void AFuelGameMode::ApplyGarageSetupToShowroom()
 {
 	if (!Save || !Player) return;
@@ -159,6 +187,10 @@ void AFuelGameMode::ApplyGarageSetupToShowroom()
 	Player->SetPartsConfig(GetPartOption(V, FuelParts::AeroKit));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AdjustTuneSlider —— 调节当前选中滑杆：值按 (Before+Delta) 四舍五入到 0.01 并夹到 0..1；有变化则实时刷新展车调校并播放移动音
+//   （无变化时播更轻的反馈音）。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::AdjustTuneSlider(float Delta)
 {
 	if (!Save) return;
@@ -179,6 +211,10 @@ void AFuelGameMode::AdjustTuneSlider(float Delta)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：ApplyTunePreset —— 应用调校预设：bCycle 时由 MatchPreset 找出当前匹配预设(不匹配视为 -1)并循环到下一个；把预设值写入该车全部
+//   滑杆、实时刷新展车、播放确认音、弹青色 TUNING PRESET 横幅并记日志。
+// ----------------------------------------------------------------------------
 void AFuelGameMode::ApplyTunePreset(int32 PresetIdx, bool bCycle)
 {
 	if (!Save) return;
@@ -187,6 +223,7 @@ void AFuelGameMode::ApplyTunePreset(int32 PresetIdx, bool bCycle)
 	int32 Idx = FMath::Clamp(PresetIdx, 0, FuelTune::PresetCount() - 1);
 	if (bCycle)
 	{
+		// ── 循环预设：MatchPreset 返回与当前滑杆匹配的预设索引（-1 表示自定义），据此取下一个 ──
 		const int32 Cur = FuelTune::MatchPreset(&Save->VehicleTune[V * FuelTune::NumSliders]);
 		Idx = ((Cur < 0 ? -1 : Cur) + 1 + FuelTune::PresetCount()) % FuelTune::PresetCount();
 	}
@@ -199,6 +236,7 @@ void AFuelGameMode::ApplyTunePreset(int32 PresetIdx, bool bCycle)
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] TUNE vehicle=%d preset=%s"), V, *FuelTune::PresetName(Idx));
 }
 
+// 函数：ResetGarageTuning —— 恢复原厂调校：全部滑杆设回 FuelTune::DefaultNorm(0.5)，刷新展车并弹 STOCK TUNING RESTORED 横幅 ──
 void AFuelGameMode::ResetGarageTuning()
 {
 	if (!Save) return;
@@ -211,6 +249,7 @@ void AFuelGameMode::ResetGarageTuning()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] TUNE vehicle=%d reset to stock"), V);
 }
 
+// 函数：CyclePartOption —— 物品槽选项循环：单选槽（原厂件）直接返回；否则选项索引 (Cur+Dir) 取模，写回并刷新展车/保存/音效/日志 ──
 void AFuelGameMode::CyclePartOption(int32 Slot, int32 Dir)
 {
 	if (!Save) return;
@@ -226,12 +265,14 @@ void AFuelGameMode::CyclePartOption(int32 Slot, int32 Dir)
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] PART vehicle=%d slot=%s -> %s"), V, *FuelParts::SlotName(S), *FuelParts::OptionName(S, GetPartOption(V, S)));
 }
 
+// 函数：ConfirmPartSlot —— 确认零件槽：若该槽映射到升级轨道(UpgradeTrackForSlot>=0) 则调用 TryBuyUpgrade 并刷新展车；否则为套件槽（空气动力/车身套件），多选项时循环到下一项 ──
 void AFuelGameMode::ConfirmPartSlot(int32 Slot)
 {
 	if (!Save) return;
 	const int32 V = FMath::Clamp(GarageVehicle, 0, FFuelVehicles::Count() - 1);
 	const int32 S = FMath::Clamp(Slot, 0, FuelParts::Count - 1);
 	const int32 Track = FuelParts::UpgradeTrackForSlot(S);
+	// ── 升级类槽位：购买下一级升级 ──
 	if (Track >= 0)
 	{
 		TryBuyUpgrade(Track);

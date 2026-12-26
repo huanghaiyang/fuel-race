@@ -1,3 +1,30 @@
+// ============================================================================
+// 文件：FuelHudRace.cpp
+// 所属模块：HUD（实机驾驶阶段）/ 暂停 / 结算
+// 文件职责：
+//   实现 AFuelPlayerController 的赛时 HUD 绘制函数，全部通过 FFuelHudPainter 以 1920×1080 设计坐标直接画到 UCanvas（无贴图 UI）：
+//   - DrawMinimap：左下角玻璃小地图：卡片内细线内框与点阵底纹，把赛道采样点包围盒（自由模式含 12 个燃料缓存）等比映射进卡片，
+//     留 7% 呼吸边距；路线先画墨色粗描边再画路况（已行驶为赛事强调色、未行驶为暗纸白）；比赛模式标出下一个检查点脉冲菱形、
+//     三名 AI 车辆彩点（青/金/红）与起点菱形；自由模式标出已收集(绿)/未收集(橙脉冲)燃料缓存及最近缓存高亮；玩家为带方向箭头，
+//     右上角有指北菱形；
+//   - DrawSpeedo：右下角速度仪表盘玻璃卡：顶部地面材质标签 + 可选 FPS/帧耗时读数；270° 圆形表盘（0..300 km/h，每 10 刻度、
+//     每 20 主刻度、每 60 标数字、外侧 86%+ 红色危险区）、渐变值弧与发光指针头、大号数字速度与 KM/H、档位数字(倒车显示 R)与当前档位
+//     转速条、氮气胶囊条（含量百分比，<25% 变红）、可选车损条、氮气加速时的青色发光边框与 NITRO 标签；加速/超速时强调色在青/红/橙间切换；
+//   - DrawCountdown：开赛倒计时：居中玻璃圆盘 + 环形轨道 + 强调色扫掠弧(带发光头) + "GET READY" 胶囊 + 按 1/2/3 逐秒弹出的巨大数字，
+//     下方显示赛事名与副标题（赛段数/圈数/AI 数）；
+//   - DrawBanner：顶部横幅提示（如检查点、圈数、事件通知）：淡入淡出玻璃条 + 强调色上下细线、两侧竖条与菱形、标题与副标题；
+//   - DrawRaceHud：比赛 HUD 总装：检查点通过时屏幕四边强调色闪光、顶部赛段进度轨（胶囊条 + 菱形节点，已完成节点放大变色）、
+//     左上名次与赛段玻璃卡（P1..P4、赛事编号与名称、赛段/圈数、检查点进度、地面材质 + 下方腾空/漂移状态胶囊）、中上用时卡（已用时间、
+//     最佳与金牌目标）、右上天气卡、左下小地图、右下速度表、底部按键图例胶囊（键鼠/手柄自动切换）、倒计时/比赛中的逆行警示卡（闪烁）；
+//   - DrawFreeRideHud：自由驾驶 HUD：左上标题区（天气决定强调色）、燃料缓存追踪卡（12 格进度点、最近缓存距离或全部收集提示）、
+//     90 秒冲刺面板（剩余时间/收集数/最佳纪录与进度条，否则提示按键）、天气卡与天气切换提示、小地图(自由模式)、速度表、按键图例、
+//     腾空时间胶囊；
+//   - DrawPause：暂停菜单：全屏压暗 + 玻璃面板 + 赛事信息与用时/名次 + 4 个菜单项（选中项高亮条/描边/强调竖条/菱形）+ 底部按键图例；
+//   - DrawResults：赛事结算大面板：左侧完赛时间大号字、奖牌胶囊（金/银/铜/无奖牌 + 新纪录徽标 + 历史最佳说明）、名次、金银铜目标阈值列表
+//     （是否达成与 EARNED/TARGET 标签）、奖金面板（本场奖金与账户余额）；右侧最终排名列表（4 名车手：名次颜色、车手名、车辆、完赛时间或
+//     ON TRACK）、运行遥测面板（通过检查点、重置次数、车辆、天气、最佳圈、终点地面材质）；底部按键提示与“存档已保存”标识。
+// ============================================================================
+
 #include "FuelPlayerController.h"
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
@@ -19,6 +46,14 @@
 #include "Misc/Paths.h"
 #include "FuelHudInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：DrawMinimap —— 绘制小地图玻璃卡（详见文件头说明）：
+//   1) 卡片内框与 5×5 点阵；2) 计算路线采样点（及自由模式缓存点）包围盒并加 7% 呼吸边距、等比缩放居中映射 MP()；
+//   3) 双层描边绘制路线（Pass lambda 按采样步进画折线）：自由模式统一墨边+纸白线；比赛模式将当前最近采样点到终点画暗色，
+//      起点到当前点画强调色并加发光“进度明珠”；
+//   4) 自由模式画燃料缓存（已收集绿点；未收集橙点带呼吸环，最近缓存加青环）；比赛模式画下一个检查点脉冲菱形、AI 彩点、起点菱形；
+//   5) 画玩家位置（墨底橙芯方向箭头 + 脉冲光晕）；右上角指北标记。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float Size, bool bFreeRide)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -36,6 +71,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 			P.Disc(X + Size * (float)gx / 6.f, Y + Size * (float)gy / 6.f, 1.1f, WithA(HC::Paper, 0.10f), 6);
 		}
 	}
+	// ── 路线几何：扫描采样点求 XY 包围盒（自由模式把 12 个缓存位置也纳入范围）──
 	const FTrackData& Tk = FFuelTracks::Get(GM->SelectedEvent);
 	float MinX = 1e9f, MaxX = -1e9f, MinY = 1e9f, MaxY = -1e9f;
 	for (int32 i = 0; i < Tk.Samples.Num(); i += 3)
@@ -52,6 +88,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 		}
 	}
 	// P15: 7% breathing margin so the route never touches the card edge.
+	// ── P15：留 7% 呼吸边距，保证路线不贴卡片边缘；MP() 把世界坐标(厘米)等比缩放并翻转 Y 映射到卡片设计坐标 ──
 	const float PadX = FMath::Max(70.f, (MaxX - MinX) * 0.07f);
 	const float PadY = FMath::Max(70.f, (MaxY - MinY) * 0.07f);
 	const float SpanX = FMath::Max(1000.f, MaxX - MinX) + PadX * 2.f;
@@ -67,6 +104,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	// route: ink shadow underlay, then remaining (dim) and travelled (accent) passes
 	const int32 NumS = Tk.Samples.Num();
 	const int32 Step = FMath::Max(2, NumS / 90);
+	// 函数（lambda）：Pass —— 按步长 Step 把采样区间 [I0,I1] 画成折线（用于墨色底描边/未行驶段/已行驶段多次叠画）──
 	auto Pass = [&](int32 I0, int32 I1, const FLinearColor& C, float Th)
 	{
 		if (NumS < 2 || I1 <= I0) return;
@@ -100,6 +138,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 
 	if (bFreeRide)
 	{
+		// ── 自由模式：绘制燃料缓存点。CollectedMask 位图判断已收集(绿)；未收集为橙色脉冲圆点，最近缓存额外套青色圆环 ──
 		const TArray<FVector>& Caches = GM->World->GetCachePositions();
 		const int32 Mask = GM->Save ? GM->Save->CollectedMask : 0;
 		FVector Nearest; float ND = 0.f;
@@ -136,6 +175,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 
 		// AI dots with a thin white ring
 		const FLinearColor AICols[3] = { HC::Cyan, HC::Gold, HC::Red };
+		// ── 比赛模式：下一个检查点（开放赛段按 GetNextControlForSeq 取门序号）以强调色脉冲菱形+光晕标示；AI 车辆为青/金/红圆点；起点为纸白菱形 ──
 		for (int32 i = 0; i < GM->AIVehicles.Num() && i < 3; ++i)
 		{
 			if (!GM->AIVehicles[i]) continue;
@@ -151,6 +191,7 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 
 	// player arrow
 	{
+		// ── 玩家自身：在位置点画墨色圆底 + 沿车头朝向(GetForward2D)旋转的纸白外/橙色内双层箭头 + 脉冲橙色光晕 ──
 		const FVector2D PP = MP(Pl->GetActorLocation());
 		const FVector Fwd3 = Pl->GetForward2D();
 		FVector2D Fd(Fwd3.X, -Fwd3.Y);
@@ -178,6 +219,13 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	P.Text(FFuelLoc::T(TEXT("N")), X + Size - 24.f, Y + 36.f, 11.f, WithA(HC::Paper, 0.62f), 4, 1, 1.f, 0.5f);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawSpeedo —— 右下角速度仪表盘（详见文件头）：
+//   速度 Kmh 夹到 0..330，进度 Frac=Kmh/300，表盘从 135° 起扫 270°（Ang lambda）；加速时青色、超速(Frac>0.86)红色、其余橙色。
+//   卡片高度随是否显示车损自适应（378 或 414）；依次绘制：顶部地面材质胶囊与 FPS 读数、表盘底圆与外圈、270° 刻度轨道与红色危险区、
+//   渐变数值弧+发光头、0..300 刻度线与每 60 的数字、指针与轴心、大号数字速度与 KM/H、档位数字/倒车 R 与转速条、氮气胶囊条、
+//   可选车损条、氮气加速标签。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -192,6 +240,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float CX = X + CW * 0.5f;
 	const float CY = Y + 184.f;
 	const float R = 112.f;
+	// ── 速度映射与强调色：Kmh 夹 0..330，Frac = Kmh/300 对应 270° 表盘；加速=青、超速(>86%)=红、常规=橙 ──
 	const float Kmh = FMath::Clamp(FMath::Abs(Pl->GetSpeedKmh()), 0.f, 330.f);
 	const float Frac = FMath::Clamp(Kmh / 300.f, 0.f, 1.f);
 	const float A0 = FMath::DegreesToRadians(135.f);
@@ -207,6 +256,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// --- top row: surface chip (left) + optional FPS readout (right) ---
 	{
+		// ── 顶部一行：左侧地面材质胶囊（SurfaceName + 圆点）；若存档开启 ShowFPS，右侧显示平滑后的 FPS 与帧耗时毫秒 ──
 		const float SurfW = P.TextW(Pl->SurfaceName, 12.f, 6) + 32.f;
 		P.RoundFill(X + 20.f, Y + 16.f, SurfW, 24.f, 12.f, WithA(Acc, 0.26f), WithA(Acc, 0.08f), true);
 		P.RoundStroke(X + 20.f, Y + 16.f, SurfW, 24.f, 12.f, 1.f, WithA(Acc, 0.62f), WithA(Acc, 0.28f));
@@ -219,6 +269,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// --- gauge backdrop + arcs ---
+	// ── 表盘弧线：墨色底盘 + 外圈细线；半径 R、厚 11 的 270° 暗色轨道（两端圆帽）；外缘 86%..100% 红色危险区弧；按 Frac 画渐变数值弧与发光头 ──
 	P.Disc(CX, CY, R + 17.f, WithA(HC::Ink, 0.50f), 72);
 	P.ArcBand(CX, CY, R + 17.f, 1.4f, 0.f, PI * 2.f, WithA(HC::Paper, 0.10f), WithA(HC::Paper, 0.10f), 72);
 	P.ArcBand(CX, CY, R, 11.f, Ang(0.f), Ang(1.f), FLinearColor(0.22f, 0.25f, 0.30f, 0.55f), FLinearColor(0.10f, 0.12f, 0.155f, 0.55f), 72, true, true);
@@ -235,6 +286,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Disc(Hx, Hy, 4.6f, HC::Paper, 18);
 	}
 	// ticks + numerals (P23: 0..300 km/h dial)
+	// ── P23：0..300 km/h 刻度（每 10 一格，每 20 主刻度更长更亮，每 60 标数字）──
 	for (int32 V = 0; V <= 300; V += 10)
 	{
 		const float F = V / 300.f;
@@ -261,6 +313,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// --- P23: gear indicator + in-gear rpm bar (right of the needle rest position, inside the dial's bottom gap) ---
 	{
+		// ── P23：档位显示（倒车速度<-0.8 时显示青色 R）与当前档位转速比例条（>86% 变红）──
 		const int32 G = FMath::Clamp(Pl->GetGear(), 1, 6);
 		const bool bRev = Pl->GetForwardSpeed() < -0.8f;
 		const FString GearTxt = bRev ? FString(TEXT("R")) : FString::Printf(TEXT("%d"), G);
@@ -273,6 +326,7 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// --- nitro ---
+	// ── 底部胶囊条：氮气 NITRO（百分比，>25% 青色否则红色，低于 25% 读数变红）；若车辆受损>1% 追加 DAMAGE 车损条（>60% 变红）──
 	const float BarX = X + 24.f, BarW = CW - 48.f;
 	const float NY = Y + 322.f;
 	const float BF = FMath::Clamp(Pl->GetBoostFraction(), 0.f, 1.f);
@@ -301,6 +355,11 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawCountdown —— 开赛倒计时视觉：Frac = CountdownTime/3.9 驱动外圈强调色扫掠进度（带发光头），CellFrac 为当前秒内小数用于数字
+//   弹出缩放(Pop=1+0.10*CellFrac)；内容：柔影+墨色玻璃圆盘、环形轨道、扫掠弧与光晕、GET READY 胶囊（两侧菱形）、巨大数字 1..3、
+//   赛事名与副标题（开放=赛段数+AI 数；闭环=圈数+AI 数，区分中英文）。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
@@ -311,6 +370,7 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FLinearColor Accent = Def.Accent;
 
 	// glass disc + recessed ring track
+	// ── 倒计时玻璃圆盘：柔和投影 + 墨色圆底 + 半径 172 的环形轨道；起点在正上方(-90°)，随 Frac 顺时针扫掠 ──
 	P.SoftShadow(CX - 172.f, CY - 172.f, 344.f, 344.f, 172.f, 28.f, 0.55f);
 	P.Disc(CX, CY, 172.f, WithA(HC::Ink, 0.58f), 72);
 	P.ArcBand(CX, CY, 172.f, 9.f, 0.f, PI * 2.f, WithA(HC::Paper, 0.11f), WithA(HC::Paper, 0.11f), 72);
@@ -327,6 +387,7 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// "GET READY" pill
 	{
+		// ── "GET READY" 深色玻璃胶囊（强调色描边+左右菱形点缀），在亮沙背景上也能清晰可读 ──
 		const FString Ready = Tracked(FFuelLoc::T(TEXT("GET READY")));
 		const float RW = P.TextW(Ready, 12.f, 6) + 46.f;
 		// dark glass pill with an accent rim so it reads on bright dunes
@@ -339,6 +400,7 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// digit with pop
+	// ── 倒计时大号数字（每秒内逐渐放大弹出）+ 赛事名 + 深色细条副标题 ──
 	const float Pop = 1.f + 0.10f * CellFrac;
 	P.Glow(CX, CY, 128.f * Pop, Accent, 0.28f);
 	P.Text(FString::Printf(TEXT("%d"), Digit), CX, CY - 108.f * Pop, 186.f * Pop, HC::Paper, 4, 1, 4.f, 0.55f);
@@ -355,6 +417,10 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawBanner —— 顶部中央横幅：BannerTime/BannerDuration 计算渐显渐隐透明度 A（首尾各约 0.2s 过渡），卡片宽取标题/副标题最大宽+150
+//   且至少 520，位于屏幕中央 y=130 处并随 A 轻微上滑；玻璃卡 + 强调色顶部细线、两侧竖条、左右菱形 + 标题(提亮强调色)与副标题(纸白)。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (GM->BannerTime <= 0.f || GM->BannerDuration <= 0.f) return;
@@ -384,6 +450,15 @@ void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawRaceHud —— 比赛 HUD 总装（详见文件头），各子块依次为：
+//   1) 检查点闪光（CheckpointFlash>0.01 且比赛中）：屏幕上下 96px 竖向渐变 + 左右 64px 横向渐变强调色边缘发红光；
+//   2) 顶部赛段进度轨：进度 = RaceSeq/总赛段数（倒计时为 0）的胶囊条 + (Stages+1) 个菱形节点（已完成放大并用强调色）；
+//   3) 左上名次卡：P1..P4 大字 + /4 + POSITION、分隔线、赛事行(强调色)、赛段/圈数大字、检查点进度行、地面材质；下方腾空(青)/漂移(金)胶囊；
+//   4) 中上计时卡：ELAPSED、当前用时大字、BEST 与 GOLD 目标、底部强调色短线；
+//   5) 右上天气卡 DrawWeatherChip；左下小地图；右下速度表；底部按键图例（手柄/键鼠两套）；
+//   6) 逆行警示：WrongWayTime>0.35s 时中央红色闪烁警示卡（三角感叹号 + WRONG WAY + 复位按键提示）。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -395,6 +470,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FLinearColor Accent = Def.Accent;
 
 	// checkpoint flash: soft accent glow hugging the screen edges
+	// ── 检查点通过闪光：屏幕四边强调色渐变光晕（强度随 CheckpointFlash）──
 	if (Pl->CheckpointFlash > 0.01f && bRacing)
 	{
 		const float FA = FMath::Clamp(Pl->CheckpointFlash, 0.f, 1.f);
@@ -406,6 +482,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// ---- top progress rail: capsule track + diamond stage markers ----
 	{
+		// ── 顶部进度轨：胶囊条填充 RaceSeq/Stages，叠加 0..Stages 的菱形节点（已通过的节点更大且为强调色）──
 		const int32 Stages = FMath::Max(1, Def.GateControls.Num());
 		const float RFrac = bCountdown ? 0.f : FMath::Clamp((float)Pl->RaceSeq / (float)Stages, 0.f, 1.f);
 		const float RY = 15.f, RX0 = 44.f, RX1 = P.DW - 44.f;
@@ -421,6 +498,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// ---- top-left: position + stage glass card ----
 	{
+		// ── 左上名次/赛段卡：倒计时期间名次固定显示 P3 预排；宽按名次字宽 + 赛事文本最大宽度动态计算，左缘带强调色竖条 ──
 		const float X0 = 36.f, Y0 = 32.f, H0 = 100.f;
 		const int32 Place = bCountdown ? 3 : GM->GetPlayerPlace();
 		const FString PlaceStr = FString::Printf(TEXT("P%d"), Place);
@@ -473,6 +551,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// ---- top-centre: stage clock card ----
 	{
+		// ── 中上用时卡：ELAPSED 小标题、RaceTime 大号计时、BEST 最佳与 GOLD 金牌目标时间 ──
 		const float CW = 392.f, CH = 92.f;
 		const float CX = P.DW * 0.5f, X = CX - CW * 0.5f, Y = 34.f;
 		P.GlassCard(X, Y, CW, CH, 24.f, 1.f, FLinearColor::Transparent, 0.9f);
@@ -484,6 +563,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Weather chip top-right
+	// ── 右上天气卡 + 左下小地图（284×284）+ 右下速度表 + 底部按键图例（据 bUsingGamepad 显示 RT/LT/LS/A/X/Y/B/START 或 W/S/A/D/SPACE/SHIFT/C/R/ESC）──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent);
 
 	// Left-bottom minimap, right-bottom speedometer cluster
@@ -509,6 +589,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Wrong way alert card
+	// ── 逆行警示卡：闪烁红框玻璃卡 + 红色三角感叹号 + WRONG WAY 大字 + 复位按键提示（手柄 B / 键盘 R）──
 	if (!bCountdown && Pl->bWrongWay && GM->WrongWayTime > 0.35f && bRacing)
 	{
 		const float Blink = 0.55f + 0.45f * FMath::Abs(FMath::Sin((float)FPlatformTime::Seconds() * 8.f));
@@ -528,6 +609,12 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawFreeRideHud —— 自由驾驶模式 HUD（详见文件头）：
+//   强调色按天气取（雷暴/暴雪用青色，其余橙色）；左上标题区（FREE RIDE // PRIME RIDGE、OPEN WORLD、当前地形区与天气）；
+//   燃料缓存卡（12 格进度点、NEAREST CACHE 距离或全部收集提示）；90 秒冲刺面板或按键提示；天气卡带“切换天气”附注；小地图(自由模式)、
+//   速度表、底部图例、腾空>0.28s 时的 AIRBORNE 胶囊。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -536,12 +623,14 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	const FLinearColor Accent = (Wx == EFuelWeather::Thunder || Wx == EFuelWeather::Blizzard) ? HC::Cyan : HC::Orange;
 
 	// top-left title cluster
+	// ── 左上标题区：强调色竖条 + 小标题 + OPEN WORLD 大字 + 当前区域与天气行 ──
 	P.RoundFill(40.f, 32.f, 4.f, 66.f, 2.f, Accent, WithA(Accent, 0.45f), true);
 	P.Text(FFuelLoc::T(TEXT("FREE RIDE // PRIME RIDGE")), 58.f, 28.f, 11.f, Accent, 6, 0, 1.2f, 0.6f);
 	P.Text(FFuelLoc::T(TEXT("OPEN WORLD")), 56.f, 44.f, 50.f, HC::Paper, 4, 0, 2.5f, 0.55f);
 	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, *FFuelText::WeatherName(Wx)), 58.f, 106.f, 17.f, WithA(HC::Paper, 0.74f), 2, 0, 1.5f, 0.6f);
 
 	// cache tracker glass card
+	// ── 燃料缓存追踪卡：标题 FUEL CACHES、n/12 计数、12 个圆角进度点（已收集橙色带高光）；下方最近缓存距离(青色)或全部收集(绿色) ──
 	const float CX = 40.f, CY = 148.f, CW = 400.f, CH = 128.f;
 	P.GlassCard(CX, CY, CW, CH, 20.f, 1.f, Accent, 0.9f);
 	P.Text(Tracked(FFuelLoc::T(TEXT("FUEL CACHES"))), CX + 24.f, CY + 14.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
@@ -567,6 +656,7 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	}
 
 	// 90 s free-ride sprint panel
+	// ── 90 秒自由冲刺面板：剩余秒数 / 期间收集数 / 历史最佳，底部剩余时间进度条；未激活时显示启动按键提示（手柄 X / 键盘 T）──
 	if (GM->bSprintActive)
 	{
 		const float SY = CY + CH + 10.f;
@@ -580,6 +670,7 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("X  START 90s SPRINT") : TEXT("T  START 90s SPRINT")), CX + 8.f, CY + CH + 12.f, 13.f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.5f);
 	}
 
+	// ── 右上天气卡（附注切换天气按键）+ 左下小地图(自由模式含缓存点) + 右下速度表 + 底部图例 ──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent, FFuelLoc::T(bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER")));
 
 	DrawMinimap(P, GM, 40.f, P.DH - 26.f - 284.f, 284.f, true);
@@ -602,6 +693,7 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 		DrawLegend(P, P.DW * 0.5f - LegendWidth(P, Legend) * 0.5f, P.DH - 44.f, Legend, true);
 	}
 
+	// ── 腾空提示胶囊（青色）：AIRBORNE 及滞空秒数 ──
 	if (Pl->AirTime > 0.28f)
 	{
 		const FString Txt = FFuelLoc::Tf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime);
@@ -613,10 +705,16 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawPause —— 暂停菜单：全屏 66% 墨色压暗；中央 680×640 玻璃面板（赛事强调色竖条与顶部细线）；
+//   标题 PAUSED、赛事名/天气/赛段进度、比赛用时与名次；分隔线后 4 个菜单项（01..04 序号 + GetPauseLabel，选中项有高亮底/描边/强调竖条/右侧菱形）；
+//   底部根据输入设备画 D-PAD/A/START 或 W/S/ENTER/ESC 图例。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.66f));
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
+	// ── 暂停面板尺寸与居中定位；背景压暗后铺玻璃卡，顶部加强调色渐变细线 ──
 	const float W = 680.f, H = 640.f;
 	const float X = P.DW * 0.5f - W * 0.5f;
 	const float Y = P.DH * 0.5f - H * 0.5f;
@@ -627,6 +725,7 @@ void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::Tf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 158.f, 13.f, WithA(HC::Paper, 0.58f), 6, 1, 1.f, 0.4f);
 	P.Tile(X + 70.f, Y + 198.f, W - 140.f, 1.f, WithA(HC::Paper, 0.12f));
 
+	// ── 4 个菜单项：PauseIndex 为当前选中项，选中项以高亮底 + 描边 + 左侧强调竖条 + 右侧菱形标示 ──
 	for (int32 i = 0; i < 4; ++i)
 	{
 		const float RY = Y + 228.f + i * 68.f;
@@ -655,6 +754,13 @@ void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：DrawResults —— 结算界面（详见文件头）：1600×980 居中玻璃面板，标题 EVENT COMPLETE 与赛事副标题；
+//   左列：FINISH TIME 大号完赛时间、奖牌胶囊（MedalColor/MedalName，新纪录时右侧 NEW PERSONAL BEST 徽标）、历史最佳说明、名次 P#/4、
+//     金银铜三档目标时间列表（LastResultTime<=Par 则点亮为 EARNED，否则 TARGET）、奖金面板（本场奖励与账户余额）；
+//   右列：STANDINGS 最终排名（4 行：名次色金/银/铜/灰、车手名、车辆名、完赛时间或 ON TRACK，玩家行强调色高亮）、RUN TELEMETRY 遥测
+//     （6 项两列：通过检查点、重置次数、车辆、天气、最佳圈、终点地面材质）；底部按键提示与 PROFILE SAVED。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -663,6 +769,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FLinearColor Accent = Def.Accent;
 
 	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.66f));
+	// ── 结算大面板：全屏压暗 + 1600×980 居中玻璃卡 + 顶部强调色渐变细线 + 标题/副标题/分隔线 ──
 	const float PW = 1600.f, PH = 980.f;
 	const float PX = P.DW * 0.5f - PW * 0.5f, PY = P.DH * 0.5f - PH * 0.5f;
 	P.GlassCard(PX, PY, PW, PH, 30.f, 1.f, Accent, 1.2f);
@@ -677,6 +784,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Tile(PX + 56.f, PY + 138.f, PW - 112.f, 1.f, WithA(HC::Paper, 0.12f));
 
 	// ----- left column -----
+	// ── 左列（宽 680）：完赛时间大字 + 奖牌胶囊（New Personal Best 徽标）+ 历史最佳说明 + 名次 + 左侧三档奖牌目标 ──
 	const float LX = PX + 56.f, LW = 680.f;
 	P.Text(Tracked(FFuelLoc::T(TEXT("FINISH TIME"))), LX, PY + 154.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 	P.Text(FFuelText::FormatTime(GM->LastResultTime), LX - 4.f, PY + 168.f, 96.f, HC::Paper, 4, 0, 3.f, 0.55f);
@@ -702,6 +810,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, 4), LX - 2.f, PY + 426.f, 48.f, Accent, 4);
 	P.Text(FFuelLoc::T(TEXT("CHEQUERED FLAG")), LX + 2.f, PY + 486.f, 11.f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
 
+	// ── 金/银/铜三档目标时间行：达成(bGot)以奖牌色点亮并显示 EARNED，否则灰色显示 TARGET ──
 	const float TX = LX + 270.f, TW = 410.f;
 	const float Pars[3] = { Def.ParGold, Def.ParSilver, Def.ParBronze };
 	for (int32 m = 0; m < 3; ++m)
@@ -719,6 +828,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Prize panel
+	// ── 奖金面板：PURSE AWARDED、本场奖励 +N CREDITS 大字、账户余额 CREDIT BALANCE ──
 	const float PY2 = PY + 764.f, PH2 = 144.f;
 	P.RoundFill(LX, PY2, LW, PH2, 18.f, WithA(HC::Orange, 0.20f), WithA(HC::Orange, 0.06f), true);
 	P.RoundStroke(LX, PY2, LW, PH2, 18.f, 1.4f, WithA(HC::Orange, 0.62f), WithA(HC::Orange, 0.22f));
@@ -728,6 +838,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::Tf(TEXT("CREDIT BALANCE  %s"), GM->Save ? *FormatInt(GM->Save->Credits) : TEXT("0")), LX + 30.f, PY2 + 102.f, 13.f, WithA(HC::Paper, 0.58f), 6, 0, 1.f, 0.4f);
 
 	// ----- right column: standings -----
+	// ── 右列：最终排名表（POS/DRIVER/VEHICLE/TIME 表头 + 4 行，Gold/Silver/Bronze 名次色；玩家行强调色高亮；未完赛显示 ON TRACK）──
 	const float RX = PX + 800.f, RW = PW - 800.f - 56.f;
 	P.Text(Tracked(FFuelLoc::T(TEXT("STANDINGS"))), RX, PY + 154.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 	P.Text(FFuelLoc::T(TEXT("FINAL CLASSIFICATION")), RX + RW, PY + 155.f, 11.f, WithA(HC::Paper, 0.42f), 6, 2, 0.f);
@@ -771,6 +882,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Telemetry panel
+	// ── 运行遥测面板（RUN TELEMETRY）：两列三行六个数据项（检查点/重置/车辆/天气/最佳圈/终点地面材质）──
 	const float TY2 = PY + 552.f, TH2 = 260.f;
 	P.RoundFill(RX, TY2, RW, TH2, 18.f, WithA(HC::Paper, 0.065f), WithA(HC::Paper, 0.025f), true);
 	P.RoundStroke(RX, TY2, RW, TH2, 18.f, 1.1f, WithA(HC::Paper, 0.18f), WithA(HC::Paper, 0.06f));
@@ -796,6 +908,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// Footer prompt
+	// ── 底部按键提示（手柄 A/B 或 ENTER/ESC）与右下角绿色 PROFILE SAVED 标识 ──
 	const float BY = PY + PH - 64.f;
 	if (bUsingGamepad)
 	{

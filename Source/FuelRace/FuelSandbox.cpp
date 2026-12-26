@@ -1,3 +1,32 @@
+// ============================================================================
+// 文件：FuelSandbox.cpp
+// 所属模块：沙盒/沙暴引擎（AFuelSandboxActor 构造、初始化、每帧 Tick 调度、诊断输出）
+// 文件职责：
+//   - AFuelSandboxActor()：PostPhysics Tick；根组件；创建沙床 ProceduralMesh（不异步烘焙、无碰撞、投影、Movable）与体积盒
+//     StaticMesh（无碰撞、不投影、不接收贴花）；把龙卷风基线参数（环量 2.6e8 / 涡核 1100cm / 特征半径 3400cm / 高度
+//     30000cm）赋给当前值。
+//   - SurfaceBaseZ(WX,WY,OutRoad)：沙床显示用的地表基高 = 西奈地形网格高度；在赛道走廊内（路半宽+25cm 到 +7400cm）把沙面
+//     抬高 6→2.5cm（紧邻路面防止沙埋赛道），走廊外偏移逐渐降到 -55cm 再夹到 ≥0（外圈不抬升）；可选输出赛道遮罩。
+//   - SampleSandH / SampleSandRoad：在世界坐标（cm）对 256×256 沙厚/道路遮罩做双线性采样（越界夹到网格边缘）。
+//   - InitSandbox(CamLoc, CamFwd)：沙盒/场景展示初始化：记相机与右向 → 排龙卷风调度（P3 单次生命周期，远处生成不由车旁突现）
+//     → QA 命令行 `-SbTwisterNear=<米>`（60..900m）可把龙卷风拉到相机前方检查半速漏斗 → 沙床以龙卷风为中心 → 由视角推断
+//     模拟太阳光方向 → InitSand/InitTwisterParticles/InitFunnelMesh/InitFluid/InitWindField/InitAmbientStorm → 预热 40 步
+//     （2 秒）让沙面纹理可读 → 上传沙床网格 → 标记完成并应用风暴淡入与日志。
+//   - InitProduction(CamLoc, CamFwd, WindCmS)：正式沙暴入口：bProduction=true，全局风至少 500cm/s 正向；排单次龙卷风调度
+//     （在相机空间：320-360m 外生成 → 靠近并长大到约 115m → 在赛道旁维持满尺寸 → 飘远消散且不再重生）；太阳方向；沙床补丁中心
+//     在相机前方 46m；初始化全部子系统（不初始化阵风场）；预热 8 步；上传沙床；初始化流体盒并跟随；日志 prod_init。
+//   - UpdateProduction(...)：由 UFuelSandstormComponent 每帧写入最新相机位置/前向（水平归一化）/右向、全局风（>1 时更新，
+//     X 至少 500）与全局淡入 Fade（0..1）。
+//   - Tick(Dt)：dt 夹 0..0.1s；相机来源（生产模式用外部写入的相机并 UpdateProdFollow/UpdateProdFluidBox→统计 TwisterLastMs，
+//     沙盒模式从 PlayerCameraManager 取相机并同样跑单次龙卷风跟随）；UpdateTwisterAxis；沙床约 5Hz（累加≥0.24s，StepWindAndFlux
+//     + StepSand，记录 Wind/Sand 耗时 EMA）；局部 3D 流体约 10Hz（≥0.15s，StepFluid）；ApplyStormFade；龙卷风与环境风暴：
+//     当龙卷风未结束且距相机 <2.6km 时每帧推进（StepTwister + UpdateFunnelMesh + 上传细丝/薄纱 ISM），否则按 0.08s 节流
+//     ~12Hz 推进且不重传实例（P14 远距性能 LOD）；吹沙条带/飞石 ISM 每帧上传；阵风稳定流体场 10Hz；StepAmbientStorm；
+//     记录 Twister 耗时 EMA；网格与体积图集约 8Hz（≥0.125s，UploadSandMesh + UploadVolumeAtlas）；每 1.5s 输出一次诊断日志。
+//   - GetMetricsLine / GetDiag / LogDiag：单行指标 / 详细诊断串（各阶段 EMA 毫秒、总耗时、沙床沉积均值/最大/冲刷、尘密度、
+//     龙卷风粒子高度范围与平均尺寸）/ 带标签输出 [FR-SANDBOX] 日志。
+// ============================================================================
+
 #include "FuelSandbox.h"
 #include "FuelTypes.h"
 #include "ProceduralMeshComponent.h"
@@ -14,6 +43,11 @@
 #include "Misc/Parse.h"
 #include "FuelSandboxInternal.h"
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::AFuelSandboxActor
+// 作用：创建沙暴引擎 Actor 的默认组件与参数（详见文件头）：PostPhysics Tick、根 Scene、沙床 ProceduralMesh、体积盒
+//   StaticMesh，并把龙卷风基线参数赋值给运行时当前值。
+// ----------------------------------------------------------------------------
 AFuelSandboxActor::AFuelSandboxActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -22,6 +56,7 @@ AFuelSandboxActor::AFuelSandboxActor()
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
 
+	// ── 沙床显示网格：ProceduralMesh，同步烘焙（bUseAsyncCooking=false）、无碰撞、投阴影、Movable ──
 	SandMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("SandMesh"));
 	SandMesh->SetupAttachment(Root);
 	SandMesh->bUseAsyncCooking = false;
@@ -29,6 +64,7 @@ AFuelSandboxActor::AFuelSandboxActor()
 	SandMesh->SetCastShadow(true);
 	SandMesh->SetMobility(EComponentMobility::Movable);
 
+	// ── 体积尘采样盒：无碰撞、不投影、不接收贴花（材质 M_SandVolume 在盒内做光线步进采样 3D 图集）──
 	VolumeBox = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("VolumeBox"));
 	VolumeBox->SetupAttachment(Root);
 	VolumeBox->SetMobility(EComponentMobility::Movable);
@@ -36,18 +72,27 @@ AFuelSandboxActor::AFuelSandboxActor()
 	VolumeBox->SetCastShadow(false);
 	VolumeBox->bReceivesDecals = false;
 
+	// ── 龙卷风基线（满尺寸）参数：环量 Γ=2.6e8 cm²/s、涡核半径 11m、特征半径 34m、高度 300m；SetTornadoSize 按倍率从基线重算 ──
 	TornadoGammaBase = 2.6e8f; TornadoCoreBase = 1100.f; TornadoR0Base = 3400.f; TornadoHeightBase = 30000.f;
 	TornadoGamma = TornadoGammaBase; TornadoCoreCm = TornadoCoreBase; TornadoR0Cm = TornadoR0Base; TornadoHeightCm = TornadoHeightBase;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::SurfaceBaseZ
+// 作用：求沙床显示顶点使用的地表基高（cm）：基础为西奈地形网格高度 SinaiMeshHeightCm；找出最近赛道段（SinaiNearest）与
+//   该段路半宽 RoadHalf，在 [Inner=路半宽+25cm, Inner+7400cm] 走廊内把沙面抬高：内半段（45%）6→2.5cm 线性过渡，外半段
+//   2.5→-55cm 衰减（走廊外不抬升），最终偏移只取正值叠加，即紧贴路面处略抬高、远处回到纯地形；OutRoad 可带回赛道遮罩。
+// ----------------------------------------------------------------------------
 float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
 {
+	// ── 基础地表高度取西奈地形网格高度；查最近赛道段与路半宽 ──
 	const float Ground = FFuelTerrain::SinaiMeshHeightCm(WX, WY);
 	int32 Stage = 1;
 	float Dist = 1e9f;
 	FFuelTerrain::SinaiNearest(WX, WY, Stage, Dist);
 	const float RoadHalf = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1));
 	const float Inner = RoadHalf + 25.f;
+	// ── 赛道走廊保护跨度 74m：近路段抬高 6→2.5cm（防沙埋路），外段偏移衰减到 -55cm；负偏移最后被夹掉（仅保留正向抬升）──
 	const float Span = 7400.f;
 	float ZOff = -999.f;
 	if (Dist < Inner + Span)
@@ -60,6 +105,7 @@ float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
 	return Ground + (ZOff > 0.f ? ZOff : 0.f);
 }
 
+// 函数：AFuelSandboxActor::SampleSandH —— 世界坐标(cm) → 沙床网格浮点下标（夹 0..SandN-1.001），对 4 个角点沙厚做双线性插值 ──
 float AFuelSandboxActor::SampleSandH(float WX, float WY) const
 {
 	const float FX = FMath::Clamp((WX - SandOrigin.X) / SandCellCm, 0.f, SandN - 1.001f);
@@ -67,11 +113,13 @@ float AFuelSandboxActor::SampleSandH(float WX, float WY) const
 	const int32 I = static_cast<int32>(FX), J = static_cast<int32>(FY);
 	const float TX = FX - I, TY = FY - J;
 	const int32 I1 = FMath::Min(I + 1, SandN - 1), J1 = FMath::Min(J + 1, SandN - 1);
+	// ── 双线性插值：先 X 向 A-B、C-D 插值，再 Y 向合并 ──
 	const float A = SandH[J * SandN + I], B = SandH[J * SandN + I1];
 	const float C = SandH[J1 * SandN + I], D = SandH[J1 * SandN + I1];
 	return FMath::Lerp(FMath::Lerp(A, B, TX), FMath::Lerp(C, D, TX), TY);
 }
 
+// 函数：AFuelSandboxActor::SampleSandRoad —— 同 SampleSandH 的双线性方式采样每格道路走廊保护遮罩（0..1）──
 float AFuelSandboxActor::SampleSandRoad(float WX, float WY) const
 {
 	const float FX = FMath::Clamp((WX - SandOrigin.X) / SandCellCm, 0.f, SandN - 1.001f);
@@ -79,11 +127,19 @@ float AFuelSandboxActor::SampleSandRoad(float WX, float WY) const
 	const int32 I = static_cast<int32>(FX), J = static_cast<int32>(FY);
 	const float TX = FX - I, TY = FY - J;
 	const int32 I1 = FMath::Min(I + 1, SandN - 1), J1 = FMath::Min(J + 1, SandN - 1);
+	// ── 道路遮罩四角双线性插值 ──
 	const float A = SandRoad[J * SandN + I], B = SandRoad[J * SandN + I1];
 	const float C = SandRoad[J1 * SandN + I], D = SandRoad[J1 * SandN + I1];
 	return FMath::Lerp(FMath::Lerp(A, B, TX), FMath::Lerp(C, D, TX), TY);
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::InitSandbox（沙盒/展示伪景初始化，bProduction=false）
+// 作用：保存相机位置/右向 → InitTornadoSchedule 排单次龙卷风生命周期（远处生成，不在车旁突现）→ 支持 QA 命令行
+//   -SbTwisterNear=<米> 把龙卷风拉到相机前方 60..900m（仅检查用，正式模式永远≥1km 成形）→ 沙床以龙卷风为中心铺开 →
+//   由视角推断太阳方向 → 初始化沙床/细丝/漏斗/流体/阵风/环境风暴 → 预热 2 秒（40×0.05s 风通量+沙床）→ 上传沙床网格 →
+//   bInited=true、应用淡入、输出诊断日志。
+// ----------------------------------------------------------------------------
 void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd)
 {
 	LastCamLoc = CamLoc;
@@ -102,6 +158,7 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 		{
 			TornadoXY = FVector2D(CamLoc.X + FwdFlat.X * NearM * 100.f, CamLoc.Y + FwdFlat.Y * NearM * 100.f);
 			TornadoSpawnDist = NearM * 100.f;
+			// ── QA 近距开关生效：把龙卷风放到相机正前方 NearM 米（取消角度偏移/保持距离），基高 = 该处地形高度至少 60cm ──
 			TornadoAngStart = 0.f; TornadoAngHold = 0.f; TornadoHoldDist = TornadoSpawnDist;
 			TornadoBaseZ = FMath::Max(60.f, FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y));
 		}
@@ -109,6 +166,7 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	SandOrigin = TornadoXY - FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 
 	// Sun azimuth inferred from the parked view: key light comes from screen-right, slightly behind camera, high in the sky.
+	// ── 太阳方向（沙盒模式由停放视角推断：画面右侧略偏后、较高）──
 	SunDir = (LastCamRight * 0.78f - FwdFlat * 0.35f + FVector::UpVector * 0.55f).GetSafeNormal();
 
 	InitSand();
@@ -119,6 +177,7 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	InitAmbientStorm();
 	bProduction = false;
 	// Let the sand bed settle a couple of seconds before the first frame is shown so patterns are already readable.
+	// ── 预热 40 步（2 秒）让沙床风蚀/堆积图案在首帧之前就稳定可读，然后上传网格 ──
 	for (int32 I = 0; I < 40; ++I) { StepWindAndFlux(0.05f); StepSand(0.05f); }
 	UploadSandMesh();
 	bInited = true;
@@ -126,9 +185,17 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	LogDiag(TEXT("init"));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::InitProduction（正式沙暴引擎初始化，bProduction=true）
+// 作用：重置生产跟随状态（相机未就绪、流体盒未初始化、ProdFade=0）；全局风取天气风 X 至少 500cm/s；太阳方向；InitTornadoSchedule
+//   排单次生命周期（相机空间：320-360m 外生成，靠近到约 115m 并长大，在赛车线旁满尺寸停留，然后飘远消散永不重生）；沙床
+//   补丁中心设在相机前方 46m（路边沙丘可见且漏斗在补丁内）；初始化沙床/细丝/漏斗/流体/环境风暴（不初始化阵风场）；预热 8 步；
+//   上传沙床；标记 bInited 与 bFluidBoxInit，前帧相机 = 当前相机并 UpdateProdFluidBox；ApplyStormFade；输出 prod_init 日志。
+// ----------------------------------------------------------------------------
 void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& CamFwd, const FVector& WindCmS)
 {
 	bProduction = true;
+	// ── 重置相机就绪/流体盒/淡入状态；全局风取天气风（X 至少 500cm/s，去掉垂直分量）──
 	bProdHasCam = false;
 	bFluidBoxInit = false;
 	ProdFade = 0.f;
@@ -143,6 +210,7 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	InitTornadoSchedule(CamLoc, FwdFlat);
 	SunDir = (LastCamRight * 0.70f - FwdFlat * 0.30f + FVector::UpVector * 0.65f).GetSafeNormal();
 	// Sand bed centred ~46 m ahead of the camera: roadside drifts stay visible while the funnel stands inside the patch.
+	// ── 沙床补丁中心放在相机前方 46m，使路边沙丘可见且龙卷风位于补丁内；SandOrigin 为补丁最小角 ──
 	ProdPatchCenter = FVector2D(CamLoc.X + FwdFlat.X * 4600.f, CamLoc.Y + FwdFlat.Y * 4600.f);
 	SandOrigin = ProdPatchCenter - FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 
@@ -151,6 +219,7 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	InitFunnelMesh();
 	InitFluid();
 	InitAmbientStorm();
+	// ── 预热 8 步（0.4 秒）让新补丁有初始沙纹；上传沙床；流体盒初始化并立即对齐相机；应用淡入并输出日志 ──
 	for (int32 I = 0; I < 8; ++I) { StepWindAndFlux(0.05f); StepSand(0.05f); }
 	UploadSandMesh();
 	bInited = true;
@@ -163,6 +232,11 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	LogDiag(TEXT("prod_init"));
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::UpdateProduction
+// 作用：生产模式下由 UFuelSandstormComponent 每帧调用：记录相机位置；相机前向水平归一化写入 ProdCamFwd，右向 = Up×Fwd；
+//   天气风水平分量 >1 时更新 ProdWindCm（X 至少 500）；ProdFade 夹 0..1；同步 LastCamLoc/LastCamRight（供粒子上传使用）。
+// ----------------------------------------------------------------------------
 void AFuelSandboxActor::UpdateProduction(const FVector& CamLoc, const FVector& CamFwd, const FVector& WindCmS, float Fade)
 {
 	ProdCamLoc = CamLoc;
@@ -170,12 +244,19 @@ void AFuelSandboxActor::UpdateProduction(const FVector& CamLoc, const FVector& C
 	F.Z = 0.f;
 	if (F.Normalize()) ProdCamFwd = F;
 	ProdCamRight = FVector::CrossProduct(FVector::UpVector, ProdCamFwd).GetSafeNormal();
+	// ── 天气风非零时更新全局风（保证始终有正向风 X≥500cm/s）──
 	if (WindCmS.SizeSquared2D() > 1.f) ProdWindCm = FVector(FMath::Max(WindCmS.X, 500.f), WindCmS.Y, 0.f);
 	ProdFade = FMath::Clamp(Fade, 0.f, 1.f);
 	LastCamLoc = CamLoc;
 	LastCamRight = ProdCamRight;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::Tick
+// 作用：沙暴引擎每帧总调度（详见文件头 Tick 流程）：相机来源 → 龙卷风轴 → 5Hz 沙床 → 10Hz 流体 → ApplyStormFade →
+//   龙卷风/环境风暴（P14 远距 12Hz LOD）→ 10Hz 阵风场 → StepAmbientStorm → 8Hz 网格/体积图集上传 → 1.5s 诊断日志；
+//   各阶段用 FPlatformTime 计时并维护指数滑动平均（*EmaMs）。
+// ----------------------------------------------------------------------------
 void AFuelSandboxActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -185,6 +266,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	const double T0 = FPlatformTime::Seconds();
 
 	// Camera (for billboards); production mode uses the camera passed by UFuelSandstormComponent.
+	// ── 相机来源：正式模式用外部传入的相机（bProdHasCam 标记）并更新生产跟随与流体盒位置；沙盒模式从 0 号玩家相机管理器读取位置/右向，并同步 ProdCamLoc/Fwd 后同样跑跟随 ──
 	if (bProduction)
 	{
 		if (!bProdHasCam) { ProdCamPrev = ProdCamLoc; }
@@ -204,11 +286,13 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 		UpdateProdFollow(Dt);
 	}
 
+	// ── 相机跟随阶段耗时 → TwisterLastMs（随后被龙卷风+环境风暴阶段的计时覆盖）──
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0);
 	UpdateTwisterAxis(Dt);
 
 	// Sand bed at 5 Hz.
 	SandAccum += Dt;
+	// ── 沙床约 5Hz：累计≥0.24s 执行一次风场+输沙通量（StepWindAndFlux）与沙床更新（StepSand），分别计时并更新 Wind/Sand EMA（0.85 旧 + 0.15 新）──
 	if (SandAccum >= 0.24f)
 	{
 		const double TS = FPlatformTime::Seconds();
@@ -225,6 +309,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 
 	// Local 3D fluid at ~10 Hz.
 	FluidAccum += Dt;
+	// ── 局部 3D 流体约 10Hz：累计≥0.15s 执行 StepFluid，记录耗时 EMA ──
 	if (FluidAccum >= 0.15f)
 	{
 		const double TF = FPlatformTime::Seconds();
@@ -240,6 +325,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	const double TT = FPlatformTime::Seconds();
 	ApplyStormFade();
 	TwisterDtAccum += Dt;
+	// ── P14 性能 LOD：龙卷风未结束且距相机 <2.6km 时每帧推进细丝/薄纱粒子与漏斗壳并重传两个 ISM；更远（或已结束）时按 0.08s≈12Hz 推进且不每帧重传（远距观感相同但省 CPU）──
 	const float TornadoCamDist = FVector2D::Distance(TornadoXY, FVector2D(LastCamLoc.X, LastCamLoc.Y));
 	const bool bTwisterDetail = (TornadoState < 3) && (TornadoCamDist < 260000.f);
 	if (bTwisterDetail || TwisterDtAccum >= 0.08f)
@@ -250,9 +336,11 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 		if (TwisterISM) TwisterISM->BatchUpdateInstancesTransforms(0, TwisterXf, true, true, true);
 		if (VeilISM) VeilISM->BatchUpdateInstancesTransforms(0, VeilXf, true, true, true);
 	}
+	// ── 环境吹沙条带与飞石 ISM 每帧批量刷新实例变换 ──
 	if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
 	if (StoneISM) StoneISM->BatchUpdateInstancesTransforms(0, StoneXfs, true, true, true);
 	WindFieldAccum += Dt;
+	// ── 阵风稳定流体场 10Hz 步进；StepAmbientStorm 每帧推进环境风暴粒子（bUpload=false 时不自传实例，由上面统一上传）──
 	if (WindFieldAccum >= 0.10f)
 	{
 		StepWindField(WindFieldAccum);
@@ -264,6 +352,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 
 	// Mesh + volume upload at ~8 Hz.
 	UploadAccum += Dt;
+	// ── 网格 + 体积图集约 8Hz 上传到 GPU（UploadSandMesh + UploadVolumeAtlas），记录 Upload 耗时 EMA ──
 	if (UploadAccum >= 0.125f)
 	{
 		const double TU = FPlatformTime::Seconds();
@@ -275,6 +364,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	}
 
 	LogAccum += Dt;
+	// ── 每 1.5 秒输出一次带耗时的诊断日志（[FR-SANDBOX] tick ...）──
 	if (LogAccum >= 1.5f)
 	{
 		LogAccum = 0.f;
@@ -282,6 +372,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	}
 }
 
+// 函数：GetMetricsLine —— 单行指标（prod 标志、淡入 alpha、条带/飞石数、已初始化、沉积最大/均值 cm、引擎总耗时 ms + 详细诊断）供 QA 指标日志使用 ──
 FString AFuelSandboxActor::GetMetricsLine() const
 {
 	return FString::Printf(TEXT("prod=%d alpha=%.2f streaks=%d stones=%d tornados=%d depMaxCm=%.1f depMeanCm=%.2f engMs=%.3f | %s"),
@@ -290,6 +381,7 @@ FString AFuelSandboxActor::GetMetricsLine() const
 		WindEmaMs + SandEmaMs + FluidEmaMs + TwisterEmaMs + UploadEmaMs, *GetDiag());
 }
 
+// 函数：GetDiag —— 详细诊断串：模拟时间、风/沙/流体/龙卷风/上传各阶段 EMA 毫秒与总耗时、沙床沉积均值最大与最大冲刷、尘密度均值最大、龙卷风粒子 Tp 范围与平均尺寸 ──
 FString AFuelSandboxActor::GetDiag() const
 {
 	float PTMin = 1.f, PTMax = 0.f, PSizeAvg = 0.f;
@@ -305,6 +397,7 @@ FString AFuelSandboxActor::GetDiag() const
 		PTMin, PTMax, PSizeAvg);
 }
 
+// 函数：LogDiag —— 以 [FR-SANDBOX] <Tag> 前缀输出 GetDiag 诊断串 ──
 void AFuelSandboxActor::LogDiag(const TCHAR* Tag) const
 {
 	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] %s %s"), Tag, *GetDiag());
