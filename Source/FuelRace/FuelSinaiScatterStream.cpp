@@ -69,6 +69,18 @@ namespace
 		return FMath::Max(DefCullCm * 2.f, (Tier == TierFar ? GFarLoad : GNearLoad) + GDrawMarginCm);
 	}
 
+	// P29 (user: "把所有fbx物件的体积最大调大5倍"): the bounding-box VOLUME of an instance may be at most 5x the
+	// FBX's authored volume -> max linear scale = cbrt(5) = 1.7099759 (a 5 m tree tops out at ~8.5 m).  Every def
+	// rolls [ScMin, ScMax] with ScMax = GMaxLinearScale; ScMin keeps the def's own authored MinSc/MaxSc spread
+	// (clamped to 45..100 % of the max) so small / big specimens still vary naturally inside the cap.
+	constexpr float GMaxLinearScale = 1.7099759f; // cbrt(5.0)  -> volume x5
+	inline void FHScaleRange(const FFHScatterDef& Df, float& OutMin, float& OutMax)
+	{
+		OutMax = GMaxLinearScale;
+		const float Ratio = (Df.MaxSc > 1e-3f) ? Df.MinSc / Df.MaxSc : 1.f;
+		OutMin = OutMax * FMath::Clamp(Ratio, 0.45f, 1.f);
+	}
+
 	const float GMinX = FuelConst::SinaiOriginXCm - FuelConst::SinaiPlayHalfCm + 3000.f;
 	const float GMaxX = FuelConst::SinaiOriginXCm + FuelConst::SinaiPlayHalfCm - 3000.f;
 	const float GMinY = -FuelConst::SinaiPlayHalfCm + 3000.f;
@@ -300,7 +312,8 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		// truck is meant to flatten) must stay crushable.  The P25 scale-up had flipped it solid (H*MaxSc 1.11 m)
 		// and its fat ~2 m-radius collider then walled off the run-off beside the SS1 line; only compact / tall
 		// meshes (plan footprint <= 2.6 x scaled height) are solid.
-		const float ScaledH = Df.H * Df.MaxSc;
+		// P29: judge "solid vs crushable" by the NEW scale cap (cbrt(5) linear) instead of the stale P25 table MaxSc.
+		const float ScaledH = Df.H * GMaxLinearScale;
 		const bool bSolid = ScaledH >= 0.85f && FMath::Max(Df.W, Df.D) <= 2.6f * ScaledH;
 		// P28 (user): "片状岩石禁止撞飞，但能影响车辆减震" — the wide flat slab mesh is never flung or flattened: it
 		// stays on the ground and the suspension takes the hit (crush batch flagged bAffectsSuspension).
@@ -429,10 +442,11 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	// shrubs that P22 pinned to <= 1.0 - the user still saw those as too small ("其他物体也一样").  A mild
 	// pow(rand, 0.75) skew lets the typical instance sit a little above the midpoint so a random crowd reads
 	// as "grown", while the low tail keeps the natural size variety.
-	// P28 (user: "将外部模型资源fbx最大恢复为其模型定义的原有尺寸"): an instance is never scaled LARGER than the
-	// FBX's authored size (scale <= 1); the small-scale variation below 1.0 is kept for natural variety.
-	const float ScMax = FMath::Min(Df.MaxSc, 1.0f);
-	const float ScMin = FMath::Min(Df.MinSc, ScMax);
+	// P29 (user: "把所有fbx物件的体积最大调大5倍"): every FBX scatter asset may now be rolled up to a bounding-box
+	// volume of 5 x its authored volume (linear scale <= GMaxLinearScale = cbrt(5) = 1.71); FHScaleRange() derives
+	// the per-def [ScMin, ScMax] from the def's own authored MinSc/MaxSc spread so specimens still vary in size.
+	float ScMin, ScMax;
+	FHScaleRange(Df, ScMin, ScMax);
 	const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(Rng.FRand(), 0.75f));
 	// solid boulders add their collider radius (0.58 x half footprint) to the road clearance, so a solid rock can
 	// never poke a collider into the drivable ribbon / racing line.  P25: +10.5 m run-off buffer on top - now that
@@ -744,9 +758,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
 					const int32 DefId = PickFrom(SelTree, GR);
 					const FFHScatterDef& Df = *Defs[DefId].D;
-					// P28: restored to the FBX's authored size — no up-scaling, no Z stretch (was Lerp(MinSc,MaxSc) + Sc*2).
-					const float ScMax = FMath::Min(Df.MaxSc, 1.0f);
-					const float ScMin = FMath::Min(Df.MinSc, ScMax);
+					// P29: valley groves use the same FHScaleRange() cap as the near layer (volume <= 5x authored,
+					// linear <= 1.71) — uniform XYZ, no Z stretch.
+					float ScMin, ScMax;
+					FHScaleRange(Df, ScMin, ScMax);
 					const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(GR.FRand(), 0.75f));
 					// P25 run-off: 15-24 m canopies carry a 0.9-1.7 m trunk collider; keep them >= 13.5 m + trunk radius
 					// outside the ribbon edge (was 7 m) so a car that cuts a bend has room before the first trunk.

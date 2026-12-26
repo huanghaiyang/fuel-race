@@ -701,3 +701,12 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `race -Tag p28d -AutoEvent=0 -AutoRaceTime=36 -AutoShotEvery=4 -StartHour=11`：截图 Drive_04..36 / Auto_Race_01..04 —— 路肩红色丝带路标可见，烟尘为暖沙色贴地拖尾（非白球）。
 - `spray -Tag p28e`：夜间喷雾巡检（轮胎卷石/沙粒/烟尘 pool 正常）。
 - `build.ps1` Result: Succeeded。
+
+## P29 — FBX 散布物件体积上限 ×5（2026-12-26）
+
+- 需求：`把所有fbx物件的体积最大调大5倍`（P28 的“最大 = FBX 原尺寸”上限撤销）。
+- `FuelSinaiScatterStream.cpp`：新增常量 `GMaxLinearScale = cbrt(5) ≈ 1.7099759`（包围盒体积 = 5× 原 FBX）与 `FHScaleRange()`；`Place()` 与远层谷地树丛统一改为 `ScMax = GMaxLinearScale`，`ScMin = ScMax × clamp(Def.MinSc/Def.MaxSc, 0.45, 1.0)`，再按 `pow(rand, 0.75)` 在区间内取随机——所有 FBX 散布物（岩石/植物/杂物/草/树/巨石地标）最大体积 5×，且恢复大小差异（P28 封顶 1.0 时基本全为 1.0 的均一尺寸）。典型结果：5 m 棕榈树 → 5–8.5 m；RockFace 巨石 → 约 8.5 m 高。
+- `BuildDefs()`：坚固/可碾压判定改用 `Df.H * GMaxLinearScale`（替换 P25 遗留的 `Df.MaxSc`），与新缩放上限一致。
+- `FuelSinaiRouteMarkers.cpp`：路标枯木桩缩放 0.84–1.0 → 0.84–1.71（丝带系点随变换自动抬高）。
+- 随缩放自动生效的规则：净空 `10.5 + 0.58·0.5·Footprint·Sc`、9 点落地采样半径 `0.40·Footprint·Sc`、下沉 `Df.Sink·Df.H·Sc`、树丛净空 `13.5 + 0.30·Sc`、碾压/撞断碰撞盒（`T.GetScale3D()*LB.BoxExtent`）。
+- QA：`build.ps1` Result: Succeeded；`run_qa.ps1 -Mode photo -Tag p29a -Extra '-StartHour=11 -StartWeather=0'` 12 图（拼图 `.tmp/pf/p29a_sheet.jpg`），正午树木/巨石明显变大且无浮空、无侵入路面。

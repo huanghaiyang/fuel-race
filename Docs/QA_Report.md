@@ -927,3 +927,7 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - `run_qa.ps1 -Mode spray -Tag p28e`：喷雾/卷石夜间巡检通过（10 张），`Screenshots/QA_p28e/`。
 - 材质重建（UE python，exit=0）：`import_tree_leaf_alpha.py` 4/4 导入；`build_puffball_material.py`；`build_ribbon_cloth_material.py`；`build_route_ruts_material.py`（浮雕唇边/暗核）。
 - `build.ps1` Result: Succeeded（多次增量，最终通过）。
+
+## P29 QA 记录（2026-12-26）
+- `run_qa.ps1 -Mode photo -Tag p29a -Extra '-StartHour=11 -StartWeather=0'`：12 站正午截图，FBX 散布物体积上限 ×5（线性 ≤1.71）生效，棕榈树约 5–8.5 m、巨石约 8.5 m，无浮空/无压路，`Screenshots/QA_p29a/`，拼图 `.tmp/pf/p29a_sheet.jpg`。
+- `build.ps1` Result: Succeeded。
