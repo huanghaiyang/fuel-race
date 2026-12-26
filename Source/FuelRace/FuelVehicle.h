@@ -32,9 +32,12 @@ public:
 	void SetAutoPilot(bool bIn) { bAutoPilot = bIn; }
 	/** Linear aerodynamic acceleration (m/s^2) pushed by the sandstorm / tornado vortex; overwritten by AFuelWorld every tick. */
 	void SetWindAccelM(const FVector& InAccelM) { WindAccelM = InAccelM; }
-	void SetFrozen(bool bInFrozen);
+	/** P23: halt / resume the simulation without touching momentum. bZeroVelocity=true also clears VelM/OmegaW. */
+	void SetFrozen(bool bInFrozen, bool bZeroVelocity = false);
 	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
 	void CycleCamera();
+	/** P23: right stick horizontal (-1..1) -> camera look-around yaw (chase orbit / hood cam head turn). */
+	void SetPadLook(float InPadLookX);
 	/** Analog gamepad channels pushed by the player controller every frame (merged with keyboard in ReadPlayerInput). */
 	void SetPadInput(float InPadThrottle, float InPadBrake, float InPadSteer, bool bInPadHandbrake, bool bInPadBoost);
 	void ResetVehicleState();
@@ -73,6 +76,7 @@ public:
 	float QaAirTimePeak = 0.f;
 	int32 QaStaticHits = 0;
 	int32 QaKnockHits = 0;
+	int32 QaCrushHits = 0;   // P23: soft scatter instances flattened by the chassis
 	float QaMaxImpactMps = 0.f;
 	float QaTopSpeedMps = 0.f;
 	float QaMaxBodyPenCm = 0.f;      // deepest underbody (skid-plate) ground penetration seen during the run
@@ -94,6 +98,12 @@ public:
 	int32 GetVehicleType() const { return VehicleType; }
 	int32 GetColorIndex() const { return ColorIndex; }
 	int32 GetCameraMode() const { return CameraMode; }
+	/** P23: current forward gear 1..6 (0 = reverse / neutral while stopped). */
+	int32 GetGear() const { return Gear; }
+	/** P23: normalised engine rpm inside the current gear (0..1) for the HUD / audio. */
+	float GetGearRatio() const { return GearRatio; }
+	/** P23: current camera look-around yaw in degrees (right stick). */
+	float GetLookYawDeg() const { return CamLookYawDeg; }
 	const FVehicleSpec& GetSpec() const;
 
 	// Race bookkeeping (owned by GameMode)
@@ -182,6 +192,18 @@ private:
 	int32 TargetControlIdx = 1;
 	int32 CameraMode = 0;
 	float CameraDistanceSmoothed = 820.f;
+	// P23: rigid-attach chase camera state (yaw smoothing + vertical smoothing only -> no fore/aft pumping)
+	float CamYawSmoothed = 0.f;
+	float CamAnchorZ = 0.f;
+	float CamLiftCm = 0.f;
+	// P23: right-stick look-around (degrees), smoothed in Tick
+	float PadLookX = 0.f;
+	float CamLookYawDeg = 0.f;
+	// P23: automatic gearbox state
+	int32 Gear = 1;
+	float GearRatio = 0.f;       // normalised in-gear rpm 0..1
+	float GearShiftT = 0.f;      // > 0 while a shift is cutting torque
+	float GearShiftDir = 0.f;    // +1 up, -1 down (for the HUD / audio blip)
 
 	// Inputs
 	float InThrottle = 0.f;

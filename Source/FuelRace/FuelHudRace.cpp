@@ -192,8 +192,8 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float CX = X + CW * 0.5f;
 	const float CY = Y + 184.f;
 	const float R = 112.f;
-	const float Kmh = FMath::Clamp(FMath::Abs(Pl->GetSpeedKmh()), 0.f, 260.f);
-	const float Frac = FMath::Clamp(Kmh / 240.f, 0.f, 1.f);
+	const float Kmh = FMath::Clamp(FMath::Abs(Pl->GetSpeedKmh()), 0.f, 330.f);
+	const float Frac = FMath::Clamp(Kmh / 300.f, 0.f, 1.f);
 	const float A0 = FMath::DegreesToRadians(135.f);
 	const float Sweep = FMath::DegreesToRadians(270.f);
 	auto Ang = [&](float F) { return A0 + Sweep * F; };
@@ -234,15 +234,15 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Glow(Hx, Hy, 14.f, Acc, 0.75f);
 		P.Disc(Hx, Hy, 4.6f, HC::Paper, 18);
 	}
-	// ticks + numerals
-	for (int32 V = 0; V <= 240; V += 10)
+	// ticks + numerals (P23: 0..300 km/h dial)
+	for (int32 V = 0; V <= 300; V += 10)
 	{
-		const float F = V / 240.f;
+		const float F = V / 300.f;
 		const float A = Ang(F);
 		const bool bMajor = (V % 20 == 0);
 		const float R1 = R - (bMajor ? 13.f : 7.f), R2 = R - (bMajor ? 22.f : 15.f);
 		P.Line(CX + FMath::Cos(A) * R1, CY + FMath::Sin(A) * R1, CX + FMath::Cos(A) * R2, CY + FMath::Sin(A) * R2, WithA(HC::Paper, bMajor ? 0.72f : 0.26f), bMajor ? 2.f : 1.2f);
-		if (V % 40 == 0)
+		if (V % 60 == 0)
 		{
 			const float RL = R - 36.f;
 			P.Text(FString::Printf(TEXT("%d"), V), CX + FMath::Cos(A) * RL, CY + FMath::Sin(A) * RL - 7.f, 12.f, WithA(HC::Paper, 0.55f), 6, 1, 0.f);
@@ -258,6 +258,19 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	// digital speed + unit
 	P.Text(FString::Printf(TEXT("%.0f"), Kmh), CX, CY - 64.f, 60.f, HC::Paper, 4, 1, 2.f, 0.55f);
 	P.Text(FFuelLoc::T(TEXT("KM/H")), CX, CY + 22.f, 12.f, WithA(HC::Paper, 0.58f), 6, 1, 0.f);
+
+	// --- P23: gear indicator + in-gear rpm bar (right of the needle rest position, inside the dial's bottom gap) ---
+	{
+		const int32 G = FMath::Clamp(Pl->GetGear(), 1, 6);
+		const bool bRev = Pl->GetForwardSpeed() < -0.8f;
+		const FString GearTxt = bRev ? FString(TEXT("R")) : FString::Printf(TEXT("%d"), G);
+		const float GY = CY + 42.f;
+		P.Text(Tracked(FFuelLoc::T(TEXT("GEAR"))), CX - 30.f, GY + 5.f, 9.f, WithA(HC::Paper, 0.55f), 6, 0, 2);
+		P.Text(GearTxt, CX + 2.f, GY - 2.f, 24.f, bRev ? HC::Cyan : HC::Paper, 4, 0, 1.f, 0.4f);
+		const float RR = FMath::Clamp(Pl->GetGearRatio(), 0.f, 1.f);
+		P.Tile(CX - 30.f, GY + 25.f, 46.f, 5.f, WithA(HC::Paper, 0.16f));
+		P.Tile(CX - 30.f, GY + 25.f, 46.f * RR, 5.f, RR > 0.86f ? HC::Red : HC::Orange);
+	}
 
 	// --- nitro ---
 	const float BarX = X + 24.f, BarW = CW - 48.f;

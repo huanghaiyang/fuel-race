@@ -387,11 +387,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Dune.Tagline = TEXT("Long-travel suspension. V8 muscle. Born for the dunes.");
 		Dune.BodyAsset = TEXT("/Game/FuelRace/Meshes/SM_DuneReaper.SM_DuneReaper");
 		Dune.WheelAsset = TEXT("/Game/FuelRace/Meshes/SM_Wheel_Dune.SM_Wheel_Dune");
-		Dune.Mass = 1450.f; Dune.EngineAccel = 11.3f; Dune.BoostAccel = 7.4f; Dune.TopSpeed = 57.f;
+		Dune.Mass = 1450.f; Dune.EngineAccel = 11.3f; Dune.BoostAccel = 7.4f; Dune.TopSpeed = 83.4f; // P23: 300 km/h
 		Dune.Handling = 1.0f; Dune.Grip = 1.04f; Dune.SpringK = 47000.f; Dune.SpringC = 5000.f;
 		Dune.RestLength = 0.43f; Dune.WheelRadius = 0.46f; Dune.FrontAxle = 1.55f; Dune.RearAxle = -1.50f; Dune.TrackHalf = 0.92f;
 		Dune.BoostCapacity = 100.f; Dune.RollInertia = 1900.f; Dune.PitchInertia = 3200.f; Dune.YawInertia = 2400.f;
-		Dune.StatAccel = TEXT("8.8"); Dune.StatSpeed = TEXT("205"); Dune.StatGrip = TEXT("8.6"); Dune.StatHandling = TEXT("8.4");
+		Dune.StatAccel = TEXT("8.8"); Dune.StatSpeed = TEXT("300"); Dune.StatGrip = TEXT("8.6"); Dune.StatHandling = TEXT("8.4");
 		Dune.Colors = { FLinearColor(1.0f, 0.19f, 0.018f), FLinearColor(0.015f, 0.48f, 0.72f), FLinearColor(0.42f, 0.86f, 0.045f), FLinearColor(0.76f, 0.79f, 0.84f) };
 		Dune.ColorNames = { TEXT("SOLAR ORANGE"), TEXT("ION CYAN"), TEXT("ACID LIME"), TEXT("GHOST WHITE") };
 		V.Add(Dune);
@@ -402,11 +402,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Ridge.Tagline = TEXT("Twin-turbo power, iron-clad stability, unstoppable pace.");
 		Ridge.BodyAsset = TEXT("/Game/FuelRace/Meshes/SM_RidgeBreaker.SM_RidgeBreaker");
 		Ridge.WheelAsset = TEXT("/Game/FuelRace/Meshes/SM_Wheel_Ridge.SM_Wheel_Ridge");
-		Ridge.Mass = 1750.f; Ridge.EngineAccel = 10.2f; Ridge.BoostAccel = 6.8f; Ridge.TopSpeed = 59.5f;
+		Ridge.Mass = 1750.f; Ridge.EngineAccel = 10.2f; Ridge.BoostAccel = 6.8f; Ridge.TopSpeed = 84.2f; // P23: 303 km/h
 		Ridge.Handling = 0.88f; Ridge.Grip = 1.12f; Ridge.SpringK = 56000.f; Ridge.SpringC = 5800.f;
 		Ridge.RestLength = 0.47f; Ridge.WheelRadius = 0.50f; Ridge.FrontAxle = 1.62f; Ridge.RearAxle = -1.58f; Ridge.TrackHalf = 0.98f;
 		Ridge.BoostCapacity = 110.f; Ridge.RollInertia = 2500.f; Ridge.PitchInertia = 3900.f; Ridge.YawInertia = 2900.f;
-		Ridge.StatAccel = TEXT("7.9"); Ridge.StatSpeed = TEXT("214"); Ridge.StatGrip = TEXT("9.3"); Ridge.StatHandling = TEXT("7.7");
+		Ridge.StatAccel = TEXT("7.9"); Ridge.StatSpeed = TEXT("303"); Ridge.StatGrip = TEXT("9.3"); Ridge.StatHandling = TEXT("7.7");
 		Ridge.Colors = { FLinearColor(0.55f, 0.025f, 0.018f), FLinearColor(0.02f, 0.13f, 0.62f), FLinearColor(0.045f, 0.05f, 0.06f), FLinearColor(0.62f, 0.37f, 0.14f) };
 		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM YELLOW") };
 		V.Add(Ridge);
@@ -417,11 +417,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Viper.Tagline = TEXT("Featherweight frame, razor turn-in, brutal boost surge.");
 		Viper.BodyAsset = TEXT("/Game/FuelRace/Meshes/SM_SandViper.SM_SandViper");
 		Viper.WheelAsset = TEXT("/Game/FuelRace/Meshes/SM_Wheel_Viper.SM_Wheel_Viper");
-		Viper.Mass = 1050.f; Viper.EngineAccel = 12.8f; Viper.BoostAccel = 8.5f; Viper.TopSpeed = 55.f;
+		Viper.Mass = 1050.f; Viper.EngineAccel = 12.8f; Viper.BoostAccel = 8.5f; Viper.TopSpeed = 82.6f; // P23: 297 km/h
 		Viper.Handling = 1.14f; Viper.Grip = 0.98f; Viper.SpringK = 37000.f; Viper.SpringC = 4000.f;
 		Viper.RestLength = 0.40f; Viper.WheelRadius = 0.44f; Viper.FrontAxle = 1.35f; Viper.RearAxle = -1.30f; Viper.TrackHalf = 0.86f;
 		Viper.BoostCapacity = 88.f; Viper.RollInertia = 1300.f; Viper.PitchInertia = 2100.f; Viper.YawInertia = 1600.f;
-		Viper.StatAccel = TEXT("9.6"); Viper.StatSpeed = TEXT("198"); Viper.StatGrip = TEXT("8.2"); Viper.StatHandling = TEXT("9.5");
+		Viper.StatAccel = TEXT("9.6"); Viper.StatSpeed = TEXT("297"); Viper.StatGrip = TEXT("8.2"); Viper.StatHandling = TEXT("9.5");
 		Viper.Colors = { FLinearColor(0.95f, 0.62f, 0.015f), FLinearColor(0.66f, 0.035f, 0.36f), FLinearColor(0.025f, 0.46f, 0.34f), FLinearColor(0.72f, 0.75f, 0.80f) };
 		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT WHITE") };
 		V.Add(Viper);

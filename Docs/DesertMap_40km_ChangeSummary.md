@@ -576,3 +576,20 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 新增：`Source/FuelRace/FuelSinaiRuts.cpp`、`Tools/build_route_ruts_material.py`、`Content/FuelRace/Materials/M_RouteRuts.uasset`、10 个 `SM_FH_*` 模型 + 41 张 FH 贴图。
 - 修改：`FuelSinaiScatter.cpp`、`FuelSinaiMap.h/.cpp`、`FuelSinaiRoad.cpp`、`FuelSinaiProps.cpp`、`FuelTypesInternal.h`、`FuelFHAlbedoGain.inl`、`Tools/compose_sinai_height.py`、`Tools/import_ph_forge_models.py`、`Tools/prep_ph_forge_models.py`、`Tools/sinai_events.py`、`Tools/calibrate_fh_albedo.py`、`Tools/prep_fh_arm_maps.py`、`ArtSource/Blender/ph_forge_gltf2fbx.py`、`Content/Data/SinaiHeight.bin`、`SinaiSplatA/B`、35 个原 Nanite 网格（关 Nanite/减面）。
 - 删除：`SM_Sinai_Palm`（uasset/fbx/预览图）。
+
+### P23 — 镜头稳定 / 300 km/h 六挡 / 右摇杆环视 / 菜单车速 / 散布加密与树放大 / 碰撞•碾压•悬挂（2026-12-26）
+
+1. **镜头前后晃动**（`FuelVehiclePresentation.cpp::UpdateCamera`）：追尾相机由“世界空间 VInterpTo 滞后跟随”改为**刚体挂车**——XY 零滞后；仅平滑轨道偏航 `CamYawSmoothed`（exp 4.6/s，最短弧）、车身高度 `CamAnchorZ`（exp 12/s）、地形抬升 `CamLiftCm`（上升 14/s、回落 3.2/s）；`Heading = Fwd*0.78 + VelDir2D*0.22`；SpeedFrac 用 `vel/(Spec.TopSpeed*Tuning.TopSpeed)`，Dist +120cm、FOV +6 + 加速 9；抖动 0.8→14。车头视角 look 向量 `FRotator(0, CamLookYawDeg, 0).RotateVector(Fwd)`。加减速不再有前后推拉。
+2. **极速 300 + 分挡**：三车 TopSpeed 57/59.5/55 → 83.4/84.2/82.6 m/s（300/303/297 km/h）。`FuelVehicleInternal.h` 新增 `namespace FuelGear`：6 挡 `TopFrac={0.150,0.270,0.400,0.560,0.750,1.040}`、扭矩倍率 `{1.34,1.20,1.08,1.00,0.95,0.90}`、升挡 0.82 / 降挡 0.42 / 换挡切断 0.16s（0.35 扭矩）；风阻系数 0.82→0.06 让 6 挡收敛在 300。`FuelVehiclePhysics.cpp::SimulateStep` 每子步升降挡状态机（`Gear/GearShiftT/GearShiftDir/GearRatio`），加发动机制动。`UpdateAIInput` 重写为曲率限速（`VCorner=sqrt(LatBudget/Kappa)`，AI 6.8 / autopilot 5.2 m/s²，AI 顶速 ≈215）。HUD 速度表 260→330 量程、刻度 0..300 步 10、加 “GEAR n + rpm 条 + 红区”。备胎/规格条同步（76..90 m/s）。
+3. **手柄右摇杆水平看视角**：`FuelVehicle::SetPadLook` / `PadLookX` / `CamLookYawDeg`（exp 9/s，松手 5.5/s），最大 ±115° 绕车环视（车头视角转头），`FuelPlayerInput.cpp` 三处 `SetPadInput` 同步（非驾驶/菜单归 0）。
+4. **打开菜单车速归零**：根因 `SetFrozen` 把 `VelM/OmegaW` 清零。改为 `SetFrozen(bool, bool bZeroVelocity=false)` 保留动量；冻结分支速度从 `VelM·Fwd2D` 计算（不再 0）；`BoostMeter` 充能加 `!bFrozen`；`ResetVehicleState` 复位新增成员。
+5. **散布加密**（`FuelSinaiScatter.cpp`）：上限 Grass 25000→80000、Plants 11000→31000、Rocks 10000→24000、Clutter 11000→36000、Trees 1200→3200；各阶段粒度和预算上调（走廊 520 cells/预算 380、路肩步长 4.4 m 到 Hwm+36 m、深谷 420 丛）。实测 **107,618 实例**（P22 41,390，2.6×）：`rocks=19627 plants=13307 clutter=16171 grass=56993 trees=1520 groves=692`，构建 2.4–4.9 s。
+6. **树放大**：IslandTree01 1.75–2.40（8.8–12.1 m）、IslandTree02 1.95–2.80、IslandTree03 2.30–3.40、TreeSmall02 1.85–2.65；每丛 4–6 棵、半径 560–1250 cm、坡门 3.2 m 基线 75 cm、5 点取最低 `ZLo` 防浮空、离线 ≥560 cm；树干碰撞半径 30 cm×scale。
+7. **碰撞 / 碾压 / 悬挂**：`FuelWorld.h/.cpp` 新增 `FFuelCrushable`、`FCrushEntry`、12 m 均匀网格索引、`RegisterISMCrushables`、`ResolveCrushables`（前/中/后三圆盘查询，踩到即压扁 Scale.Z×Flatten + 下沉 + 尘团，最多 6 个）。散布：岩石 `H*MaxSc≥0.85` → 实体碰撞（0.58 半径系数，`solidRock=14423`），其余岩石/植物/杂物/草 → 可碾压（`crushable=91675`，maxR 229 cm）。**Solid 岩石把碰撞半径计入离路清距**（`Place()`：`Clear += 0.58*0.5*Footprint*Sc`），避免挡进赛道路面。悬挂 `Fz` 改进：渐进弹簧 + 两段式（digressive，膝点 0.55 m/s，高速段 42%）+ 压缩 0.90/回弹 1.15 不对称 + 末 18% 行程 4.5×K bump stop。
+8. **QA（2026-12-26）**
+   - 编译 `Result: Succeeded`（首编 `FuelSinaiTerrain.cpp` `SS` 二义 → `FuelSinaiLocal::SS`）。
+   - `-Mode perf`：**35.35 ms（28.3 fps）gpu=32.03 cpu=3.32**（P22 37.67 ms；实例多 2.6× 仍更快）。
+   - `-Mode race`（autopilot 48 s）：升挡 1→2→3→4→5→6 连续，rpm 随挡位锯齿；**t=45.8 s 到 300 km/h，gear=6**；`crush=10 static=0`（压碾不减速）；全程 0 Fatal/Error。第一版曾 t=24.5 撞实体岩石停住 → 加清距修复后复测通过。
+   - `-Mode photo`（11:00 晴，12 张）`QA_p23b`；`Screenshots/QA_p23race2/Drive_*.png`、`QA_p23perf2/`。缩略 `.tmp/pf/p23race2_sheet.jpg`、`p23b_sheet.jpg`、`p23race_dial.jpg`。
+9. **改动文件**：`FuelVehiclePresentation.cpp`、`FuelVehicleControl.cpp`、`FuelVehiclePhysics.cpp`、`FuelVehicle.h`、`FuelVehicleInternal.h`、`FuelTypesInternal.h`、`FuelPlayerInput.cpp`、`FuelHudRace.cpp`、`FuelHudGarage.cpp`、`FuelSinaiScatter.cpp`、`FuelSinaiTerrain.cpp`、`FuelWorld.h`、`FuelWorldCollision.cpp`、`FuelAutoDemoDrive.cpp`。
+- 已知边界：右摇杆“调整视野角度”实现为环视 yaw（±115°），未做 FOV 缩放；“放置物动态生成”按程序化生成理解，未做运行时流式生成。

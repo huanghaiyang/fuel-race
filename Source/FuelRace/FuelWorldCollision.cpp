@@ -327,6 +327,117 @@ void AFuelWorld::ResetKnockables()
 	}
 }
 
+// =================================================================================================
+// P23: crushable scatter — grass / gravel / low scrub / small rocks get flattened by the car
+// =================================================================================================
+
+namespace
+{
+	constexpr float GCrushCellCm = 1200.f;        // uniform grid cell (12 m)
+	constexpr int64 GCrushKeyOff = 100000;        // keeps cell coords positive in the packed key
+	constexpr int64 GCrushKeyStride = 1 << 20;
+
+	inline int64 CrushCellKey(float Xcm, float Ycm)
+	{
+		const int64 CX = (int64)FMath::FloorToDouble((double)Xcm / GCrushCellCm) + GCrushKeyOff;
+		const int64 CY = (int64)FMath::FloorToDouble((double)Ycm / GCrushCellCm) + GCrushKeyOff;
+		return CX * GCrushKeyStride + CY;
+	}
+}
+
+void AFuelWorld::RegisterISMCrushables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale)
+{
+	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return;
+	const FBoxSphereBounds LB = ISM->GetStaticMesh()->GetBounds();
+	Crushables.Reserve(Crushables.Num() + Xf.Num());
+	for (int32 I = 0; I < Xf.Num(); ++I)
+	{
+		const FTransform& T = Xf[I];
+		const FVector S = T.GetScale3D().GetAbs();
+		FFuelCrushable C;
+		C.ISM = ISM;
+		C.InstIdx = I;
+		C.RestXf = T;
+		C.Pos = FVector2D(T.GetLocation().X, T.GetLocation().Y);
+		C.RadiusCm = FMath::Clamp(RadiusFactor * FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y), 14.f, 380.f);
+		C.HalfHeightCm = LB.BoxExtent.Z * S.Z;
+		C.FlattenZ = FlattenZScale;
+		CrushMaxRadiusCm = FMath::Max(CrushMaxRadiusCm, C.RadiusCm);
+		Crushables.Add(C);
+	}
+	bCrushIndexDirty = true;
+}
+
+void AFuelWorld::BuildCrushIndex()
+{
+	CrushIndex.Reset();
+	CrushIndex.Reserve(Crushables.Num());
+	for (int32 I = 0; I < Crushables.Num(); ++I)
+	{
+		CrushIndex.Add({ CrushCellKey(Crushables[I].Pos.X, Crushables[I].Pos.Y), I });
+	}
+	CrushIndex.Sort([](const FCrushEntry& A, const FCrushEntry& B) { return A.Key < B.Key; });
+	bCrushIndexDirty = false;
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] CrushIndex built: %d crushable scatter instances, maxR=%.0fcm"), Crushables.Num(), CrushMaxRadiusCm);
+}
+
+int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM)
+{
+	if (Crushables.Num() == 0) return 0;
+	if (bCrushIndexDirty) BuildCrushIndex();
+	const FVector PosCm = PosM * 100.f;
+	const float CarR = FMath::Clamp(HalfWidthM, 0.55f, 1.35f) * 100.f * 0.95f;
+	const float Reach = CarR + CrushMaxRadiusCm;
+	const float Offsets[3] = { FrontM * 100.f * 0.62f, 0.f, RearM * 100.f * 0.62f };
+	int32 Crushed = 0;
+	for (int32 W = 0; W < 3; ++W)
+	{
+		const float CX = PosCm.X + Fwd2D.X * Offsets[W];
+		const float CY = PosCm.Y + Fwd2D.Y * Offsets[W];
+		const int64 X0 = (int64)FMath::FloorToDouble((double)(CX - Reach) / GCrushCellCm) + GCrushKeyOff;
+		const int64 X1 = (int64)FMath::FloorToDouble((double)(CX + Reach) / GCrushCellCm) + GCrushKeyOff;
+		const int64 Y0 = (int64)FMath::FloorToDouble((double)(CY - Reach) / GCrushCellCm) + GCrushKeyOff;
+		const int64 Y1 = (int64)FMath::FloorToDouble((double)(CY + Reach) / GCrushCellCm) + GCrushKeyOff;
+		for (int64 GX = X0; GX <= X1; ++GX)
+		{
+			for (int64 GY = Y0; GY <= Y1; ++GY)
+			{
+				const int64 Key = GX * GCrushKeyStride + GY;
+				// lower_bound on the key, then walk every entry of that cell
+				int32 Lo = 0, Hi = CrushIndex.Num();
+				while (Lo < Hi) { const int32 Mid = (Lo + Hi) >> 1; if (CrushIndex[Mid].Key < Key) Lo = Mid + 1; else Hi = Mid; }
+				for (int32 K = Lo; K < CrushIndex.Num() && CrushIndex[K].Key == Key; ++K)
+				{
+					FFuelCrushable& C = Crushables[CrushIndex[K].Idx];
+					if (C.bCrushed) continue;
+					const float DX = CX - C.Pos.X, DY = CY - C.Pos.Y;
+					const float RSum = CarR + C.RadiusCm;
+					if (DX * DX + DY * DY > RSum * RSum) continue;
+					// flatten: squeeze the instance height, sink the remains into the sand, keep its XY / yaw
+					C.bCrushed = true;
+					FTransform Flat = C.RestXf;
+					FVector S = Flat.GetScale3D();
+					S.Z *= C.FlattenZ;
+					Flat.SetScale3D(S);
+					FVector L = Flat.GetLocation();
+					L.Z = C.RestXf.GetLocation().Z - C.HalfHeightCm * (1.f - C.FlattenZ) * 0.80f - 2.f;
+					Flat.SetLocation(L);
+					if (C.ISM) C.ISM->UpdateInstanceTransform(C.InstIdx, Flat, true, true, true);
+					++Crushed;
+					if (Crushed <= 6)
+					{
+						const float GZ = FFuelTerrain::IsSinaiX(C.Pos.X) ? FFuelTerrain::SinaiMeshHeightCm(C.Pos.X, C.Pos.Y) : FFuelTerrain::HeightCm(C.Pos.X, C.Pos.Y);
+						SpawnDustPuff(FVector(C.Pos.X, C.Pos.Y, GZ + 16.f),
+							FVector(FMath::FRandRange(-90.f, 90.f) - Fwd2D.X * 120.f, FMath::FRandRange(-90.f, 90.f) - Fwd2D.Y * 120.f, FMath::FRandRange(70.f, 150.f)),
+							0.55f, 18.f, FMath::FRandRange(70.f, 120.f));
+					}
+				}
+			}
+		}
+	}
+	return Crushed;
+}
+
 void AFuelWorld::LogCollidersNear(const FVector& FromCm, float RadiusCm) const
 {
 	int32 N = 0;

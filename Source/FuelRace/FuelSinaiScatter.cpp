@@ -299,11 +299,12 @@ namespace
 	// P22: external Poly Haven trees replace the retired built-in SM_Sinai_Palm (W/H/D + scale 1 = real-world metres).
 	// 3 material slots per tree (bark / leaves / branches), opaque leaves -> M_SinaiGround, TexCount = 3.
 	// Planted only on the flat floor of deep valleys (see BuildDesertScatter / PlantTreeGrove).
+	// P23: user "树太小了" — the trees are now grown to real wadi-tree stature (8 - 13 m tall), not knee-high shrubs.
 	const FFHScatterDef GFH_Trees[] = {
-		{ TEXT("SM_FH_IslandTree01"),   4.75f, 5.03f, 4.82f, 1.00f, 0.85f, 1.06f, 0.03f, 98000.f, 3, false },
-		{ TEXT("SM_FH_IslandTree02"),   4.13f, 3.41f, 4.07f, 1.10f, 0.86f, 1.08f, 0.03f, 88000.f, 3, false },
-		{ TEXT("SM_FH_IslandTree03"),   2.97f, 2.62f, 2.91f, 1.05f, 0.90f, 1.15f, 0.03f, 78000.f, 3, false },
-		{ TEXT("SM_FH_TreeSmall02"),    2.92f, 4.56f, 4.30f, 0.90f, 0.85f, 1.05f, 0.03f, 88000.f, 3, false },
+		{ TEXT("SM_FH_IslandTree01"),   4.75f, 5.03f, 4.82f, 1.00f, 1.75f, 2.40f, 0.03f, 105000.f, 3, false }, // 8.8 - 12.1 m
+		{ TEXT("SM_FH_IslandTree02"),   4.13f, 3.41f, 4.07f, 1.10f, 1.95f, 2.80f, 0.03f, 95000.f, 3, false },  // 6.6 - 9.5 m
+		{ TEXT("SM_FH_IslandTree03"),   2.97f, 2.62f, 2.91f, 1.05f, 2.30f, 3.40f, 0.03f, 85000.f, 3, false },  // 6.0 - 8.9 m
+		{ TEXT("SM_FH_TreeSmall02"),    2.92f, 4.56f, 4.30f, 0.90f, 1.85f, 2.65f, 0.03f, 95000.f, 3, false },  // 8.4 - 12.1 m
 	};
 
 	// P22: grass tufts / weeds / low shrubs (alpha-masked M_SinaiFoliage; no shadow casting, short cull distance)
@@ -516,10 +517,15 @@ void AFuelSinaiMap::BuildDesertScatter()
 	auto Place = [&](const FFHScatterDef& Df, TArray<FTransform>& Out, float X, float Y, float MinClearCm, float ExtraSlopeTolCm) -> bool
 	{
 		if (X < MinX || X > MaxX || Y < MinY || Y > MaxY) return false;
-		if (!RoadClearCm(X, Y, MinClearCm)) return false;
 		const float FootprintM = FMath::Max(Df.W, Df.D);
 		const bool bWide = FootprintM > 3.0f; // Poly Haven multi-object set (row / grove / patch / barrel pile)
 		const float Sc = Rng.FRandRange(Df.MinSc, bWide ? FMath::Min(Df.MaxSc, 1.0f) : Df.MaxSc);
+		// P23: boulders that get a SOLID collider (same predicate as the spawn pass: sink >= 0.14 + 0.85 m scaled height)
+		// add their collider radius (0.58 x half footprint, the RegisterISMColliders round factor) to the road
+		// clearance, so a solid rock can never poke a collider into the drivable ribbon / racing line.
+		float Clear = MinClearCm;
+		if (Df.Sink >= 0.14f && Df.H * Df.MaxSc >= 0.85f) Clear += 0.58f * 0.5f * FootprintM * Sc * 100.f;
+		if (!RoadClearCm(X, Y, Clear)) return false;
 		const float Rad = 0.40f * FootprintM * Sc * 100.f;
 		float ZLo, ZHi;
 		SampleGround(X, Y, Rad, ZLo, ZHi);
@@ -583,7 +589,9 @@ void AFuelSinaiMap::BuildDesertScatter()
 		return S * 0.125f - H;
 	};
 
-	const int32 CapGrass = 25000, CapPlants = 11000, CapRocks = 10000, CapClut = 11000, CapTree = 1200;
+	// P23: density push ("物体摆放不够密") - roughly 3x the P22 instance budget across every biome, with the extra
+	// weight concentrated where the player actually sees it: hollows along the stages, the road shoulders and the lowlands.
+	const int32 CapGrass = 80000, CapPlants = 31000, CapRocks = 24000, CapClut = 36000, CapTree = 3200;
 	int32 NGrass = 0, NPlants = 0, NRocks = 0, NClut = 0, NTrees = 0, NGroves = 0;
 	// per-phase counters so one pass can never eat the whole budget of another
 	int32 G1 = 0, P1 = 0, R1 = 0, C1 = 0, G2 = 0, R2 = 0, C2 = 0, P2 = 0, G3 = 0, P3 = 0, R3 = 0, C3 = 0, G4 = 0;
@@ -642,28 +650,31 @@ void AFuelSinaiMap::BuildDesertScatter()
 		++NGroves;
 		static int32 GroveLog = 0;
 		if (GroveLog < 10) { ++GroveLog; UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] grove %d at (%.0f, %.0f) D=%.0f"), NGroves, PX, PY, D); }
-		const int32 Num = Rng.RandRange(3, 5) + (Rng.FRand() < PF ? 2 : 0);
-		const float GroveR = Rng.FRandRange(420.f, 860.f);
+		const int32 Num = Rng.RandRange(4, 6) + (Rng.FRand() < PF ? 2 : 0); // P23: fuller groves (was 3..5)
+		const float GroveR = Rng.FRandRange(560.f, 1250.f);                // P23: wider grove footprint (was 420..860)
 		for (int32 K = 0; K < Num && NTrees < CapTree; ++K)
 		{
 			const float Ang = Rng.FRandRange(0.f, 6.2832f);
 			const float Rd = FMath::Sqrt(Rng.FRand()) * GroveR;
 			const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;
 			if (X < MinX || X > MaxX || Y < MinY || Y > MaxY) continue;
-			if (!RoadClearCm(X, Y, 520.f)) continue;
+			if (!RoadClearCm(X, Y, 560.f)) continue;
 			const float Z = FFuelTerrain::SinaiMeshHeightCm(X, Y);
 			if (Z < 60.f) continue;
 			// valley floor only: reject any spot on a slope (the trunk footprint would hang off the hillside).
-			// 2.5 m baseline so fine erosion noise does not veto flat wadi beds.
-			const float Zx = FFuelTerrain::SinaiMeshHeightCm(X + 250.f, Y), Zy = FFuelTerrain::SinaiMeshHeightCm(X, Y + 250.f);
-			if (FMath::Abs(Zx - Z) > 55.f || FMath::Abs(Zy - Z) > 55.f) continue; // < 22 % slope at 2.5 m scale
+			// P23: the trees are 2-3x bigger, so check a wider 3.2 m baseline with a 75 cm budget (still < 24 %).
+			const float Zx = FFuelTerrain::SinaiMeshHeightCm(X + 320.f, Y), Zy = FFuelTerrain::SinaiMeshHeightCm(X, Y + 320.f);
+			if (FMath::Abs(Zx - Z) > 75.f || FMath::Abs(Zy - Z) > 75.f) continue;
 			const int32 I = PickIdx(CumTree, nullptr);
 			const float Sc = Rng.FRandRange(GFH_Trees[I].MinSc, GFH_Trees[I].MaxSc);
+			// use the LOWEST of the trunk footprint samples as the anchor so a big tree on a gentle bench never floats
+			const float Zxn = FFuelTerrain::SinaiMeshHeightCm(X - 320.f, Y), Zyn = FFuelTerrain::SinaiMeshHeightCm(X, Y - 320.f);
+			const float ZLo = FMath::Min(FMath::Min(Z, FMath::Min(Zx, Zxn)), FMath::Min(Zy, Zyn));
 			TreeXf[I].Add(FTransform(FRotator(Rng.FRandRange(-2.f, 2.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-2.f, 2.f)),
-				FVector(X, Y, Z - GFH_Trees[I].Sink * GFH_Trees[I].H * Sc * 100.f), FVector(Sc)));
+				FVector(X, Y, ZLo - GFH_Trees[I].Sink * GFH_Trees[I].H * Sc * 100.f), FVector(Sc)));
 			++NTrees;
 			static int32 TreeLog = 0;
-			if (TreeLog < 8) { ++TreeLog; UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] tree %d %s at (%.0f, %.0f) z=%.0f sc=%.2f"), TreeLog, GFH_Trees[I].Mesh, X, Y, Z, Sc); }
+			if (TreeLog < 8) { ++TreeLog; UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] tree %d %s at (%.0f, %.0f) z=%.0f sc=%.2f h=%.1fm"), TreeLog, GFH_Trees[I].Mesh, X, Y, ZLo, Sc, GFH_Trees[I].H * Sc); }
 		}
 	};
 
@@ -672,27 +683,27 @@ void AFuelSinaiMap::BuildDesertScatter()
 	// depth and the budget is spread over the whole stage instead of being eaten by the first few kilometres.
 	auto FillHollow = [&](float PX, float PY, float D)
 	{
-		const float Fill = FMath::Clamp((D - 240.f) / 420.f, 0.f, 1.f);
-		int32 Count = 1;
+		const int32 Fill = FMath::Clamp((D - 240.f) / 420.f, 0.f, 1.f);
+		int32 Count = 2; // P23: at least a pair per hollow cell (was 1)
 		if (D > 420.f) ++Count;
 		if (Rng.FRand() < Fill) ++Count;
 		if (D > 640.f && Rng.FRand() < 0.55f) ++Count;
 		for (int32 K = 0; K < Count; ++K)
 		{
 			const float Ang = Rng.FRandRange(0.f, 6.2832f);
-			const float Rad = K == 0 ? Rng.FRandRange(0.f, 110.f) : Rng.FRandRange(80.f, 300.f);
+			const float Rad = K == 0 ? Rng.FRandRange(0.f, 140.f) : Rng.FRandRange(70.f, 400.f);
 			const float X = PX + FMath::Cos(Ang) * Rad, Y = PY + FMath::Sin(Ang) * Rad;
 			const float Kind = Rng.FRand();
-			if (Kind < 0.26f) TryGrass(X, Y, 330.f, 40.f, G1, 7500);
-			else if (Kind < 0.50f) TryPlant(X, Y, 330.f, P1, 5200);
-			else if (Kind < 0.72f) TrySmallRock(X, Y, 300.f, R1, 3800);
-			else if (Kind < 0.87f) TryClut(X, Y, 280.f, C1, 4500);
+			if (Kind < 0.28f) TryGrass(X, Y, 330.f, 40.f, G1, 18000);
+			else if (Kind < 0.52f) TryPlant(X, Y, 330.f, P1, 13000);
+			else if (Kind < 0.72f) TrySmallRock(X, Y, 300.f, R1, 8500);
+			else if (Kind < 0.86f) TryClut(X, Y, 280.f, C1, 12000);
 			else TryBoulder(X, Y, 380.f);
 		}
 	};
 
 	struct FHollowCand { float X, Y, D, Score; };
-	const int32 BudgetCells = 380, BudgetGroves = 210;
+	const int32 BudgetCells = 520, BudgetGroves = 380;
 	int32 Cands = 0, LowCells = 0, Taken = 0;
 	TArray<FHollowCand> TreePool;
 	FFuelSinaiRouteSampler RSv[4];
@@ -761,27 +772,28 @@ void AFuelSinaiMap::BuildDesertScatter()
 			const float Len = RS.StageLen(Stage);
 			if (Len < 30.f) continue;
 			const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)) * 0.01f;
-			for (float At = 6.f; At < Len - 6.f; At += 8.5f)
+			for (float At = 6.f; At < Len - 6.f; At += 4.4f) // P23: was 8.5 -> 5.4 -> 4.4 m: dense shoulder rhythm
 			{
 				for (int32 Side = -1; Side <= 1; Side += 2)
 				{
-					const float Off = Hwm + 3.4f + FMath::Pow(Rng.FRand(), 1.35f) * 26.f;
-					const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-3.0f, 3.0f), nullptr, Side * Off);
+					const float Off = Hwm + 3.4f + FMath::Pow(Rng.FRand(), 1.35f) * 36.f; // P23: was 26 m
+					const FVector P = RS.PosAt(Stage, At + Rng.FRandRange(-2.0f, 2.0f), nullptr, Side * Off);
 					if (P.X < MinX || P.X > MaxX || P.Y < MinY || P.Y > MaxY) continue;
 					if (FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) < 45.f) continue;
-					// clump gate: 220 m patches + 55 m detail
+					// clump gate: 220 m patches + 55 m detail (P23: 0.46 -> 0.42, wider clumps)
 					const float Patch = ValueNoise(P.X / 22000.f, P.Y / 22000.f, 7101) * 0.65f + ValueNoise(P.X / 5500.f, P.Y / 5500.f, 7102) * 0.35f;
-					if (Patch < 0.46f) continue;
-					const float Gate = (Patch - 0.46f) / 0.54f; // 0..1 inside a clump
-					const int32 Items = (Rng.FRand() < 0.35f + 0.65f * Gate) ? ((Rng.FRand() < 0.30f + 0.45f * Gate) ? 3 : 2) : 1;
+					if (Patch < 0.42f) continue;
+					const float Gate = FMath::Clamp((Patch - 0.42f) / 0.58f, 0.f, 1.f); // 0..1 inside a clump
+					const int32 Items = (Rng.FRand() < 0.50f + 0.50f * Gate)
+						? ((Rng.FRand() < 0.40f + 0.45f * Gate) ? ((Rng.FRand() < 0.40f * Gate) ? 4 : 3) : 2) : 1;
 					for (int32 K = 0; K < Items; ++K)
 					{
-						const float JX = P.X + Rng.FRandRange(-160.f, 160.f), JY = P.Y + Rng.FRandRange(-160.f, 160.f);
+						const float JX = P.X + Rng.FRandRange(-210.f, 210.f), JY = P.Y + Rng.FRandRange(-210.f, 210.f);
 						const float Kind = Rng.FRand();
-						if (Kind < 0.60f) TryGrass(JX, JY, 300.f, 46.f, G2, 7000);
-						else if (Kind < 0.80f) TrySmallRock(JX, JY, 300.f, R2, 2600);
-						else if (Kind < 0.91f) TryClut(JX, JY, 280.f, C2, 2400);
-						else TrySmallPlant(JX, JY, 360.f, P2, 900);
+						if (Kind < 0.56f) TryGrass(JX, JY, 300.f, 46.f, G2, 26000);
+						else if (Kind < 0.76f) TrySmallRock(JX, JY, 300.f, R2, 8000);
+						else if (Kind < 0.89f) TryClut(JX, JY, 280.f, C2, 9000);
+						else TrySmallPlant(JX, JY, 360.f, P2, 3600);
 					}
 				}
 			}
@@ -814,27 +826,27 @@ void AFuelSinaiMap::BuildDesertScatter()
 		}
 		LowPool.Sort([](const FLowCand& A, const FLowCand& B) { return A.Score > B.Score; });
 		DeepPool.Sort([](const FLowCand& A, const FLowCand& B) { return A.Score > B.Score; });
-		const int32 NLow = FMath::Min(LowPool.Num(), 3200);
+		const int32 NLow = FMath::Min(LowPool.Num(), 5200);
 		for (int32 I = 0; I < NLow; ++I)
 		{
 			const float LX = LowPool[I].X, LY = LowPool[I].Y, D = LowPool[I].D;
 			const float Fill = FMath::Clamp((D - 160.f) / 420.f, 0.f, 1.f);
-			const int32 Num = 2 + (Rng.FRand() < Fill ? 2 : 0) + (D > 560.f ? 1 : 0);
+			const int32 Num = 3 + (Rng.FRand() < Fill ? 2 : 0) + (D > 560.f ? 1 : 0) + (Rng.FRand() < Fill * 0.6f ? 1 : 0); // P23: 3..7
 			for (int32 K = 0; K < Num; ++K)
 			{
 				const float Ang = Rng.FRandRange(0.f, 6.2832f);
-				const float Rad = Rng.FRandRange(0.f, 420.f + 380.f * Fill);
+				const float Rad = Rng.FRandRange(0.f, 500.f + 480.f * Fill);
 				const float X = LX + FMath::Cos(Ang) * Rad, Y = LY + FMath::Sin(Ang) * Rad;
 				const float Kind = Rng.FRand();
-				if (Kind < 0.34f) TryGrass(X, Y, 330.f, 55.f, G3, 5200);
-				else if (Kind < 0.62f) TryPlant(X, Y, 360.f, P3, 3600);
-				else if (Kind < 0.84f) TrySmallRock(X, Y, 320.f, R3, 2600);
-				else TryClut(X, Y, 300.f, C3, 3000);
+				if (Kind < 0.34f) TryGrass(X, Y, 330.f, 55.f, G3, 15000);
+				else if (Kind < 0.62f) TryPlant(X, Y, 360.f, P3, 10000);
+				else if (Kind < 0.84f) TrySmallRock(X, Y, 320.f, R3, 7000);
+				else TryClut(X, Y, 300.f, C3, 9500);
 			}
 		}
-		const int32 NDeep = FMath::Min(DeepPool.Num(), 170);
+		const int32 NDeep = FMath::Min(DeepPool.Num(), 420);
 		for (int32 I = 0; I < NDeep && NTrees < CapTree; ++I) PlantTreeGrove(DeepPool[I].X, DeepPool[I].Y, DeepPool[I].D);
-		UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P22 lowland grid: rough=%d lowPool=%d deepPool=%d"), LowTried, LowPool.Num(), DeepPool.Num());
+		UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P23 lowland grid: rough=%d lowPool=%d deepPool=%d"), LowTried, LowPool.Num(), DeepPool.Num());
 	}
 
 	// ---- Phase 4: sparse grass on sand slopes (64 m probe grid) -------------------------------------------------
@@ -854,12 +866,12 @@ void AFuelSinaiMap::BuildDesertScatter()
 				const float Slope = FMath::Sqrt(DX * DX + DY * DY) / 250.f;
 				if (Slope < 0.035f || Slope > 0.30f) continue;
 				const float Patch = ValueNoise(JX / 15000.f, JY / 15000.f, 7201) * 0.6f + ValueNoise(JX / 4000.f, JY / 4000.f, 7202) * 0.4f;
-				if (Patch < 0.56f) continue;
+				if (Patch < 0.50f) continue; // P23: was 0.56 -> broader grass patches on the dunes
 				if (!RoadClearCm(JX, JY, 700.f)) continue;
-				const int32 Num = 1 + (Rng.FRand() < 0.5f ? 1 : 0) + ((Patch > 0.78f && Rng.FRand() < 0.4f) ? 1 : 0);
+				const int32 Num = 1 + (Rng.FRand() < 0.6f ? 1 : 0) + ((Patch > 0.74f && Rng.FRand() < 0.5f) ? 1 : 0) + ((Patch > 0.86f && Rng.FRand() < 0.5f) ? 1 : 0);
 				for (int32 K = 0; K < Num; ++K)
 				{
-					TryGrass(JX + Rng.FRandRange(-160.f, 160.f), JY + Rng.FRandRange(-160.f, 160.f), 420.f, 70.f, G4, 4200);
+					TryGrass(JX + Rng.FRandRange(-230.f, 230.f), JY + Rng.FRandRange(-230.f, 230.f), 420.f, 70.f, G4, 14000);
 				}
 			}
 		}
@@ -867,15 +879,63 @@ void AFuelSinaiMap::BuildDesertScatter()
 
 	// ---- spawn HISM batches --------------------------------------------------------------------------------------
 	int32 Comps = 0, Inst = 0, CompRocks = 0, CompPlants = 0, CompClut = 0, CompGrass = 0, CompTrees = 0;
-	auto SpawnBucket = [&](const FFHScatterDef& Df, const TArray<FTransform>& Xf, bool bShadow)
+	int32 SolidRocks = 0, CrushReg = 0;
+	auto SpawnBucket = [&](const FFHScatterDef& Df, const TArray<FTransform>& Xf, bool bShadow) -> UHierarchicalInstancedStaticMeshComponent*
 	{
-		if (Xf.Num() == 0) return;
-		if (SpawnFHScatter(Df.Mesh, Xf, Df.TexCount, Df.bFoliage, Df.CullCm, bShadow)) { ++Comps; Inst += Xf.Num(); }
+		if (Xf.Num() == 0) return nullptr;
+		UHierarchicalInstancedStaticMeshComponent* H = SpawnFHScatter(Df.Mesh, Xf, Df.TexCount, Df.bFoliage, Df.CullCm, bShadow);
+		if (H) { ++Comps; Inst += Xf.Num(); }
+		return H;
 	};
-	for (int32 I = 0; I < NRock; ++I) { CompRocks += RockXf[I].Num(); SpawnBucket(GFH_Rocks[I], RockXf[I], true); }
-	for (int32 I = 0; I < NPlant; ++I) { CompPlants += PlantXf[I].Num(); SpawnBucket(GFH_Plants[I], PlantXf[I], true); }
-	for (int32 I = 0; I < NClutDef; ++I) { CompClut += ClutXf[I].Num(); SpawnBucket(GFH_Clutter[I], ClutXf[I], false); }
-	for (int32 I = 0; I < NGrasDef; ++I) { CompGrass += GrassXf[I].Num(); SpawnBucket(GFH_Grass[I], GrassXf[I], false); }
+	// P23 collision split:
+	//   * real boulders (scaled height >= 0.85 m) + tree trunks are SOLID colliders (the car is pushed back / bounced);
+	//   * grass, gravel, low scrub, small stones and pebbles are CRUSHABLES: the chassis flattens them into the sand
+	//     (AFuelWorld::ResolveCrushables) with a puff of dust and a faint rumble, so off-road feels physical without
+	//     turning every tuft into a wall.
+	for (int32 I = 0; I < NRock; ++I)
+	{
+		CompRocks += RockXf[I].Num();
+		if (UHierarchicalInstancedStaticMeshComponent* H = SpawnBucket(GFH_Rocks[I], RockXf[I], true))
+		{
+			if (GFH_Rocks[I].H * GFH_Rocks[I].MaxSc >= 0.85f)
+			{
+				Host->RegisterISMColliders(H, RockXf[I], true, 0.f, 0.58f);
+				SolidRocks += RockXf[I].Num();
+			}
+			else
+			{
+				Host->RegisterISMCrushables(H, RockXf[I], 0.55f, 0.28f);
+				CrushReg += RockXf[I].Num();
+			}
+		}
+	}
+	for (int32 I = 0; I < NPlant; ++I)
+	{
+		CompPlants += PlantXf[I].Num();
+		if (UHierarchicalInstancedStaticMeshComponent* H = SpawnBucket(GFH_Plants[I], PlantXf[I], true))
+		{
+			Host->RegisterISMCrushables(H, PlantXf[I], 0.55f, 0.20f);
+			CrushReg += PlantXf[I].Num();
+		}
+	}
+	for (int32 I = 0; I < NClutDef; ++I)
+	{
+		CompClut += ClutXf[I].Num();
+		if (UHierarchicalInstancedStaticMeshComponent* H = SpawnBucket(GFH_Clutter[I], ClutXf[I], false))
+		{
+			Host->RegisterISMCrushables(H, ClutXf[I], 0.60f, 0.14f);
+			CrushReg += ClutXf[I].Num();
+		}
+	}
+	for (int32 I = 0; I < NGrasDef; ++I)
+	{
+		CompGrass += GrassXf[I].Num();
+		if (UHierarchicalInstancedStaticMeshComponent* H = SpawnBucket(GFH_Grass[I], GrassXf[I], false))
+		{
+			Host->RegisterISMCrushables(H, GrassXf[I], 0.45f, 0.10f);
+			CrushReg += GrassXf[I].Num();
+		}
+	}
 	for (int32 I = 0; I < NTree; ++I)
 	{
 		CompTrees += TreeXf[I].Num();
@@ -883,12 +943,12 @@ void AFuelSinaiMap::BuildDesertScatter()
 		if (UHierarchicalInstancedStaticMeshComponent* H = SpawnFHScatter(GFH_Trees[I].Mesh, TreeXf[I], GFH_Trees[I].TexCount, false, GFH_Trees[I].CullCm, true))
 		{
 			++Comps; Inst += TreeXf[I].Num();
-			// trunks are solid: thin round colliders so a tree can be hit when driving off-road
-			Host->RegisterISMColliders(H, TreeXf[I], true, 46.f, 1.f);
+			// trunks are solid: thin round colliders (P23: 30 cm * instance scale -> 53..102 cm for the grown trees)
+			Host->RegisterISMColliders(H, TreeXf[I], true, 30.f, 1.f);
 		}
 	}
-	UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P22 scatter: HISM comps=%d instances=%d (rocks=%d plants=%d clutter=%d grass=%d trees=%d groves=%d) lowCells=%d taken=%d cands=%d time=%.2fs"),
-		Comps, Inst, CompRocks, CompPlants, CompClut, CompGrass, CompTrees, NGroves, LowCells, Taken, Cands, FPlatformTime::Seconds() - T0);
-	UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P22 phases: grass corridor=%d shoulder=%d lowland=%d slope=%d | plants=%d/%d/%d | rocks=%d/%d/%d | clutter=%d/%d/%d"),
+	UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P23 scatter: HISM comps=%d instances=%d (rocks=%d plants=%d clutter=%d grass=%d trees=%d groves=%d) lowCells=%d taken=%d cands=%d solidRock=%d crushable=%d time=%.2fs"),
+		Comps, Inst, CompRocks, CompPlants, CompClut, CompGrass, CompTrees, NGroves, LowCells, Taken, Cands, SolidRocks, CrushReg, FPlatformTime::Seconds() - T0);
+	UE_LOG(LogTemp, Display, TEXT("[FR-FHSCATTER] P23 phases: grass corridor=%d shoulder=%d lowland=%d slope=%d | plants=%d/%d/%d | rocks=%d/%d/%d | clutter=%d/%d/%d"),
 		G1, G2, G3, G4, P1, P2, P3, R1, R2, R3, C1, C2, C3);
 }

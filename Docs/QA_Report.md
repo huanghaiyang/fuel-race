@@ -851,3 +851,11 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - **性能**：`-Mode perf`：P21 37.34 ms → 关 Nanite 后 40.42 ms → 减面（28 个重模型 16k 上限 + 4 棵树 30k；FH 总三角 5.43M→0.80M）后 **37.67 ms (26.5 fps) gpu=33.93 cpu=3.74**；重导后首次 99.53 ms 为 DDC 预热，复测恢复。
 - 截图/日志：`Screenshots/QA_p22tree1d/Cell_A1.png`（grove 1 实拍：绿色树冠不浮空）、`QA_p22day3`（11:00 晴 10 张）、`QA_p22final`（默认沙暴 12 张）、`QA_p22perf5`；`.tmp/pf/build.log`、`import_fh_p22c.log`、`phfbx_p22c.log`、`disable_all_nanite.log`。
 - 已知边界：无棕榈树外部资源（岛树替代）；E0/E1 南海岸 3 km 重叠；E0 SS3 单点 grade 0.79。
+
+### P23 — 镜头稳定 / 300 km/h 六挡 / 右摇杆环视 / 菜单车速 / 散布加密与树放大 / 碰撞•碾压•悬挂（2026-12-26）
+
+- 编译 `Result: Succeeded`（`.tmp/pf/build.log`）。
+- `-Mode perf`（`QA_p23perf2`，11:00 晴）：`PERF avg=35.35 ms (28.3 fps) gpu=32.03 ms cpu=3.32 ms frames=962`；P22 37.67 ms → P23 V1 33.58 → 最终 35.35 ms（实例 41,390 → 107,618，2.6×）。
+- 散布日志：`P23 scatter: HISM comps=50 instances=107618 (rocks=19627 plants=13307 clutter=16171 grass=56993 trees=1520 groves=692) lowCells=298374 taken=16516 cands=555412 solidRock=14423 crushable=91675 time=2.37..4.93s`；`World built: … 16743 colliders`；`CrushIndex built: 91675 crushable scatter instances, maxR=229cm`。
+- `-Mode race` 自动驾驶 48 s（`QA_p23race2`）：`[FR-P23]` 逐秒遥测——挡位 1→2→3→4→5→6，rpm 0.42..0.91，t=22.4 224 km/h（首次 crush=1），t=45.8 **kmh=300 gear=6**，t=48.8 301 km/h，`crush=10 static=0 knocked=0`；0 Fatal/Error。首轮 `QA_p23race` 在 t=24.5 撞实体岩石停住（static=1）→ 散布 `Place()` 把 solid 岩石碰撞半径计入清距后复测无碰撞。
+- `-Mode photo`（`QA_p23b`，11:00 晴 12 张）：各赛段起跑机位正常，HUD 速度表 0..300、GEAR 指示正常；截图 `Screenshots/QA_p23b/`、`QA_p23race2/`、`QA_p23perf2/`；缩略 `.tmp/pf/p23b_sheet.jpg`、`p23race2_sheet.jpg`、`p23race_dial.jpg`。

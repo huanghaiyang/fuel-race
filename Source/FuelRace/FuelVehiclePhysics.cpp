@@ -69,13 +69,44 @@ void AFuelVehicle::SimulateStep(float Dt)
 		DriveCmd = 0.f;
 	}
 
-	const float AISpeedScale = bAIControlled ? FMath::Lerp(0.90f, 1.0f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f)) : 1.f;
+	// P23: AI rivals keep their pre-P23 pace (the player's top speed went to 300 km/h; the AI envelope is scaled to ~215
+	// so the rally stays racy without the bots overshooting every bend).
+	const float AISpeedScale = bAIControlled ? FMath::Lerp(0.68f, 0.72f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f)) : 1.f;
 	const float TopSpeed = TuneTopSpeed * AISpeedScale * (bBoosting ? 1.10f : 1.f);
+
+	// ---- P23: automatic gearbox state machine ------------------------------------------------------------
+	// Runs on forward speed: shift up near the redline of the current gear while on throttle, and drop a gear as
+	// soon as the car falls below 42 % of the gear below's rpm band (engine braking / braking into a corner).
+	{
+		const float VRef = FMath::Max(TopSpeed, 1.f);
+		const float SpeedPos = FMath::Max(SpeedAlong, 0.f);
+		if (GearShiftT <= 0.f)
+		{
+			if (Gear < FuelGear::NumGears && DriveCmd > 0.05f && SpeedPos > FuelGear::UpShiftR * VRef * FuelGear::TopFrac[Gear - 1])
+			{
+				++Gear;
+				GearShiftT = FuelGear::ShiftCutS;
+				GearShiftDir = 1.f;
+			}
+			else if (Gear > 1 && SpeedPos < FuelGear::DownShiftR * VRef * FuelGear::TopFrac[Gear - 1])
+			{
+				--Gear;
+				GearShiftT = FuelGear::ShiftCutS * 0.6f;
+				GearShiftDir = -1.f;
+			}
+		}
+		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
+		GearRatio = FMath::Clamp(SpeedPos / FMath::Max(VRef * FuelGear::TopFrac[Gi], 1.f), 0.f, 1.f);
+	}
+
 	float DriveAccel = 0.f;
 	if (DriveCmd > 0.f)
 	{
-		const float Ratio = FMath::Clamp(SpeedAlong / FMath::Max(TopSpeed, 1.f), 0.f, 1.35f);
-		const float Envelope = 1.f - Ratio * Ratio;
+		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
+		// Per-gear torque curve: strong at low rpm in a short gear, fading toward that gear's redline, then the
+		// up-shift drops the rpm back down and the next gear pulls again.
+		const float Envelope = FMath::Max(0.f, 1.f - GearRatio * GearRatio);
+		const float ShiftCut = GearShiftT > 0.f ? FuelGear::ShiftCutTorque : 1.f;
 		InSteer = FMath::Clamp(InSteer * TunedSens, -1.f, 1.f);
 		// Drive assist: gently tames full-lock steering at speed for keyboard players (off = raw steering).
 		if (bAssist && InThrottle > 0.1f)
@@ -84,12 +115,20 @@ void AFuelVehicle::SimulateStep(float Dt)
 			InSteer *= FMath::Lerp(1.f, 0.78f, Sp);
 		}
 		const float Eng = TuneEngineAccel * (bAIControlled ? FMath::Lerp(0.86f, 1.0f, Skill) : (1.f + 0.06f * UpgEngine) * (1.f - 0.22f * Damage)) + (bBoosting ? TuneBoostAccel * (bAIControlled ? 1.f : 1.f + 0.14f * UpgNitro) : 0.f);
-		DriveAccel = Eng * Envelope * DriveCmd;
+		DriveAccel = Eng * FuelGear::Mul[Gi] * Envelope * ShiftCut * DriveCmd;
 	}
 	else if (DriveCmd < 0.f)
 	{
 		const float RevRatio = FMath::Clamp(-SpeedAlong / (TuneTopSpeed * 0.40f), 0.f, 1.25f);
 		DriveAccel = -TuneEngineAccel * 0.60f * (1.f - RevRatio * RevRatio) * (-DriveCmd) * 2.f;
+	}
+	else if (SpeedAlong > 1.f)
+	{
+		// Off-throttle engine braking: short gears brake the car noticeably, top gear just trickles down. This
+		// replaces the old oversized aero drag that was only there to cap the top speed.
+		const int32 Gi = FMath::Clamp(Gear - 1, 0, FuelGear::NumGears - 1);
+		const float EngBrake = TuneEngineAccel * 0.085f * FuelGear::Mul[Gi] * (0.55f + GearRatio);
+		ForceSum -= Fwd2D * (TuneMass * EngBrake);
 	}
 
 	const float PosXcm = PosM.X * 100.f;
@@ -156,9 +195,26 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const FVector PointVel = VelM + FVector::CrossProduct(OmegaW, R);
 
 		// Suspension spring/damper along the contact normal.
+		// P23 suspension tune ("优化车辆悬挂"):
+		//   * digressive (two-stage) damper: full low-speed damping for body control over ripples / braking, then a
+		//     blow-off knee that only passes ~42 % of the high-speed part so sharp rocks and big landings are
+		//     absorbed by the damper instead of spiking into the bump stop and kicking the car into the air;
+		//   * asymmetric valving (90 % bump / 115 % rebound) so the car settles after a crest instead of pogo-ing;
+		//   * progressive helper spring over the last 18 % of travel: a firm bump stop, but with a rising rate
+		//     instead of the old hard load ceiling only.
 		const float SuspVel = FVector::DotProduct(PointVel, GN);
 		const float CompClamped = FMath::Min(Compression, TuneRestLen + 0.12f);
-		float Fz = TuneSpringK * CompClamped - TuneSpringC * SuspVel;
+		const float VComp = -SuspVel; // > 0 while compressing
+		const float AbsV = FMath::Abs(VComp);
+		const float KneeVel = 0.55f; // m/s: above this the damper is in blow-off
+		const float Damper = TuneSpringC * (VComp > 0.f ? 0.90f : 1.15f)
+			* (FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.42f);
+		float Fz = TuneSpringK * CompClamped + Damper;
+		const float BumpStart = TuneRestLen * 0.82f;
+		if (CompClamped > BumpStart)
+		{
+			Fz += TuneSpringK * 4.5f * (CompClamped - BumpStart);
+		}
 		// Per-wheel load ceiling: a single crest bump can no longer launch the nose with an unlimited spring spike.
 		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 3.2f;
 		const float MaxWheelLoad = TuneMass * 9.81f * LoadCapG;
@@ -272,12 +328,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 	}
 
-	// Aerodynamic drag tuned so the envelope + drag converge around the spec top speed.
+	// Aerodynamic drag tuned so the envelope + drag converge around the spec top speed (P23: calibrated for the
+	// 300 km/h top gear; off-throttle deceleration now comes mostly from engine braking above).
 	const float Speed3D = VelM.Size();
 	if (Speed3D > 0.05f)
 	{
 		const float DragCoeff = TuneMass * TuneEngineAccel / FMath::Max(TuneTopSpeed * TuneTopSpeed, 1.f);
-		ForceSum -= VelM * (Speed3D * DragCoeff * 0.82f);
+		ForceSum -= VelM * (Speed3D * DragCoeff * FuelGear::DragFactor);
 	}
 
 	// Underbody ground guards ("skid plates"): 8 probes on the chassis underside act as very stiff, well-damped
@@ -451,6 +508,19 @@ void AFuelVehicle::SimulateStep(float Dt)
 				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
 				if (Hit.ImpactMps > 3.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.018f, 0.08f, 0.22f));
 			}
+			// P23: soft scatter (grass / gravel / low scrub / small rocks) gets flattened under the chassis.
+			// It never blocks the car — just a light scrub drag plus a faint chassis / camera rumble.
+			if (!bAIControlled && !bShowroom && !bFrozen)
+			{
+				const int32 Crushed = W->ResolveCrushables(PosM, Fwd2D, HalfW, Spec.FrontAxle, Spec.RearAxle);
+				if (Crushed > 0)
+				{
+					QaCrushHits += Crushed;
+					const float Slow = 1.f - 0.0035f * FMath::Min(Crushed, 10);
+					VelM.X *= Slow; VelM.Y *= Slow;
+					CameraShakeTime = FMath::Max(CameraShakeTime, 0.045f);
+				}
+			}
 		}
 	}
 }
@@ -469,6 +539,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		for (int32 I = 0; I < 4; ++I) UpdateWheelVisual(I);
 		for (UStaticMeshComponent* Flame : FlameMeshes) if (Flame) Flame->SetVisibility(false);
 		SpeedKmh = 0.f; ForwardSpeed = 0.f; EngineRPM = 0.12f; bBoosting = false; NumGrounded = 4; AirTime = 0.f;
+		Gear = 1; GearRatio = 0.f; GearShiftT = 0.f; CamLookYawDeg = 0.f;
 		UpdateCamera(Dt);
 		UpdateAudio(Dt);
 		UpdateHeadlights();
@@ -477,6 +548,14 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 
 	if (bAIControlled || bAutoPilot) UpdateAIInput(Dt);
 	else ReadPlayerInput(Dt);
+
+	// P23: right-stick look-around yaw (smoothed; springs back to centre when the stick is released)
+	{
+		const float LookTarget = FMath::Clamp(PadLookX, -1.f, 1.f) * 115.f;
+		const float LookRate = FMath::Abs(PadLookX) > 0.05f ? 9.f : 5.5f;
+		CamLookYawDeg = FMath::FInterpTo(CamLookYawDeg, LookTarget, Dt, LookRate);
+		GearShiftT = FMath::Max(0.f, GearShiftT - Dt);
+	}
 
 	if (!bFrozen)
 	{
@@ -498,7 +577,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	{
 		BoostMeter = FMath::Max(0.f, BoostMeter - 23.f * Dt);
 	}
-	else
+	else if (!bFrozen)
 	{
 		BoostMeter = FMath::Min(MaxBoost, BoostMeter + 8.0f * Dt);
 	}
@@ -530,8 +609,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		SpeedKmh = FMath::Abs(ForwardSpeed) * 3.6f;
 		SlipAmount = FMath::Abs(FVector::DotProduct(VelM, Right2D));
 		const FVehicleSpec& Spec = GetSpec();
-		const float TopMs = FMath::Max(Spec.TopSpeed * Tuning.TopSpeed, 1.f);
-		EngineRPM = FMath::Clamp(0.16f + FMath::Abs(ForwardSpeed) / TopMs * 0.74f + ThrottleSmoothed * 0.10f + (bBoosting ? 0.08f : 0.f), 0.1f, 1.05f);
+		// P23: engine rpm follows the gearbox (saw-tooth across shifts) instead of raw road speed.
+		EngineRPM = FMath::Clamp(0.16f + GearRatio * 0.74f + ThrottleSmoothed * 0.10f + (bBoosting ? 0.08f : 0.f), 0.1f, 1.05f);
 
 		const float PX = PosM.X * 100.f, PY = PosM.Y * 100.f;
 		const EFuelBiome Biome = FFuelTerrain::BiomeAt(PX, PY);
@@ -604,7 +683,12 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	}
 	else
 	{
-		SpeedKmh = 0.f; ForwardSpeed = 0.f; SlipAmount = 0.f;
+		// P23: paused / frozen - the simulation is halted but the car keeps its momentum (SetFrozen no longer zeroes
+		// VelM), so keep reporting the true forward speed instead of snapping the speedometer to 0.
+		const FVector Fwd2D = GetForward2D();
+		ForwardSpeed = FVector::DotProduct(VelM, Fwd2D);
+		SpeedKmh = FMath::Abs(ForwardSpeed) * 3.6f;
+		SlipAmount = FMath::Abs(FVector::DotProduct(VelM, GetRight2D()));
 		SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::None);
 	}
 

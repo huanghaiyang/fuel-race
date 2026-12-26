@@ -92,48 +92,68 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		const FVector Fwd = RotQ.GetForwardVector();
 		const FVector Up = RotQ.GetUpVector();
 		CamPos = CarPosCm + Fwd * (SpecFrontSafe() + 10.f) + Up * 55.f;
-		CamTarget = CamPos + Fwd * 1200.f - Up * 35.f;
+		// P23: right stick horizontal turns the hood camera view left / right.
+		const FVector LookDir = FRotator(0.f, CamLookYawDeg, 0.f).RotateVector(Fwd);
+		CamTarget = CamPos + LookDir * 1200.f - Up * 35.f;
 		FOV = (TunedFOV + 4.f) + (bBoosting ? 6.f : 0.f);
 		SmoothedCamPos = CamPos;
 		SmoothedCamTarget = CamTarget;
 	}
 	else
 	{
+		// ---- P23 chase camera: RIGIDLY attached to the car so accelerating / braking can never pump the view
+		// fore and aft.  (The old world-space VInterpTo lagged behind the accelerating car, the car slid forward in
+		// frame, then the lagged camera overshot when the car braked -> the "camera rocks back and forth" bug.)
+		// Only the orbit yaw (swinging in behind the car), the vertical body height and the terrain clearance are
+		// smoothed; XY follows the chassis with zero lag.
+		const float TopMs = FMath::Max(GetSpec().TopSpeed * Tuning.TopSpeed, 1.f);
 		const float Speed = VelM.Size();
-		const float SpeedFrac = FMath::Clamp(Speed / 55.f, 0.f, 1.3f);
-		float Dist = CameraMode == 0 ? 830.f : 1250.f;
-		float Height = CameraMode == 0 ? 305.f : 480.f;
-		float Ahead = CameraMode == 0 ? 440.f : 220.f;
-		Dist += SpeedFrac * 95.f;
+		const float SpeedFrac = FMath::Clamp(Speed / TopMs, 0.f, 1.15f);
+		const float Dist = (CameraMode == 0 ? 830.f : 1250.f) + SpeedFrac * 120.f;
+		const float Height = CameraMode == 0 ? 305.f : 480.f;
+		const float Ahead = CameraMode == 0 ? 440.f : 220.f;
 		// P1: player-tunable FOV (default 82 reproduces the original 76 / 67 chase framing exactly).
-		FOV = (CameraMode == 0 ? TunedFOV - 6.f : TunedFOV - 15.f) + SpeedFrac * 5.f + (bBoosting ? 9.f : 0.f);
+		FOV = (CameraMode == 0 ? TunedFOV - 6.f : TunedFOV - 15.f) + SpeedFrac * 6.f + (bBoosting ? 9.f : 0.f);
 
 		FVector Heading = GetForward2D();
 		if (Speed > 5.f && ForwardSpeed > 0.f)
 		{
-			Heading = (Heading * 0.72f + VelM.GetSafeNormal2D() * 0.28f).GetSafeNormal();
+			Heading = (Heading * 0.78f + VelM.GetSafeNormal2D() * 0.22f).GetSafeNormal();
 		}
-		FVector DesiredPos = CarPosCm - Heading * Dist + FVector(0.f, 0.f, Height);
-		const float TerrainAtCam = FFuelTerrain::HeightCm(DesiredPos.X, DesiredPos.Y);
-		DesiredPos.Z = FMath::Max(DesiredPos.Z, TerrainAtCam + 135.f);
-		FVector DesiredTarget = CarPosCm + Heading * Ahead + FVector(0.f, 0.f, 105.f);
-
-		if (!bHasCamState || bSnapCamera)
+		const float TargetYaw = FMath::Atan2(Heading.Y, Heading.X) + FMath::DegreesToRadians(CamLookYawDeg);
+		const bool bSnap = !bHasCamState || bSnapCamera;
+		if (bSnap)
 		{
-			SmoothedCamPos = DesiredPos;
-			SmoothedCamTarget = DesiredTarget;
+			CamYawSmoothed = TargetYaw;
+			CamAnchorZ = CarPosCm.Z;
+			CamLiftCm = 0.f;
 		}
 		else
 		{
-			SmoothedCamPos = FMath::VInterpTo(SmoothedCamPos, DesiredPos, Dt, 5.4f);
-			SmoothedCamTarget = FMath::VInterpTo(SmoothedCamTarget, DesiredTarget, Dt, 8.0f);
+			const float DeltaYaw = FMath::FindDeltaAngleRadians(CamYawSmoothed, TargetYaw);
+			CamYawSmoothed += DeltaYaw * (1.f - FMath::Exp(-4.6f * Dt));
+			CamAnchorZ = FMath::Lerp(CamAnchorZ, CarPosCm.Z, 1.f - FMath::Exp(-12.f * Dt));
 		}
-		CamPos = SmoothedCamPos;
-		CamTarget = SmoothedCamTarget;
+		const FVector CamDir(FMath::Cos(CamYawSmoothed), FMath::Sin(CamYawSmoothed), 0.f);
+		const FVector Anchor(CarPosCm.X, CarPosCm.Y, CamAnchorZ);
+		FVector DesiredPos = Anchor - CamDir * Dist + FVector(0.f, 0.f, Height);
+		const float TerrainAtCam = FFuelTerrain::HeightCm(DesiredPos.X, DesiredPos.Y);
+		const float NeedLift = FMath::Max(0.f, TerrainAtCam + 135.f - DesiredPos.Z);
+		if (bSnap) CamLiftCm = NeedLift;
+		else
+		{
+			const float LiftRate = NeedLift > CamLiftCm ? 14.f : 3.2f; // rise fast (never clip), settle gently
+			CamLiftCm = FMath::Lerp(CamLiftCm, NeedLift, 1.f - FMath::Exp(-LiftRate * Dt));
+		}
+		DesiredPos.Z += CamLiftCm;
+		CamPos = DesiredPos;
+		CamTarget = Anchor + CamDir * Ahead + FVector(0.f, 0.f, 105.f);
+		SmoothedCamPos = CamPos;
+		SmoothedCamTarget = CamTarget;
 
 		// Speed / boost / landing shake
 		const float T = GetWorld()->GetTimeSeconds();
-		float ShakeAmp = (bBoosting ? 3.2f : 0.f) + (SpeedFrac > 0.8f ? (SpeedFrac - 0.8f) * 6.f : 0.f);
+		float ShakeAmp = (bBoosting ? 3.2f : 0.f) + (SpeedFrac > 0.8f ? (SpeedFrac - 0.8f) * 14.f : 0.f);
 		if (LastLanding > 0.f && LastLanding < 0.6f) { ShakeAmp += 10.f * (1.f - LastLanding / 0.6f); }
 		if (CameraShakeTime > 0.f) { ShakeAmp += 13.f * FMath::Clamp(CameraShakeTime / 0.35f, 0.f, 1.f); }
 		if (ShakeAmp > 0.01f)
@@ -167,7 +187,8 @@ void AFuelVehicle::UpdateAudio(float Dt)
 		{
 			if (!EngineAudio->IsPlaying()) EngineAudio->Play();
 			EngineAudio->SetVolumeMultiplier(EngVol);
-			const float Pitch = 0.58f + SpeedFrac * 0.70f + ThrottleSmoothed * 0.12f + (bBoosting ? 0.09f : 0.f);
+			// P23: pitch follows the gearbox rpm (saw-tooth across each up-shift) plus a touch of road speed.
+			const float Pitch = 0.50f + EngineRPM * 0.52f + SpeedFrac * 0.22f + (bBoosting ? 0.09f : 0.f);
 			EngineAudio->SetPitchMultiplier(FMath::Clamp(Pitch, 0.45f, 1.85f));
 		}
 		else if (EngineAudio->IsPlaying())

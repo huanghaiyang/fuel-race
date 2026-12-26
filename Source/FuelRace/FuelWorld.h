@@ -152,6 +152,17 @@ public:
 	/** Centre (cm) + current transform (cm) of the nearest knockable prop, for QA scripting. */
 	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
+	// ---------------------------------------------------------------------------------------------------------
+	// P23: crushable scatter (grass tufts, gravel, low scrub, small rocks).  These do NOT block the car: the
+	// chassis footprint flattens them into the sand and kicks up a little dust, so driving off the racing line
+	// feels physical without turning every bush into a wall.
+	// ---------------------------------------------------------------------------------------------------------
+	/** Register one HISM batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius. */
+	void RegisterISMCrushables(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale);
+	/** Flatten every uncrushed instance touched by the three chassis circles this physics step. Returns the count. */
+	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM);
+	int32 GetCrushableCount() const { return Crushables.Num(); }
+
 protected:
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
 	// Maps (each map owns its meshes / materials / runtime state in its own class + file).
@@ -328,6 +339,25 @@ private:
 
 	TArray<FFuelCollider> Colliders;
 	TArray<FFuelKnockable> Knockables;
+	// P23: crushable scatter + its uniform-grid index (built lazily on the first physics query).
+	struct FFuelCrushable
+	{
+		UInstancedStaticMeshComponent* ISM = nullptr;
+		int32 InstIdx = 0;
+		FTransform RestXf;
+		FVector2D Pos = FVector2D::ZeroVector; // world cm
+		float RadiusCm = 20.f;
+		float HalfHeightCm = 20.f;
+		float FlattenZ = 0.12f;
+		bool bCrushed = false;
+	};
+	struct FCrushEntry { int64 Key = 0; int32 Idx = 0; };
+	TArray<FFuelCrushable> Crushables;
+	TArray<FCrushEntry> CrushIndex;
+	float CrushMaxRadiusCm = 0.f;
+	bool bCrushIndexDirty = true;
+	void BuildCrushIndex();
+	void CrushMovedTo(int32 CrushIdx);
 	// Footprint-collider diagnostics (dumped to a text file when `-AutoDiag=<path>` is passed, since Shipping builds have no log).
 	int32 DiagRockMeshes = 0;
 	int32 DiagRockInstances = 0;

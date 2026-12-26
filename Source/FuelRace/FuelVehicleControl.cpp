@@ -45,6 +45,8 @@ void AFuelVehicle::ResetVehicleState()
 	bInHandbrake = false;
 	bInBoost = false;
 	bBoosting = false;
+	Gear = 1; GearRatio = 0.f; GearShiftT = 0.f; GearShiftDir = 0.f;
+	CamLookYawDeg = 0.f; PadLookX = 0.f;
 	FlipTimer = StuckTimer = WrongWayTimer = AirborneTimer = IdleTime = 0.f;
 	AirTime = 0.f;
 	LastLanding = 0.f;
@@ -116,18 +118,31 @@ void AFuelVehicle::SetAIControlled(bool bAI)
 	bAIControlled = bAI;
 }
 
-void AFuelVehicle::SetFrozen(bool bInFrozen)
+void AFuelVehicle::SetFrozen(bool bInFrozen, bool bZeroVelocity)
 {
+	if (bInFrozen == bFrozen && !bZeroVelocity) return;
 	bFrozen = bInFrozen;
 	if (bFrozen)
 	{
-		VelM = FVector::ZeroVector;
-		OmegaW = FVector::ZeroVector;
+		// P23: freezing (pause menu / cutscene / parked capture) only halts the simulation (Tick skips SimulateStep).
+		// It must NOT wipe the momentum: the pause menu used to open through here and zero VelM, so every resume
+		// restarted from a standstill.  Only callers that explicitly ask (bZeroVelocity) clear the velocity.
 		InThrottle = InBrake = InSteer = 0.f;
 		bInBoost = false;
-		bInHandbrake = true;
+		bInHandbrake = false;
 		bBoosting = false;
+		SteerSmoothed = ThrottleSmoothed = BrakeSmoothed = 0.f;
+		if (bZeroVelocity)
+		{
+			VelM = FVector::ZeroVector;
+			OmegaW = FVector::ZeroVector;
+		}
 	}
+}
+
+void AFuelVehicle::SetPadLook(float InPadLookX)
+{
+	PadLookX = FMath::Clamp(InPadLookX, -1.f, 1.f);
 }
 
 void AFuelVehicle::SetShowroomMode(bool bInShowroom, bool bInGarageOrbit)
@@ -183,6 +198,7 @@ void AFuelVehicle::ResetQaStats()
 	QaAirTimePeak = 0.f;
 	QaStaticHits = 0;
 	QaKnockHits = 0;
+	QaCrushHits = 0;
 	QaMaxImpactMps = 0.f;
 	QaTopSpeedMps = 0.f;
 	QaMaxBodyPenCm = 0.f;
@@ -270,20 +286,28 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	const float Delta = FMath::Atan2(Fwd.X * ToN.Y - Fwd.Y * ToN.X, Fwd.X * ToN.X + Fwd.Y * ToN.Y);
 	const float AbsA = FMath::Abs(Delta);
 	InSteer = FMath::Clamp(Delta / 0.55f, -1.f, 1.f);
-	float Th = 1.f - FMath::SmoothStep(0.22f, 1.15f, AbsA) * 0.72f;
-	if (AbsA > 0.95f && Speed > 16.f) Th = 0.15f;
+	// P23: corner-speed limiter. With the 300 km/h top speed the bots (and the QA autopilot) need real braking
+	// points: estimate the bend radius from the look-ahead chord (curvature ~ 2 * heading error / chord length) and
+	// cap the speed so the car can still hold the bend (lateral budget ~ 6.8 m/s^2, lower for the demo pilot).
+	const float AheadM = FMath::Max(Dist, 6.f);
+	const float Kappa = 2.f * AbsA / AheadM;
+	const float LatBudget = (bAutoPilot && !bAIControlled) ? 5.2f : 6.8f;
+	const float VCorner = FMath::Clamp(FMath::Sqrt(LatBudget / FMath::Max(Kappa, 1e-4f)), 10.f, 92.f);
+	// allow braking over roughly half the look-ahead distance at ~8 m/s^2
+	const float VAllowed = FMath::Min(FMath::Sqrt(VCorner * VCorner + 16.f * FMath::Max(0.f, AheadM * 0.55f)), 92.f);
+	float Th = FMath::Clamp((VAllowed - Speed) / 6.f + 0.55f, 0.f, 1.f);
 	if (bAutoPilot && !bAIControlled)
 	{
-		// Demo / QA driver: ease off earlier when entering fast corners so the capture car stays planted.
+		// Demo / QA driver: ease off a little earlier when entering fast corners so the capture car stays planted.
 		const float CornerEase = FMath::Clamp((AbsA - 0.16f) / 0.40f, 0.f, 1.f);
-		Th *= FMath::Lerp(1.f, 0.62f, CornerEase);
+		Th *= FMath::Lerp(1.f, 0.72f, CornerEase);
 		// ...but never lift so far that the car stalls on the steep mountain switchbacks (SS7).
 		if (Speed < 11.f) Th = FMath::Max(Th, 0.95f);
 	}
 	Th *= FMath::Lerp(0.90f, 1.0f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f));
 	InThrottle = FMath::Clamp(Th, 0.f, 1.f);
-	InBrake = (AbsA > 0.72f && Speed > 25.f) ? 0.55f : 0.f;
+	InBrake = (Speed > VAllowed + 1.f) ? FMath::Clamp((Speed - VAllowed) / 5.f, 0.25f, 1.f) : 0.f;
 	bInHandbrake = false;
 	const float Phase = FMath::Fmod(FMath::Max(0.f, GetWorld()->GetTimeSeconds() * 0.16f + GetUniqueID() * 0.37f), 1.f);
-	bInBoost = (AbsA < 0.14f && Speed > 14.f && Speed < GetSpec().TopSpeed * 0.85f * Skill && BoostMeter > 16.f && Phase < 0.55f);
+	bInBoost = (AbsA < 0.12f && Speed > 14.f && Speed < VAllowed * 0.85f && BoostMeter > 16.f && Phase < 0.55f);
 }

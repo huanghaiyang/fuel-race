@@ -57,3 +57,21 @@ inline 	FString SlotKey(FName Slot)
 		return S;
 	}
 }
+
+// P23: automatic 6-speed gearbox ("分档位加速"). Each gear covers a slice of the car's top speed up to its redline;
+// the drive envelope falls off inside the gear and jumps back up on the up-shift, so every gear pulls hard at low
+// rpm and fades toward redline before the next gear kicks in.  Top gear reaches the full 300 km/h top speed.
+namespace FuelGear
+{
+	constexpr int32 NumGears = 6;
+	// Speed at redline in each gear as a fraction of the car's top speed (TopFrac[5] > 1 so the aero drag + envelope
+	// converge exactly at TopSpeed instead of below it).
+	constexpr float TopFrac[NumGears] = { 0.150f, 0.270f, 0.400f, 0.560f, 0.750f, 1.040f };
+	// Torque multiplication per gear: short low gears multiply torque, top gear is the long-legged cruiser.
+	constexpr float Mul[NumGears] = { 1.34f, 1.20f, 1.08f, 1.00f, 0.95f, 0.90f };
+	constexpr float UpShiftR = 0.82f;     // in-gear rpm fraction that triggers an up-shift
+	constexpr float DownShiftR = 0.42f;   // in-gear rpm fraction that triggers a down-shift (hysteresis below every post-shift rpm)
+	constexpr float ShiftCutS = 0.16f;    // torque cut duration of one shift (s)
+	constexpr float ShiftCutTorque = 0.35f; // torque fraction left while the box is mid-shift
+	constexpr float DragFactor = 0.06f;   // aero drag scale calibrated so top gear converges at TopSpeed (was 0.82)
+}

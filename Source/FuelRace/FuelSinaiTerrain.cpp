@@ -278,7 +278,7 @@ void AFuelSinaiMap::BuildHorizonLand()
 		const float EdgeZ = FFuelTerrain::HeightCm(OX + CX * 100.f, CY * 100.f);
 		const float DOut = FMath::Max(FMath::Abs(LX), FMath::Abs(LY)) - HalfM;
 		if (DOut <= 0.f) return EdgeZ;
-		const float T = SS(0.f, 14000.f, DOut);
+		const float T = FuelSinaiLocal::SS(0.f, 14000.f, DOut);
 		if (EdgeZ < -70.f)
 		{
 			// Sea continues out to the horizon with gently deepening bathymetry (no square shelf edge).

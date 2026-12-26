@@ -62,7 +62,7 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	if (GM->Flow == EFuelFlow::Loading || GM->IsCountdownWarmup())
 	{
 		Pad.Poll(FMath::Clamp(DeltaTime, 0.0005f, 0.1f));
-		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+		if (GM->Player) { GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false); GM->Player->SetPadLook(0.f); }
 		return;
 	}
 
@@ -152,7 +152,7 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 			if (GM->Page == EFuelPage::Pause || (GM->Page == EFuelPage::Options && GM->bOptionsFromPause)) bBack = true;
 			else bConfirm = true;
 		}
-		if (GM->Player) GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+		if (GM->Player) { GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false); GM->Player->SetPadLook(0.f); }
 		Pad.StopRumble();
 		RumbleLow = RumbleHigh = RumbleImpulseLow = RumbleImpulseHigh = 0.f;
 		if (GM->Page == EFuelPage::Garage && GM->Flow == EFuelFlow::Menu)
@@ -179,6 +179,8 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		const bool bDriveCtx = (GM->Flow == EFuelFlow::Racing || GM->Flow == EFuelFlow::FreeRide || GM->Flow == EFuelFlow::Countdown);
 		if (bDriveCtx) GM->Player->SetPadInput(F.Throttle, F.Brake, F.Steer, F.bDriftHeld, F.bBoostHeld);
 		else GM->Player->SetPadInput(0.f, 0.f, 0.f, false, false);
+		// P23: right stick X looks around the car (chase camera orbits, hood camera turns its head).
+		GM->Player->SetPadLook(bDriveCtx && GM->Flow != EFuelFlow::Countdown ? F.RightX : 0.f);
 	}
 
 	if (GM->Flow == EFuelFlow::Racing)
