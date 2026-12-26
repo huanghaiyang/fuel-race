@@ -270,8 +270,8 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// surface it was kicked from. Night / storm dimming still applies through CurDayFactor / CurCloudStorm.
 		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
 		const float Lum = FMath::Max(0.06f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
-		const float Lift = FMath::Clamp(0.88f / FMath::Max(Lum, 0.22f), 0.55f, 2.0f); // bounded: never blows out to white
-		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.94f, 0.84f), 0.30f) * Lift;
+		const float Lift = FMath::Clamp(0.84f / FMath::Max(Lum, 0.22f), 0.55f, 1.9f); // bounded: never blows out to white
+		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.92f, 0.80f), 0.26f) * Lift;
 		const float L = FMath::Lerp(0.30f, 1.05f, CurDayFactor) * FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.55f, 1.06f);
 		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * L, Mix.G * L, Mix.B * L, 1.f));
 	}

@@ -395,16 +395,18 @@ namespace
 	}
 }
 
-int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable)
+int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable, int32 InstanceBase, bool bAffectsSuspension)
 {
 	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return 0;
 	const FBoxSphereBounds LB = ISM->GetStaticMesh()->GetBounds();
 	const int32 BatchId = NextCrushBatchId++;
 	FFuelCrushableBatch& B = CrushBatches.Add(BatchId);
 	B.ISM = ISM;
-	B.RestXf = Xf; // instance index inside the batch HISM == item index
+	B.RestXf = Xf; // item index inside the batch -> HISM instance B.InstanceBase + item
 	B.FlattenZ = FlattenZScale;
 	B.bFlingable = bFlingable;
+	B.InstanceBase = FMath::Max(0, InstanceBase);
+	B.bAffectsSuspension = bAffectsSuspension;
 	const int32 N = Xf.Num();
 	B.RadiusCm.SetNumUninitialized(N);
 	B.HalfHeightCm.SetNumUninitialized(N);
@@ -457,7 +459,7 @@ void AFuelWorld::UnregisterCrushableBatch(int32 BatchId)
 	}
 }
 
-int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps, float YawRateRad)
+int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps, float YawRateRad, TArray<FVector>* OutSlabHits)
 {
 	if (CrushableItemCount == 0 || CrushMaxRadiusCm <= 0.f) return 0;
 	const FVector PosCm = PosM * 100.f;
@@ -494,6 +496,14 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 					const float DX = CX - Rest.GetLocation().X, DY = CY - Rest.GetLocation().Y;
 					const float RSum = CarR + B.RadiusCm[Item];
 					if (DX * DX + DY * DY > RSum * RSum) continue;
+					// P28: flat slab rocks (bAffectsSuspension) are never flattened nor flung: the slab stays where it is
+					// and the chassis / suspension takes the jolt (reported through OutSlabHits -> AFuelVehicle::SlabBump).
+					if (B.bAffectsSuspension)
+					{
+						B.bCrushed[Item] = 1;
+						if (OutSlabHits) OutSlabHits->Add(Rest.GetLocation());
+						continue;
+					}
 					// P26: pebble / gravel batches are not flattened while cornering: the sliding tyre flicks them sideways.
 					const float CornerKick = FMath::Max(FMath::Abs(LateralSlipMps) * 85.f, FMath::Abs(YawRateRad) * 420.f);
 					if (B.bFlingable && CornerKick > 130.f)
@@ -506,7 +516,7 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 						const FVector V = Fwd2D * FMath::FRandRange(120.f, 380.f) + R2 * (Side * Kick)
 							+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), Up);
 						const FVector Axis = FVector(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-0.5f, 0.5f)).GetSafeNormal();
-						FlingCrushableRock(B.ISM, Item, Rest, B.RadiusCm[Item], B.HalfHeightCm[Item], V, Axis, FMath::FRandRange(6.f, 15.f));
+						FlingCrushableRock(B.ISM, B.InstanceBase + Item, Rest, B.RadiusCm[Item], B.HalfHeightCm[Item], V, Axis, FMath::FRandRange(6.f, 15.f));
 						++Crushed;
 						continue;
 					}
@@ -519,7 +529,7 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 					FVector L = Flat.GetLocation();
 					L.Z = Rest.GetLocation().Z - B.HalfHeightCm[Item] * (1.f - B.FlattenZ) * 0.80f - 2.f;
 					Flat.SetLocation(L);
-					if (B.ISM) B.ISM->UpdateInstanceTransform(Item, Flat, true, true, true);
+					if (B.ISM) B.ISM->UpdateInstanceTransform(B.InstanceBase + Item, Flat, true, true, true);
 					++Crushed;
 					if (Crushed <= 6)
 					{

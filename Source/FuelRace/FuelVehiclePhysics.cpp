@@ -143,7 +143,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		WeatherGrip = GM->GetWeatherGrip();
 	}
 	const float SurfaceMu = TerrainGrip * WeatherGrip;
-	const float Mu = 1.32f * SurfaceMu; // P26: 1.17 -> 1.32, front tyres bite harder so the car turns in
+	const float Mu = 1.46f * SurfaceMu; // P26: 1.17 -> 1.32, front tyres bite harder so the car turns in; P28: 1.32 -> 1.46 ("提高车辆抓地力")
 
 	int32 Grounded = 0;
 	for (int32 I = 0; I < 4; ++I)
@@ -179,6 +179,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 		}
 
+		// P28: flat slab rocks never move — the wheel rides up over the slab for a moment (suspension jolt)
+		GroundZ += SlabBump[I];
 		const float RawSuspLen = AnchorW.Z - GroundZ - Spec.WheelRadius;
 		const float Compression = TuneRestLen - RawSuspLen;
 		const bool bContact = Compression > 0.f && (AnchorW.Z - GroundZ) < (TuneRestLen + Spec.WheelRadius) && AnchorW.Z > GroundZ - 0.25f;
@@ -243,7 +245,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		float MuWheel = Mu;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
 		const float MaxLat = MuWheel * Fz;
-		const float LatStiff = TuneMass * 7.2f; // P26: 5.8 -> 7.2 (quicker lateral response under steering)
+		const float LatStiff = TuneMass * 7.8f; // P26: 5.8 -> 7.2; P28 (user: "提高车辆抓地力"): 7.2 -> 7.8
 		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
 
 		float FLong = 0.f;
@@ -530,13 +532,26 @@ void AFuelVehicle::SimulateStep(float Dt)
 				const FVector Right2D = FVector::CrossProduct(FVector::UpVector, Fwd2D);
 				const float LatSlipMps = FVector::DotProduct(VelM, Right2D);
 				const float CrushYawRate = OmegaW.Z;
-				const int32 Crushed = W->ResolveCrushables(PosM, Fwd2D, HalfW, Spec.FrontAxle, Spec.RearAxle, LatSlipMps, CrushYawRate);
+				TArray<FVector> SlabHits;
+				SlabHits.Reserve(4);
+				const int32 Crushed = W->ResolveCrushables(PosM, Fwd2D, HalfW, Spec.FrontAxle, Spec.RearAxle, LatSlipMps, CrushYawRate, &SlabHits);
 				if (Crushed > 0)
 				{
 					QaCrushHits += Crushed;
 					const float Slow = 1.f - 0.0035f * FMath::Min(Crushed, 10);
 					VelM.X *= Slow; VelM.Y *= Slow;
 					CameraShakeTime = FMath::Max(CameraShakeTime, 0.045f);
+				}
+				// P28: slab rocks (never flung / flattened) kick the suspension at the wheel nearest the touch point.
+				for (int32 SI = 0; SI < SlabHits.Num(); ++SI)
+				{
+					const FVector D = SlabHits[SI] - PosM * 100.f;
+					const float AlongM = FVector::DotProduct(D, Fwd2D) * 0.01f;
+					const float LatM = FVector::DotProduct(D, Right2D) * 0.01f;
+					const int32 WI = (AlongM >= 0.f ? 0 : 2) + (LatM >= 0.f ? 1 : 0);
+					const float Hard = FMath::Clamp(VelM.Size() * 0.004f, 0.06f, 0.15f);
+					SlabBump[WI] = FMath::Max(SlabBump[WI], Hard * FMath::FRandRange(0.8f, 1.2f));
+					CameraShakeTime = FMath::Max(CameraShakeTime, 0.05f);
 				}
 			}
 		}
@@ -608,6 +623,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const int32 Steps = 3;
 		const float SDt = Dt / static_cast<float>(Steps);
 		for (int32 S = 0; S < Steps; ++S) SimulateStep(SDt);
+		// P28: let a slab-rock jolt die away (~0.1 s) so the suspension absorbs one clean bump per slab
+		for (int32 I = 0; I < 4; ++I) SlabBump[I] = FMath::Max(0.f, SlabBump[I] - Dt * 1.1f);
 
 		// QA telemetry: chassis pitch relative to the terrain plane under the car (wheelie / nose-dive magnitude).
 		if (NumGrounded >= 2)

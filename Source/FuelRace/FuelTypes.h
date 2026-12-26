@@ -166,6 +166,10 @@ namespace FFuelTerrain
 	FLinearColor SinaiColorAt(float X, float Y);
 	// Seven surface blend weights packed for M_SinaiTerrain: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble.
 	void SinaiLayerWeightsAt(float X, float Y, float OutW[7]);
+	/** P28: sabkha / salt-crust weight (0..1) used by the scatter streamer: the salt pan around the SS6 stage line
+	 *  (same 125..195 m falloff as layer 4 of SinaiWeightsCore) carries no plants and only sparse rocks / giant rocks;
+	 *  the edge fades out smoothly over that 70 m band. */
+	float SinaiSaltWeight(float X, float Y);
 	// P8: fused per-vertex sample for terrain baking — layer weights + colour from a single 10-stage distance pass.
 	// Thread-safe once the game thread has called SinaiLayerWeightsAt/SinaiColorAt once (lazy geometry warm-up).
 	void SinaiVertexAt(float X, float Y, float OutW[7], FLinearColor& OutColor);
@@ -316,6 +320,7 @@ struct FFuelEventEnv
 	float CloudBias = 0.f;         // -0.4 .. +0.5 added to the weather's cloud coverage
 	float WindScale = 1.f;         // 0.5 .. 1.5
 	int32 Tornado = 1;             // 0 off, 1 standard, 2 strong
+	float TimeScale = 1.f;         // P28: day-cycle speed multiplier (0 = frozen clock, 1 = normal 24 min day, up to 32x)
 };
 
 namespace FuelEnv
@@ -326,4 +331,9 @@ namespace FuelEnv
 	FString FormatHour(float Hour);
 	/** Localised day-phase label (DAWN / MORNING / MIDDAY / AFTERNOON / DUSK / NIGHT). */
 	FString PhaseName(float Hour);
+	/** P28: Event Setup "TIME SPEED" steps (0x paused, 1x … 32x) for the day-cycle multiplier. */
+	int32 TimeScaleStepCount();
+	float TimeScaleStep(int32 Index);
+	int32 TimeScaleStepIndex(float Scale);
+	FString TimeScaleName(float Scale);
 }

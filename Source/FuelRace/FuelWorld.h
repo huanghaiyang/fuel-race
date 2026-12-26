@@ -89,6 +89,9 @@ public:
 	void SetTimeOfDayHours(float Hours);
 	/** Real minutes for a full 24h cycle (default 24 → 1 real second = 1 game minute; QA: -DayMinutes=). */
 	void SetDayMinutes(float InMinutes) { DayMinutes = FMath::Clamp(InMinutes, 0.5f, 600.f); }
+	/** P28 (user: "环境菜单支持调整时间流速"): day-cycle speed multiplier. 0 freezes the clock, 1 = normal 24 min day. */
+	void SetEnvTimeScale(float Scale) { EnvTimeScale = FMath::Clamp(Scale, 0.f, 32.f); }
+	float GetEnvTimeScale() const { return EnvTimeScale; }
 	void SetDynamicWeatherEnabled(bool bEnable) { bDynamicWeather = bEnable; }
 	bool IsDynamicWeatherEnabled() const { return bDynamicWeather; }
 	float GetSunElevationDeg() const { return SunElevationDeg; }
@@ -171,12 +174,16 @@ public:
 	/** Disable + recycle the given collider slots (a streamed scatter cell being unloaded). */
 	void ReleaseDynamicColliders(const TArray<int32>& Slots);
 	/** Register one HISM instance batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius.
-	 *  bFlingable: pebble / gravel batches — when the car is cornering these get kicked sideways instead of flattened. */
-	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false);
+	 *  bFlingable: pebble / gravel batches — when the car is cornering these get kicked sideways instead of flattened.
+	 *  P28: InstanceBase = index of the first instance of this batch inside the HISM (streamed cells append to a
+	 *  pooled slot, so the batch no longer starts at instance 0); bAffectsSuspension: flat slab rocks are neither
+	 *  flattened nor flung — they jolt the suspension instead (ResolveCrushables reports their touch points). */
+	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false, int32 InstanceBase = 0, bool bAffectsSuspension = false);
 	/** Unregister a batch and free every grid entry it owns (a streamed scatter cell being unloaded). */
 	void UnregisterCrushableBatch(int32 BatchId);
-	/** Flatten / flick every uncrushed instance touched by the three chassis circles this physics step. Returns the count. */
-	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps = 0.f, float YawRateRad = 0.f);
+	/** Flatten / flick every uncrushed instance touched by the three chassis circles this physics step. Returns the count.
+	 *  Slab batches (bAffectsSuspension) append their touch point to OutSlabHits (if given) instead. */
+	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps = 0.f, float YawRateRad = 0.f, TArray<FVector>* OutSlabHits = nullptr);
 
 	// ---- P26: uprootable streamed trees + flicked pebbles ----------------------------------------------------
 	/** Register the rest pose of one streamed tree instance. Returns the tree index stored on its collider. */
@@ -423,6 +430,8 @@ private:
 		TArray<int64> GridKeys;        // unique grid cells this batch touches (fast unregister)
 		float FlattenZ = 0.12f;
 		bool bFlingable = false;      // P26: pebbles / gravel flick sideways when the car corners over them
+		int32 InstanceBase = 0;       // P28: first HISM instance index owned by this batch (appended streamed cells)
+		bool bAffectsSuspension = false; // P28: flat slab rocks: never flattened / flung, they jolt the suspension
 	};
 	TMap<int32, FFuelCrushableBatch> CrushBatches;
 	TMap<int64, TArray<uint64>> CrushGrid;
@@ -498,6 +507,7 @@ private:
 	// ---- 24h clock + weather schedule state ----
 	float TimeOfDayHours = 8.5f;       // game hours [0,24)
 	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)
+	float EnvTimeScale = 1.f;          // P28: Event Setup "TIME SPEED" multiplier (0 = clock frozen)
 	bool bDynamicWeather = true;       // 4-hour auto weather schedule (Clear / Sandstorm / Thunder)
 	int32 DayIndex = 0;                // days elapsed since world build (seeds the schedule)
 	int32 WeatherSlotIndex = -1;       // 4-hour block currently loaded (0..5)

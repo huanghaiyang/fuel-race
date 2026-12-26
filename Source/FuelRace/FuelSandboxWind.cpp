@@ -367,9 +367,9 @@ void AFuelSandboxActor::ApplyStormFade()
 {
 	const float F = bProduction ? ProdFade : 1.f;
 	if (FunnelCoreMID) { FunnelCoreMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f * F); FunnelCoreMID->SetScalarParameterValue(TEXT("Gain"), 2.90f); }
-	if (FunnelOuterMID) { FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.75f * F); FunnelOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.45f); }
+	if (FunnelOuterMID) { FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.62f * F); FunnelOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.45f); }
 	if (FunnelRopeInnerMID) { FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f * F); FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Gain"), 2.60f); }
-	if (FunnelRopeOuterMID) { FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.85f * F); FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.25f); }
+	if (FunnelRopeOuterMID) { FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.72f * F); FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.25f); }
 	if (TwisterMID) TwisterMID->SetScalarParameterValue(TEXT("Opacity"), 0.36f * F);
 	if (VeilMID) VeilMID->SetScalarParameterValue(TEXT("Opacity"), 0.32f * F);
 	if (VolumeMID) VolumeMID->SetScalarParameterValue(TEXT("DensityScale"), 0.045f * F);

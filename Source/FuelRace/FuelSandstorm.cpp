@@ -49,7 +49,8 @@ void UFuelSandstormComponent::UpdateEngine(float Dt, const FVector& CamPosCm, co
 	}
 
 	const float Target = bStormActive ? 1.f : 0.f;
-	StormAlpha = FMath::FInterpTo(StormAlpha, Target, Dt, bStormActive ? 1.35f : 0.85f);
+	// P28: slower ramp (~4 s in, ~6 s out) so the dust storm builds / clears gradually
+	StormAlpha = FMath::FInterpTo(StormAlpha, Target, Dt, bStormActive ? 0.75f : 0.55f);
 	if (StormAlpha < 0.002f && Target <= 0.f) StormAlpha = 0.f;
 	const float Fade = StormAlpha * FMath::Clamp(DensityScale + 0.15f, 0.f, 1.f);
 

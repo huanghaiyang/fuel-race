@@ -65,6 +65,17 @@
 		SinaiWeightsCore(G, LX, LY, SinaiGridCmImpl(X, Y) * 0.01f, D, OutW);
 	}
 
+	float FFuelTerrain::SinaiSaltWeight(float X, float Y)
+	{
+		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;
+		const float LY = Y * 0.01f;
+		const FSinaiGeom& G = SinaiGeom();
+		// mirrors layer 4 (Salt) of SinaiWeightsCore: full crust within 125 m of the stage-5 (salt pan) line,
+		// fading to zero at 195 m -> the scatter rules fade with it, so the salt flat edge transitions gradually.
+		const float D5 = DistToStageM(G, 5, LX, LY);
+		return FMath::Clamp(1.f - SS(125.f, 195.f, D5), 0.f, 1.f);
+	}
+
 	void FFuelTerrain::SinaiVertexAt(float X, float Y, float OutW[7], FLinearColor& OutColor)
 	{
 		const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f;

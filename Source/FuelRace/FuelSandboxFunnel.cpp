@@ -231,7 +231,7 @@ void AFuelSandboxActor::InitFunnelMesh()
 		FunnelCoreMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelCoreMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.46f, 0.30f, 0.16f, 1.f));
+		FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.30f, 0.19f, 0.095f, 1.f));
 		FunnelCoreMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
 		FunnelCoreMID->SetScalarParameterValue(TEXT("Gain"), 2.90f);
 		FunnelCoreMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
@@ -240,8 +240,8 @@ void AFuelSandboxActor::InitFunnelMesh()
 		FunnelOuterMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelOuterMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.60f, 0.43f, 0.25f, 1.f));
-		FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.75f);
+		FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.42f, 0.29f, 0.16f, 1.f));
+		FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.62f);
 		FunnelOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.45f);
 		FunnelOuterMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(1, FunnelOuterMID);
@@ -249,7 +249,7 @@ void AFuelSandboxActor::InitFunnelMesh()
 		FunnelRopeInnerMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelRopeInnerMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.54f, 0.34f, 0.17f, 1.f));
+		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.32f, 0.20f, 0.10f, 1.f));
 		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
 		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Gain"), 2.60f);
 		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
@@ -258,8 +258,8 @@ void AFuelSandboxActor::InitFunnelMesh()
 		FunnelRopeOuterMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelRopeOuterMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.80f, 0.58f, 0.34f, 1.f));
-		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.85f);
+		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.50f, 0.35f, 0.20f, 1.f));
+		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.72f);
 		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.25f);
 		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(3, FunnelRopeOuterMID);
@@ -278,6 +278,29 @@ void AFuelSandboxActor::InitFunnelMesh()
 void AFuelSandboxActor::UpdateFunnelMesh(float Dt)
 {
 	if (!FunnelMesh) return;
+	// P28 ("龙卷风贴图是白色的"): M_SandFunnelShell is UNLIT — four stacked shells at the old pale base colours
+	// tone-mapped to a near-white column. Re-tint every shell with the ground albedo under the vortex (luminance
+	// normalised, then scaled to a low dust value) so the funnel reads as sun-lit earth: dark umber core, sandy sleeve.
+	{
+		static float TintAccum = 0.f;
+		TintAccum += Dt;
+		if (TintAccum >= 0.25f)
+		{
+			TintAccum = 0.f;
+			const FLinearColor G = FFuelTerrain::ColorAt(TornadoXY.X, TornadoXY.Y);
+			const float Lum = FMath::Max(0.08f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
+			const FLinearColor Hue(G.R / Lum, G.G / Lum, G.B / Lum, 1.f);
+			auto Tint = [&Hue](float L, float Desat) -> FLinearColor
+			{
+				const FLinearColor C = FMath::Lerp(Hue, FLinearColor(1.f, 1.f, 1.f, 1.f), Desat) * L;
+				return FLinearColor(FMath::Min(C.R, 0.62f), FMath::Min(C.G, 0.62f), FMath::Min(C.B, 0.62f), 1.f);
+			};
+			if (FunnelCoreMID) FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.25f, 0.30f));
+			if (FunnelOuterMID) FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.39f, 0.38f));
+			if (FunnelRopeInnerMID) FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.29f, 0.30f));
+			if (FunnelRopeOuterMID) FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.46f, 0.42f));
+		}
+	}
 	const float H = TornadoHeightCm;
 	const float TS = SimTime * TornadoSpinScale; // P14: spin rate halved (shell ripple + scroll)
 	const float K2PI = 2.f * PI;

@@ -34,23 +34,40 @@
 namespace
 {
 	// ---- streaming grid / radii (cm) --------------------------------------------------------------------------
-	constexpr float GCellNear = 5000.f;        // 50 m fine cells around the camera (dense near field)
+	// P28 (user: "沙漠地图物件数量减半，渲染距离增加一倍"): every radius below is 2x the P24/P26 table while the base
+	// density is halved (DensityMul = 0.5), so the same instance budget now reaches twice as far.  To keep the
+	// number of HISM components (and therefore draw calls) flat, the near grid cell grew from 50 m to 100 m with
+	// 4x the candidate count (same candidates per m^2).
+	constexpr float GCellNear = 10000.f;       // 100 m fine cells around the camera (dense near field)
 	constexpr float GCellFar = 30000.f;        // 300 m coarse cells (mid / far silhouette layer)
-	constexpr float GNearL0 = 7500.f;          // cell nearest distance: fully dense core
-	constexpr float GNearL0Keep = 11000.f;     // hysteresis: an L0 cell is only downgraded beyond this
-	constexpr float GNearLoad = 18000.f;       // near layer load radius (outer edge of L1)
-	constexpr float GNearKeep = 23000.f;       // near layer unload radius (hysteresis)
-	constexpr float GFarLoad = 70000.f;        // far layer load radius
-	constexpr float GFarKeep = 77000.f;        // far layer unload radius (hysteresis)
-	constexpr float GTeleportCm = 9000.f;      // per-frame focus jump treated as a teleport -> flush + re-sync
-	constexpr float GSyncRadiusCm = 9500.f;    // teleport: near cells this close are generated in the same frame
+	constexpr float GNearL0 = 15000.f;         // cell nearest distance: fully dense core (was 75 m)
+	constexpr float GNearL0Keep = 22000.f;     // hysteresis: unused (L0 cells are no longer downgraded, see pop-in)
+	constexpr float GNearLoad = 36000.f;       // near layer load radius (outer edge of L1, was 180 m)
+	constexpr float GNearKeep = 46000.f;       // near layer unload radius (hysteresis, was 230 m)
+	constexpr float GFarLoad = 140000.f;       // far layer load radius (was 700 m)
+	constexpr float GFarKeep = 154000.f;       // far layer unload radius (was 770 m)
+	constexpr float GTeleportCm = 14000.f;     // per-frame focus jump treated as a teleport -> flush + re-sync
+	// P28 (user: "修复渲染物件突然出现的问题，优化渲染功能"): an HISM component's MaxDrawDistance used to be the old
+	// per-def value (CullCm*2 = 32..184 m) while cells stream out to 360 m (near) / 1400 m (far).  Every instance
+	// therefore popped into existence ~100 m ahead of the camera.  Slots are now pooled per (def, tier) and the
+	// draw distance always covers the streaming radius of its tier + a safety margin.
+	constexpr float GDrawMarginCm = 8000.f;
+	constexpr float GSyncRadiusCm = 15000.f;   // teleport: near cells this close are generated in the same frame
 	constexpr float GTierScaleL1 = 0.27f;      // L1 keeps exactly this fraction of the L0 candidate stream
+	constexpr int32 GNearCandidates = 8000;    // per 100 m near cell (same candidates / m^2 as 2000 per 50 m)
+	constexpr float GDefaultDensity = 0.5f;    // P28: halved base density
 
 	constexpr float GRoadBucketCm = 50000.f;   // road segment hash buckets (500 m)
 	constexpr float GRoadMarginM = 48.f;       // gather road segments up to this clearance around a cell
 
 	enum EScatterKind : uint8 { KindRock = 0, KindPlant = 1, KindClutter = 2, KindGrass = 3, KindTree = 4 };
 	enum EScatterTier : uint8 { TierNearL0 = 0, TierNearL1 = 1, TierFar = 2 };
+
+	// P28: draw distance of an instance slot = its tier's streaming radius + margin (near ~440 m, far ~1480 m)
+	inline float TierDrawCm(uint8 Tier, float DefCullCm)
+	{
+		return FMath::Max(DefCullCm * 2.f, (Tier == TierFar ? GFarLoad : GNearLoad) + GDrawMarginCm);
+	}
 
 	const float GMinX = FuelConst::SinaiOriginXCm - FuelConst::SinaiPlayHalfCm + 3000.f;
 	const float GMaxX = FuelConst::SinaiOriginXCm + FuelConst::SinaiPlayHalfCm - 3000.f;
@@ -140,6 +157,7 @@ struct AFuelSinaiMap::FFuelScatterStream
 		float CrushFlatten = 0.12f;
 		bool bSolidRock = false;     // rock tall enough for a round solid collider (0.58 x half footprint)
 		bool bCastShadow = true;
+		bool bSlabRock = false;      // P28: flat rock slab (SM_FH_SandRocksSmall01): never crushed / flung, jolts suspension
 	};
 
 	struct FRoadSeg { float Ax, Ay, Bx, By, Hw; }; // local metres (world cm = OriginX + x*100, y*100), Hw = half width m
@@ -167,6 +185,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 	{
 		UHierarchicalInstancedStaticMeshComponent* HISM = nullptr;
 		int32 DefId = -1;
+		float CullCm = 0.f;   // P28: draw distance this pooled component was created with
+		int64 PoolKey = 0;    // (DefId << 32) | rounded draw distance
 		bool bInUse = false;
 	};
 
@@ -177,6 +197,7 @@ struct AFuelSinaiMap::FFuelScatterStream
 		float D[36];      // hollow depth (cm)
 		float Slope[36];  // |grad h| (rise / run)
 		float Z[36];
+		float Salt[36];   // P28: sabkha / salt-crust weight 0..1 (FFuelTerrain::SinaiSaltWeight)
 
 		inline void Sample(float Fx, float Fy, float& OutD, float& OutSlope) const
 		{
@@ -189,11 +210,23 @@ struct AFuelSinaiMap::FFuelScatterStream
 			OutD = (D[A] * (1 - AU) + D[B] * AU) * (1 - AV) + (D[C] * (1 - AU) + D[Dd] * AU) * AV;
 			OutSlope = (Slope[A] * (1 - AU) + Slope[B] * AU) * (1 - AV) + (Slope[C] * (1 - AU) + Slope[Dd] * AU) * AV;
 		}
+
+		inline float SampleSalt(float Fx, float Fy) const
+		{
+			const float U = FMath::Clamp(Fx, 0.f, 0.9999f) * (float)(N - 1);
+			const float V = FMath::Clamp(Fy, 0.f, 0.9999f) * (float)(N - 1);
+			const int32 I = (int32)U, J = (int32)V;
+			const int32 I1 = FMath::Min(I + 1, N - 1), J1 = FMath::Min(J + 1, N - 1);
+			const float AU = U - I, AV = V - J;
+			const int32 A = J * N + I, B = J * N + I1, C = J1 * N + I, Dd = J1 * N + I1;
+			return (Salt[A] * (1 - AU) + Salt[B] * AU) * (1 - AV) + (Salt[C] * (1 - AU) + Salt[Dd] * AU) * AV;
+		}
 	};
 
 	// ---- catalogue --------------------------------------------------------------------------------------------
 	TArray<FDefInfo> Defs;
 	TArray<int32> IdsGrass, IdsPlant, IdsClut, IdsRockSmall, IdsRockAll, IdsTree;
+	int32 IdGiantRock01 = -1, IdGiantRock02 = -1; // P28: huge single-mesh boulders placed as landmarks on the far layer
 
 	// ---- road segments of all four Sinai events, bucketed on a 500 m hash -------------------------------------
 	TArray<FRoadSeg> RoadSegs;
@@ -203,11 +236,11 @@ struct AFuelSinaiMap::FFuelScatterStream
 	TMap<FCellKey, FCell> NearCells;
 	TMap<FCellKey, FCell> FarCells;
 	TArray<FSlot> Slots;
-	TMap<int32, TArray<int32>> FreeSlots;
+	TMap<int64, TArray<int32>> FreeSlots; // P28: keyed by pool key (DefId + draw distance)
 
 	// ---- tunables ----------------------------------------------------------------------------------------------
-	float BudgetMs = 3.0f;
-	float DensityMul = 1.0f;
+	float BudgetMs = 4.0f;
+	float DensityMul = GDefaultDensity;
 	bool bEnabled = true;
 
 	// ---- focus / sync state -------------------------------------------------------------------------------------
@@ -236,9 +269,11 @@ struct AFuelSinaiMap::FFuelScatterStream
 	int32 PickFrom(const TArray<int32>& Sel, FRandomStream& Rng) const;
 	bool Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
 		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
-	int32 AcquireSlot(AFuelSinaiMap* Map, int32 DefId);
-	void CommitCell(AFuelSinaiMap* Map, FCell& Cell, TArray<TArray<FTransform>>& Out);
-	void GenerateCell(AFuelSinaiMap* Map, FCell& Cell, int32 CX, int32 CY, bool bNear, uint8 Tier);
+	int32 AcquireSlot(AFuelSinaiMap* Map, int32 DefId, float CullCm);
+	/** P28: bAppend = a streamed L1 cell is being upgraded in place (append the L0-only candidates to the existing
+	 *  HISM slots instead of clearing + rebuilding -> no instance ever disappears / pops). */
+	void CommitCell(AFuelSinaiMap* Map, FCell& Cell, TArray<TArray<FTransform>>& Out, bool bAppend);
+	void GenerateCell(AFuelSinaiMap* Map, FCell& Cell, int32 CX, int32 CY, bool bNear, uint8 Tier, bool bAppend);
 	void ReleaseCell(AFuelSinaiMap* Map, FCell& Cell);
 	void ReleaseAll(AFuelSinaiMap* Map);
 };
@@ -251,10 +286,10 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	using namespace FuelScatterDefs;
 	Defs.Reset();
 	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset();
-	auto Add = [this](const FFHScatterDef& Df, uint8 Kind, float CrushF, float Flatten, bool bSolidRock, bool bCastShadow) -> int32
+	auto Add = [this](const FFHScatterDef& Df, uint8 Kind, float CrushF, float Flatten, bool bSolidRock, bool bCastShadow, bool bSlabRock = false) -> int32
 	{
 		FDefInfo I;
-		I.D = &Df; I.Kind = Kind; I.CrushRadiusFactor = CrushF; I.CrushFlatten = Flatten; I.bSolidRock = bSolidRock; I.bCastShadow = bCastShadow;
+		I.D = &Df; I.Kind = Kind; I.CrushRadiusFactor = CrushF; I.CrushFlatten = Flatten; I.bSolidRock = bSolidRock; I.bCastShadow = bCastShadow; I.bSlabRock = bSlabRock;
 		return Defs.Add(I);
 	};
 	// rocks: tall boulders (scaled height >= 0.85 m) are SOLID (round 0.58 x half footprint collider); the rest crush
@@ -267,7 +302,12 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		// meshes (plan footprint <= 2.6 x scaled height) are solid.
 		const float ScaledH = Df.H * Df.MaxSc;
 		const bool bSolid = ScaledH >= 0.85f && FMath::Max(Df.W, Df.D) <= 2.6f * ScaledH;
-		const int32 DefId = Add(Df, KindRock, bSolid ? 0.f : 0.55f, 0.28f, bSolid, true);
+		// P28 (user): "片状岩石禁止撞飞，但能影响车辆减震" — the wide flat slab mesh is never flung or flattened: it
+		// stays on the ground and the suspension takes the hit (crush batch flagged bAffectsSuspension).
+		const bool bSlab = FCString::Stricmp(Df.Mesh, TEXT("SM_FH_SandRocksSmall01")) == 0;
+		const int32 DefId = Add(Df, KindRock, bSolid ? 0.f : 0.55f, 0.28f, bSolid, true, bSlab);
+		if (FCString::Stricmp(Df.Mesh, TEXT("SM_FH_RockFace01")) == 0) IdGiantRock01 = DefId;
+		else if (FCString::Stricmp(Df.Mesh, TEXT("SM_FH_RockFace02")) == 0) IdGiantRock02 = DefId;
 		// small-rock / boulder pools mirror the P22/P23 tables: {0,3,4,8,9} carpet the ground, {0..5,8,9} line hollow rims
 		if (I == 0 || I == 3 || I == 4 || I == 8 || I == 9) IdsRockSmall.Add(DefId);
 		if (I <= 5 || I == 8 || I == 9) IdsRockAll.Add(DefId);
@@ -350,6 +390,7 @@ void AFuelSinaiMap::FFuelScatterStream::BuildProbe(float X0, float Y0, float Cel
 			const int32 Idx = J * G.N + I;
 			G.Z[Idx] = SinaiH(X, Y);
 			G.D[Idx] = HollowDepthCm(X, Y);
+			G.Salt[Idx] = FFuelTerrain::SinaiSaltWeight(X, Y); // P28: salt pan gets no plants + sparse rocks
 		}
 	}
 	for (int32 J = 0; J < G.N; ++J)
@@ -388,7 +429,11 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	// shrubs that P22 pinned to <= 1.0 - the user still saw those as too small ("其他物体也一样").  A mild
 	// pow(rand, 0.75) skew lets the typical instance sit a little above the midpoint so a random crowd reads
 	// as "grown", while the low tail keeps the natural size variety.
-	const float Sc = FMath::Lerp(Df.MinSc, Df.MaxSc, FMath::Pow(Rng.FRand(), 0.75f));
+	// P28 (user: "将外部模型资源fbx最大恢复为其模型定义的原有尺寸"): an instance is never scaled LARGER than the
+	// FBX's authored size (scale <= 1); the small-scale variation below 1.0 is kept for natural variety.
+	const float ScMax = FMath::Min(Df.MaxSc, 1.0f);
+	const float ScMin = FMath::Min(Df.MinSc, ScMax);
+	const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(Rng.FRand(), 0.75f));
 	// solid boulders add their collider radius (0.58 x half footprint) to the road clearance, so a solid rock can
 	// never poke a collider into the drivable ribbon / racing line.  P25: +10.5 m run-off buffer on top - now that
 	// the boulders are scaled up, a car that cuts a bend needs a strip of drivable ground between the ribbon edge
@@ -421,17 +466,20 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 // =================================================================================================
 // cell generation
 // =================================================================================================
-void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& Cell, int32 CX, int32 CY, bool bNear, uint8 Tier)
+void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& Cell, int32 CX, int32 CY, bool bNear, uint8 Tier, bool bAppend)
 {
 	using namespace FuelTypesLocal;
 	const double T0 = FPlatformTime::Seconds();
 	const float CellCm = bNear ? GCellNear : GCellFar;
 	const float X0 = (float)CX * CellCm, Y0 = (float)CY * CellCm, X1 = X0 + CellCm, Y1 = Y0 + CellCm;
 	Cell.Tier = Tier;
-	Cell.Instances = 0;
-	Cell.SlotIdx.Reset();
-	Cell.CrushBatchIds.Reset();
-	Cell.ColliderSlots.Reset();
+	if (!bAppend)
+	{
+		Cell.Instances = 0;
+		Cell.SlotIdx.Reset();
+		Cell.CrushBatchIds.Reset();
+		Cell.ColliderSlots.Reset();
+	}
 	if (X1 < GMinX || X0 > GMaxX || Y1 < GMinY || Y0 > GMaxY) return; // outside the drivable box: empty cell
 
 	TArray<TArray<FTransform>> Out;
@@ -510,7 +558,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	if (bNear)
 	{
 		const float TierScale = (Tier == TierNearL0) ? 1.f : GTierScaleL1;
-		const int32 NCand = 2000;
+		const int32 NCand = GNearCandidates;
+		// P28 append mode (L1 -> L0 upgrade in place): the L1 stream accepted R1 < PBase * GTierScaleL1, so only the
+		// complement band [PBase*GTierScaleL1, PBase) is generated and appended - existing instances are untouched.
+		const float R1Lo = bAppend ? GTierScaleL1 : 0.f;
 		for (int32 C = 0; C < NCand; ++C)
 		{
 			FRandomStream CR((int32)(HashCellSeed(CX, CY, 0x1000u + (uint32)C) & 0x7fffffffu));
@@ -522,6 +573,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (Clr < 2.8f) continue; // run-off strip beside the ribbon stays clear
 			float D, S;
 			PG.Sample((Xw - X0) / CellCm, (Yw - Y0) / CellCm, D, S);
+			const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm); // P28: sabkha weight 0..1
 
 			// natural clumping: 220 m patches + 55 m detail (same seeds as the P22 shoulder dressing)
 			const float Patch = ValueNoise(Xw / 22000.f, Yw / 22000.f, 7101) * 0.65f + ValueNoise(Xw / 5500.f, Yw / 5500.f, 7102) * 0.35f;
@@ -562,9 +614,19 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				// open desert plain: scattered small rocks / dry scrub / gravel, still far sparser than the corridor
 				Wg = 0.10f; Wp = 0.035f; Wr = 0.09f; Wc = 0.06f; Wb = 0.002f; Mod = 0.22f;
 			}
+			// P28 (user: "盐碱地带禁止出现植物，物件稀疏摆放，盐碱地带边缘逐渐过渡"): inside the sabkha crust grass / plants
+// / plant clutter are banned (faded out over the first 10-45 % of the salt weight = the 125..195 m edge band of the
+// terrain layer) and everything left thins out toward the pan centre while the salt weight ramps up.
+			if (SaltW > 0.f)
+			{
+				const float VegK = 1.f - SS(0.10f, 0.45f, SaltW);
+				Wg *= VegK; Wp *= VegK; Wc *= VegK;
+				Mod *= (1.f - 0.80f * SaltW);
+			}
 			const float WSum = Wg + Wp + Wr + Wc + Wb;
 			const float PBase = FMath::Min(0.94f, WSum * Mod * KindScale * DensityMul);
-			if (R1 >= PBase * TierScale) continue;
+			if (bAppend) { if (R1 < PBase * R1Lo || R1 >= PBase) continue; }
+			else if (R1 >= PBase * TierScale) continue;
 
 			const float K = R2 * WSum;
 			int32 DefId = -1;
@@ -616,10 +678,12 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (Clr < 3.0f) continue;
 			float D, S;
 			PG.Sample((Xw - X0) / CellCm, (Yw - Y0) / CellCm, D, S);
+			const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm);
 			float Boost = 1.f;
 			if (Clr < 42.f) Boost = 1.45f; // road corridor
 			if (D >= 200.f) Boost = FMath::Max(Boost, 0.70f + 0.90f * FMath::Clamp((D - 200.f) / 380.f, 0.f, 1.1f)); // hollows / wadis
 			if (D < 200.f && S > 0.035f) Boost *= 0.10f; // P26: sand slopes stay open — only a few far silhouettes
+			Boost *= (1.f - 0.80f * SaltW); // P28: sabkha rocks only, sparse
 			const float P = FMath::Min(0.90f, BaseP * Boost * DensityMul);
 			if (R1 >= P) continue;
 			const float K = R2;
@@ -632,7 +696,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			}
 			else if (K < 0.82f)
 			{
-				if (SelPlant.Num() == 0) continue;
+				if (SelPlant.Num() == 0 || SaltW > 0.30f) continue; // P28: no plants on the salt pan (fades in over the edge)
 				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; SlopeCap = 0.55f;
 			}
 			else
@@ -654,6 +718,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				{
 					const int32 Idx = J * PG.N + I;
 					if (PG.D[Idx] < 420.f) continue;
+					if (PG.Salt[Idx] > 0.05f) continue; // P28: never a grove on / at the edge of the sabkha pan
 					const float NX = X0 + I * PG.Step, NY = Y0 + J * PG.Step;
 					const float Vd = ValleyDepthCm(NX, NY);
 					if (Vd < 75.f) continue; // valley / basin floor only (not a hillside gully or dune slope)
@@ -679,8 +744,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
 					const int32 DefId = PickFrom(SelTree, GR);
 					const FFHScatterDef& Df = *Defs[DefId].D;
-					// P25: same biased full-range roll as Place() -> trees span 9-24 m with most above the midpoint.
-					const float Sc = FMath::Lerp(Df.MinSc, Df.MaxSc, FMath::Pow(GR.FRand(), 0.75f));
+					// P28: restored to the FBX's authored size — no up-scaling, no Z stretch (was Lerp(MinSc,MaxSc) + Sc*2).
+					const float ScMax = FMath::Min(Df.MaxSc, 1.0f);
+					const float ScMin = FMath::Min(Df.MinSc, ScMax);
+					const float Sc = FMath::Lerp(ScMin, ScMax, FMath::Pow(GR.FRand(), 0.75f));
 					// P25 run-off: 15-24 m canopies carry a 0.9-1.7 m trunk collider; keep them >= 13.5 m + trunk radius
 					// outside the ribbon edge (was 7 m) so a car that cuts a bend has room before the first trunk.
 					if (ClearanceM(X, Y) < 13.5f + 0.30f * Sc) continue;
@@ -691,21 +758,46 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					const float Zxn = SinaiH(X - 320.f, Y), Zyn = SinaiH(X, Y - 320.f);
 					const float ZLo = FMath::Min(FMath::Min(Z, FMath::Min(Zx, Zxn)), FMath::Min(Zy, Zyn));
 					Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),
-						FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc * 2.f))); // P26: height x2
+						FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc))); // P28: uniform, authored height
+				}
+			}
+		}
+
+		// ---- P28 landmark boulders: the two big authored rock faces (RockFace01/02, ~5 m tall at FBX scale 1.0) are
+		// scattered SPARSELY on the far layer as giant landmarks; never on the salt pan, steep slopes or near roads.
+		if (IdGiantRock01 >= 0 || IdGiantRock02 >= 0)
+		{
+			FRandomStream RR((int32)(HashCellSeed(CX, CY, 0x9E37u) & 0x7fffffffu));
+			const float R1 = RR.FRand(), R2 = RR.FRand(), R3 = RR.FRand(), R4 = RR.FRand();
+			if (R1 < 0.55f)
+			{
+				const int32 DefId = (IdGiantRock02 >= 0 && (IdGiantRock01 < 0 || R2 < 0.50f)) ? IdGiantRock02 : IdGiantRock01;
+				if (DefId >= 0)
+				{
+					const int32 NI = FMath::Clamp((int32)(R3 * PG.N), 0, PG.N - 1);
+					const int32 NJ = FMath::Clamp((int32)(R4 * PG.N), 0, PG.N - 1);
+					const int32 Idx = NJ * PG.N + NI;
+					if (PG.Salt[Idx] < 0.30f && PG.Slope[Idx] < 0.26f)
+					{
+						const float Xw = X0 + (NI + 0.5f) * PG.Step, Yw = Y0 + (NJ + 0.5f) * PG.Step;
+						Place(Defs[DefId], DefId, Xw, Yw, ClearanceM(Xw, Yw), 55.f, 0.f, 0.26f, PG, X0, Y0, CellCm, Out, RR);
+					}
 				}
 			}
 		}
 	}
 
 	// ---- commit to pooled HISM slots + collision registries -----------------------------------------------------
-	CommitCell(Map, Cell, Out);
+	CommitCell(Map, Cell, Out, bAppend);
 	AccumGenSec += FPlatformTime::Seconds() - T0;
 	++CellsGen;
 }
 
-int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 DefId)
+int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 DefId, float CullCm)
 {
-	if (TArray<int32>* Free = FreeSlots.Find(DefId))
+	const int32 RoughCm = FMath::RoundToInt(CullCm);
+	const int64 PoolKey = ((int64)DefId << 32) | (int64)(uint32)RoughCm; // P28: pool per (def, draw distance)
+	if (TArray<int32>* Free = FreeSlots.Find(PoolKey))
 	{
 		if (Free->Num() > 0)
 		{
@@ -716,30 +808,45 @@ int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 D
 	}
 	const FDefInfo& DI = Defs[DefId];
 	const double TSlot0 = FPlatformTime::Seconds();
-	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, DI.D->CullCm, DI.bCastShadow, DI.D->TexBase);
+	// P28: the draw distance is the tier's streaming radius + margin (no instance ever pops in inside the loaded area)
+	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, CullCm, DI.bCastShadow, DI.D->TexBase);
 	AccumSlotSec += FPlatformTime::Seconds() - TSlot0;
 	++NumNewSlots;
 	if (!H) return -1;
 	FSlot Sl;
-	Sl.HISM = H; Sl.DefId = DefId; Sl.bInUse = true;
+	Sl.HISM = H; Sl.DefId = DefId; Sl.CullCm = CullCm; Sl.PoolKey = PoolKey; Sl.bInUse = true;
 	return Slots.Add(Sl);
 }
 
-void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Cell, TArray<TArray<FTransform>>& Out)
+void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Cell, TArray<TArray<FTransform>>& Out, bool bAppend)
 {
 	AFuelWorld* W = Map ? Map->Host : nullptr;
+	int32 AddedTotal = 0;
 	for (int32 DefId = 0; DefId < Out.Num(); ++DefId)
 	{
 		const TArray<FTransform>& Xf = Out[DefId];
 		if (Xf.Num() == 0) continue;
-		const int32 SlotIdx = AcquireSlot(Map, DefId);
+		int32 SlotIdx = -1;
+		if (bAppend)
+		{
+			// P28: append to the slot this cell already owns for the same def (L1 -> L0 upgrade, no rebuild pop)
+			for (const int32 Idx : Cell.SlotIdx)
+			{
+				if (Slots.IsValidIndex(Idx) && Slots[Idx].DefId == DefId) { SlotIdx = Idx; break; }
+			}
+		}
+		const bool bNewSlot = SlotIdx < 0;
+		// P28: draw distance = tier streaming radius + margin (near 44 m..; far 148 m.. — see TierDrawCm)
+		if (bNewSlot) SlotIdx = AcquireSlot(Map, DefId, TierDrawCm(Cell.Tier, Defs[DefId].D->CullCm));
 		if (SlotIdx < 0) continue;
 		UHierarchicalInstancedStaticMeshComponent* H = Slots[SlotIdx].HISM;
+		const int32 InstanceBase = bNewSlot ? 0 : H->GetInstanceCount();
 		const double TAdd0 = FPlatformTime::Seconds();
 		H->AddInstances(Xf, false, true, false);
 		AccumAddSec += FPlatformTime::Seconds() - TAdd0;
-		Cell.SlotIdx.Add(SlotIdx);
+		if (bNewSlot) Cell.SlotIdx.Add(SlotIdx);
 		Cell.Instances += Xf.Num();
+		AddedTotal += Xf.Num();
 		if (!W) continue;
 		const FDefInfo& DI = Defs[DefId];
 		if (DI.Kind == KindTree || DI.bSolidRock)
@@ -755,19 +862,20 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 				// trees: thin trunk collider (30 cm x instance scale); boulders: 0.58 x half footprint (P23 factors)
 				const float R = DI.Kind == KindTree ? 30.f * FMath::Max(S.X, S.Y) : 0.58f * FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
 				// P26: trees get an uproot record so a hard hit knocks the instance over (falls + tumbles) instead of walling the car.
-				const int32 TreeIdx = DI.Kind == KindTree ? W->RegisterScatterTree(H, XI, T, LB.BoxExtent.Z * S.Z) : -1;
+				const int32 TreeIdx = DI.Kind == KindTree ? W->RegisterScatterTree(H, InstanceBase + XI, T, LB.BoxExtent.Z * S.Z) : -1;
 				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, LB.BoxExtent.Z * S.Z, TreeIdx));
 			}
 		}
 		else
 		{
-			// small rocks + ground clutter (pebbles / gravel) get flicked sideways when the car is cornering over them
-			const bool bFlingable = (DI.Kind == KindRock && !DI.bSolidRock) || (DI.Kind == KindClutter);
-			const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, bFlingable);
+			// small rocks + ground clutter (pebbles / gravel) get flicked sideways when the car is cornering over them.
+			// P28: slab rocks are never flung — they stay put and jolt the suspension (bAffectsSuspension).
+			const bool bFlingable = !DI.bSlabRock && ((DI.Kind == KindRock && !DI.bSolidRock) || (DI.Kind == KindClutter));
+			const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, bFlingable, InstanceBase, DI.bSlabRock);
 			if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 		}
 	}
-	LiveInstances += Cell.Instances;
+	LiveInstances += AddedTotal;
 }
 
 void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& Cell)
@@ -778,7 +886,7 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 		FSlot& Sl = Slots[Idx];
 		if (Sl.HISM) Sl.HISM->ClearInstances();
 		Sl.bInUse = false;
-		FreeSlots.FindOrAdd(Sl.DefId).Add(Idx);
+		FreeSlots.FindOrAdd(Sl.PoolKey).Add(Idx);
 	}
 	if (Map && Map->Host)
 	{
@@ -857,12 +965,12 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		}
 	}
 	const float Spd = S.FocusVel.Size2D();
-	S.EffNearL0 = GNearL0 + FMath::Clamp(Spd * 0.30f, 0.f, 4500.f);
-	S.EffNearL0Keep = S.EffNearL0 + 3500.f;
-	S.EffNearLoad = GNearLoad + FMath::Clamp(Spd * 0.65f, 0.f, 9000.f);
-	S.EffNearKeep = S.EffNearLoad + 5000.f;
-	S.EffFarLoad = GFarLoad + FMath::Clamp(Spd * 5.0f, 0.f, 45000.f);
-	S.EffFarKeep = S.EffFarLoad + 7000.f;
+	S.EffNearL0 = GNearL0 + FMath::Clamp(Spd * 0.30f, 0.f, 9000.f);
+	S.EffNearL0Keep = GNearL0Keep + FMath::Clamp(Spd * 0.30f, 0.f, 9000.f);
+	S.EffNearLoad = GNearLoad + FMath::Clamp(Spd * 0.65f, 0.f, 18000.f);
+	S.EffNearKeep = S.EffNearLoad + 10000.f;
+	S.EffFarLoad = GFarLoad + FMath::Clamp(Spd * 5.0f, 0.f, 90000.f);
+	S.EffFarKeep = S.EffFarLoad + 14000.f;
 	S.FarFocus = Focus + S.FocusVel * 2.5f; // look-ahead point for the far layer (up to ~220 m ahead at 300 km/h)
 	S.LastFocus = Focus;
 	S.bForceSync = false;
@@ -918,10 +1026,9 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 				}
 				else
 				{
-					uint8 Want = Existing->Tier;
-					if (Want == TierNearL1 && D <= S.EffNearL0) Want = TierNearL0;
-					else if (Want == TierNearL0 && D > S.EffNearL0Keep && D <= S.EffNearLoad) Want = TierNearL1;
-					if (Want != Existing->Tier) Need.Add({ D, CX, CY, Want, true });
+					// P28 pop-in fix: an L1 cell upgrades to L0 IN PLACE (append-only, see GenOne) and L0 cells are never
+					// downgraded again (they simply unload at EffNearKeep) — a cell is therefore never rebuilt in view.
+					if (Existing->Tier == TierNearL1 && D <= S.EffNearL0) Need.Add({ D, CX, CY, (uint8)TierNearL0, true });
 				}
 			}
 		}
@@ -948,13 +1055,22 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		const FFuelScatterStream::FCellKey Key{ N.CX, N.CY };
 		if (FFuelScatterStream::FCell* Old = MapRef.Find(Key))
 		{
-			S.ReleaseCell(this, *Old); // tier change: rebuild in place (L1 -> L0 keeps its items via the nested stream)
-			S.GenerateCell(this, *Old, N.CX, N.CY, N.bNear, N.Tier);
+			// P28: L1 -> L0 is an in-place APPEND of the missing candidates (the old rebuild cleared the slot first,
+			// which is what made scenery pop in ahead of the car).  Anything else is a fresh build.
+			if (N.bNear && Old->Tier == TierNearL1 && N.Tier == TierNearL0)
+			{
+				S.GenerateCell(this, *Old, N.CX, N.CY, true, TierNearL0, true);
+			}
+			else
+			{
+				S.ReleaseCell(this, *Old);
+				S.GenerateCell(this, *Old, N.CX, N.CY, N.bNear, N.Tier, false);
+			}
 		}
 		else
 		{
 			FFuelScatterStream::FCell& NewCell = MapRef.Add(Key);
-			S.GenerateCell(this, NewCell, N.CX, N.CY, N.bNear, N.Tier);
+			S.GenerateCell(this, NewCell, N.CX, N.CY, N.bNear, N.Tier, false);
 		}
 		++Generated;
 	};
@@ -967,7 +1083,7 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 	for (; FirstBudget < Need.Num(); ++FirstBudget)
 	{
 		if (Need[FirstBudget].Dist > ForceR) break;
-		if (SyncGen >= 4) break; // at most 4 synchronous cells per frame (hitch guard); the rest finishes on budget below
+		if (SyncGen >= 3) break; // at most 3 synchronous cells per frame (hitch guard); the rest finishes on budget below
 		GenOne(Need[FirstBudget]);
 		++SyncGen;
 	}

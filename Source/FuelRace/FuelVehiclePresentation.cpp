@@ -156,6 +156,8 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		float ShakeAmp = (bBoosting ? 3.2f : 0.f) + (SpeedFrac > 0.8f ? (SpeedFrac - 0.8f) * 14.f : 0.f);
 		if (LastLanding > 0.f && LastLanding < 0.6f) { ShakeAmp += 10.f * (1.f - LastLanding / 0.6f); }
 		if (CameraShakeTime > 0.f) { ShakeAmp += 13.f * FMath::Clamp(CameraShakeTime / 0.35f, 0.f, 1.f); }
+		// P28 (user: "屏幕抖动效果减半"): the whole speed / boost / landing / impact shake is scaled to 50 %.
+		ShakeAmp *= 0.5f;
 		if (ShakeAmp > 0.01f)
 		{
 			CamPos += FVector(FMath::Sin(T * 43.f), FMath::Sin(T * 37.f + 1.3f), FMath::Sin(T * 51.f + 2.1f)) * ShakeAmp;

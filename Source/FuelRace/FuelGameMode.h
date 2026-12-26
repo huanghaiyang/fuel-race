@@ -149,11 +149,11 @@ public:
 	FFuelEventEnv BuildEventEnv() const;
 	/** Event's signature start hour (08:24 morning for the Sinai rally, sunrise / noon / golden hour for the others). */
 	float GetEventDefaultHour(int32 EventIdx) const;
-	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 RESET, 6 START. */
-	static int32 EnvRowCount() { return 7; }
+	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 RESET, 7 START. */
+	static int32 EnvRowCount() { return 8; }
 	/** Left/right on a row (Dir = -1 / +1). First edit switches the setup to the custom override. */
 	void AdjustEnvRow(int32 Row, int32 Dir);
-	/** Confirm on a row: cycle the value (rows 0..4), reset to the event signature (row 5) or start the event (row 6). */
+	/** Confirm on a row: cycle the value (rows 0..5), reset to the event signature (row 6) or start the event (row 7). */
 	void ConfirmEnvRow(int32 Row);
 	/** Push the saved Event Setup to the world (live menu preview / before the countdown). */
 	void ApplyEventEnvPreview(bool bInstant);

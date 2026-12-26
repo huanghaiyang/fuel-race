@@ -130,6 +130,14 @@ AFuelSinaiMap::AFuelSinaiMap()
 	OverlayMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OverlayMesh->SetMobility(EComponentMobility::Movable);
 	OverlayMesh->bUseAsyncCooking = false;
+	// P28: Verlet-simulated red cloth ribbons of the roadside dead-trunk route markers (one procedural mesh).
+	RibbonMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RouteRibbonMesh"));
+	RibbonMesh->SetupAttachment(SceneRoot);
+	RibbonMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RibbonMesh->SetMobility(EComponentMobility::Movable);
+	RibbonMesh->SetCastShadow(false);
+	RibbonMesh->bUseAsyncCooking = false;
+	RibbonMesh->SetBoundsScale(50.f);
 }
 
 void AFuelSinaiMap::Build(AFuelWorld* InHost)
@@ -155,6 +163,7 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);
 	UpdateClothFlags(Dt);
+	UpdateRouteMarkers(Dt);
 	UpdateDevGridLabels();
 	// P24: runtime streamed desert scatter (generate / re-level / release cells around the camera on a budget).
 	UpdateScatterStream(Dt);
@@ -181,6 +190,9 @@ void AFuelSinaiMap::SetRoadVisible(bool bVisible)
 	// P11: no ribbon -> never show RoadMesh (empty anyway); tyre tracks still clear when hidden.
 	if (RoadMesh) RoadMesh->SetVisibility(bVisible && bRoadRibbonEnabled);
 	if (RutsMesh) RutsMesh->SetVisibility(bVisible);
+	// P28: the dead-trunk ribbons belong to the route view exactly like the ruts
+	if (RibbonMesh) RibbonMesh->SetVisibility(bVisible);
+	if (MarkerStickISM) MarkerStickISM->SetVisibility(bVisible);
 	if (!bVisible) ClearTireTracks();
 }
 

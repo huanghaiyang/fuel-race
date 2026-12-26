@@ -88,6 +88,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 			EvWeather = static_cast<EFuelWeather>(FMath::Clamp(CliWeather, 0, 3));
 		}
 		World->SetEnvOverride(Env.CloudBias, Env.WindScale, Env.Tornado);
+		World->SetEnvTimeScale(Env.bCustom ? Env.TimeScale : 1.f); // P28: Event Setup time-lapse speed
 		World->SetTimeOfDayHours(bCliHour ? CliHour : StartHour);
 		World->SetWeather(EvWeather, false);
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] Event env: custom=%d hour=%.2f weather=%d cloudBias=%.2f wind=%.2f tornado=%d"),

@@ -255,7 +255,8 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		return nullptr;
 	}
 	if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
-	UMaterialInterface* FoliageMaster = bFoliage ? LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+	// P28: FoliageMaster is also used for the leaf slots of the big trees (see the per-slot alpha probe below).
+	UMaterialInterface* FoliageMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!FoliageMaster && !GroundMaster) return nullptr;
 
 	UHierarchicalInstancedStaticMeshComponent* HISM = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None);
@@ -280,8 +281,12 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	{
 		const int32 TI = FMath::Clamp(Slot, 0, FMath::Max(0, TexCount - 1));
 		const FString TexName = TI == 0 ? BaseTex : FString::Printf(TEXT("%s%d"), *BaseTex, TI);
+		// P28: a tree leaf slot is a leaf-card atlas painted on black (T_FH_<..>_alpha exists only for those).
+		// Without the cut-out mask the cards drew as opaque black quads, so distant trees looked bare ("只渲染树干
+		// 不渲染叶片").  Any slot with an alpha map is routed through the masked two-sided foliage master.
+		const bool bLeafSlot = FoliageMaster && LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s_alpha.%s_alpha"), *TexName, *TexName), nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
 		UMaterialInstanceDynamic* MID = nullptr;
-		if (FoliageMaster)
+		if (FoliageMaster && (bFoliage || bLeafSlot))
 		{
 			const FString Key = FString::Printf(TEXT("fhf|%s"), *TexName);
 			if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(Key)) MID = Found->Get();

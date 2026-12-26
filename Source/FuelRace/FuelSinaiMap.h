@@ -61,6 +61,10 @@ public:
 	 * RoadMesh stays empty and the RM assets / BuildRoadForEvent code are kept for an easy re-enable.
 	 */
 	static constexpr bool bRoadRibbonEnabled = false;
+	// P28 dead-trunk roadside markers: red ribbon strip grid (3 x 13 vertices, single knotted pin vertex)
+	static constexpr int32 RibNX = 2;
+	static constexpr int32 RibNY = 12;
+	static constexpr int32 RibVerts = (RibNX + 1) * (RibNY + 1);
 	void SetRoadVisible(bool bVisible);
 	void BuildRoadForEvent(int32 EvIdx);
 	void BuildCorridorMeshForEvent(int32 EvIdx);
@@ -151,6 +155,23 @@ protected:
 	TArray<FProcMeshTangent> ClothTangents;
 	void BuildClothFlags(const TArray<FTransform>& PoleXf);
 	void UpdateClothFlags(float Dt);
+	// P28: roadside dead-trunk route markers + Verlet-simulated red cloth ribbons (FuelSinaiRouteMarkers.cpp)
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RibbonMesh;
+	UPROPERTY() TObjectPtr<UHierarchicalInstancedStaticMeshComponent> MarkerStickISM;
+	int32 RibbonCount = 0;
+	TArray<FVector> RibbonPos;
+	TArray<FVector> RibbonPrev;
+	TArray<FVector> RibbonPin;
+	TArray<float> RibbonPhase;
+	TArray<FVector> RibbonWindDir;
+	TArray<FVector> RibbonNormals;
+	TArray<FVector2D> RibbonUVs;
+	TArray<FLinearColor> RibbonColors;
+	TArray<FProcMeshTangent> RibbonTangents;
+	TArray<uint8> RibbonActive;
+	float RibbonActiveTimer = -1.f;
+	void BuildRouteMarkers(int32 EvIdx);
+	void UpdateRouteMarkers(float Dt);
 	void BuildDecor();
 
 	int32 TireTrackHead = 0;

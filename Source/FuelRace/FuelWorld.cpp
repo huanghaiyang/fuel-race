@@ -50,6 +50,9 @@ AFuelWorld::AFuelWorld()
 	SunLight->SetIntensity(8.5f);
 	SunLight->SetAtmosphereSunLight(true);
 	SunLight->SetCastShadows(true);
+	// P28 ("实现物件阴影"): CSM range 200 m -> 320 m so the streamed rocks / trees / markers in the mid field cast
+	// shadows too (the far silhouette layer stays lit by GTAO/atmosphere only, as its instances are sub-pixel there).
+	SunLight->SetDynamicShadowDistanceMovableLight(32000.f);
 
 	// Night fill / moon: opposite the sun, no atmosphere coupling, fades in as the sun drops below the horizon.
 	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));

@@ -508,7 +508,8 @@ void AFuelGameMode::MenuAuxKey(int32 Key)
 			Save->EnvCloudBias = 0.f;
 			Save->EnvWindScale = 1.f;
 			Save->EnvTornado = 1;
-			ApplyEventEnvPreview(true);
+			Save->EnvTimeScale = 1.f;
+			ApplyEventEnvPreview(false); // P28: fade back gradually
 			PlayUISound(TEXT("SFX_UIBack"), 0.6f);
 		}
 		break;

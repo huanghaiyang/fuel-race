@@ -247,6 +247,33 @@ namespace FuelEnv
 		return FString::Printf(TEXT("%02d:%02d"), TotalMin / 60, TotalMin % 60);
 	}
 
+	// P28: Event Setup "TIME SPEED" row — day-cycle multipliers cycled with left / right.
+	int32 TimeScaleStepCount() { return 7; }
+
+	float TimeScaleStep(int32 Index)
+	{
+		static const float Steps[7] = { 0.f, 1.f, 2.f, 4.f, 8.f, 16.f, 32.f };
+		return Steps[((Index % 7) + 7) % 7];
+	}
+
+	int32 TimeScaleStepIndex(float Scale)
+	{
+		int32 Best = 1;
+		float BestD = 1.e9f;
+		for (int32 I = 0; I < TimeScaleStepCount(); ++I)
+		{
+			const float D = FMath::Abs(TimeScaleStep(I) - Scale);
+			if (D < BestD) { BestD = D; Best = I; }
+		}
+		return Best;
+	}
+
+	FString TimeScaleName(float Scale)
+	{
+		if (Scale <= 0.01f) return FFuelLoc::T(TEXT("PAUSED"));
+		return FString::Printf(TEXT("%dx"), FMath::RoundToInt(Scale));
+	}
+
 	FString PhaseName(float Hour)
 	{
 		float H = FMath::Fmod(Hour, 24.f);

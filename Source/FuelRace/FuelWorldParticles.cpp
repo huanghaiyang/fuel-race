@@ -389,8 +389,11 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
 		const float SizeM = E.Size * (0.85f + 0.35f * SpeedF + 0.25f * SlipF);
 		const float StartSz = FMath::FRandRange(92.f, 150.f) * SizeM;
-		const float EndSz = StartSz * FMath::FRandRange(4.0f, 5.8f);
-		const float Life = FMath::Lerp(1.15f, 2.10f, SpeedF) * FMath::FRandRange(0.85f, 1.2f);
+		// P28: the P27 puffs ballooned to 5.8x while living 2.1 s, so the trail thinned into separated blobs seen from
+		// behind. Tighter growth (2.6-3.8x) + shorter life (0.95-1.65 s) + calmer upward kick keeps a continuous,
+		// low roostertail that hugs the ground under the chase camera.
+		const float EndSz = StartSz * FMath::FRandRange(2.6f, 3.8f);
+		const float Life = FMath::Lerp(0.95f, 1.65f, SpeedF) * FMath::FRandRange(0.85f, 1.2f);
 		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), 0.f);
 		// P19 pass 2: the puff is a depth-tested sphere — if its centre sits lower than its radius the sand slices it into a
 		// hard-edged ellipse. Spawn it a full radius above the contact point (displayed radius = 0.78 * StartSz * 0.5).
@@ -400,7 +403,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const FVector PuffVel = Vcm * FMath::FRandRange(0.09f, 0.21f)
 			- FwdCm * FMath::FRandRange(100.f, 260.f) * (0.6f + 0.5f * SpeedF)
 			+ Right2D * (LatV * 0.35f + SideFan)
-			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(250.f, 560.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
+			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(180.f, 420.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
 			+ FVector(CurWindX, CurWindY, 0.f) * 0.35f;
 		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz);
 	}

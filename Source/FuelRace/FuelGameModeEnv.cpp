@@ -45,6 +45,7 @@ FFuelEventEnv AFuelGameMode::BuildEventEnv() const
 	E.CloudBias = FMath::Clamp(Save->EnvCloudBias, -0.4f, 0.5f);
 	E.WindScale = FMath::Clamp(Save->EnvWindScale, 0.5f, 1.5f);
 	E.Tornado = FMath::Clamp(Save->EnvTornado, 0, 2);
+	E.TimeScale = FMath::Clamp(Save->EnvTimeScale, 0.f, 32.f);
 	return E;
 }
 
@@ -71,6 +72,8 @@ void AFuelGameMode::ApplyEventEnvPreview(bool bInstant)
 	const int32 EI = FMath::Clamp(EventIndex, 0, FFuelEvents::Count() - 1);
 	const FFuelEventDef& Def = FFuelEvents::Get(EI);
 	World->SetEnvOverride(E.CloudBias, E.WindScale, E.Tornado);
+	// P28: day-cycle speed set on the Event Setup screen (0 = frozen clock, 1 = normal, up to 32x)
+	World->SetEnvTimeScale(E.bCustom ? E.TimeScale : 1.f);
 	if (E.bCustom)
 	{
 		World->SetTimeOfDayHours(E.Hour);
@@ -98,6 +101,7 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 		Save->EnvCloudBias = 0.f;
 		Save->EnvWindScale = 1.f;
 		Save->EnvTornado = 1;
+		Save->EnvTimeScale = 1.f;
 	};
 	switch (Row)
 	{
@@ -121,33 +125,44 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 		SeedCustom();
 		Save->EnvTornado = ((Save->EnvTornado + Dir) % 3 + 3) % 3;
 		break;
+	case 5: // TIME SPEED (day-cycle multiplier: PAUSED, 1x, 2x, 4x, 8x, 16x, 32x)
+		SeedCustom();
+		{
+			const int32 Cur = FuelEnv::TimeScaleStepIndex(Save->EnvTimeScale);
+			const int32 N = FuelEnv::TimeScaleStepCount();
+			const int32 Next = ((Cur + Dir) % N + N) % N;
+			Save->EnvTimeScale = FuelEnv::TimeScaleStep(Next);
+		}
+		break;
 	default:
 		return;
 	}
 	PlayUISound(TEXT("SFX_UIMove"), 0.55f);
-	ApplyEventEnvPreview(true);
+	// P28: preview changes fade in gradually (weather front rolling in, sandstorm ramping up) instead of snapping
+	ApplyEventEnvPreview(false);
 }
 
 void AFuelGameMode::ConfirmEnvRow(int32 Row)
 {
 	if (!Save) return;
-	if (Row >= 0 && Row <= 4)
+	if (Row >= 0 && Row <= 5)
 	{
 		AdjustEnvRow(Row, 1);
 	}
-	else if (Row == 5)
+	else if (Row == 6)
 	{
 		// RESET: back to the event's signature time + weather
 		Save->bEnvCustom = false;
 		Save->EnvCloudBias = 0.f;
 		Save->EnvWindScale = 1.f;
 		Save->EnvTornado = 1;
-		ApplyEventEnvPreview(true);
+		Save->EnvTimeScale = 1.f;
+		ApplyEventEnvPreview(false);
 		SaveProfile();
 		PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 		ShowBanner(FFuelLoc::T(TEXT("ENVIRONMENT RESET")), FFuelLoc::T(TEXT("EVENT SIGNATURE TIME & WEATHER RESTORED")), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
 	}
-	else if (Row == 6)
+	else if (Row == 7)
 	{
 		// START: commit the setup and enter the event (through the loading pipeline when no world exists yet)
 		SaveProfile();

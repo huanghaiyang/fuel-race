@@ -919,3 +919,11 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - `run_qa.ps1 -Mode race -Tag p26r1`：出现一次撞树/巨石减速（static 0→34 后恢复，140 km/h 继续），说明树碰撞与恢复均正常。
 - `run_qa.ps1 -Mode spray -Tag p26s2 -StartWeather=1`：沙暴下 `[FR-DUST] active=454 near15m=16`；屏幕沙粒为沙色细条（无白色涂抹），拼图 `.tmp/pf/p26s2_sheet.jpg`。
 - `pack.ps1` BUILD SUCCESSFUL；Shipping `FuelRace.exe -AutoDemo -AutoMode=pitch -AutoEvent=0 -AutoShotDir=Screenshots\QA_p26pack` exit 0，截图 `Pitch_S01_A/B.png`。
+
+## P28 QA 记录（2026-12-26）
+- `run_qa.ps1 -Mode photo -Tag p28a`（默认黄昏）：12 站截图正常；此时 M_RibbonCloth 因 UV 编织节点 (Multiply float3×float2) 编译失败被 Default Material 替代，当日修复为常量织物后重建。
+- `run_qa.ps1 -Mode photo -Tag p28c -Extra '-StartHour=11 -StartWeather=0'`：12 站白天实拍；日志 `[FR-RIBBON] route markers=465` ×4（按 event 重建），无 `Failed to compile Material`；截图 `Screenshots/QA_p28c/`。
+- `run_qa.ps1 -Mode race -Tag p28d -Extra '-AutoEvent=0 -AutoRaceTime=36 -AutoShotEvery=4 -StartHour=11 -StartWeather=0'`：13 张实拍（Drive_04..36 + Auto_Race_01..04），路肩红丝带路标、暖沙色烟尘、远处散布均正常，`Screenshots/QA_p28d/`，拼图 `.tmp/pf/p28d_sheet.jpg`。
+- `run_qa.ps1 -Mode spray -Tag p28e`：喷雾/卷石夜间巡检通过（10 张），`Screenshots/QA_p28e/`。
+- 材质重建（UE python，exit=0）：`import_tree_leaf_alpha.py` 4/4 导入；`build_puffball_material.py`；`build_ribbon_cloth_material.py`；`build_route_ruts_material.py`（浮雕唇边/暗核）。
+- `build.ps1` Result: Succeeded（多次增量，最终通过）。

@@ -669,3 +669,35 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 **本轮未完成（待下一批）**：8 的“多噪声贴图混合重做半圆贴图”；11 车辆单独画质（需明确口径）；12 部分树只有叶无干；13 多模型 glb 拆开；14 太阳/月亮过假；15 面向太阳晕影。
 
 **验证**：build.ps1 Succeeded；pitch QA（airPeak 0.07 s, peakDeg 3.21, topMps 75.7）；race QA（0→303 km/h、static=0、crush=76）；spray QA 沙暴（烟尘 active 454、无白色条带）；pack.ps1 BUILD SUCCESSFUL；Shipping `-AutoMode=pitch` 冒烟 exit 0。
+
+## P27 — 收尾批次（已提交 69f4ee9）
+- 烟尘贴图 `M_SoftPuffBall` 重做（4 噪声混合 + 覆盖率公式 `coverage=saturate(core*carve*tear*1.55+0.05*(D-0.5))`），`FuelWorldParticles.cpp` 烟尘 EndSz 2.6-3.8 / Life 0.95-1.65 / 上抛 180-420；`FuelWorldWheelSpray.cpp` 暖白 0.26。
+- 龙卷风：`FuelSandboxFunnel.cpp` 四 MID 底色调暗降饱和 + 每 0.25 s 按 `FFuelTerrain::ColorAt` 重着色（单通道 ≤0.62）；`FuelSandboxWind.cpp` outer/rope 不透明度 0.62/0.72。
+- 太阳/月亮 `M_FuelCelestial`、面向太阳晕影；车辆单独画质 `GetVehicleQuality/GetVehicleFxScale`；多模型 glb 拆 151 变体（`FFHScatterDef::TexBase`）；树干修复。
+
+## P28 — 22 项体验改进 + 外部 FBX 尺寸恢复（2026-12-26）
+### 散布 / 渲染（P28-B）
+- 物件数量减半：`GDefaultDensity 1.0 → 0.5`；渲染距离×2：近层 load 180→360 m / keep 230→460 m，远层 load 700→1400 m / keep 770→1540 m，近格 50→100 m（`GNearCandidates=8000`）。
+- pop-in 修复两处：① L1→L0 升级改为 **append 模式**（`GenerateCell(..., bAppend)`，复用同格已有 HISM 槽、只补 L0 独有候选、`CommitCell` 用 `InstanceBase` 偏移注册碰撞/碾压批），L0 永不再降级；② HISM 槽位按 `(DefId, 绘制距离)` 池化（`FSlot::PoolKey`），绘制距离 = 所在层流式半径 + 8 m 余量（`TierDrawCm`，近层≥440 m、远层≥1480 m），不再出现实例在 ~100 m 处突然出现。
+- 树叶片：`FuelSinaiScatter.cpp::CreateFHScatterComponent` 叶片槽自动探测 `T_FH_*_diff1_alpha` 并改走 `M_SinaiFoliage` 两向遮罩材质；新增 `Tools/gen_tree_leaf_alpha.py` 生成 4 张 alpha → `Tools/import_tree_leaf_alpha.py` 导入 `/Game/FuelRace/Textures`（TC_MASKS, sRGB off）。
+- 物件阴影：`FuelWorld.cpp` SunLight `SetDynamicShadowDistanceMovableLight(32000.f)`（200→320 m），中景岩石/树/丝带均投影。
+- 外部 FBX 尺寸恢复：`Place()` 与远层谷地树丛统一 `ScMax = min(Df.MaxSc, 1.0)`、`ScMin = min(Df.MinSc, ScMax)`，树丛去掉 `Sc*2` 的 Z 拉伸 → 所有外部模型实例缩放 ≤1（不超过 FBX 既定尺寸），小尺寸随机扰动保留。
+- 盐碱地：`FProbeGrid` 加 `Salt[36]`（`FFuelTerrain::SinaiSaltWeight`，盐层 stage5 125→195 m 渐变）；近层草/种植被/植物杂物乘 `1-SS(0.10,0.45,SaltW)` 归零、岩石密度 ×(1-0.80·SaltW)；远层植被 `SaltW>0.30` 跳过、整体 ×(1-0.80·SaltW)；谷地树丛节点 `SaltW>0.05` 跳过。
+- 巨型岩石：`RockFace01/02`（FBX 原尺寸 ~5 m）远层额外按 0.55/格 概率作为地标巨石摆放（`SaltW<0.30`、坡度<0.26、净空≥55 m）。
+- 片状岩石：`SM_FH_SandRocksSmall01` 标记 `bSlabRock`；`ResolveCrushables` slab 分支不压扁不撞飞，写入 `OutSlabHits` → `AFuelVehicle::SlabBump[4]` 让最近车轮的接地高度抬 0.06-0.15 m 后衰减（只影响减震/车身），`CameraShakeTime` 触发轻微镜头反馈。
+
+### 物理 / 手感（P28-C/D）
+- 抓地力：`Mu 1.32 → 1.46`，`LatStiff 7.2 → 7.8`。
+- 镜头抖动 ×0.5（`FuelVehiclePresentation.cpp`）。
+- 车辙（P28 继续优化）：`Tools/build_route_ruts_material.py` 增加浮雕着色 Custom 节点——轮槽两侧挤起的唇边 `|d|≈1.55` 提亮 75%（接近原沙色），槽底中心细核压暗 34%，材质已用 UE python 重建。
+
+### 天气 / 环境（P28-E）
+- 天气视觉过渡：`FuelWorldAtmosphere.cpp::UpdateWeatherVisuals` `A = 1-exp(-0.50·Dt)`（Dt=0 不瞬切）；`FuelSandstorm.cpp` 沙暴 Alpha InterpTo 0.75(入)/0.55(出)；菜单改环境时统一走 `ApplyEventEnvPreview(false)` 渐进。
+- 环境菜单新增 `TIME SPEED` 行（0 PAUSED / 1x..32x，`FuelEnv::TimeScaleStep`），`FFuelEventEnv::TimeScale` 持久化到存档（`EnvTimeScale`），`AFuelWorld::SetEnvTimeScale` 乘进 `UpdateDayCycle`；菜单共 8 行（TIME/WEATHER/CLOUDS/WIND/TORNADO/TIME SPEED/RESET/START）。
+- 路标枯枝+红丝带（新文件 `FuelSinaiRouteMarkers.cpp`）：当前 event 每条路线约每 110 m 在路肩外 1.6-3.4 m 交替放置枯木桩（`SM_FH_DeadQuiverTrunk`，缩放 ≤1），桩顶系 13×88 cm 红绸带（3×13 顶点，单顶点打结固定）；Verlet 布料模型（子步 ~120 Hz、二次法向阻力 KA=5.2e-3、表面摩擦 KT=6e-3、弱弯刚度 0.06、行波阵风场），镜头 180 m 内最多 48 条活跃模拟；新材质 `M_RibbonCloth`（two-sided foliage 红绸，Tint 0.72/0.035/0.025，背光透射）由 `Tools/build_ribbon_cloth_material.py` 构建。随 `BuildRoadForEvent`/`SetRoadVisible` 与车辙同生命周期。当前 event 465 个路标。
+
+### QA（2026-12-26）
+- `photo -Tag p28c -StartHour=11 -StartWeather=0`：12 站白天截图，`[FR-RIBBON] route markers=465`，无材质编译告警；树木恢复 FBX 原尺寸、远景层次与阴影正常，盐盆（SS06）几乎无植物。
+- `race -Tag p28d -AutoEvent=0 -AutoRaceTime=36 -AutoShotEvery=4 -StartHour=11`：截图 Drive_04..36 / Auto_Race_01..04 —— 路肩红色丝带路标可见，烟尘为暖沙色贴地拖尾（非白球）。
+- `spray -Tag p28e`：夜间喷雾巡检（轮胎卷石/沙粒/烟尘 pool 正常）。
+- `build.ps1` Result: Succeeded。

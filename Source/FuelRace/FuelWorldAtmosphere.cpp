@@ -348,7 +348,8 @@ void AFuelWorld::UpdateDayCycle(float Dt)
 {
 	if (Dt <= 0.f) return;
 	// 24h clock: default 24 real minutes per day -> 1 real second = 1 game minute.
-	TimeOfDayHours += Dt * (24.f / FMath::Max(0.25f, DayMinutes * 60.f));
+	// P28: EnvTimeScale is the Event Setup "TIME SPEED" multiplier (0 = clock frozen, up to 32x time-lapse).
+	TimeOfDayHours += Dt * (24.f / FMath::Max(0.25f, DayMinutes * 60.f)) * EnvTimeScale;
 	while (TimeOfDayHours >= 24.f) { TimeOfDayHours -= 24.f; ++DayIndex; }
 	if (bDynamicWeather)
 	{
@@ -369,8 +370,12 @@ void AFuelWorld::UpdateDayCycle(float Dt)
 
 void AFuelWorld::UpdateWeatherVisuals(float Dt)
 {
-	// Weather look cross-fade (slow enough that a weather-slot change reads as a front rolling in: ~3-4 s).
-	const float A = Dt > 0.f ? 1.f - FMath::Exp(-0.85f * Dt) : 1.f;
+	// Weather look cross-fade (P28: slowed to ~6 s so a weather change reads as a front rolling in — the whole
+	// rig incl. clouds / fog / wind / sandstorm ramps gradually instead of snapping).
+	// P28: the cross-fade must only advance with real frame time.  A Dt = 0 call (SetTimeOfDayHours / SetEnvOverride
+// re-push the current visuals) used to force A = 1 and snap every weather value to its target, which made a
+// weather / sandstorm change jump instead of ramping in.  Instant changes go through SetWeather(bInstant = true).
+	const float A = Dt > 0.f ? 1.f - FMath::Exp(-0.50f * Dt) : 0.f;
 	CurParams.SunIntensity = FMath::Lerp(CurParams.SunIntensity, TgtParams.SunIntensity, A);
 	CurParams.SunColor = FMath::Lerp(CurParams.SunColor, TgtParams.SunColor, A);
 	CurParams.SunPitch = FMath::Lerp(CurParams.SunPitch, TgtParams.SunPitch, A);

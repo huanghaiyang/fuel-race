@@ -3,11 +3,11 @@
 P27 rework (user: 烟尘贴图是半圆的、重做噪声贴图，多做几个混合实现):
   * imports T_PuffNoiseA/B/C/D (Tools/build_puff_noise_textures.py) into /Game/FuelRace/Textures
   * M_SoftPuffBall now blends four noise volumes instead of one flat radial blob:
-      A = billowing silhouette      core  = saturate(A.R * 1.55 - 0.18)
-      B = cauliflower lumps         carve = 0.35 + 0.75 * B.R
-      C = wind wisps                tear  = 0.55 + 0.45 * C.R
+      A = billowing silhouette      core  = saturate(A.R * 1.90 - 0.06)   [P28: was 1.55 / 0.18]
+      B = cauliflower lumps         carve = 0.55 + 0.45 * B.R            [P28: was 0.35 + 0.75]
+      C = wind wisps                tear  = 0.72 + 0.28 * C.R            [P28: was 0.55 + 0.45]
       D = fine grain                grain = D.R
-      coverage = saturate(core * carve * tear * 1.28 + 0.10 * (grain - 0.5))
+      coverage = saturate(core * carve * tear * 1.55 + 0.05 * (grain - 0.5))  [P28: was 1.28 / 0.10]
       shade    = 0.58 + 0.42 * B.R + 0.20 * C.R + 0.22 * D.R     (internal value mottling on the emissive)
       Opacity  = coverage * Opacity * saturate(dot(N, V)) ^ RimPower
       Emissive = BaseColor * shade
@@ -152,31 +152,33 @@ def build():
     for t in (ta, tb, tcn, td):
         MEL.connect_material_expressions(tc, '', t, 'UVs')
 
-    # core = saturate(A.R * 1.55 - 0.18)
-    a155 = const(m, 1.55, -1400, -420)
-    a018 = const(m, 0.18, -1400, -340)
+    # P28: raise coverage (old 1.55/-0.18/0.75/0.45/1.28 gave cover mean 0.12 -> the chase camera saw nothing and only
+    # the densest overlaps showed up as isolated blobs from the rear view). New stats: mean ~0.24, p90 ~0.97.
+    # core = saturate(A.R * 1.90 - 0.06)
+    a155 = const(m, 1.90, -1400, -420)
+    a018 = const(m, 0.06, -1400, -340)
     core0 = mul(m, ta, 'R', a155, '', -1240, -400)
     core1 = sub(m, core0, '', a018, '', -1100, -400)
     core = sat(m, core1, '', -960, -400)
 
-    # carve = 0.35 + 0.75 * B.R
-    b075 = const(m, 0.75, -1400, -200)
-    b035 = const(m, 0.35, -1400, -120)
+    # carve = 0.55 + 0.45 * B.R
+    b075 = const(m, 0.45, -1400, -200)
+    b035 = const(m, 0.55, -1400, -120)
     carve = madd(m, tb, 'R', b075, '', b035, '', -1240, -180)
 
-    # tear = 0.55 + 0.45 * C.R
-    c045 = const(m, 0.45, -1400, 120)
-    c055 = const(m, 0.55, -1400, 200)
+    # tear = 0.72 + 0.28 * C.R
+    c045 = const(m, 0.28, -1400, 120)
+    c055 = const(m, 0.72, -1400, 200)
     tear = madd(m, tcn, 'R', c045, '', c055, '', -1240, 140)
 
-    # coverage = saturate(core * carve * tear * 1.28 + 0.10*(D.R - 0.5))
-    c128 = const(m, 1.28, -820, -180)
+    # coverage = saturate(core * carve * tear * 1.55 + 0.05*(D.R - 0.5))
+    c128 = const(m, 1.55, -820, -180)
     cc = mul(m, core, '', carve, '', -820, -340)
     cc2 = mul(m, cc, '', tear, '', -680, -260)
     cc3 = mul(m, cc2, '', c128, '', -540, -220)
     d05 = const(m, 0.5, -1240, 420)
     dshift = sub(m, td, 'R', d05, '', -1080, 420)
-    d010 = const(m, 0.10, -1080, 520)
+    d010 = const(m, 0.05, -1080, 520)
     dterm = mul(m, dshift, '', d010, '', -940, 440)
     cov0 = add(m, cc3, '', dterm, '', -400, -240)
     cov = sat(m, cov0, '', -260, -240)

@@ -81,4 +81,5 @@ public:
 	UPROPERTY() float EnvCloudBias = 0.f;
 	UPROPERTY() float EnvWindScale = 1.f;
 	UPROPERTY() int32 EnvTornado = 1;
+	UPROPERTY() float EnvTimeScale = 1.f;   // P28: day-cycle speed multiplier set on the Event Setup screen
 };

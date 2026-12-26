@@ -49,7 +49,31 @@ def main():
 
     # --- vertex colour: RGB = compacted-sand tint, A = opacity scale ---
     vc = expr(mat, unreal.MaterialExpressionVertexColor, -900, 260)
-    MEL.connect_material_property(vc, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+
+    # P28 ("继续优化路线车辙痕迹"): press-down relief.  Beyond the twin grooves the vertex tint is shaded:
+    #   * pushed-up lips just outside each groove (|d| ~ 1.55) are LIFTED toward raw sand colour (+75 %)
+    #   * a thin dark core in the centre of each groove (-34 %) sells depth where the tyre actually sank in
+    tc0 = expr(mat, unreal.MaterialExpressionTextureCoordinate, -1300, -620)
+    shade = expr(mat, unreal.MaterialExpressionCustom, -780, 120)
+    shade.set_editor_property('code',
+                              'float u = saturate(UV.x);\n'
+                              'float3 c = VC;\n'
+                              'float d1 = (u - 0.28) / 0.085;\n'
+                              'float d2 = (u - 0.72) / 0.085;\n'
+                              'float rim = exp(-pow((abs(d1) - 1.55) / 0.55, 2.0)) + exp(-pow((abs(d2) - 1.55) / 0.55, 2.0));\n'
+                              'float core = exp(-pow(d1 / 0.34, 2.0)) + exp(-pow(d2 / 0.34, 2.0));\n'
+                              'c *= (1.0 + 0.75 * saturate(rim));\n'
+                              'c *= (1.0 - 0.34 * saturate(core));\n'
+                              'return c;')
+    shade.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    inp0 = unreal.CustomInput()
+    inp0.set_editor_property('input_name', 'UV')
+    inp1 = unreal.CustomInput()
+    inp1.set_editor_property('input_name', 'VC')
+    shade.set_editor_property('inputs', [inp0, inp1])
+    MEL.connect_material_expressions(tc0, '', shade, 'UV')
+    MEL.connect_material_expressions(vc, '', shade, 'VC')
+    MEL.connect_material_property(shade, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
     # --- opacity profile from UV ---
     tc = expr(mat, unreal.MaterialExpressionTextureCoordinate, -1700, -260)

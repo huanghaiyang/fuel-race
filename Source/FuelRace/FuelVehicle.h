@@ -239,6 +239,9 @@ private:
 	// high-frequency road chatter so rough stages cannot kick the chassis into wheelies / nose dives.
 	float WheelGroundFiltered[4] = { 0.f, 0.f, 0.f, 0.f };
 	bool bWheelGroundValid[4] = { false, false, false, false };
+	// P28: flat slab-rock jolt (metres added to the ground height under a wheel for a few physics steps).  Slab rocks
+	// are never flattened or flung — driving over one kicks the suspension instead.
+	float SlabBump[4] = { 0.f, 0.f, 0.f, 0.f };
 	// QA scripted input (AutoMode 6 / 7)
 	bool bScriptedDrive = false;
 	float ScriptTh = 0.f, ScriptBr = 0.f, ScriptSt = 0.f;

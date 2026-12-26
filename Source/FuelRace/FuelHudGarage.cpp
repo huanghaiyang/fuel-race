@@ -386,6 +386,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(FFuelText::WeatherName(WNow), LX + 28.f, SY + 94.f, 24.f, HC::Paper, 3);
 		P.Text(FFuelLoc::Tf(TEXT("CLOUDS %+.0f%%   WIND %d%%"), Env.CloudBias * 100.f, FMath::RoundToInt(Env.WindScale * 100.f)), LX + 28.f, SY + 136.f, 15.f, HC::Dim, 6);
 		P.Text(FFuelLoc::Tf(TEXT("TORNADO  %s"), *FuelEnv::TornadoModeName(Env.Tornado)), LX + 28.f, SY + 164.f, 15.f, Env.Tornado == 0 ? HC::Faint : HC::Orange, 6);
+		P.Text(FFuelLoc::Tf(TEXT("TIME SPEED  %s"), *FuelEnv::TimeScaleName(Env.bCustom ? Env.TimeScale : 1.f)), LX + 28.f, SY + 190.f, 15.f, HC::Dim, 6);
 	}
 
 	// right: setup rows
@@ -401,6 +402,9 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	Rows.Add({ TEXT("CLOUD COVER"), FString::Printf(TEXT("%+.0f%%"), Env.CloudBias * 100.f), FFuelLoc::T(TEXT("A/D  THIN / THICKEN DECK")), false });
 	Rows.Add({ TEXT("WIND"), FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Env.WindScale * 100.f)), FFuelLoc::T(TEXT("A/D  CALM / GALE")), false });
 	Rows.Add({ TEXT("TORNADO"), FuelEnv::TornadoModeName(Env.Tornado), FFuelLoc::T(TEXT("A/D  OFF / STANDARD / STRONG")), false });
+	// P28 (user: "环境菜单支持调整时间流速"): day-cycle speed — PAUSED / 1x / 2x / 4x / 8x / 16x / 32x
+	const float TimeScaleV = Env.bCustom ? Env.TimeScale : 1.f;
+	Rows.Add({ TEXT("TIME SPEED"), FuelEnv::TimeScaleName(TimeScaleV), FFuelLoc::T(TEXT("A/D  PAUSE - SLOW - FAST")), false });
 	Rows.Add({ TEXT("RESET ENVIRONMENT"), Env.bCustom ? FFuelLoc::T(TEXT("BACK TO EVENT SIGNATURE")) : FFuelLoc::T(TEXT("ALREADY ON EVENT SIGNATURE")), FFuelLoc::T(TEXT("ENTER  RESET")), false });
 	Rows.Add({ TEXT("START RACE"), FFuelLoc::T(TEXT("CONFIRM & LAUNCH")), FFuelLoc::T(TEXT("ENTER  START")), true });
 
@@ -411,7 +415,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Y = Top + r * RowH;
 		const bool bSel = (r == Sel);
 		const bool bAction = Rows[r].bAction;
-		const FLinearColor Accent = bAction ? HC::Green : (r == 5 ? HC::Dim : HC::Gold);
+		const FLinearColor Accent = bAction ? HC::Green : (r == 6 ? HC::Dim : HC::Gold);
 		if (bSel)
 		{
 			P.RoundFill(RX + 16.f, Y, RW - 32.f, RowH - 10.f, 8.f, WithA(Accent, bAction ? 0.30f : 0.20f), WithA(Accent, 0.05f));

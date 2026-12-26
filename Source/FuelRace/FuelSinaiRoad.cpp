@@ -42,6 +42,8 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 	// P22: procedural route ruts (印痕) belong to the same route view — rebuilt for every event switch, before the
 	// ribbon early-out below because they paint on the terrain itself.
 	BuildRouteRuts(EvIdx);
+	// P28: dead-trunk + red silk ribbon roadside markers belong to the same route view as the ruts
+	BuildRouteMarkers(EvIdx);
 	// P11: track texture ribbon retired for now (`移除赛道贴图（暂时弃用，资源不用删除）`). Stages drive on the terrain material
 	// itself; the RM meshes / M_SinaiRoad / T_Sinai_RoadSS* assets stay untouched for an easy re-enable.
 	if (!bRoadRibbonEnabled) return;
