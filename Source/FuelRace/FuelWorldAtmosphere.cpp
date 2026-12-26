@@ -114,6 +114,24 @@ void AFuelWorld::BuildLighting()
 		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_FuelStars missing - night starfield disabled"));
 	}
 
+	// ---- P27 celestial bodies: post-process sun + moon discs and the facing-sun screen vignette (M_FuelCelestial).
+	// Same Before-Bloom blendable slot as the starfield; AFuelWorld drives camera basis (UpdateParticles) and the
+	// sun/moon vectors + visibility + lunar phase (UpdateWeatherVisuals) per frame.
+	CelestialMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelCelestial.M_FuelCelestial"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (CelestialMat)
+	{
+		CelestialMID = UMaterialInstanceDynamic::Create(CelestialMat, this);
+		CelestialMID->SetScalarParameterValue(TEXT("SunOcc"), 1.f);
+		CelestialMID->SetScalarParameterValue(TEXT("MoonOcc"), 0.f);
+		CelestialMID->SetScalarParameterValue(TEXT("SunVignette"), 0.f);
+		PostProcess->Settings.WeightedBlendables.Array.Add(FWeightedBlendable(1.0f, CelestialMID));
+		UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] M_FuelCelestial post-process blendable attached"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_FuelCelestial missing - sun/moon discs disabled"));
+	}
+
 	// ---- P6 wind-driven terrain flow: MPC_FuelWind is sampled by M_SinaiTerrain (and any other material that opts in)
 	// for ripple creep / gust sheets / saltation streaks / spindrift. The values are written every frame from the weather
 	// wind vector inside UpdateWeatherVisuals, so the sandstorm particles and the ground share one wind. ----
@@ -554,6 +572,27 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		const float WeatherDim = bStormyW ? 0.04f : (bOvercastW ? 0.20f : 1.f);
 		const float StarNight = NightF * (1.f - 0.82f * CloudOcc) * WeatherDim;
 		StarMID->SetScalarParameterValue(TEXT("Night"), StarNight);
+	}
+
+	// ---- P27 celestial bodies: sun / moon direction, visibility occlusion, weather colour, lunar phase ------------
+	if (CelestialMID)
+	{
+		const float CloudOcc = FMath::Clamp((CurCloudCoverage + 0.30f) * 1.35f, 0.f, 1.f);
+		float SunOcc = 1.f, MoonOcc = NightF;
+		if (TargetWeather == EFuelWeather::Sandstorm) { SunOcc = 0.30f; MoonOcc *= 0.55f; }
+		else if (TargetWeather == EFuelWeather::Thunder) { SunOcc = 0.10f; MoonOcc *= 0.25f; }
+		else if (TargetWeather == EFuelWeather::Blizzard) { SunOcc = 0.30f; MoonOcc *= 0.45f; }
+		SunOcc *= (1.f - 0.45f * CloudOcc) * FMath::SmoothStep(-0.045f, 0.020f, static_cast<float>(SunDir.Z));
+		MoonOcc *= (1.f - 0.35f * CloudOcc);
+		// lunar phase: slow synodic drift (29.53 days); +-0.95 rad around full -> gibbous with a readable terminator
+		const float MoonCycle = FMath::Fmod(static_cast<float>(DayIndex) + TimeOfDayHours / 24.f, 29.53f) / 29.53f;
+		MoonPhaseRad = 0.95f * FMath::Sin(2.f * PI * MoonCycle);
+		CelestialMID->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(static_cast<float>(SunDir.X), static_cast<float>(SunDir.Y), static_cast<float>(SunDir.Z), 0.f));
+		CelestialMID->SetVectorParameterValue(TEXT("MoonDir"), FLinearColor(static_cast<float>(MoonDir.X), static_cast<float>(MoonDir.Y), static_cast<float>(MoonDir.Z), 0.f));
+		CelestialMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(CurSunColor.R, CurSunColor.G, CurSunColor.B, 1.f));
+		CelestialMID->SetScalarParameterValue(TEXT("SunOcc"), SunOcc);
+		CelestialMID->SetScalarParameterValue(TEXT("MoonOcc"), MoonOcc);
+		CelestialMID->SetScalarParameterValue(TEXT("MoonPhase"), MoonPhaseRad);
 	}
 
 	// ---- P6 wind-driven terrain flow (MPC_FuelWind) ------------------------------------------------------------------

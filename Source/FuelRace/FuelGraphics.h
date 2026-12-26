@@ -24,6 +24,8 @@ namespace FFuelGraphics
 		RowEffects,
 		RowPostProcess,
 		RowTextureClarity,
+		// P27: vehicle-only quality tier, adjusted independently of the world preset (see AFuelVehicle::ApplyVehicleQuality)
+		RowVehicleQuality,
 		RowMotionBlur,
 		RowResolution,
 		RowWindowMode,
@@ -85,6 +87,10 @@ namespace FFuelGraphics
 	float RowMeter(const UFuelSaveGame* S, int32 Row);
 	/** Short hint printed under the meter: what the row maps to in the renderer. */
 	FString RowCvar(const UFuelSaveGame* S, int32 Row);
+
+	/** P27: live vehicle-quality tier (0 LOW .. 3 ULTRA) pushed by Apply(); 1.0 multiplier for wheel FX at HIGH. */
+	int32 GetVehicleQuality();
+	float GetVehicleFxScale();
 
 	FString PresetName(int32 P);        // LOW / MEDIUM / HIGH / ULTRA / CUSTOM
 	FString PresetDesc(int32 P);

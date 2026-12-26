@@ -9,6 +9,26 @@
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
 
+// P27: live vehicle-only quality tier (set by Apply, read by the vehicle + wheel-FX systems every tick).
+static int32 GVehicleQuality = 2;
+
+int32 FFuelGraphics::GetVehicleQuality()
+{
+	return FMath::Clamp(GVehicleQuality, 0, 3);
+}
+
+float FFuelGraphics::GetVehicleFxScale()
+{
+	// LOW 0.5 / MEDIUM 0.8 / HIGH 1.0 / ULTRA 1.25 wheel dust + gravel + grain emission budget
+	switch (GetVehicleQuality())
+	{
+	case 0: return 0.5f;
+	case 1: return 0.8f;
+	case 2: return 1.0f;
+	default: return 1.25f;
+	}
+}
+
 const TArray<FIntPoint>& FFuelGraphics::Resolutions()
 {
 	static const TArray<FIntPoint> List = {
@@ -32,6 +52,7 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->EffectsQuality = 2;
 	S->PostProcessQuality = 2;
 	S->TextureClarity = 2; // 4K textures
+	S->VehicleQuality = 2;  // P27: vehicle-only quality HIGH (independent of the world preset)
 	S->GIQuality = 2;
 	S->ReflectionQuality = 2;
 	S->VirtualShadows = 1;
@@ -124,6 +145,7 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	if (S->TopTimes.Num() > 5) S->TopTimes.SetNum(5);
 	S->FreeRideSprintBest = FMath::Max(0, S->FreeRideSprintBest);
 	S->TextureClarity = FMath::Clamp(S->TextureClarity, 0, 2);
+	S->VehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: vehicle-only tier (never touched by the preset rows)
 	S->GIQuality = ClampLevel(S->GIQuality);
 	S->ReflectionQuality = ClampLevel(S->ReflectionQuality);
 	S->AntiAliasingQuality = ClampLevel(S->AntiAliasingQuality);
@@ -152,6 +174,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	UGameUserSettings* GUS = GEngine->GetGameUserSettings();
 	if (!GUS) return;
 	EnsureValid(S);
+
+	GVehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: publish the vehicle-only tier to the vehicle / wheel-FX systems
 
 	const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : S->BaseQuality;
 	const int32 Shadow = ClampLevel(S->ShadowQuality);
@@ -428,6 +452,15 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 	case RowMotionBlur:
 		S->MotionBlur = S->MotionBlur ? 0 : 1;
 		return true;
+	case RowVehicleQuality:
+	{
+		// P27: independent 4-step vehicle-only tier (LOW / MEDIUM / HIGH / ULTRA); does not touch the preset or any
+		// world row, so a player can keep the world at LOW while the car keeps full shadow + dust detail (or vice versa).
+		const int32 Old = FMath::Clamp(S->VehicleQuality, 0, 3);
+		S->VehicleQuality = (Old + (DX > 0 ? 1 : 3)) % 4;
+		GVehicleQuality = S->VehicleQuality;
+		return S->VehicleQuality != Old;
+	}
 	case RowResolution:
 	{
 		const int32 N = Resolutions().Num();

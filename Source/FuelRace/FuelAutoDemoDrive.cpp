@@ -20,6 +20,7 @@
 #include "DynamicRHI.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "GameFramework/HUD.h"
 // P5 loading pipeline
 #include "Engine/StreamableManager.h"
@@ -519,6 +520,77 @@ void AFuelGameMode::AutoDemoDayCycle(float Dt)
 			}
 			else { AutoStage = 9; AutoStageTime = 0.f; }
 		}
+	}
+	else if (AutoStage == 9)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.2f) ExitAutoDemo();
+	}
+	return;
+}
+
+	// P27 celestial QA (`-AutoDemo -AutoMode=cel`): a free camera aimed straight at the sun / moon, so the
+	// M_FuelCelestial discs and the facing-sun scene vignette can be inspected — the chase camera only reaches
+	// ~ +6° above the horizon and never frames a daytime sun.
+void AFuelGameMode::AutoDemoCelestial(float Dt)
+{
+	static const float CelHour[6] = { 17.0f, 17.0f, 12.4f, 18.15f, 21.0f, 0.4f };
+	static const int32 CelAim[6] = { 0, 1, 0, 0, 2, 2 }; // 0 = sun, 1 = horizontally away from the sun, 2 = moon
+	static const TCHAR* CelName[6] = {
+		TEXT("Cel_1700_Sun"), TEXT("Cel_1700_NoVignette"), TEXT("Cel_1230_NoonSun"),
+		TEXT("Cel_1815_Sunset"), TEXT("Cel_2100_Moon"), TEXT("Cel_0030_Moon")
+	};
+	const int32 N = 6;
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (World) { World->SetDayMinutes(720.f); World->SetDynamicWeatherEnabled(false); World->SetWeather(EFuelWeather::Clear, true); }
+		if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	APlayerController* CPC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!CPC || !World) return;
+	if (AutoStage == 1 && Flow == EFuelFlow::Racing && Player)
+	{
+		if (AutoShotIdx < N)
+		{
+			if (AutoStageTime <= 0.f)
+			{
+				FVector P, D;
+				P = World->SinaiStagePointCm(1, 0.5f, &D);
+				World->SetTimeOfDayHours(CelHour[AutoShotIdx]);
+				FVector Tgt(0.f, 1.f, 0.5f);
+				if (CelAim[AutoShotIdx] == 0) Tgt = World->GetSunDirection();
+				else if (CelAim[AutoShotIdx] == 2) Tgt = World->GetMoonDirection();
+				else { const FVector S = World->GetSunDirection(); Tgt = FVector(-S.X, -S.Y, 0.24f).GetSafeNormal(); }
+				Tgt = Tgt.GetSafeNormal();
+				const FVector Hn = FVector(-Tgt.X, -Tgt.Y, 0.f).GetSafeNormal();
+				const float GZ = FFuelTerrain::HeightCm(P.X, P.Y);
+				FVector CamPos(P.X + Hn.X * 1100.f, P.Y + Hn.Y * 1100.f, FFuelTerrain::HeightCm(P.X + Hn.X * 1100.f, P.Y + Hn.Y * 1100.f) + 300.f);
+				FActorSpawnParameters SP;
+				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				ACameraActor* Cam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), CamPos, Tgt.Rotation(), SP);
+				if (Cam)
+				{
+					Cam->GetCameraComponent()->SetFieldOfView(76.f);
+					CPC->SetViewTarget(Cam);
+					if (AHUD* Hh = CPC->GetHUD()) Hh->bShowHUD = false;
+				}
+				UE_LOG(LogTemp, Display, TEXT("[FR-CEL] shot=%s hour=%.2f sunZ=%.2f moonZ=%.2f camPitch=%.1f groundZ=%.0f"),
+					CelName[AutoShotIdx], CelHour[AutoShotIdx], World->GetSunDirection().Z, World->GetMoonDirection().Z, Tgt.Rotation().Pitch, GZ);
+				AutoStageTime = 3.2f;
+			}
+			AutoStageTime -= Dt;
+			if (AutoStageTime <= 0.f)
+			{
+				TakeShot(CelName[AutoShotIdx]);
+				AutoShotIdx++;
+				AutoStageTime = 0.f;
+			}
+		}
+		else { AutoStage = 9; AutoStageTime = 0.f; }
 	}
 	else if (AutoStage == 9)
 	{

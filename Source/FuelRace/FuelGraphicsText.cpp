@@ -84,6 +84,7 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowEffects: return FFuelLoc::T(TEXT("EFFECTS"));
 	case RowPostProcess: return FFuelLoc::T(TEXT("POST PROCESSING"));
 	case RowTextureClarity: return FFuelLoc::T(TEXT("TEXTURE CLARITY"));
+	case RowVehicleQuality: return FFuelLoc::T(TEXT("VEHICLE QUALITY"));
 	case RowMotionBlur: return FFuelLoc::T(TEXT("MOTION BLUR"));
 	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION"));
 	case RowWindowMode: return FFuelLoc::T(TEXT("DISPLAY MODE"));
@@ -117,6 +118,7 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowEffects: return FFuelLoc::T(TEXT("PARTICLES, WHEEL DUST, WEATHER FX AND TRANSLUCENCY"));
 	case RowPostProcess: return FFuelLoc::T(TEXT("BLOOM, AMBIENT OCCLUSION, DEPTH OF FIELD, TONEMAPPER"));
 	case RowTextureClarity: return FFuelLoc::T(TEXT("MAX TEXTURE RESOLUTION SAMPLED  //  r.MipMapLODBias  //  1K · 2K · 4K"));
+	case RowVehicleQuality: return FFuelLoc::T(TEXT("VEHICLE-ONLY QUALITY TIER  //  CAR SHADOWS · HEADLIGHT SHADOWS · WHEEL DUST FX  //  INDEPENDENT OF THE WORLD PRESET"));
 	case RowMotionBlur: return FFuelLoc::T(TEXT("CAMERA MOTION BLUR  //  r.MotionBlurQuality"));
 	case RowResolution: return FFuelLoc::T(TEXT("RENDER RESOLUTION  //  APPLIES IMMEDIATELY"));
 	case RowWindowMode: return FFuelLoc::T(TEXT("FULLSCREEN EXCLUSIVE · BORDERLESS DESKTOP · WINDOWED"));
@@ -150,6 +152,7 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	case RowEffects: return QualityName(S->EffectsQuality);
 	case RowPostProcess: return QualityName(S->PostProcessQuality);
 	case RowTextureClarity: return FString(ClarityName(S->TextureClarity));
+	case RowVehicleQuality: return QualityName(S->VehicleQuality);
 	case RowMotionBlur: return OnOffName(S->MotionBlur);
 	case RowResolution: return ResolutionName(S->ResolutionIndex);
 	case RowWindowMode: return WindowModeName(S->WindowMode);
@@ -196,6 +199,7 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowEffects: return (ClampLevel(S->EffectsQuality) + 1) / 4.f;
 	case RowPostProcess: return (ClampLevel(S->PostProcessQuality) + 1) / 4.f;
 	case RowTextureClarity: return (FMath::Clamp(S->TextureClarity, 0, 2) + 1) / 3.f;
+	case RowVehicleQuality: return (FMath::Clamp(S->VehicleQuality, 0, 3) + 1) / 4.f;
 	case RowGI: return (ClampLevel(S->GIQuality) + 1) / 4.f;
 	case RowReflections: return (ClampLevel(S->ReflectionQuality) + 1) / 4.f;
 	case RowVirtualShadows: return S->VirtualShadows ? 1.f : 0.25f;
@@ -231,6 +235,12 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 		return FString::Printf(TEXT("r.MipMapLODBias %.2f   r.Streaming.PoolSize %d"), ClarityMipBias(C), ClarityPoolMB(Base, C));
 	}
 	case RowMotionBlur: return FString::Printf(TEXT("r.MotionBlurQuality %d"), S->MotionBlur ? 3 : 0);
+	case RowVehicleQuality:
+	{
+		const int32 VQ = FMath::Clamp(S->VehicleQuality, 0, 3);
+		return FString::Printf(TEXT("vehicle shadows %d   headlight shadows %d   wheelFX %.2fx"),
+			VQ >= 1 ? 1 : 0, VQ >= 3 ? 1 : 0, VQ == 0 ? 0.5f : (VQ == 1 ? 0.8f : (VQ == 2 ? 1.0f : 1.25f)));
+	}
 	case RowResolution: return TEXT("UGameUserSettings::SetScreenResolution");
 	case RowWindowMode: return TEXT("UGameUserSettings::SetFullscreenMode");
 	case RowVSync: return FString::Printf(TEXT("r.VSync %d"), S->VSync);

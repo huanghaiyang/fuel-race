@@ -82,6 +82,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("garage2")) AutoMode = 20; // P16 tuning workshop + parts + event setup tour
 		else if (ModeStr == TEXT("spray")) AutoMode = 21; // P19 wheel roostertail: gravel + sand grain spray QA
 		else if (ModeStr == TEXT("fhprobe")) AutoMode = 22; // P21 hollow-scatter close-up probe (FH rock / plant albedo calibration)
+		else if (ModeStr == TEXT("cel")) AutoMode = 23; // P27 celestial QA: free camera aimed at sun / moon + facing-sun vignette
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

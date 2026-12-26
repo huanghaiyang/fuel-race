@@ -237,14 +237,23 @@ def main():
     log('textures imported=%d' % tex_count)
 
     # 2) foliage material -----------------------------------------------------
+    # P27: FR_PHFH_SKIP_MAT=1 keeps the existing M_SinaiFoliage master (used by split-variant / mesh-only imports
+    # that do not re-import any texture).
     try:
-        build_foliage_material(alpha_default)
+        if os.environ.get('FR_PHFH_SKIP_MAT'):
+            log('M_SinaiFoliage rebuild skipped (FR_PHFH_SKIP_MAT)')
+        else:
+            build_foliage_material(alpha_default)
     except Exception:
         log('M_SinaiFoliage FAIL\n' + traceback.format_exc())
 
     # 3) meshes ---------------------------------------------------------------
     ok_mesh = 0
     for rec in recs:
+        if rec.get('split_meshes'):
+            # P27: multi-specimen glb -> the welded mesh is retired, its SM_FH_<Name>V<k> variants are imported instead
+            log('SKIP welded mesh %s (split into %d variants)' % (rec['mesh'], len(rec['split_meshes'])))
+            continue
         name = rec['mesh']
         fbx = os.path.join(MESH_DIR, name + '.fbx')
         if not os.path.exists(fbx):

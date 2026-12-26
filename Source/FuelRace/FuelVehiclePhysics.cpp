@@ -2,6 +2,7 @@
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelLoc.h"
+#include "FuelGraphics.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -546,6 +547,9 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const float Dt = FMath::Min(FMath::Max(DeltaSeconds, 0.0001f), 0.045f);
+
+	// P27: live-sync the vehicle-only quality tier when it was changed in the options menu.
+	if (AppliedVehQuality != FFuelGraphics::GetVehicleQuality()) { ApplyVehicleQuality(); }
 
 	if (bShowroom)
 	{

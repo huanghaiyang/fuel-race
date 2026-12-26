@@ -122,7 +122,7 @@ protected:
 	// P11: PolyForge-downloaded Poly Haven desert scatters (SM_FH_* rocks / plants / items) on HISM batches
 	// (cluster culling + per-component max draw distance for off-screen / far-away culling).
 	// P24: component factory only — instances are added / removed at run time by the streamer below.
-	UHierarchicalInstancedStaticMeshComponent* CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow);
+	UHierarchicalInstancedStaticMeshComponent* CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow, const TCHAR* TexBaseOverride = nullptr);
 	void BuildDesertScatter();
 	// P24 runtime streamed scatter (FuelSinaiScatterStream.cpp): cells around the camera are generated on a frame
 	// budget, re-levelled (near dense / mid / far silhouette) as the car approaches and released behind it.

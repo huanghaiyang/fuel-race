@@ -1,10 +1,22 @@
 """Blender headless: convert PolyForge-downloaded Poly Haven desert glTF models to UE-ready FBX.
 
 Usage:  D:\\blender\\blender.exe -b -P ArtSource/Blender/ph_forge_gltf2fbx.py
+Env:    PH_ONLY=<id,id,...>   convert only these manifest ids (report is merged with existing entries)
+        PH_NO_SPLIT=1         never split multi-object models
 Reads  Tools/ph_forge_models.json  (gltf paths, mesh names)
 Writes RawAssets/Meshes/SM_FH_<Name>.fbx  (joined, transforms applied, pivot moved to bottom-centre of the bbox so
        every instance sits flush on the terrain when placed at ground height)
-       .tmp/pf/convert_report.json        (per-model Blender-space dims / tris / material slots)
+       RawAssets/Meshes/SM_FH_<Name>V<k>.fbx  (P27: multi-specimen glb split into one FBX per variant object)
+       .tmp/pf/convert_report.json        (per-model Blender-space dims / tris / material slots / splits)
+
+P27 fixes:
+  * trunk-guarded decimation: the old single collapse-decimate over the whole joined tree collapsed the thin
+    trunk to ~0 (TreeSmall02 trunk 28k -> 56 tris, i.e. "trees with leaves but no trunk").  Multi-material
+    models are now decimated per material class: trunk gets its own protected budget (>= 8k tris, 28% cap),
+    branches 22%, leaves the rest.
+  * multi-object glb split: models whose glTF carries several independent specimens (e.g. grass_medium_01 has
+    17 tufts, namaqualand_rocks_01 has 4 rocks) are no longer welded into one mega-clump; each mesh node is
+    exported as its own SM_FH_<Name>V<k> FBX with a per-variant triangle budget.
 """
 import json
 import os
@@ -20,6 +32,12 @@ REPORT = os.path.join(ROOT, '.tmp', 'pf', 'convert_report.json')
 os.makedirs(DST, exist_ok=True)
 os.makedirs(os.path.dirname(REPORT), exist_ok=True)
 DECIMATE_MAX_TRIS = int(os.environ.get('PH_DECIMATE_MAX_TRIS', '110000'))
+TRUNK_SHARE = 0.28
+BRANCH_SHARE = 0.22
+MIN_TRUNK_TRIS = 8000
+MIN_BRANCH_TRIS = 4000
+VARIANT_MIN_TRIS = 6000
+VARIANT_MAX_TRIS = 60000
 
 
 def bounds_world(obj):
@@ -31,43 +49,127 @@ def bounds_world(obj):
     return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
 
 
-def convert(rec):
-    name = rec['mesh']
-    src = os.path.join(ROOT, rec['gltf'])
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=src)
-    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
-    if not meshes:
-        print('PHFBX SKIP (no mesh): ' + rec['id'])
-        return None
-    # glTF instancing shares mesh datablocks between nodes -> single-user copy before transform_apply / join
-    for o in meshes:
-        if o.data.users > 1:
-            o.data = o.data.copy()
+def tris_of(obj):
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
+def mat_class(name):
+    n = (name or '').lower()
+    if 'leaf' in n or 'leaves' in n:
+        return 'leaf'
+    if 'branch' in n:
+        return 'branch'
+    return 'trunk'
+
+
+def select_only(objs):
     bpy.ops.object.select_all(action='DESELECT')
-    for o in meshes:
+    for o in objs:
         o.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    if len(meshes) > 1:
-        bpy.ops.object.join()
+    bpy.context.view_layer.objects.active = objs[0]
+
+
+def decimate_to(obj, target):
+    t = tris_of(obj)
+    if t <= target or target <= 0:
+        return
+    mod = obj.modifiers.new('Decimate', 'DECIMATE')
+    mod.decimate_type = 'COLLAPSE'
+    mod.ratio = max(0.0005, float(target) / float(t))
+    mod.use_collapse_triangulate = True
+    with bpy.context.temp_override(object=obj, active_object=obj, selected_objects=[obj]):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def decimate_model(obj, budget):
+    """Budgeted decimation.  Single-material meshes: plain collapse.  Multi-material: per material slot with a
+    protected trunk budget, then re-joined with the original slot order preserved."""
+    t0 = tris_of(obj)
+    if t0 <= budget:
+        return obj
+    names = [m.name if m else '' for m in obj.data.materials]
+    if len(names) <= 1:
+        decimate_to(obj, budget)
+        return obj
+    per = [0] * len(names)
+    for p in obj.data.polygons:
+        per[p.material_index] += len(p.vertices) - 2
+    classes = [mat_class(n) for n in names]
+    ct = {'trunk': 0, 'branch': 0, 'leaf': 0}
+    for i, c in enumerate(classes):
+        ct[c] += per[i]
+    caps = {}
+    if ct['trunk']:
+        caps['trunk'] = max(MIN_TRUNK_TRIS, int(budget * TRUNK_SHARE))
+    if ct['branch']:
+        caps['branch'] = max(MIN_BRANCH_TRIS, int(budget * BRANCH_SHARE))
+    used = sum(min(ct[k], caps[k]) for k in ('trunk', 'branch') if k in caps)
+    if ct['leaf']:
+        caps['leaf'] = max(int(budget * 0.30), budget - used)
+    else:
+        s = sum(caps.values())
+        if s > budget and s > 0:
+            for k in caps:
+                caps[k] = max(2000, int(caps[k] * budget / s))
+    targets = []
+    for i, c in enumerate(classes):
+        cap = caps.get(c, per[i])
+        tot = ct[c]
+        targets.append(per[i] if tot <= cap else max(64, int(per[i] * cap / tot)))
+    # split by material -> decimate each -> re-join in original slot order
+    select_only([obj])
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.separate(type='MATERIAL')
+    bpy.ops.object.mode_set(mode='OBJECT')
+    parts = [o for o in bpy.context.selected_objects if o.type == 'MESH']
+
+    def slot_of(part):
+        mn = part.data.materials[0].name if len(part.data.materials) else ''
+        return names.index(mn) if mn in names else 0
+
+    for part in parts:
+        decimate_to(part, targets[slot_of(part)])
+    parts.sort(key=slot_of)
+    active = obj if obj in parts else parts[0]
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = active
+    bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
-    obj.name = name
-    obj.data.name = name
-    # re-apply transform so object matrix is identity, then move mesh so pivot = bottom-centre
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    # P22: photogrammetry assets can be 100k-2M tris each.  Anything above DECIMATE_MAX_TRIS is collapsed
-    # (keeps the silhouette + material slots, ~20x smaller FBX / cook time / GPU cost; P22 perf pass).
-    tris0 = sum(len(p.vertices) - 2 for p in obj.data.polygons)
-    if tris0 > DECIMATE_MAX_TRIS:
-        mod = obj.modifiers.new('Decimate', 'DECIMATE')
-        mod.decimate_type = 'COLLAPSE'
-        mod.ratio = float(DECIMATE_MAX_TRIS) / float(tris0)
-        mod.use_collapse_triangulate = True
-        bpy.context.view_layer.objects.active = obj
-        with bpy.context.temp_override(object=obj, active_object=obj, selected_objects=[obj]):
-            bpy.ops.object.modifier_apply(modifier=mod.name)
-        print('PHFBX decimate %s %d -> %d tris' % (name, tris0, sum(len(p.vertices) - 2 for p in obj.data.polygons)))
+    # restore the original material slot order (join order is not guaranteed).  Snapshot polygon indices BEFORE
+    # rebuilding the slot list: materials.clear() resets every polygon's material_index to 0.
+    cur = [m.name if m else '' for m in obj.data.materials]
+    order = {}
+    for i, n in enumerate(names):
+        if n and n not in order:
+            order[n] = i
+    old_idx = [p.material_index for p in obj.data.polygons]
+    old_to_new = {i: order.get(nm, i) for i, nm in enumerate(cur)}
+    new_mats = sorted(list(obj.data.materials), key=lambda m: order.get(m.name if m else '', 999))
+    obj.data.materials.clear()
+    for m in new_mats:
+        obj.data.materials.append(m)
+    for p, oi in zip(obj.data.polygons, old_idx):
+        p.material_index = old_to_new.get(oi, 0)
+    return obj
+
+
+def bake_world(obj):
+    """Flatten hierarchy/transforms into mesh data, unparent, identity matrix."""
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    mw = obj.matrix_world.copy()
+    obj.data.transform(mw)
+    if mw.determinant() < 0:
+        obj.data.flip_normals()
+    obj.parent = None
+    obj.matrix_world = Matrix.Identity(4)
+    obj.data.update()
+
+
+def export_fbx(obj, name, rec):
     mn, mx = bounds_world(obj)
     cx = (mn[0] + mx[0]) * 0.5
     cy = (mn[1] + mx[1]) * 0.5
@@ -76,9 +178,10 @@ def convert(rec):
     obj.data.update()
     mn2, mx2 = bounds_world(obj)
     dims = [round(mx2[i] - mn2[i], 3) for i in range(3)]
-    tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    tris = tris_of(obj)
     mats = [m.name for m in obj.data.materials if m]
     fp = os.path.join(DST, name + '.fbx')
+    select_only([obj])
     bpy.ops.export_scene.fbx(
         filepath=fp,
         use_selection=True,
@@ -95,10 +198,53 @@ def convert(rec):
         path_mode='AUTO',
         embed_textures=False,
     )
-    rep = {'id': rec['id'], 'mesh': name, 'dims_blender_xyz_m': dims, 'min': [round(v, 3) for v in mn2],
-           'max': [round(v, 3) for v in mx2], 'tris': tris, 'materials': mats, 'fbx': fp,
-           'fbx_mb': round(os.path.getsize(fp) / 1048576.0, 2)}
-    print('PHFBX %-28s dims=(%.2f,%.2f,%.2f) tris=%d mats=%s' % (name, dims[0], dims[1], dims[2], tris, ','.join(mats)))
+    return {'id': rec['id'], 'mesh': name, 'dims_blender_xyz_m': dims, 'min': [round(v, 3) for v in mn2],
+            'max': [round(v, 3) for v in mx2], 'tris': tris, 'materials': mats, 'fbx': fp,
+            'fbx_mb': round(os.path.getsize(fp) / 1048576.0, 2)}
+
+
+def convert(rec):
+    name = rec['mesh']
+    src = os.path.join(ROOT, rec['gltf'])
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=src)
+    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
+    if not meshes:
+        print('PHFBX SKIP (no mesh): ' + rec['id'])
+        return None
+    for o in meshes:
+        bake_world(o)
+    meshes.sort(key=lambda o: o.name)
+    # P27: multi-specimen glb -> one FBX per variant object (items like crates/barrels are assembled props -> keep joined)
+    want_split = (rec.get('kind') != 'item') and len(meshes) > 1 and not os.environ.get('PH_NO_SPLIT')
+    if want_split:
+        n = len(meshes)
+        budget = int(max(VARIANT_MIN_TRIS, min(VARIANT_MAX_TRIS, DECIMATE_MAX_TRIS / float(n))))
+        splits = []
+        for i, o in enumerate(meshes):
+            vname = '%sV%d' % (name, i + 1)
+            o = decimate_model(o, budget)
+            o.name = vname
+            o.data.name = vname
+            r = export_fbx(o, vname, rec)
+            r['src_node'] = meshes[i].name
+            splits.append(r)
+            print('PHFBX SPLIT %-30s <- %-36s dims=(%.2f,%.2f,%.2f) tris=%d' % (
+                vname, r['src_node'], r['dims_blender_xyz_m'][0], r['dims_blender_xyz_m'][1], r['dims_blender_xyz_m'][2], r['tris']))
+        return {'id': rec['id'], 'mesh': None, 'split': True, 'n': len(meshes), 'splits': splits}
+    # join everything into one mesh
+    select_only(meshes)
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    obj = bpy.context.view_layer.objects.active
+    obj.name = name
+    obj.data.name = name
+    obj = decimate_model(obj, DECIMATE_MAX_TRIS)
+    obj.name = name
+    obj.data.name = name
+    rep = export_fbx(obj, name, rec)
+    dims = rep['dims_blender_xyz_m']
+    print('PHFBX %-28s dims=(%.2f,%.2f,%.2f) tris=%d mats=%s' % (name, dims[0], dims[1], dims[2], rep['tris'], ','.join(rep['materials'])))
     return rep
 
 

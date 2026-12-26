@@ -92,6 +92,9 @@ namespace FuelLocData
 		{ TEXT("POST PROCESSING"), TEXT("后处理") },
 		{ TEXT("TEXTURE CLARITY"), TEXT("贴图清晰度") },
 		{ TEXT("MAX TEXTURE RESOLUTION SAMPLED  //  r.MipMapLODBias  //  1K · 2K · 4K"), TEXT("贴图最高采样分辨率  //  r.MipMapLODBias  //  1K · 2K · 4K") },
+		// P27: vehicle-only quality row
+		{ TEXT("VEHICLE QUALITY"), TEXT("车辆画质") },
+		{ TEXT("VEHICLE-ONLY QUALITY TIER  //  CAR SHADOWS · HEADLIGHT SHADOWS · WHEEL DUST FX  //  INDEPENDENT OF THE WORLD PRESET"), TEXT("仅作用于车辆的画质档  //  车身阴影 · 车灯阴影 · 车轮烟尘特效  //  不受全局画质预设影响") },
 		{ TEXT("MOTION BLUR"), TEXT("动态模糊") },
 		{ TEXT("RENDER RESOLUTION"), TEXT("渲染分辨率") },
 		{ TEXT("DISPLAY MODE"), TEXT("显示模式") },

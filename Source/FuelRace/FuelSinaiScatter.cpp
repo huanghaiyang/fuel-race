@@ -246,7 +246,7 @@ void AFuelSinaiMap::BuildDecor()
 //   * UHierarchicalInstancedStaticMeshComponent batches with SetCullDistances -> cluster (view-frustum) culling
 //     plus per-component max draw distance for far-away instances.
 // =================================================================================================
-UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow)
+UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow, const TCHAR* TexBaseOverride)
 {
 	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
 	if (!SM)
@@ -269,8 +269,12 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	HISM->SetCastShadow(bCastShadow);
 
 	// one MID per material slot: slot i samples T_FH_<Name>_diff (+ suffix 1, 2, ... for multi-material models)
+	// P27: split multi-specimen glb variants (SM_FH_<Name>V<k>) carry TexBaseOverride = T_FH_<Parent>_diff so they
+	// keep sampling their parent model's atlas (the variant FBX re-uses the parent material slots).
 	const FString ShortName = FString(MeshName);
-	const FString BaseTex = FString::Printf(TEXT("T_FH_%s_diff"), *ShortName.RightChop(6));
+	const FString BaseTex = (TexBaseOverride && *TexBaseOverride)
+		? FString(TexBaseOverride)
+		: FString::Printf(TEXT("T_FH_%s_diff"), *ShortName.RightChop(6));
 	const int32 NumSlots = FMath::Max(1, HISM->GetNumMaterials());
 	for (int32 Slot = 0; Slot < NumSlots; ++Slot)
 	{

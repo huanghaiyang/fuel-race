@@ -74,6 +74,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 7) { AutoDemoHit(Dt); return; }
 	if (AutoMode == 3) { AutoDemoSinai(Dt); return; }
 	if (AutoMode == 14) { AutoDemoDayCycle(Dt); return; }
+	if (AutoMode == 23) { AutoDemoCelestial(Dt); return; }
 	if (AutoMode == 17) { AutoDemoWind(Dt); return; }
 	if (AutoMode == 4) { AutoDemoPhoto(Dt); return; }
 	if (AutoMode == 18) { AutoDemoProps(Dt); return; }

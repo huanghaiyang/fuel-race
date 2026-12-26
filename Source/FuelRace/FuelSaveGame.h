@@ -29,6 +29,9 @@ public:
 	UPROPERTY() int32 PostProcessQuality = 2;
 	// Streamed texture clarity (max texture resolution actually sampled): 0 = 1K, 1 = 2K, 2 = 4K (default)
 	UPROPERTY() int32 TextureClarity = 2;
+	// P27 vehicle-only quality tier (independent of the world preset): 0 LOW, 1 MEDIUM, 2 HIGH (default), 3 ULTRA
+	// -> vehicle mesh shadow casting, headlight shadow casting, wheel dust / gravel / grain emission budget
+	UPROPERTY() int32 VehicleQuality = 2;
 	UPROPERTY() int32 ResolutionScale = 100;      // r.ScreenPercentage, 50..100
 	UPROPERTY() int32 MotionBlur = 1;             // 0 off, 1 on
 	// Advanced rendering rows (each independently adjustable, level 0 = OFF):

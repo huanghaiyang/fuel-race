@@ -34,6 +34,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "FuelWorldInternal.h"
+#include "FuelGraphics.h"
 
 void AFuelWorld::BuildPuffPools()
 {
@@ -44,15 +45,28 @@ void AFuelWorld::BuildPuffPools()
 	UMaterialInterface* SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftPuffBall.M_SoftPuffBall"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!SoftMaster) SoftMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SoftSprite.M_SoftSprite"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UTexture* SoftTex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_SoftPuff.T_SoftPuff"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	// P27: M_SoftPuffBall now blends four noise volumes (A silhouette / B lumps / C wisps / D grain) instead of the
+	// flat radial T_SoftPuff blob that read as a white half-disc.  Missing ones fall back to T_SoftPuff.
+	UTexture* PuffA = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseA.T_PuffNoiseA"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UTexture* PuffB = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseB.T_PuffNoiseB"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UTexture* PuffC = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseC.T_PuffNoiseC"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UTexture* PuffD = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PuffNoiseD.T_PuffNoiseD"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!PuffA) PuffA = SoftTex;
+	if (!PuffB) PuffB = SoftTex;
+	if (!PuffC) PuffC = SoftTex;
+	if (!PuffD) PuffD = SoftTex;
 	if (!ParticleMaster) ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
 	UMaterialInterface* PuffMaster = SoftMaster ? SoftMaster : ParticleMaster.Get();
-	auto MakeMID = [this, SoftTex, PuffMaster](const FLinearColor& C, float Op)
+	auto MakeMID = [this, SoftTex, PuffA, PuffB, PuffC, PuffD, PuffMaster](const FLinearColor& C, float Op)
 	{
 		if (!PuffMaster) return static_cast<UMaterialInstanceDynamic*>(nullptr);
 		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(PuffMaster, this);
-		if (SoftTex)
+		if (SoftTex || PuffA)
 		{
-			M->SetTextureParameterValue(TEXT("Tex"), SoftTex);
+			if (PuffA) M->SetTextureParameterValue(TEXT("Tex"), PuffA);
+			if (PuffB) M->SetTextureParameterValue(TEXT("TexB"), PuffB);
+			if (PuffC) M->SetTextureParameterValue(TEXT("TexC"), PuffC);
+			if (PuffD) M->SetTextureParameterValue(TEXT("TexD"), PuffD);
 			// Soft sprite colour is driven through Emissive; slightly lift the sand hue so sun-lit dust stays warm.
 			M->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(C.R * 1.08f, C.G * 1.04f, C.B * 1.0f, 1.f));
 			M->SetScalarParameterValue(TEXT("Opacity"), Op);
@@ -109,7 +123,8 @@ void AFuelWorld::UpdateParticles(float Dt)
 	LastCamPos = CamPos;
 	// P14 starfield: hand the post-process blendable the live camera basis so each pixel can rebuild its world-space
 	// view ray (the material multiplies NDC by TanH/TanV and adds it to CamFwd along CamRight/CamUp).
-	if (StarMID)
+	// P27: the M_FuelCelestial blendable (sun/moon discs + facing-sun vignette) consumes the same basis.
+	if (StarMID || CelestialMID)
 	{
 		FRotator CamRot = FRotator::ZeroRotator;
 		float FovDeg = 75.f; // PlayerCameraManager FOV is the horizontal field of view
@@ -124,11 +139,30 @@ void AFuelWorld::UpdateParticles(float Dt)
 		const FRotationMatrix RM(CamRot);
 		const FVector FwdAxis = RM.GetUnitAxis(EAxis::X), RightAxis = RM.GetUnitAxis(EAxis::Y), UpAxis = RM.GetUnitAxis(EAxis::Z);
 		const float TanH = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDeg, 30.f, 140.f) * 0.5f));
-		StarMID->SetVectorParameterValue(TEXT("CamFwd"), FLinearColor(FwdAxis.X, FwdAxis.Y, FwdAxis.Z, 0.f));
-		StarMID->SetVectorParameterValue(TEXT("CamRight"), FLinearColor(RightAxis.X, RightAxis.Y, RightAxis.Z, 0.f));
-		StarMID->SetVectorParameterValue(TEXT("CamUp"), FLinearColor(UpAxis.X, UpAxis.Y, UpAxis.Z, 0.f));
-		StarMID->SetScalarParameterValue(TEXT("TanH"), TanH);
-		StarMID->SetScalarParameterValue(TEXT("TanV"), TanH / FMath::Max(Aspect, 0.3f));
+		const float TanV = TanH / FMath::Max(Aspect, 0.3f);
+		const FLinearColor FwdC(FwdAxis.X, FwdAxis.Y, FwdAxis.Z, 0.f), RightC(RightAxis.X, RightAxis.Y, RightAxis.Z, 0.f), UpC(UpAxis.X, UpAxis.Y, UpAxis.Z, 0.f);
+		if (StarMID)
+		{
+			StarMID->SetVectorParameterValue(TEXT("CamFwd"), FwdC);
+			StarMID->SetVectorParameterValue(TEXT("CamRight"), RightC);
+			StarMID->SetVectorParameterValue(TEXT("CamUp"), UpC);
+			StarMID->SetScalarParameterValue(TEXT("TanH"), TanH);
+			StarMID->SetScalarParameterValue(TEXT("TanV"), TanV);
+		}
+		if (CelestialMID)
+		{
+			CelestialMID->SetVectorParameterValue(TEXT("CamFwd"), FwdC);
+			CelestialMID->SetVectorParameterValue(TEXT("CamRight"), RightC);
+			CelestialMID->SetVectorParameterValue(TEXT("CamUp"), UpC);
+			CelestialMID->SetScalarParameterValue(TEXT("TanH"), TanH);
+			CelestialMID->SetScalarParameterValue(TEXT("TanV"), TanV);
+			// P27 facing-sun vignette: ramps up as the view axis turns toward the sun while it is above the horizon
+			const float Facing = FMath::Clamp(FVector::DotProduct(FwdAxis, SunDir), 0.f, 1.f);
+			const float SunUp = FMath::Clamp(SunElevationDeg / 5.f, 0.f, 1.f);
+			const float WxVig = (TargetWeather == EFuelWeather::Clear) ? 1.f : 0.55f;
+			const float SunVig = FMath::SmoothStep(0.58f, 0.94f, Facing) * SunUp * WxVig;
+			CelestialMID->SetScalarParameterValue(TEXT("SunVignette"), SunVig);
+		}
 	}
 	if (Dt <= 0.f) return;
 	ParticleTime += Dt;
@@ -336,7 +370,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	};
 
 	// ---- layer 1: soft dust plume ----
-	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt, 12.f); // cap the burst after a long frame hitch
+	// P27: vehicle-only quality tier scales the whole wheel-FX emission budget (LOW 0.5x .. ULTRA 1.25x)
+	const float VehFx = FFuelGraphics::GetVehicleFxScale();
+	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 12.f * VehFx); // cap the burst after a long frame hitch
 	while (WheelDustAccum >= 1.f)
 	{
 		WheelDustAccum -= 1.f;
@@ -370,7 +406,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	}
 
 	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
-	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt, 8.f);
+	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt * VehFx, 8.f * VehFx);
 	while (WheelGritAccum >= 1.f)
 	{
 		WheelGritAccum -= 1.f;
@@ -382,7 +418,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	}
 
 	// ---- layer 3: motion-blurred sand grain streaks (FuelWorldWheelSpray.cpp) ----
-	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt, 140.f);
+	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt * VehFx, 140.f * VehFx);
 	while (WheelGrainAccum >= 1.f)
 	{
 		WheelGrainAccum -= 1.f;

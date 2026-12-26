@@ -2,6 +2,7 @@
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelLoc.h"
+#include "FuelGraphics.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -129,7 +130,29 @@ void AFuelVehicle::BeginPlay()
 
 	SetupAudio();
 	ApplyAppearance();
+	ApplyVehicleQuality();
 	UpdateHeadlights();
+}
+
+// P27 (item 11): vehicle-only quality tier, independent of the world graphics preset.
+//   0 LOW    : car casts no dynamic shadow (cheapest), headlight shadows off
+//   1 MEDIUM : body + wheels cast shadows, modular parts do not, headlight shadows off
+//   2 HIGH   : body + wheels + parts cast shadows (shipped default)
+//   3 ULTRA  : HIGH + headlight shadow casting (spot light shadow maps)
+// Wheel dust / gravel / grain emission budget is scaled separately in FuelWorldParticles (FFuelGraphics::GetVehicleFxScale).
+void AFuelVehicle::ApplyVehicleQuality()
+{
+	const int32 Q = FFuelGraphics::GetVehicleQuality();
+	AppliedVehQuality = Q;
+	const bool bCarShadow = Q >= 1;
+	const bool bPartShadow = Q >= 2;
+	for (UStaticMeshComponent* M : WheelMeshes) { if (M) { M->SetCastShadow(bCarShadow); } }
+	for (UStaticMeshComponent* P : PartMeshes) { if (P) { P->SetCastShadow(bPartShadow); } }
+	if (BodyMesh) { BodyMesh->SetCastShadow(bCarShadow); }
+	for (UStaticMeshComponent* F : FlameMeshes) { if (F) { F->SetCastShadow(false); } }
+	const bool bLampShadow = Q >= 3;
+	if (HeadlightL) { HeadlightL->SetCastShadows(bLampShadow); }
+	if (HeadlightR) { HeadlightR->SetCastShadows(bLampShadow); }
 }
 
 void AFuelVehicle::SetupAudio()

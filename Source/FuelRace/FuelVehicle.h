@@ -24,6 +24,8 @@ public:
 
 	void ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx);
 	void ApplyAppearance();
+	/** P27: apply the vehicle-only quality tier (FFuelGraphics::GetVehicleQuality) to the car components. */
+	void ApplyVehicleQuality();
 	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
 	void PlaceAtWorld(const FVector& GroundPosCm, const FVector& ForwardXY, bool bSnapCamNow = true);
 	void RecoverToTrack(bool bBehind = true);
@@ -171,6 +173,7 @@ private:
 	UMaterialInstanceDynamic* MakeParamMaterial(const FLinearColor& Color, float Metallic, float Roughness, float Emissive, FName ParamSet = NAME_None);
 	void SetupAudio();
 	void UpdateHeadlights();
+	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
 	float SpecFrontSafe() const;
 	/** P16: effective spring rest length after the ride-height tuning offset (metres). */
 	float EffRestLength() const { return GetSpec().RestLength + Tuning.RideHeightCm * 0.01f; }

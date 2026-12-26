@@ -67,7 +67,9 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 	FFuelHudPainter P;
 	P.Init(InCanvas);
 	// P2: sun / moon discs projected from the world lighting state (follows the 24h clock + weather)
-	if (GM->Flow != EFuelFlow::Results) DrawCelestial(P, GM);
+	// P27: sun / moon are now rendered by the M_FuelCelestial post-process blendable (limb-darkened sun, phased moon,
+	// terrain-occluded via depth mask) — the old flat 2D HUD discs read as fake and are no longer drawn.
+	// if (GM->Flow != EFuelFlow::Results) DrawCelestial(P, GM);
 
 	switch (GM->Flow)
 	{

@@ -716,7 +716,7 @@ int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 D
 	}
 	const FDefInfo& DI = Defs[DefId];
 	const double TSlot0 = FPlatformTime::Seconds();
-	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, DI.D->CullCm, DI.bCastShadow);
+	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, DI.D->CullCm, DI.bCastShadow, DI.D->TexBase);
 	AccumSlotSec += FPlatformTime::Seconds() - TSlot0;
 	++NumNewSlots;
 	if (!H) return -1;

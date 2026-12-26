@@ -216,6 +216,9 @@ protected:
 	// P14: night-sky starfield post-process blendable (M_FuelStars MID; Night + camera basis written every frame).
 	UPROPERTY() TObjectPtr<UMaterialInterface> StarMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> StarMID;
+	// P27: post-process sun / moon discs + facing-sun vignette (replaces the 2D HUD discs)
+	UPROPERTY() TObjectPtr<UMaterialInterface> CelestialMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CelestialMID;
 	// P6: wind-driven sand-flow shader driver (MPC_FuelWind, sampled by M_SinaiTerrain for ripple creep / gust sheets /
 	// saltation streaks / spindrift). Written every frame in UpdateWeatherVisuals from the weather wind vector.
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> WindMPC;
@@ -501,6 +504,7 @@ private:
 	float SunElevationDeg = 0.f;       // current solar elevation (deg, negative at night)
 	FVector SunDir = FVector(0.f, 0.f, 1.f); // unit vector from ground toward the sun (world)
 	FVector MoonDir = FVector(0.3f, 0.2f, 0.9f); // unit vector toward the moon disc (opposite sun, clamped above horizon)
+	float MoonPhaseRad = 0.6f;         // P27: lunar phase angle driving the M_FuelCelestial terminator (0 = full)
 	// Clock-derived look blended with the weather params every frame (see UpdateWeatherVisuals).
 	float CurDayFactor = 1.f;          // 0 night .. 1 full day
 	float CurNightFactor = 0.f;        // 1 - day

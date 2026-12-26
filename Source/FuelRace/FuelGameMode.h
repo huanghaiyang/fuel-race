@@ -321,6 +321,7 @@ private:
 	void AutoDemoPitch(float Dt);
 	void AutoDemoHit(float Dt);
 	void AutoDemoDayCycle(float Dt);
+	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);
 	void AutoDemoPhoto(float Dt);
 	void AutoDemoCol(float Dt);
