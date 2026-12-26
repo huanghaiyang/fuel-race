@@ -277,7 +277,25 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	if (N == 0) return;
 	const int32 Idx = FFuelTracks::NearestSampleIndex(EventIdx, FVector(PosM.X * 100.f, PosM.Y * 100.f, 0.f));
 	const float Speed = VelM.Size();
-	const int32 Look = 4 + FMath::Clamp(FMath::FloorToInt(Speed / 16.f), 0, 4);
+	int32 Look = 4 + FMath::Clamp(FMath::FloorToInt(Speed / 16.f), 0, 4);
+	if (bAutoPilot && !bAIControlled && FFuelTracks::IsOpen(EventIdx))
+	{
+		// P25: the QA / demo pilot aims by DISTANCE (1.2 s of travel, 40-75 m, at least 2 samples) instead of a
+		// fixed sample count.  On the SS1 sample spacing (17-31 m) a 4-8 sample step is 70-250 m of look-ahead:
+		// the pilot cut the inside of the SS1 bends by 10-15 m past the ribbon edge and, once the P25 scale-up
+		// made the boulders 2-3 m tall, slammed into solid rocks at 200+ km/h.  The AI grid keeps its P23
+		// look-ahead untouched.  (0.8 s / 20 m was tried: Look = 1 sample at 30 km/h made the steering weave.)
+		const float LookM = FMath::Clamp(Speed * 1.20f, 40.f, 75.f);
+		float Acc = 0.f;
+		int32 S = 0;
+		while (S < 8 && Idx + S + 1 < N)
+		{
+			Acc += T.SampleDistances[Idx + S + 1] - T.SampleDistances[Idx + S];
+			++S;
+			if (Acc >= LookM) break;
+		}
+		Look = FMath::Clamp(S, 2, 8);
+	}
 	const FVector& Aim = FFuelTracks::IsOpen(EventIdx) ? T.Samples[FMath::Clamp(Idx + Look, 0, N - 1)] : T.Samples[(Idx + Look) % N];
 	const FVector To(Aim.X * 0.01f - PosM.X, Aim.Y * 0.01f - PosM.Y, 0.f);
 	const float Dist = To.Size();

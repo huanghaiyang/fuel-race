@@ -129,6 +129,12 @@ public:
 		float ImpactMps = 0.f;      // strongest normal impact speed resolved this step
 		bool bStaticHit = false;    // pushed back by a solid collider (wall, gantry leg, building, cliff, tree...)
 		bool bPropKnocked = false;  // a small knockable prop was sent flying
+		// P25 QA (read by the player-only hit log in AFuelVehicle::UpdatePhysics): what solid collider was hit.
+		int32 HitCol = -1;
+		FVector HitCenterCm = FVector::ZeroVector;
+		float HitRadiusCm = 0.f;
+		float HitZMinCm = 0.f;
+		float HitZMaxCm = 0.f;
 	};
 
 	/** Resolve the vehicle body against every registered scene collider. The body is modelled as three circles

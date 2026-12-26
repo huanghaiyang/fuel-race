@@ -256,7 +256,12 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	for (int32 I = 0; I < NumRocks; ++I)
 	{
 		const FFHScatterDef& Df = GFH_Rocks[I];
-		const bool bSolid = Df.H * Df.MaxSc >= 0.85f;
+		// P25: wide flat pebble patches (SandRocksSmall01: 4.6 m wide, 0.53 m tall = a scatter of SMALL rocks the
+		// truck is meant to flatten) must stay crushable.  The P25 scale-up had flipped it solid (H*MaxSc 1.11 m)
+		// and its fat ~2 m-radius collider then walled off the run-off beside the SS1 line; only compact / tall
+		// meshes (plan footprint <= 2.6 x scaled height) are solid.
+		const float ScaledH = Df.H * Df.MaxSc;
+		const bool bSolid = ScaledH >= 0.85f && FMath::Max(Df.W, Df.D) <= 2.6f * ScaledH;
 		const int32 DefId = Add(Df, KindRock, bSolid ? 0.f : 0.55f, 0.28f, bSolid, true);
 		// small-rock / boulder pools mirror the P22/P23 tables: {0,3,4,8,9} carpet the ground, {0..5,8,9} line hollow rims
 		if (I == 0 || I == 3 || I == 4 || I == 8 || I == 9) IdsRockSmall.Add(DefId);
@@ -374,12 +379,19 @@ bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, f
 	const FFHScatterDef& Df = *DI.D;
 	if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) return false;
 	const float FootprintM = FMath::Max(Df.W, Df.D);
-	const bool bWide = FootprintM > 3.0f; // Poly Haven multi-object set (row / grove / patch / barrel pile)
-	const float Sc = Rng.FRandRange(Df.MinSc, bWide ? FMath::Min(Df.MaxSc, 1.0f) : Df.MaxSc);
+	// P25: roll the FULL [MinSc, MaxSc] range for every asset, including the wide multi-object sets and big
+	// shrubs that P22 pinned to <= 1.0 - the user still saw those as too small ("其他物体也一样").  A mild
+	// pow(rand, 0.75) skew lets the typical instance sit a little above the midpoint so a random crowd reads
+	// as "grown", while the low tail keeps the natural size variety.
+	const float Sc = FMath::Lerp(Df.MinSc, Df.MaxSc, FMath::Pow(Rng.FRand(), 0.75f));
 	// solid boulders add their collider radius (0.58 x half footprint) to the road clearance, so a solid rock can
-	// never poke a collider into the drivable ribbon / racing line.
+	// never poke a collider into the drivable ribbon / racing line.  P25: +10.5 m run-off buffer on top - now that
+	// the boulders are scaled up, a car that cuts a bend needs a strip of drivable ground between the ribbon edge
+	// and the first solid rock (race QA: the QA pilot and AI grid cut the inside of the SS1 bends by 8-14 m at
+	// 200+ km/h; a Boulder06 9.8 m and a Boulder02 12 m off the edge were both hit).  Only crushable scenery
+	// (grass, scrub, pebble patches, small rocks) lines the ribbon edge.
 	float Clear = MinClearM;
-	if (DI.bSolidRock) Clear += 0.58f * 0.5f * FootprintM * Sc;
+	if (DI.bSolidRock) Clear += 10.5f + 0.58f * 0.5f * FootprintM * Sc;
 	if (Clr < Clear) return false;
 	if (SlopeCap > 0.f)
 	{
@@ -650,21 +662,24 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				const float PY = Y0 + GJ * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
 				const float PF = FMath::Clamp((PG.D[BestI] - 420.f) / 420.f, 0.f, 1.f);
 				const int32 Num = GR.RandRange(4, 6) + (GR.FRand() < PF ? 2 : 0);
-				const float GroveR = GR.FRandRange(700.f, 1500.f);
+				const float GroveR = GR.FRandRange(900.f, 1900.f); // P25: wider grove footprint for 15-24 m canopies
 				for (int32 K = 0; K < Num; ++K)
 				{
 					const float Ang = GR.FRandRange(0.f, 6.2832f);
 					const float Rd = FMath::Sqrt(GR.FRand()) * GroveR;
 					const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
-					if (ClearanceM(X, Y) < 5.6f) continue;
+					const int32 DefId = PickFrom(SelTree, GR);
+					const FFHScatterDef& Df = *Defs[DefId].D;
+					// P25: same biased full-range roll as Place() -> trees span 9-24 m with most above the midpoint.
+					const float Sc = FMath::Lerp(Df.MinSc, Df.MaxSc, FMath::Pow(GR.FRand(), 0.75f));
+					// P25 run-off: 15-24 m canopies carry a 0.9-1.7 m trunk collider; keep them >= 13.5 m + trunk radius
+					// outside the ribbon edge (was 7 m) so a car that cuts a bend has room before the first trunk.
+					if (ClearanceM(X, Y) < 13.5f + 0.30f * Sc) continue;
 					const float Z = SinaiH(X, Y);
 					if (Z < 60.f) continue;
 					const float Zx = SinaiH(X + 320.f, Y), Zy = SinaiH(X, Y + 320.f);
 					if (FMath::Abs(Zx - Z) > 75.f || FMath::Abs(Zy - Z) > 75.f) continue; // valley floor only
-					const int32 DefId = PickFrom(SelTree, GR);
-					const FFHScatterDef& Df = *Defs[DefId].D;
-					const float Sc = GR.FRandRange(Df.MinSc, Df.MaxSc);
 					const float Zxn = SinaiH(X - 320.f, Y), Zyn = SinaiH(X, Y - 320.f);
 					const float ZLo = FMath::Min(FMath::Min(Z, FMath::Min(Zx, Zxn)), FMath::Min(Zy, Zyn));
 					Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),

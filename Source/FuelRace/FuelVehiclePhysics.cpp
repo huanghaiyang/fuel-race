@@ -501,6 +501,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 				++QaStaticHits;
 				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
 				if (Hit.ImpactMps > 2.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.035f, 0.12f, 0.42f));
+				// P25 QA: player-only solid-hit telemetry (AI cars hit the same colliders but must not be logged here).
+				if (!bAIControlled && Hit.ImpactMps > 1.5f)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[P25QA] PlayerHit t=%.1f impact=%.1f kmh=%.0f pos=(%.1f,%.1f) col#%d center=(%.0f,%.0f,%.0f) R=%.0f Z=[%.0f,%.0f]"),
+						GetWorld()->GetTimeSeconds(), Hit.ImpactMps, VelM.Size() * 3.6f, PosM.X, PosM.Y,
+						Hit.HitCol, Hit.HitCenterCm.X, Hit.HitCenterCm.Y, Hit.HitCenterCm.Z, Hit.HitRadiusCm, Hit.HitZMinCm, Hit.HitZMaxCm);
+				}
 			}
 			if (Hit.bPropKnocked)
 			{

@@ -828,6 +828,11 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 	else
 	{
 		// Solid collider: bounce, scrub speed and (for off-centre hits) spin the car.
+		Hit.HitCol = BestCol;
+		Hit.HitCenterCm = C.Center;
+		Hit.HitRadiusCm = C.bRound ? C.HalfExt.X : FMath::Max(C.HalfExt.X, C.HalfExt.Y);
+		Hit.HitZMinCm = C.ZMin;
+		Hit.HitZMaxCm = C.ZMax;
 		const float Restitution = 0.22f;
 		const FVector Vt = Vc - BestNormal * Vn;
 		VelM -= BestNormal * ((1.f + Restitution) * Vn);
@@ -851,5 +856,7 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 			}
 		}
 	}
+	// (P25 QA hit logging now lives in AFuelVehicle::UpdatePhysics so it only reports the PLAYER's own hits:
+	//  AI cars call this function too and their boulder hits were being mistaken for the player's.)
 	return Hit;
 }

@@ -872,3 +872,21 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 传送同步生成：`thisFrame=18–22 (incl. 同步)` ≈40–60 ms 总耗时（~2.4 ms/格），缓存后无长卡顿。
 - Shipping 打包：`.tmp/pf/pack.ps1` → `PACK_EXIT=0 / BUILD SUCCESSFUL`（`Build\Windows\FuelRace.exe` 11:27）；冒烟 `FuelRace.exe -AutoDemo -AutoMode=photo -windowed -ResX=1920 -ResY=1080 -AutoShotDir=Screenshots\QA_p24pack -StartHour=11 -StartWeather=0` → EXIT=0、12 张（`Screenshots/QA_p24pack`，缩略 `.tmp/pf/p24pack_sheet.jpg`），Nanite 散布在打包版正常显示。
 - 已知边界：Nanite 首次编译 shader 后需一次 DDC 预热；`-ScatterOff` 可完全关闭流式散布做对照。
+
+
+## P25 — 散布物整体随机放大（树木 9–24 m）+ 实心物路侧净空修复
+
+用户第四次反馈「树木太小，应该随机放大，还有其他物体也一样」。
+
+### 改动
+- `Source/FuelRace/FuelSinaiScatterDefs.h`：全部表的 MinSc/MaxSc 抬高并拉宽。树 GFH_Trees：IslandTree01 2.80–4.80（14.1–24.1 m）、IslandTree02 3.00–5.20、IslandTree03 3.40–5.80、TreeSmall02 3.00–5.00；岩石/植物/草/杂物同样整体放大（如 NamaqualandBoulder06 1.00–2.80、RockFace01 1.00–2.00、Shrub02 0.85–2.00、SearsiaLucida 0.80–1.90、QuiverTree01 1.20–2.80、GrassMedium01 0.90–1.90、Rock09 1.00–2.90 等）。W/H/D 不变。
+- `FuelSinaiScatterStream.cpp::Place()`：删掉 P22 的「宽模型 Sc ≤ 1.0」钳制（它把大灌木/岩面/宽草簇钉死在 1.0），改为 `Sc = Lerp(MinSc, MaxSc, pow(rand, 0.75))`（偏好大端）。远层谷地树丛：GroveR 900–1900 cm（原 700–1500），同样的 pow(0.75) 取 Sc。
+- 实心碰撞净空（race 回归暴露的问题）：P25 放大后 `SandRocksSmall01`（4.63×0.53 m 的碎石片，1.11 m 折算高度）被误判成 solid，改为「折算高度 ≥ 0.85 m 且 平面尺寸 ≤ 2.6×折算高度 才算实心」；实心巨石清距额外 +10.5 m 缓冲（`Clear = MinClr + 10.5 + 0.58×半足迹×Sc`），谷地树 `ClearanceM ≥ 13.5 m + 0.30×Sc`（树干半径）。原因：QA 驾驶员与 AI 在 SS1 弯道内切 8–14 m，放大后的 2–3 m 巨石/树干成了「越线即墙」。
+- `FuelVehicleControl.cpp::UpdateAIInput()`：仅 QA/演示驾驶员（`bAutoPilot && !bAIControlled`，开放赛道）改为按距离取注视点（1.2 s 行程，40–75 m，至少 2 采样），AI 车组保持 P23 原逻辑不变。原固定 4–8 采样在 SS1（采样间距 17–31 m）等于 70–250 m 前瞻，导致内切 10–15 m。
+- QA 遥测：`[P25QA] PlayerHit`（仅玩家车，含 collider 中心/半径/Z 范围/impact/车速/坐标）替代原来不分玩家/AI 的 SolidHit 日志（AI 车也走同一碰撞函数）。
+
+### QA
+- photo（`QA_p25a`、`QA_p25a2` 12 张）：`liveInst=9991 crush=9212 dynCol=3422 avgCell=2.89 ms`；树明显变大（SS01/SS04/SS05/SS06 成片 15 m 级树冠），路侧仍被可碾压灌木/草/碎石密集包边。
+- perf（`QA_p25f`）：`avg=37.28 ms (26.8 fps) gpu=33.74 cpu=3.54`（P24f 36.91 ms，基本持平）。
+- race（`QA_p25g14`）：`static=0`、`PlayerHit=0`，全程 158–207 km/h 跑过 S4 事故弯；前半段有一次 AI 接触（`YOU vs S. ROURKE rel=6.6 m/s`）把车顶出赛道几秒后才回到线上，属 P1 车-车接触固有行为。
+- 结论：P25 随机放大生效；实心物不再落在路肩可切弯区（可碾压物仍贴边）。
