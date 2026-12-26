@@ -380,4 +380,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
 	UpdateKnockables(Dt);
+	UpdateTreeKnocks(Dt);   // P26: uprooted scatter trees
+	UpdateFlyingRocks(Dt);  // P26: pebbles flicked sideways while cornering
+	UpdateScreenSand(Dt);   // P26: sandstorm grains stinging across the lens
 }

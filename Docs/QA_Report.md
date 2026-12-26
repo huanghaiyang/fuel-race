@@ -912,3 +912,10 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 
 - P25b 打包：Shipping 重新打包（14:27）+ 冒烟 Build\\Windows\\FuelRace.exe -AutoDemo -AutoMode=pitch -AutoEvent=0（73 s 退出，Pitch_S01_A/B.png，11 s 时 253 km/h 贴地直行）。
 
+
+## P26 QA 记录（2026-12-26）
+- `run_qa.ps1 -Mode pitch -Tag p26a`：`PitchTest stage=1 time=16.0 peakDeg=3.21 meanDeg=1.09 peakRate=0.65 airPeak=0.07 topMps=75.7`（P25b airPeak 0.12）。
+- `run_qa.ps1 -Mode race -Tag p26r2`：0→303 km/h（gear 6），static=0 knocked=0 crush=76；`[FR-RUTS] event=0 ruts=12 verts=322284 tris=482982 mat=1`；截图为 `Screenshots/QA_p26r2/Auto_Race_01..04.png`（拼图 `.tmp/pf/p26r2_sheet.jpg`）。
+- `run_qa.ps1 -Mode race -Tag p26r1`：出现一次撞树/巨石减速（static 0→34 后恢复，140 km/h 继续），说明树碰撞与恢复均正常。
+- `run_qa.ps1 -Mode spray -Tag p26s2 -StartWeather=1`：沙暴下 `[FR-DUST] active=454 near15m=16`；屏幕沙粒为沙色细条（无白色涂抹），拼图 `.tmp/pf/p26s2_sheet.jpg`。
+- `pack.ps1` BUILD SUCCESSFUL；Shipping `FuelRace.exe -AutoDemo -AutoMode=pitch -AutoEvent=0 -AutoShotDir=Screenshots\QA_p26pack` exit 0，截图 `Pitch_S01_A/B.png`。

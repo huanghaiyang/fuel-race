@@ -214,6 +214,11 @@ struct AFuelSinaiMap::FFuelScatterStream
 	FVector LastFocus = FVector(-1e12f, -1e12f, 0.f);
 	bool bEverUpdated = false;
 	bool bForceSync = false;
+	// ---- P26 speed-aware streaming: effective radii grow with the camera speed, far layer looks ahead -------------
+	FVector FocusVel = FVector::ZeroVector;   // smoothed focus velocity cm/s
+	float EffNearL0 = GNearL0, EffNearL0Keep = GNearL0Keep, EffNearLoad = GNearLoad, EffNearKeep = GNearKeep;
+	float EffFarLoad = GFarLoad, EffFarKeep = GFarKeep;
+	FVector FarFocus = FVector::ZeroVector;
 
 	// ---- stats --------------------------------------------------------------------------------------------------
 	int32 LiveInstances = 0;
@@ -547,10 +552,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			}
 			else if (S >= 0.035f && S <= 0.40f && PatchS >= 0.42f)
 			{
-				// grass tufts + small stones on gentle sand slopes: a hint of life on the dune faces, never a green carpet
-				KindScale = 1.5f; // wider kind spread: 0.34 grass / 0.06 plant / 0.10 rock of 0.50 total
-				Wg = 0.34f; Wp = 0.06f; Wr = 0.10f;
-				Mod = FMath::Clamp((PatchS - 0.42f) / 0.58f, 0.f, 1.f) * 0.26f;
+				// P26: sand slopes carry far fewer objects (only sparse grass tufts + a few pebbles; dunes stay open sand)
+				KindScale = 1.0f;
+				Wg = 0.24f; Wp = 0.012f; Wr = 0.045f;
+				Mod = FMath::Clamp((PatchS - 0.42f) / 0.58f, 0.f, 1.f) * 0.085f;
 			}
 			else
 			{
@@ -567,6 +572,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (K < Wg)
 			{
 				if (SelGrass.Num() == 0) continue;
+				if (CR.FRand() >= 0.5f) continue; // P26: grass density halved (identical stream for L0 / L1 -> still nested)
 				DefId = PickFrom(SelGrass, CR); MinClr = 3.0f; ExtraSlope = 46.f; SlopeCap = 0.62f;
 			}
 			else if (K < Wg + Wp)
@@ -613,6 +619,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			float Boost = 1.f;
 			if (Clr < 42.f) Boost = 1.45f; // road corridor
 			if (D >= 200.f) Boost = FMath::Max(Boost, 0.70f + 0.90f * FMath::Clamp((D - 200.f) / 380.f, 0.f, 1.1f)); // hollows / wadis
+			if (D < 200.f && S > 0.035f) Boost *= 0.10f; // P26: sand slopes stay open — only a few far silhouettes
 			const float P = FMath::Min(0.90f, BaseP * Boost * DensityMul);
 			if (R1 >= P) continue;
 			const float K = R2;
@@ -661,7 +668,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				const float PX = X0 + GI * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
 				const float PY = Y0 + GJ * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
 				const float PF = FMath::Clamp((PG.D[BestI] - 420.f) / 420.f, 0.f, 1.f);
-				const int32 Num = GR.RandRange(4, 6) + (GR.FRand() < PF ? 2 : 0);
+				// P26: tree count halved (was 4-6 + 2); height doubled below (dunes' tall fan palms / acacias: 18-48 m)
+				const int32 Num = GR.RandRange(2, 3) + (GR.FRand() < PF ? 1 : 0);
 				const float GroveR = GR.FRandRange(900.f, 1900.f); // P25: wider grove footprint for 15-24 m canopies
 				for (int32 K = 0; K < Num; ++K)
 				{
@@ -683,7 +691,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					const float Zxn = SinaiH(X - 320.f, Y), Zyn = SinaiH(X, Y - 320.f);
 					const float ZLo = FMath::Min(FMath::Min(Z, FMath::Min(Zx, Zxn)), FMath::Min(Zy, Zyn));
 					Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),
-						FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc)));
+						FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc * 2.f))); // P26: height x2
 				}
 			}
 		}
@@ -739,18 +747,23 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 			UStaticMesh* SM = H->GetStaticMesh();
 			if (!SM) continue;
 			const FBoxSphereBounds LB = SM->GetBounds();
-			for (const FTransform& T : Xf)
+			for (int32 XI = 0; XI < Xf.Num(); ++XI)
 			{
+				const FTransform& T = Xf[XI];
 				const FVector S = T.GetScale3D().GetAbs();
 				const FVector C = T.TransformPosition(LB.Origin);
 				// trees: thin trunk collider (30 cm x instance scale); boulders: 0.58 x half footprint (P23 factors)
 				const float R = DI.Kind == KindTree ? 30.f * FMath::Max(S.X, S.Y) : 0.58f * FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
-				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, LB.BoxExtent.Z * S.Z));
+				// P26: trees get an uproot record so a hard hit knocks the instance over (falls + tumbles) instead of walling the car.
+				const int32 TreeIdx = DI.Kind == KindTree ? W->RegisterScatterTree(H, XI, T, LB.BoxExtent.Z * S.Z) : -1;
+				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, LB.BoxExtent.Z * S.Z, TreeIdx));
 			}
 		}
 		else
 		{
-			const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten);
+			// small rocks + ground clutter (pebbles / gravel) get flicked sideways when the car is cornering over them
+			const bool bFlingable = (DI.Kind == KindRock && !DI.bSolidRock) || (DI.Kind == KindClutter);
+			const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, bFlingable);
 			if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 		}
 	}
@@ -829,9 +842,28 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		return;
 	}
 
-	if (!S.bEverUpdated) { S.bEverUpdated = true; S.bForceSync = true; S.LastFocus = Focus; }
+	if (!S.bEverUpdated) { S.bEverUpdated = true; S.bForceSync = true; S.LastFocus = Focus; S.FocusVel = FVector::ZeroVector; }
 	const float JumpCm = FVector2D(FX - S.LastFocus.X, FY - S.LastFocus.Y).Size();
 	const bool bTeleport = S.bForceSync || JumpCm > GTeleportCm;
+	// P26: speed-aware preload — smoothed camera velocity drives every radius so the cells ahead of the car are
+	// already built (the near layer reaches 18-27 m further and the far silhouettes 70-115 m further at top speed).
+	if (Dt > 1e-4f)
+	{
+		if (bTeleport) S.FocusVel = FVector::ZeroVector;
+		else
+		{
+			const FVector Inst((Focus.X - S.LastFocus.X) / Dt, (Focus.Y - S.LastFocus.Y) / Dt, 0.f);
+			S.FocusVel = FMath::Lerp(S.FocusVel, Inst.GetClampedToMaxSize(9000.f), FMath::Clamp(Dt * 6.f, 0.f, 1.f));
+		}
+	}
+	const float Spd = S.FocusVel.Size2D();
+	S.EffNearL0 = GNearL0 + FMath::Clamp(Spd * 0.30f, 0.f, 4500.f);
+	S.EffNearL0Keep = S.EffNearL0 + 3500.f;
+	S.EffNearLoad = GNearLoad + FMath::Clamp(Spd * 0.65f, 0.f, 9000.f);
+	S.EffNearKeep = S.EffNearLoad + 5000.f;
+	S.EffFarLoad = GFarLoad + FMath::Clamp(Spd * 5.0f, 0.f, 45000.f);
+	S.EffFarKeep = S.EffFarLoad + 7000.f;
+	S.FarFocus = Focus + S.FocusVel * 2.5f; // look-ahead point for the far layer (up to ~220 m ahead at 300 km/h)
 	S.LastFocus = Focus;
 	S.bForceSync = false;
 
@@ -848,7 +880,7 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		// ---- 1) unload stale near / far cells (hysteresis radius) --------------------------------------------
 		for (auto It = S.NearCells.CreateIterator(); It; ++It)
 		{
-			if (DistToCellBox(FX, FY, It.Key().CX, It.Key().CY, GCellNear) > GNearKeep)
+			if (DistToCellBox(FX, FY, It.Key().CX, It.Key().CY, GCellNear) > S.EffNearKeep)
 			{
 				S.ReleaseCell(this, It.Value());
 				It.RemoveCurrent();
@@ -857,7 +889,7 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		}
 		for (auto It = S.FarCells.CreateIterator(); It; ++It)
 		{
-			if (DistToCellBox(FX, FY, It.Key().CX, It.Key().CY, GCellFar) > GFarKeep)
+			if (DistToCellBox(S.FarFocus.X, S.FarFocus.Y, It.Key().CX, It.Key().CY, GCellFar) > S.EffFarKeep)
 			{
 				S.ReleaseCell(this, It.Value());
 				It.RemoveCurrent();
@@ -870,37 +902,38 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 	struct FNeed { float Dist; int32 CX, CY; uint8 Tier; bool bNear; };
 	TArray<FNeed> Need;
 	{
-		const int32 CX0 = FMath::FloorToInt((FX - GNearKeep) / GCellNear), CX1 = FMath::FloorToInt((FX + GNearKeep) / GCellNear);
-		const int32 CY0 = FMath::FloorToInt((FY - GNearKeep) / GCellNear), CY1 = FMath::FloorToInt((FY + GNearKeep) / GCellNear);
+		const int32 CX0 = FMath::FloorToInt((FX - S.EffNearKeep) / GCellNear), CX1 = FMath::FloorToInt((FX + S.EffNearKeep) / GCellNear);
+		const int32 CY0 = FMath::FloorToInt((FY - S.EffNearKeep) / GCellNear), CY1 = FMath::FloorToInt((FY + S.EffNearKeep) / GCellNear);
 		for (int32 CY = CY0; CY <= CY1; ++CY)
 		{
 			for (int32 CX = CX0; CX <= CX1; ++CX)
 			{
 				const float D = DistToCellBox(FX, FY, CX, CY, GCellNear);
-				if (D > GNearKeep) continue;
+				if (D > S.EffNearKeep) continue;
 				const FFuelScatterStream::FCellKey Key{ CX, CY };
 				const FFuelScatterStream::FCell* Existing = S.NearCells.Find(Key);
 				if (!Existing)
 				{
-					if (D <= GNearLoad) Need.Add({ D, CX, CY, (uint8)(D <= GNearL0 ? TierNearL0 : TierNearL1), true });
+					if (D <= S.EffNearLoad) Need.Add({ D, CX, CY, (uint8)(D <= S.EffNearL0 ? TierNearL0 : TierNearL1), true });
 				}
 				else
 				{
 					uint8 Want = Existing->Tier;
-					if (Want == TierNearL1 && D <= GNearL0) Want = TierNearL0;
-					else if (Want == TierNearL0 && D > GNearL0Keep && D <= GNearLoad) Want = TierNearL1;
+					if (Want == TierNearL1 && D <= S.EffNearL0) Want = TierNearL0;
+					else if (Want == TierNearL0 && D > S.EffNearL0Keep && D <= S.EffNearLoad) Want = TierNearL1;
 					if (Want != Existing->Tier) Need.Add({ D, CX, CY, Want, true });
 				}
 			}
 		}
-		const int32 FX0 = FMath::FloorToInt((FX - GFarKeep) / GCellFar), FX1 = FMath::FloorToInt((FX + GFarKeep) / GCellFar);
-		const int32 FY0 = FMath::FloorToInt((FY - GFarKeep) / GCellFar), FY1 = FMath::FloorToInt((FY + GFarKeep) / GCellFar);
+		const float FFX = S.FarFocus.X, FFY = S.FarFocus.Y;
+		const int32 FX0 = FMath::FloorToInt((FFX - S.EffFarKeep) / GCellFar), FX1 = FMath::FloorToInt((FFX + S.EffFarKeep) / GCellFar);
+		const int32 FY0 = FMath::FloorToInt((FFY - S.EffFarKeep) / GCellFar), FY1 = FMath::FloorToInt((FFY + S.EffFarKeep) / GCellFar);
 		for (int32 CY = FY0; CY <= FY1; ++CY)
 		{
 			for (int32 CX = FX0; CX <= FX1; ++CX)
 			{
-				const float D = DistToCellBox(FX, FY, CX, CY, GCellFar);
-				if (D > GFarLoad) continue;
+				const float D = DistToCellBox(FFX, FFY, CX, CY, GCellFar);
+				if (D > S.EffFarLoad) continue;
 				const FFuelScatterStream::FCellKey Key{ CX, CY };
 				if (!S.FarCells.Contains(Key)) Need.Add({ D, CX, CY, (uint8)TierFar, false });
 			}
@@ -925,19 +958,24 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		}
 		++Generated;
 	};
-	if (bTeleport)
+	// P26: view guarantee — every cell inside the guaranteed view radius (5.5 m + 0.5 x speed, up to 140 m; near
+	// cells up to 120 m on a teleport) is generated in the same frame, so nothing pops in ahead of the camera.
+	// The outer ring (preload) then runs on the per-frame budget.
+	const float ForceR = bTeleport ? FMath::Max(GSyncRadiusCm, S.EffNearL0) : FMath::Clamp(5500.f + Spd * 0.50f, 5500.f, 14000.f);
+	int32 FirstBudget = 0;
+	int32 SyncGen = 0;
+	for (; FirstBudget < Need.Num(); ++FirstBudget)
 	{
-		for (const FNeed& N : Need)
-		{
-			if (N.bNear && N.Dist <= GSyncRadiusCm) GenOne(N);
-		}
+		if (Need[FirstBudget].Dist > ForceR) break;
+		if (SyncGen >= 4) break; // at most 4 synchronous cells per frame (hitch guard); the rest finishes on budget below
+		GenOne(Need[FirstBudget]);
+		++SyncGen;
 	}
 	const double BudgetSec = (double)S.BudgetMs * 0.001;
-	for (const FNeed& N : Need)
+	for (int32 I = FirstBudget; I < Need.Num(); ++I)
 	{
-		if (bTeleport && N.bNear && N.Dist <= GSyncRadiusCm) continue;
 		if (FPlatformTime::Seconds() - TFrame0 >= BudgetSec) break;
-		GenOne(N);
+		GenOne(Need[I]);
 	}
 
 	// ---- 4) stats: once per second (or on teleport / first sync) ------------------------------------------------

@@ -146,17 +146,11 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		if (bConfirm)
 		{
+			// P26: confirming a track opens the pre-race setup page (time / weather / clouds / wind / tornado + START RACE)
+			// instead of dropping straight into the event, so the environment menu is always seen before a race starts.
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.75f);
-			if (World && Player)
-			{
-				StartEvent(EventIndex);
-			}
-			else
-			{
-				// P5: the world is not loaded on the title/selection screens. Confirming the track starts the
-				// loading pipeline; FinishLoading() calls StartEvent(EventIndex) once everything is ready.
-				BeginLoading(EFuelLoadTarget::Event);
-			}
+			EnvRow = 0;
+			Page = EFuelPage::EventEnv;
 		}
 		else if (bBack)
 		{

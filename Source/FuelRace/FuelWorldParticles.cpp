@@ -230,7 +230,11 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		}
 		P.Pos += P.Vel * Dt;
 		P.Vel *= FMath::Exp(-1.15f * Dt);
-		P.Vel.Z += 40.f * Dt;
+		// P26 ("无风的情况下不要扬太高"): thermal lift follows the wind — calm air barely lifts the plume (10 cm/s²
+		// vs 70), and with no wind the upward speed is capped while the puff still lingers low over the ground.
+		const float WindK = FMath::Clamp(FMath::Sqrt(CurWindX * CurWindX + CurWindY * CurWindY) / 900.f, 0.f, 1.f);
+		P.Vel.Z += (8.f + 62.f * WindK) * Dt;
+		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(50.f, 230.f, WindK / 0.30f));
 		const float T = P.Age / P.Life;
 		float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T)) * 0.78f;
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.

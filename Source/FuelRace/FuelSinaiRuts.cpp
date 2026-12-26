@@ -58,35 +58,41 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 	}
 	if (Total < 100.f) return;
 
+	// P26 ("车辙感觉过浅、且悬浮于地面之上、增加车辙数量、加宽路线痕迹"):
+	//   * 10 -> 12 ruts per event, half-width 0.40-0.90 m -> 0.70-1.50 m (scar = 1.4-3.0 m wide), darker + more opaque;
+	//   * 4 columns across the scar at 4.5 m rows (same vertex budget as the old 3 cols x 3.5 m x 10 ruts) hugging the
+	//     exact rendered mesh height (+0.9 cm), so the scar reads as pressed INTO the sand instead of a plane hovering
+	//     above it (the old +2.8..3.6 cm analytic-sheet lift is gone).
 	FRandomStream Rng(9100 + EvIdx * 37);
-	const int32 NumRuts = 10;
+	const int32 NumRuts = 12;
+	const int32 RutCols = 4;
 	TArray<FRutDef> Ruts;
 	Ruts.SetNum(NumRuts);
 	for (int32 R = 0; R < NumRuts; ++R)
 	{
 		FRutDef& D = Ruts[R];
-		D.CenterN = Rng.FRandRange(-0.45f, 0.45f);
-		D.AmpN = Rng.FRandRange(0.22f, 0.95f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
+		D.CenterN = Rng.FRandRange(-0.50f, 0.50f);
+		D.AmpN = Rng.FRandRange(0.24f, 0.95f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
 		D.Lam[0] = Rng.FRandRange(900.f, 1700.f);
 		D.Lam[1] = Rng.FRandRange(330.f, 640.f);
 		D.Lam[2] = Rng.FRandRange(140.f, 260.f);
 		D.Ph[0] = Rng.FRandRange(0.f, 6.2832f);
 		D.Ph[1] = Rng.FRandRange(0.f, 6.2832f);
 		D.Ph[2] = Rng.FRandRange(0.f, 6.2832f);
-		D.HalfWCm = Rng.FRandRange(40.f, 90.f);
-		D.Strength = Rng.FRandRange(0.26f, 0.58f);
-		D.Dark = Rng.FRandRange(0.62f, 0.80f);
+		D.HalfWCm = Rng.FRandRange(70.f, 150.f);
+		D.Strength = Rng.FRandRange(0.42f, 0.78f);
+		D.Dark = Rng.FRandRange(0.40f, 0.60f);
 		if ((R & 1) == 0)
 		{
 			// long scar: runs most of the route with a random head / tail trim
-			D.T0 = Rng.FRandRange(0.0f, 0.20f);
+			D.T0 = Rng.FRandRange(0.0f, 0.22f);
 			D.T1 = Rng.FRandRange(0.80f, 1.0f);
-			D.Strength = FMath::Min(0.70f, D.Strength + 0.12f);
+			D.Strength = FMath::Min(0.92f, D.Strength + 0.12f);
 		}
 		else
 		{
-			// partial scar: roughly 16-40 % of the route inside a random window
-			const float Span = Rng.FRandRange(0.16f, 0.40f);
+			// partial scar: roughly 16-36 % of the route inside a random window
+			const float Span = Rng.FRandRange(0.16f, 0.36f);
 			D.T0 = Rng.FRandRange(0.0f, 1.f - Span);
 			D.T1 = D.T0 + Span;
 		}
@@ -108,7 +114,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 			if (GL < 1.f) continue;
 			const float A0 = FMath::Max(0.f, S0 - GS), A1 = FMath::Min(GL, S1 - GS);
 			if (A1 - A0 < 12.f) continue;
-			const int32 Rows = FMath::Max(2, FMath::CeilToInt((A1 - A0) / 3.5f) + 1);
+			const int32 Rows = FMath::Max(2, FMath::CeilToInt((A1 - A0) / 4.5f) + 1);
 			const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)) * 0.01f;
 			const float MarginM = FMath::Max(0.2f, Hwm - D.HalfWCm * 0.01f - 0.35f);
 			const int32 BaseRow = Verts.Num();
@@ -128,26 +134,34 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 				float Fade = FMath::SmoothStep(0.f, 26.f, GM - S0) * FMath::SmoothStep(0.f, 26.f, S1 - GM);
 				Fade *= 0.78f + 0.22f * FMath::Sin(GM * 0.031f + D.Ph[1] * 1.7f);
 				const float Wa = FMath::Clamp(Fade, 0.f, 1.f) * D.Strength;
-				for (int32 J = 0; J < 3; ++J)
+				for (int32 J = 0; J < RutCols; ++J)
 				{
-					const float Off = LatCm + (J - 1) * D.HalfWCm;
+					const float T = static_cast<float>(J) / static_cast<float>(RutCols - 1); // 0..1 across the scar
+					const float Off = LatCm + (T * 2.f - 1.f) * D.HalfWCm;
 					const float QX = P.X + Rt.X * Off, QY = P.Y + Rt.Y * Off;
-					const float ZA = SinaiSheetZCm(QX, QY, Dir, Rt, 180.f, D.HalfWCm * 0.5f) + 2.8f;
-					const float ZB = SinaiCoarseMeshZCm(QX, QY) + 3.6f;
-					const float ZC = FFuelTerrain::SinaiMeshHeightCm(QX, QY) + 3.2f;
-					Verts.Add(FVector(QX, QY, FMath::Max(ZA, FMath::Max(ZB, ZC))));
+					// P26: hug the rendered terrain mesh (+0.9 cm only) -> the scar reads as pressed into the sand.
+					const float ZMesh = FFuelTerrain::SinaiMeshHeightCm(QX, QY);
+					const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
+					Verts.Add(FVector(QX, QY, FMath::Max(ZMesh, ZCoarse) + 0.9f));
 					Normals.Add(FFuelTerrain::NormalAt(QX, QY));
-					UVs.Add(FVector2D(J * 0.5f, UAccum / 600.f));
+					UVs.Add(FVector2D(T, UAccum / 600.f));
+					// cross-section darkening baked into the vertex colour: darkest in the two wheel grooves, lighter on
+					// the pushed-up lips -> sells depth even before the material's own profile is applied.
+					const float Groove = FMath::Exp(-FMath::Square((T - 0.28f) / 0.10f)) + FMath::Exp(-FMath::Square((T - 0.72f) / 0.10f));
+					const float Lip = FMath::Exp(-FMath::Square((T - 0.06f) / 0.07f)) + FMath::Exp(-FMath::Square((T - 0.94f) / 0.07f))
+						+ 0.5f * (FMath::Exp(-FMath::Square((T - 0.50f) / 0.06f)));
+					const float Shade = FMath::Clamp(D.Dark * (1.f - 0.45f * FMath::Min(Groove, 1.f)) + 0.14f * Lip, 0.12f, 1.05f);
 					const FLinearColor C = FFuelTerrain::ColorAt(QX, QY);
-					Colors.Add(FLinearColor(C.R * D.Dark, C.G * D.Dark, C.B * D.Dark, Wa));
+					const float EdgeFade = 1.f - 0.65f * FMath::Square(T * 2.f - 1.f) * FMath::Square(T * 2.f - 1.f);
+					Colors.Add(FLinearColor(C.R * Shade, C.G * Shade, C.B * Shade, Wa * EdgeFade));
 					Tangents.Add(FProcMeshTangent(Dir.X, Dir.Y, Dir.Z));
 				}
 			}
 			for (int32 I = 0; I < Rows - 1; ++I)
 			{
-				for (int32 J = 0; J < 2; ++J)
+				for (int32 J = 0; J < RutCols - 1; ++J)
 				{
-					const int32 A = BaseRow + I * 3 + J, B = A + 1, C = BaseRow + (I + 1) * 3 + J, Dd = C + 1;
+					const int32 A = BaseRow + I * RutCols + J, B = A + 1, C = BaseRow + (I + 1) * RutCols + J, Dd = C + 1;
 					// same up-facing winding as the road ribbon (R x D = -Z -> A,B,C is the front face)
 					Tris.Add(A); Tris.Add(B); Tris.Add(C);
 					Tris.Add(B); Tris.Add(Dd); Tris.Add(C);

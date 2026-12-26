@@ -254,17 +254,26 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// M_SandTwister is unlit, so the emissive must sit ABOVE the sun-lit sand luminance to read as bright grains.
 		// Pass 2: 1.45/1.12/0.72 clipped to white after tone-mapping (looked like white feathers) -> warm sand-gold
 		// 1.02/0.80/0.50, still brighter than the ground but unmistakably sand-coloured.
-		const FLinearColor Warm(1.38f, 1.08f, 0.66f);
+		const FLinearColor Warm(1.04f, 0.82f, 0.52f);
 		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.45f);
-		const float L = DayL * StormL;
+		// P26: in sandstorm / heavy cloud the streak brightness drops with the storm so grains stay sand-coloured
+		// instead of reading as white dashes against the orange haze.
+		const float L = DayL * StormL * FMath::Clamp(1.f - 0.52f * CurCloudStorm, 0.35f, 1.f);
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Warm.R * SunTint.R * L, Warm.G * SunTint.G * L, Warm.B * SunTint.B * L, 1.f));
 		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.34f, 0.70f, CurDayFactor));
 	}
 	if (DustPuffMID)
 	{
-		// warm-white sunlit powder: brighter + less saturated than the sand it is kicked from, so the plume reads
-		const float L = FMath::Lerp(0.30f, 1.22f, CurDayFactor) * FMath::Clamp(1.08f - 0.22f * CurCloudStorm, 0.70f, 1.08f);
-		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(1.06f * L, 0.96f * L, 0.84f * L, 1.f));
+		// P26 ("烟尘是白色的且贴图不正确，应根据当前地面的贴图颜色动态调整"): the plume now takes the colour of the ground
+		// under the chase camera (FFuelTerrain::ColorAt) — sand reads sandy, gravel grey, canyon soil reddish — lifted
+		// toward sun-lit powder by mixing 35 % warm white and normalising luminance so dust stays brighter than the
+		// surface it was kicked from. Night / storm dimming still applies through CurDayFactor / CurCloudStorm.
+		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
+		const float Lum = FMath::Max(0.06f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
+		const float Lift = FMath::Clamp(0.88f / FMath::Max(Lum, 0.22f), 0.55f, 2.0f); // bounded: never blows out to white
+		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.94f, 0.84f), 0.30f) * Lift;
+		const float L = FMath::Lerp(0.30f, 1.05f, CurDayFactor) * FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.55f, 1.06f);
+		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * L, Mix.G * L, Mix.B * L, 1.f));
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

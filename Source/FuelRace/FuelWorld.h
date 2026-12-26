@@ -165,16 +165,29 @@ public:
 	// inside a hashed 12 m grid.  These do NOT block the car: grass tufts, gravel, low scrub and small rocks get
 	// flattened into the sand by the chassis footprint (with a puff of dust), so off-road feels physical.
 	// ---------------------------------------------------------------------------------------------------------
-	/** Reserve a round solid collider slot (pooled inside Colliders). Returns the slot index for ReleaseDynamicColliders. */
-	int32 AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm);
+	/** Reserve a round solid collider slot (pooled inside Colliders). Returns the slot index for ReleaseDynamicColliders.
+	 *  TreeKnockIdx >= 0 links the slot to a streamed scatter tree that can be uprooted by a hard hit (P26). */
+	int32 AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 TreeKnockIdx = -1);
 	/** Disable + recycle the given collider slots (a streamed scatter cell being unloaded). */
 	void ReleaseDynamicColliders(const TArray<int32>& Slots);
-	/** Register one HISM instance batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius. */
-	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale);
+	/** Register one HISM instance batch as crushable. RadiusFactor scales the mesh XY bounds into the touch radius.
+	 *  bFlingable: pebble / gravel batches — when the car is cornering these get kicked sideways instead of flattened. */
+	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false);
 	/** Unregister a batch and free every grid entry it owns (a streamed scatter cell being unloaded). */
 	void UnregisterCrushableBatch(int32 BatchId);
-	/** Flatten every uncrushed instance touched by the three chassis circles this physics step. Returns the count. */
-	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM);
+	/** Flatten / flick every uncrushed instance touched by the three chassis circles this physics step. Returns the count. */
+	int32 ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps = 0.f, float YawRateRad = 0.f);
+
+	// ---- P26: uprootable streamed trees + flicked pebbles ----------------------------------------------------
+	/** Register the rest pose of one streamed tree instance. Returns the tree index stored on its collider. */
+	int32 RegisterScatterTree(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& Xf, float HeightCm);
+	/** Called by the collision resolver when the car hits a tree collider: uproots it if the impact is hard enough. */
+	bool TryKnockTree(int32 TreeIdx, const FVector& Normal, float ImpactMps, const FVector& VehicleVelCmS, const FVector& HitPosCm);
+	/** Integrate uprooted trees: topple about the trunk base, fly with the hit velocity, bounce once, settle. */
+	void UpdateTreeKnocks(float Dt);
+	void FlingCrushableRock(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& RestXf, float RadiusCm, float HalfHeightCm, const FVector& Vel, const FVector& AngAxis, float AngSpeed);
+	void UpdateFlyingRocks(float Dt);
+	TArray<int32> DeferredTreeFree;
 	int32 GetCrushableCount() const { return CrushableItemCount; }
 
 protected:
@@ -305,6 +318,7 @@ private:
 		float ZMin = 0.f;
 		float ZMax = 0.f;
 		int32 KnockIdx = -1;
+		int32 TreeIdx = -1;      // P26: uprootable streamed scatter tree index (-1 = none)
 		bool bRound = false;
 		bool bEnabled = true;
 	};
@@ -330,6 +344,46 @@ private:
 		bool bActive = false;
 		bool bSettled = false;
 	};
+
+	/** P26: streamed scatter tree uprooted by a hard hit: pivots on its trunk base, topples along the hit direction,
+	 *  flies a little, bounces once and settles lying on the ground. Reuses the HISM instance transform. */
+	struct FFuelTreeKnock
+	{
+		UInstancedStaticMeshComponent* ISM = nullptr;
+		int32 InstanceIdx = -1;
+		int32 ColliderIdx = -1;
+		FTransform RestXf;
+		FVector Pivot = FVector::ZeroVector;   // world cm (trunk base)
+		FVector LinVel = FVector::ZeroVector;  // base velocity cm/s
+		FVector TiltAxis = FVector::RightVector;
+		FVector FallDir = FVector::ForwardVector;
+		float HeightCm = 1500.f;               // scaled tree height
+		float Tilt = 0.f;                      // rad, 0 upright .. PI/2 lying
+		float TiltRate = 0.f;                  // rad/s
+		float GroundZ = 0.f;                   // terrain under the pivot
+		bool bActive = false;
+		bool bSettled = false;
+	};
+	/** P26: crushed pebble / gravel instance kicked sideways while the car corners over it. */
+	struct FFuelFlyingRock
+	{
+		UInstancedStaticMeshComponent* ISM = nullptr;
+		int32 InstanceIdx = -1;
+		FTransform RestXf;
+		FVector CenterCm = FVector::ZeroVector; // geometric centre (world cm)
+		FVector Vel = FVector::ZeroVector;
+		FVector AngAxis = FVector::UpVector;
+		FQuat Spin = FQuat::Identity;
+		float AngSpeed = 0.f;
+		float RadiusCm = 18.f;
+		float HalfHeightCm = 10.f;
+		float GroundZ = 0.f;
+		float Age = 0.f;
+		uint8 Bounces = 0;
+		bool bActive = false;
+	};
+	TArray<FFuelTreeKnock> TreeKnocks;
+	TArray<FFuelFlyingRock> FlyingRocks;
 
 	int32 AddBoxCollider(const FVector& CenterCm, const FVector& HalfExtCm, float YawRad, float ZMinCm, float ZMaxCm, int32 KnockIdx = -1, bool bEnabled = true);
 	int32 AddRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 KnockIdx = -1, bool bEnabled = true);
@@ -365,6 +419,7 @@ private:
 		TArray<uint8> bCrushed;
 		TArray<int64> GridKeys;        // unique grid cells this batch touches (fast unregister)
 		float FlattenZ = 0.12f;
+		bool bFlingable = false;      // P26: pebbles / gravel flick sideways when the car corners over them
 	};
 	TMap<int32, FFuelCrushableBatch> CrushBatches;
 	TMap<int64, TArray<uint64>> CrushGrid;
@@ -423,6 +478,14 @@ private:
 	int32 WheelGritWheel = 0;
 	int32 WheelGrainWheel = 0;
 	float GritDustCooldown = 0.f;
+	// P26 sandstorm "sand stinging the lens": camera-space streak quads (FuelWorldScreenSand.cpp)
+	struct FScreenGrain { float RelR = 0.f, RelF = 0.f, RelU = 0.f; float VelF = 0.f, VelR = 0.f, VelU = 0.f; float Len = 24.f, Wid = 2.6f; bool bActive = false; };
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> ScreenSandISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ScreenSandMID;
+	TArray<FScreenGrain> ScreenSandPool;
+	TArray<FTransform> ScreenSandXfs;
+	float ScreenSandAlpha = 0.f;
+	void UpdateScreenSand(float Dt);
 
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
 	// P16 pre-event environment override (see SetEnvOverride): cloud coverage bias, wind multiplier, tornado mode.

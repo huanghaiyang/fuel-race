@@ -71,7 +71,7 @@ int32 AFuelWorld::AddRoundCollider(const FVector& CenterCm, float RadiusCm, floa
 }
 
 // P24: streamed scatter solid colliders — grab a recycled slot (or grow the array) / give it back to the free list.
-int32 AFuelWorld::AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm)
+int32 AFuelWorld::AcquireDynamicRoundCollider(const FVector& CenterCm, float RadiusCm, float HalfHeightCm, int32 TreeKnockIdx)
 {
 	FFuelCollider C;
 	C.Center = CenterCm;
@@ -82,14 +82,20 @@ int32 AFuelWorld::AcquireDynamicRoundCollider(const FVector& CenterCm, float Rad
 	C.ZMax = CenterCm.Z + C.HalfExt.Z;
 	C.BoundRadius = C.HalfExt.X;
 	C.KnockIdx = -1;
+	C.TreeIdx = TreeKnockIdx; // P26
 	C.bEnabled = true;
+	int32 Idx = -1;
 	if (DynColliderFreeList.Num() > 0)
 	{
-		const int32 Idx = DynColliderFreeList.Pop(EAllowShrinking::No);
+		Idx = DynColliderFreeList.Pop(EAllowShrinking::No);
 		Colliders[Idx] = C;
-		return Idx;
 	}
-	return Colliders.Add(C);
+	else
+	{
+		Idx = Colliders.Add(C);
+	}
+	if (TreeKnockIdx >= 0 && TreeKnocks.IsValidIndex(TreeKnockIdx)) TreeKnocks[TreeKnockIdx].ColliderIdx = Idx;
+	return Idx;
 }
 
 void AFuelWorld::ReleaseDynamicColliders(const TArray<int32>& Slots)
@@ -97,6 +103,16 @@ void AFuelWorld::ReleaseDynamicColliders(const TArray<int32>& Slots)
 	for (const int32 Idx : Slots)
 	{
 		if (!Colliders.IsValidIndex(Idx)) continue;
+		// P26: an uprooted tree that still references this slot loses its instance with the cell -> retire the record.
+		const int32 TreeIdx = Colliders[Idx].TreeIdx;
+		if (TreeIdx >= 0 && TreeKnocks.IsValidIndex(TreeIdx))
+		{
+			TreeKnocks[TreeIdx].ISM = nullptr;
+			TreeKnocks[TreeIdx].ColliderIdx = -1;
+			TreeKnocks[TreeIdx].bActive = false;
+			TreeKnocks[TreeIdx].bSettled = false;
+		}
+		Colliders[Idx].TreeIdx = -1;
 		Colliders[Idx].bEnabled = false;
 		DynColliderFreeList.AddUnique(Idx);
 	}
@@ -379,7 +395,7 @@ namespace
 	}
 }
 
-int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale)
+int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable)
 {
 	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return 0;
 	const FBoxSphereBounds LB = ISM->GetStaticMesh()->GetBounds();
@@ -388,6 +404,7 @@ int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, 
 	B.ISM = ISM;
 	B.RestXf = Xf; // instance index inside the batch HISM == item index
 	B.FlattenZ = FlattenZScale;
+	B.bFlingable = bFlingable;
 	const int32 N = Xf.Num();
 	B.RadiusCm.SetNumUninitialized(N);
 	B.HalfHeightCm.SetNumUninitialized(N);
@@ -440,7 +457,7 @@ void AFuelWorld::UnregisterCrushableBatch(int32 BatchId)
 	}
 }
 
-int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM)
+int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, float HalfWidthM, float FrontM, float RearM, float LateralSlipMps, float YawRateRad)
 {
 	if (CrushableItemCount == 0 || CrushMaxRadiusCm <= 0.f) return 0;
 	const FVector PosCm = PosM * 100.f;
@@ -477,6 +494,22 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 					const float DX = CX - Rest.GetLocation().X, DY = CY - Rest.GetLocation().Y;
 					const float RSum = CarR + B.RadiusCm[Item];
 					if (DX * DX + DY * DY > RSum * RSum) continue;
+					// P26: pebble / gravel batches are not flattened while cornering: the sliding tyre flicks them sideways.
+					const float CornerKick = FMath::Max(FMath::Abs(LateralSlipMps) * 85.f, FMath::Abs(YawRateRad) * 420.f);
+					if (B.bFlingable && CornerKick > 130.f)
+					{
+						B.bCrushed[Item] = 1;
+						const float Side = FMath::Abs(LateralSlipMps) > 0.25f ? FMath::Sign(LateralSlipMps) : FMath::Sign(YawRateRad);
+						const FVector R2(-Fwd2D.Y, Fwd2D.X, 0.f);
+						const float Kick = FMath::Clamp(CornerKick, 160.f, 680.f) * FMath::FRandRange(0.7f, 1.25f);
+						const float Up = FMath::Clamp(CornerKick * FMath::FRandRange(0.75f, 1.35f), 140.f, 620.f);
+						const FVector V = Fwd2D * FMath::FRandRange(120.f, 380.f) + R2 * (Side * Kick)
+							+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), Up);
+						const FVector Axis = FVector(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-0.5f, 0.5f)).GetSafeNormal();
+						FlingCrushableRock(B.ISM, Item, Rest, B.RadiusCm[Item], B.HalfHeightCm[Item], V, Axis, FMath::FRandRange(6.f, 15.f));
+						++Crushed;
+						continue;
+					}
 					// flatten: squeeze the instance height, sink the remains into the sand, keep its XY / yaw
 					B.bCrushed[Item] = 1;
 					FTransform Flat = Rest;
@@ -827,6 +860,14 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 	}
 	else
 	{
+		// P26: a hard hit on a scatter tree uproots it (topples about the trunk base + flies with the car's momentum)
+		// instead of bouncing the car off an immovable wall; only a light tap still bounces.
+		if (C.TreeIdx >= 0 && TryKnockTree(C.TreeIdx, BestNormal, ImpactMps, VelCm, BestContact))
+		{
+			Hit.bStaticHit = true;
+			VelM *= 0.90f;
+			return Hit;
+		}
 		// Solid collider: bounce, scrub speed and (for off-centre hits) spin the car.
 		Hit.HitCol = BestCol;
 		Hit.HitCenterCm = C.Center;

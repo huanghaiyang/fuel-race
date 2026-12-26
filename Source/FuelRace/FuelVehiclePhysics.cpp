@@ -45,7 +45,9 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const float SpeedAlong = FVector::DotProduct(VelM, Fwd2D);
 
 	const float SpeedAbs = FMath::Abs(SpeedAlong);
-	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(34.f, 7.5f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.7f))) * TuneHandling;
+	// P26 ("让车辆转弯更容易些"): more lock (34 -> 36 deg), keeps steering effort at speed (7.5 -> 11.5 deg at top speed)
+	// and a gentler fall-off exponent (0.7 -> 0.62) so hairpins are still steerable at 100+ km/h.
+	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(36.f, 11.5f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.62f))) * TuneHandling;
 	SteerAngleRad = SteerSmoothed * SteerMaxRad * (NumGrounded > 0 ? 1.f : 0.45f);
 
 	// Throttle / brake / reverse arbitration
@@ -140,7 +142,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		WeatherGrip = GM->GetWeatherGrip();
 	}
 	const float SurfaceMu = TerrainGrip * WeatherGrip;
-	const float Mu = 1.17f * SurfaceMu;
+	const float Mu = 1.32f * SurfaceMu; // P26: 1.17 -> 1.32, front tyres bite harder so the car turns in
 
 	int32 Grounded = 0;
 	for (int32 I = 0; I < 4; ++I)
@@ -206,23 +208,21 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float CompClamped = FMath::Min(Compression, TuneRestLen + 0.12f);
 		const float VComp = -SuspVel; // > 0 while compressing
 		const float AbsV = FMath::Abs(VComp);
-		const float KneeVel = 0.55f; // m/s: above this the damper is in blow-off
-		// P25 fix ("弹力车"): the damper force must follow the SIGN of VComp. The P23 rewrite computed only the
-		// magnitude (always >= 0), so on rebound (VComp < 0) the "damper" kept pushing the body UP by 115 % of C*|V|
-		// instead of pulling it back down - i.e. negative damping in every extension stroke. Every ripple then pumped
-		// the chassis upward (a 6 cm step launched the body 60 cm into the air and it never settled: 1-D heave check).
-		// Compression keeps the 90 % valve, rebound the 115 % valve, and the blow-off knee above 0.55 m/s passes
-		// only 42 % of the excess speed in BOTH directions.
-		const float DampShape = FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.42f;
-		const float Damper = TuneSpringC * (VComp > 0.f ? 0.90f : 1.15f) * (VComp >= 0.f ? DampShape : -DampShape);
+		// P26 ("车辆减震弹力系数过高，还是容易弹飞"): lower the energy a bump can store and bleed it off faster —
+		//   * softer progressive helper spring (4.5 -> 2.4 x K) and a lower single-wheel load ceiling (2.6 g);
+		//   * a longer, firmer damper knee: knee speed 0.55 -> 0.90 m/s, only 35 % blow-off above it (was 58 %);
+		//   * bump valving 100 % / rebound 150 % (rebound pulls the body back down quickly -> no secondary hop).
+		const float KneeVel = 0.90f; // m/s: above this the damper is in blow-off
+		const float DampShape = FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * 0.35f;
+		const float Damper = TuneSpringC * (VComp > 0.f ? 1.00f : 1.50f) * (VComp >= 0.f ? DampShape : -DampShape);
 		float Fz = TuneSpringK * CompClamped + Damper;
 		const float BumpStart = TuneRestLen * 0.82f;
 		if (CompClamped > BumpStart)
 		{
-			Fz += TuneSpringK * 4.5f * (CompClamped - BumpStart);
+			Fz += TuneSpringK * 2.4f * (CompClamped - BumpStart);
 		}
 		// Per-wheel load ceiling: a single crest bump can no longer launch the nose with an unlimited spring spike.
-		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 3.2f;
+		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 2.6f;
 		const float MaxWheelLoad = TuneMass * 9.81f * LoadCapG;
 		Fz = FMath::Clamp(Fz, 0.f, MaxWheelLoad);
 		WheelLoad[I] = Fz;
@@ -242,7 +242,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		float MuWheel = Mu;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
 		const float MaxLat = MuWheel * Fz;
-		const float LatStiff = TuneMass * 5.8f;
+		const float LatStiff = TuneMass * 7.2f; // P26: 5.8 -> 7.2 (quicker lateral response under steering)
 		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
 
 		float FLong = 0.f;
@@ -525,7 +525,11 @@ void AFuelVehicle::SimulateStep(float Dt)
 			// It never blocks the car — just a light scrub drag plus a faint chassis / camera rumble.
 			if (!bAIControlled && !bShowroom && !bFrozen)
 			{
-				const int32 Crushed = W->ResolveCrushables(PosM, Fwd2D, HalfW, Spec.FrontAxle, Spec.RearAxle);
+				// P26: pass the car's lateral slip + yaw rate so pebbles / gravel get flicked sideways when cornering
+				const FVector Right2D = FVector::CrossProduct(FVector::UpVector, Fwd2D);
+				const float LatSlipMps = FVector::DotProduct(VelM, Right2D);
+				const float CrushYawRate = OmegaW.Z;
+				const int32 Crushed = W->ResolveCrushables(PosM, Fwd2D, HalfW, Spec.FrontAxle, Spec.RearAxle, LatSlipMps, CrushYawRate);
 				if (Crushed > 0)
 				{
 					QaCrushHits += Crushed;
@@ -572,7 +576,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 
 	if (!bFrozen)
 	{
-		const float SteerRate = (bAIControlled || bAutoPilot) ? 7.0f : 8.5f;
+		const float SteerRate = (bAIControlled || bAutoPilot) ? 8.0f : 11.0f; // P26: faster steering rack (was 7.0 / 8.5)
 		SteerSmoothed = FMath::FInterpTo(SteerSmoothed, InSteer, Dt, SteerRate);
 		ThrottleSmoothed = FMath::FInterpTo(ThrottleSmoothed, InThrottle, Dt, 9.f);
 		BrakeSmoothed = FMath::FInterpTo(BrakeSmoothed, InBrake, Dt, 12.f);
