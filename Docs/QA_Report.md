@@ -909,3 +909,6 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - pitch（SS1 16 s，修复前 → 修复后）：`peakDeg 4.45 → 3.32`、`meanDeg 1.14 → 1.06`、`peakRate 0.68 → 0.62`、**`airPeak 1.19 s → 0.12 s`**（16 s 内离地时间降为 1/10）、**`topMps 43.4 → 83.7`**（156 → 301 km/h，此前轮胎一直弹离地面导致驱动力传不下去）。
 - race (`QA_p25g16`)：`static=0`、`PlayerHit=0`、无 AI 撞人；SS1 前直道 267 km/h → 制动入 S4 弯 65 km/h → 出弯 292 km/h；起步仅两次与 K. VOLKOV 微擦（5 cm / 2 cm）。
 - 截图 `Screenshots\QA_QA_p25g16`（Auto_Race_01..04）：车身贴地、正常加速/制动/转弯。
+
+- P25b 打包：Shipping 重新打包（14:27）+ 冒烟 Build\\Windows\\FuelRace.exe -AutoDemo -AutoMode=pitch -AutoEvent=0（73 s 退出，Pitch_S01_A/B.png，11 s 时 253 km/h 贴地直行）。
+
