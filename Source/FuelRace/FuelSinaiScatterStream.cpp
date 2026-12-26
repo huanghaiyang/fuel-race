@@ -752,6 +752,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				const float GroveR = GR.FRandRange(900.f, 1900.f); // P25: wider grove footprint for 15-24 m canopies
 				for (int32 K = 0; K < Num; ++K)
 				{
+					// P30 (user: "棕榈树和枯树、树墩的数量都减半"): drop every other slot -> palm grove tree count is
+					// halved (deterministic draw from GR keeps the grove reproducible for the same cell).
+					if (GR.FRand() < 0.5f) continue;
 					const float Ang = GR.FRandRange(0.f, 6.2832f);
 					const float Rd = FMath::Sqrt(GR.FRand()) * GroveR;
 					const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;

@@ -711,3 +711,14 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `FuelSinaiRouteMarkers.cpp`：路标枯木桩**不**吃 5× 上限（10 m 木桩配 0.88 m 丝带不合比例），保持 P29 中间版的 0.84–1.71（体积 ≤5×）。
 - 随缩放自动联动：9 点落地采样半径 `0.40·Footprint·Sc`、下沉 `Df.Sink·Df.H·Sc`、树丛净空 `13.5 + 0.30·Sc`、碾压/撞断碰撞盒（`T.GetScale3D()*LB.BoxExtent`）。
 - QA：`build.ps1` Result: Succeeded；`run_qa.ps1 -Mode photo -Tag p29b -Extra '-StartHour=11 -StartWeather=0'` 12 图（拼图 `.tmp/pf/p29b_sheet.jpg`）：棕榈/箭袋树约 20–25 m、灌木约 6–8 m、巨石约 20 m，全图路面保持畅通无物件压路、无浮空。
+
+## P30 — 棕榈树 / 枯树 / 树墩数量减半（2026-12-26）
+
+- 棕榈树（`GFH_Trees`：IslandTree01/02/03、TreeSmall02，仅远层谷地树丛）：`FuelSinaiScatterStream.cpp` 谷地树丛循环里每个槽位 `if (GR.FRand() < 0.5f) continue;` —— 每丛期望数量正好减半（P26 时已是 2–3 + 1），同一 cell 的随机流仍可复现。
+- 枯树 / 树墩（`GFH_Plants`）：权重减半（PickFrom 内按权重归一，单项出现概率正好 ×0.5，不影响同类总密度）
+  - `SM_FH_DeadTreeTrunk02` 0.40 → 0.20
+  - `SM_FH_TreeStump01` 0.50 → 0.25
+  - `SM_FH_DeadTreeTrunk` 0.55 → 0.275
+  - `SM_FH_DeadQuiverTrunk` 0.85 → 0.425
+- 未动：路标枯木桩（`FuelSinaiRouteMarkers.cpp` 独立 ISM，属标识物）、`DeadQuiverBranch01/02`（地面枯枝杂物）、`DryBranchesMedium01V1-3`（干枝）、箭袋树 `QuiverTree01/02`。
+- QA：`build.ps1` Succeeded；`photo -Tag p30a -StartHour=11 -StartWeather=0` 12 图（`.tmp/pf/p30a_sheet.jpg`）：SS02/SS04/SS10 路旁与谷地棕榈明显稀疏，枯木/树墩零星。

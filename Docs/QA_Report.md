@@ -932,3 +932,7 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 - 第一次按“体积 5 倍”（线性 1.71×）：`run_qa.ps1 -Mode photo -Tag p29a -Extra '-StartHour=11 -StartWeather=0'` 12 图正常；随后用户纠正为“尺寸/宽高 ×5”，`GMaxLinearScale` 改为 5.0 并重编译。
 - 最终版 `run_qa.ps1 -Mode photo -Tag p29b -Extra '-StartHour=11 -StartWeather=0'`：12 站正午截图，FBX 散布物线性缩放 ≤5×（约 2.25–5×），棕榈/箭袋树 ~20–25 m、巨石 ~20 m，路面净空规则保证无物件压路，`Screenshots/QA_p29b/`，拼图 `.tmp/pf/p29b_sheet.jpg`。
 - `build.ps1` Result: Succeeded。
+
+## P30 QA 记录（2026-12-26）
+- `run_qa.ps1 -Mode photo -Tag p30a -Extra '-StartHour=11 -StartWeather=0'`：12 站正午截图，棕榈树丛与枯树/树墩数量减半生效（对比 `QA_p29b`：SS02/SS04/SS10 树木密度明显下降），`Screenshots/QA_p30a/`，拼图 `.tmp/pf/p30a_sheet.jpg`。
+- `build.ps1` Result: Succeeded。

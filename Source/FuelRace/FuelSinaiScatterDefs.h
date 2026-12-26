@@ -105,10 +105,12 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_FlowerGazaniaV6"), 0.31f, 0.11f, 0.31f, 0.0750f, 1.24f, 2.78f, 0.04f, 14000.0f, 1, true, TEXT("T_FH_FlowerGazania_diff") },
 		{ TEXT("SM_FH_FlowerGazaniaV7"), 0.27f, 0.12f, 0.29f, 0.0750f, 1.10f, 2.47f, 0.04f, 14000.0f, 1, true, TEXT("T_FH_FlowerGazania_diff") },
 		{ TEXT("SM_FH_FlowerGazaniaV8"), 0.34f, 0.17f, 0.33f, 0.0750f, 0.82f, 1.84f, 0.04f, 14000.0f, 1, true, TEXT("T_FH_FlowerGazania_diff") },
-		{ TEXT("SM_FH_DeadTreeTrunk02"),      4.05f, 1.06f, 1.06f, 0.40f, 0.80f, 1.70f, 0.08f, 22000.f, 1, false },
-		{ TEXT("SM_FH_TreeStump01"),          1.43f, 0.57f, 1.59f, 0.50f, 0.80f, 1.70f, 0.08f, 16000.f, 1, false },
-		{ TEXT("SM_FH_DeadTreeTrunk"),        3.05f, 0.29f, 0.28f, 0.55f, 0.90f, 1.90f, 0.08f, 16000.f, 1, false },
-		{ TEXT("SM_FH_DeadQuiverTrunk"),      0.31f, 1.99f, 0.27f, 0.85f, 0.90f, 2.00f, 0.06f, 14000.f, 1, false },
+		// P30 (user: "棕榈树和枯树、树墩的数量都减半"): weights of the dead-tree trunks / stump halved vs P27
+		// (DeadTreeTrunk02 0.40->0.20, TreeStump01 0.50->0.25, DeadTreeTrunk 0.55->0.275, DeadQuiverTrunk 0.85->0.425).
+		{ TEXT("SM_FH_DeadTreeTrunk02"),      4.05f, 1.06f, 1.06f, 0.20f, 0.80f, 1.70f, 0.08f, 22000.f, 1, false },
+		{ TEXT("SM_FH_TreeStump01"),          1.43f, 0.57f, 1.59f, 0.25f, 0.80f, 1.70f, 0.08f, 16000.f, 1, false },
+		{ TEXT("SM_FH_DeadTreeTrunk"),        3.05f, 0.29f, 0.28f, 0.275f, 0.90f, 1.90f, 0.08f, 16000.f, 1, false },
+		{ TEXT("SM_FH_DeadQuiverTrunk"),      0.31f, 1.99f, 0.27f, 0.425f, 0.90f, 2.00f, 0.06f, 14000.f, 1, false },
 		// P27-SPLIT-PARENT { TEXT("SM_FH_DryBranchesMedium01"),  1.06f, 0.34f, 1.30f, 0.75f, 0.90f, 2.00f, 0.08f, 10000.f, 1, false }
 		{ TEXT("SM_FH_DryBranchesMedium01V1"), 0.32f, 0.34f, 1.30f, 0.2500f, 0.90f, 2.00f, 0.08f, 10000.0f, 1, false, TEXT("T_FH_DryBranchesMedium01_diff") },
 		{ TEXT("SM_FH_DryBranchesMedium01V2"), 0.15f, 0.14f, 1.04f, 0.2500f, 2.15f, 4.79f, 0.08f, 10000.0f, 1, false, TEXT("T_FH_DryBranchesMedium01_diff") },
