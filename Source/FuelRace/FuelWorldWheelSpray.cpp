@@ -342,16 +342,19 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
 		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor)); // P35: 0.16..0.42→0.30..0.62 沙粒更醒目
 	}
-	// ── P34e 伪体积尘云调色（按参考图实测标定）：
-	//    BaseColor = 地面主色归一化后混 40% 暖白 ×0.95（保留“随地面贴图变色”，但不再被地面亮度带成柠檬黄）；
-	//    SunColor/ShadeColor 直接给出线性色（亮部≈奶金 0.86/0.53/0.255、暗部≈深赭 0.050/0.021/0.006，
-	//    对应参考图 sRGB 亮部 0.87/0.67/0.46、暗部 0.27/0.16/0.07）——材质内再按伪光照 lerp 出强明暗对比
+	// ── P36 伪体积尘云调色（按参考图分区实测重新标定：p35 云顶发白、偏柠檬奶油色 → 压暗去青、加深赭褐暗核）：
+	//   参考图实测（线性 RGB）：暗部 25% ≈ (0.044,0.015,0.003)；中间 50..75% ≈ (0.374,0.151,0.034)；
+	//     亮部 25% ≈ (0.752,0.486,0.261)（sRGB 0.88/0.72/0.54 暖金，R/G≈1.55、B/R≈0.35）
+	//   材质最终色 = BaseColor × lerp(ShadeColor, SunColor, lit)，因此：
+	//     BaseColor = 地面主色归一化 Gn 混 55% 暖白 ×0.86（≈0.86..0.95，保留随地面贴图变色但整体压暗约 15%）；
+	//     SunColor  = (0.88, 0.565, 0.295) × SunL → ×BaseColor ≈ (0.77, 0.49, 0.25) 命中参考亮部暖金；
+	//     ShadeColor= (0.050, 0.017, 0.0042) × ShadeL → ×BaseColor ≈ (0.044, 0.015, 0.0037) 命中参考暗部深赭。
 	if (DustPuffMID)
 	{
 		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const FLinearColor Gn(G.R / Lum, G.G / Lum, G.B / Lum);
-		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.90f, 0.80f), 0.35f) * 0.95f;
+		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.94f, 0.86f), 0.60f) * 0.86f;
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
 		const float L = Day * Storm;
@@ -359,20 +362,22 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// 光照方向：SunDir 是“地面指向太阳”的单位向量；夜间/异常时回退左上方 45°
 		const FVector Ld = SunDir.IsNearlyZero() ? FVector(0.35f, 0.25f, 0.90f) : SunDir.GetSafeNormal();
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
-		// P34r 受光色：更浅的奶金（线性 1.00/0.66/0.36），贴近参考图亮部（sRGB 0.93/0.82/0.64）
+		// P36b 受光色：暖金橙（线性 0.84/0.48/0.24）——×BaseColor(≈0.98/0.91/0.70) ≈ (0.82/0.44/0.17) → sRGB 0.92/0.69/0.45，
+		//   命中参考图亮部暖金（0.88/0.72/0.54）且比 p36 的奶油白更浓更暖
 		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(1.00f * SunL, 0.66f * SunL, 0.36f * SunL, 1.f));
-		// P34r 背光色：提亮为暖赭褐（线性 0.100/0.045/0.018），暗部不再黑成一块，与参考图暗部（sRGB 0.40/0.29/0.17）一致
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.84f * SunL, 0.48f * SunL, 0.24f * SunL, 1.f));
+		// P36b 背光色：深赭褐（线性 0.085/0.034/0.011）——×BaseColor ≈ (0.083/0.031/0.008) → sRGB 0.32/0.20/0.10，
+		//   比 p36 的 0.050/0.017/0.0042（sRGB 0.24，读成黑泥块）抬亮 1.7 倍，成为参考图那种“深赭尘土”而不是黑泥
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.100f * ShadeL, 0.045f * ShadeL, 0.018f * ShadeL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.085f * ShadeL, 0.034f * ShadeL, 0.011f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
-		// P34r 边缘逆光 0.12→0.18（广告牌法线恒朝相机，边缘透光靠 sprite 边缘渐变体现）
-		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.04f, 0.18f, CurDayFactor));
+		// 边缘逆光（广告牌法线恒朝相机，边缘透光靠 sprite 边缘渐变体现）；p36b 0.16→0.10 避免叠层泛白
+		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.03f, 0.10f, CurDayFactor));
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
-		// P34i/P35 云内高度梯度：云底 Z = 相机脚下地形高；p35 首拍 1/320 太高（1m 处仍判暗）→ 改 1/220：
-		//   贴地尘墙(Z<0.3m)深褐、中层翻卷(0.5..1.6m)由暗转暖赭金、上扬云顶(1.8m+)奶金 → 三层层次+整团自遮挡
+		// 云内高度梯度：云底 Z = 相机脚下地形高；p36 的 1/220 让中段直接跳到受光色（只剩黑/白两档）→ p36b 放缓到 1/340，
+		//   贴地尘墙深赭、1..2m 的中层翻卷处在暖金橙过渡带、2.5m+ 云顶暖金
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 220.f);
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 340.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

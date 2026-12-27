@@ -181,6 +181,26 @@ public:
 		// ── P35c 地形高度缓存（每帧对 4000+ 烟团调用 HeightCm 太贵：移动超过 150cm 才重采样）──
 		FVector GRef = FVector(1e9f, 1e9f, 0.f);     // 上次采样地形高度的参考位置（XY）
 		float GZ = 0.f;                              // 参考位置处的地形高度 cm
+		// ── P36 气动惯性（仅尘烟池）：颗粒相对空气的速度以 τ=FlowTau 弛豫到当地气流 u（Stokes 曳力线性化）
+		//   dv/dt = (u − v)/τ + 浮力；u = 风 + 尾流 Carry + Lamb-Oseen 涡街 + 无散度 Curl 湍流 ──
+		float FlowTau = 0.34f;                       // 弛豫时间常数 s（底层 0.42 重尘团 / 中层 0.30 / 顶层 0.52 轻絮团）
+	};
+	// ── P36 流体力学：车轮后方脱落的横向涡管（Lamb-Oseen 涡街）──
+	//   车在近地面前进时，车轮/车身底部不断脱落横向涡丝（涡轴≈车右向）；正环量 Γ 让：
+	//   贴地处气流向后（把尘墙沿地面拖走）→ 后缘气流上升（把尘卷起）→ 顶部气流向前（把卷起的尘推回车尾）
+	//   → 从侧面看就是参考图里那种从车轮向后的“滚滚向前翻卷”的尘浪。涡核随粘性扩散扩张 r_c(t)=r_c0·(1+0.85t/Life)，
+	//   环量按能量耗散指数衰减 Γ(t)=Γ0·e^{−t/0.95}。尘团不自带轨道，只被涡量场 + 湍流 + 曳力带着走。
+	struct FVortexEddy
+	{
+		FVector C = FVector::ZeroVector;       // 涡核中心（世界 cm）
+		FVector Axis = FVector::RightVector;   // 涡轴（单位向量；≈车右向，涡丝横在车后）
+		float Gamma = 0.f;                     // 环量 Γ（cm²/s）
+		float CoreR = 60.f;                    // 当前涡核半径 r_c（cm）
+		float CoreR0 = 60.f;                   // 初始涡核半径
+		float Age = 0.f;                       // 年龄 s
+		float Life = 1.8f;                     // 寿命 s
+		FVector Carry = FVector::ZeroVector;   // 涡核随尾流/风漂移的速度 cm/s（指数衰减）
+		uint8 bActive = 0;                     // 1 = 槽位占用
 	};
 	// 粒子池接口：生成一团尘土烟（DustPool，返回该烟团指针供调用方写入分层/卷动参数，P35）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
 	FPuff* SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry = FVector::ZeroVector);
@@ -644,6 +664,13 @@ private:
 	void UpdateWheelSpray(float Dt);
 	void UpdateParticles(float Dt);
 	void UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt);
+	// ── P36 气动/流体力学尘烟：涡街采样 + 涡核发射/推进 ──
+	// SampleEddyFlow：求 P 点处所有活跃 Lamb-Oseen 涡的诱导速度（cm/s）并叠加切向速度量级到 OutSwirl（rad/s 量级，驱动广告牌翻滚）
+	FVector SampleEddyFlow(const FVector& P, float& OutSwirl) const;
+	// UpdateDustEddies：推进所有涡核（年龄/核半径扩张/环量耗散/尾流漂移/贴地约束）
+	void UpdateDustEddies(float Dt);
+	// EmitDustEddy：在某车轮接地点后方脱落一根横向涡管（参数由当前车速/油门决定）
+	void EmitDustEddy(class AFuelVehicle* V, int32 Wheel, float SpeedF, float PowF);
 	// P11: rally wheel dust trail — pooled soft puffs emitted from grounded rear wheels (rate = speed x drift/slip x surface)
 	// P11 拉力轮尘拖尾：由接地后轮按“车速 × 打滑/漂移 × 地表”的速率发射带透明度的柔边烟团 ──
 	void UpdateWheelDustTrails(float Dt);
@@ -689,6 +716,7 @@ private:
 	float WheelGrainAccum = 0.f;
 	int32 WheelGritWheel = 0;
 	int32 WheelGrainWheel = 0;
+	int32 WheelEddyWheel = 0; // P36 涡街发射的左右轮交替计数
 	float GritDustCooldown = 0.f;
 	// P26 sandstorm "sand stinging the lens": camera-space streak quads (FuelWorldScreenSand.cpp)
 	// P26 沙暴“沙粒吹打镜头”：相机空间条带四边形的状态（相对右/前/上坐标 RelR/RelF/RelU 及其速度，条带长 Len、半宽 Wid、bActive）
@@ -781,6 +809,10 @@ private:
 	TArray<FTransform> FlarePoolTransforms;
 	int32 DustCursor = 0;
 	int32 FlareCursor = 0;
+	// ── P36 流体力学涡街池（固定 96 槽环形复用）与发射累加器 ──
+	TArray<FVortexEddy> DustEddies;   // 活跃涡管池（UpdateDustEddies/SampleEddyFlow 用）
+	int32 EddyCursor = 0;             // 下一次复用的槽位
+	float EddyAccum = 0.f;            // 涡核发射速率累加器（满 1 发一根）
 
 	// ──【杂项】上一帧相机位置（判断相机移动/传送）、世界是否已构建完成、粒子累计时间、当前激活路线视图 ──
 	FVector LastCamPos = FVector::ZeroVector;

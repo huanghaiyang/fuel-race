@@ -149,6 +149,9 @@ void AFuelWorld::BuildPuffPools()
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), Sphere, MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
+	// ── P36 涡街池：96 槽 Lamb-Oseen 涡管（UpdateDustEddies / SampleEddyFlow / EmitDustEddy）──
+	DustEddies.SetNum(96);
+	EddyCursor = 0; EddyAccum = 0.f;
 	for (int32 I = 0; I < DustCount; ++I) DustPoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	for (int32 I = 0; I < FlareCount; ++I) FlarePoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	// P19: gravel-chunk pools (4 tumbling scanned-stone ISMs) + sand-grain streak pool (FuelWorldWheelSpray.cpp)
@@ -293,6 +296,7 @@ AFuelWorld::FPuff* AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& 
 	// ── P35 复位分层/卷动字段（槽位复用必须清零，否则旧团状态污染新团）──
 	P.RollC = FVector::ZeroVector; P.RollB = FVector::ForwardVector; P.RollR = 0.f; P.RollPhase = 0.f; P.RollW = 0.f;
 	P.Drift = FVector::ZeroVector; P.Buoy = 1.f; P.UpCap = 320.f; P.LitBias = 0.f; P.OpK = 1.f; P.bRoll = 0;
+	P.FlowTau = 0.34f; // P36 惯性弛豫时间默认值（调用方按层覆盖）
 	P.GRef = FVector(1e9f, 1e9f, 0.f); P.GZ = 0.f;
 	// P34: random tumble pose + ellipsoid proportions + seed so every puff is a differently shaped rolling billow
 	// ── P34：随机初始朝向 + 慢速翻滚轴 + 三轴椭球比例 + 湍流相位种子，让每团烟形状各异、边升边滚 ──
@@ -335,6 +339,120 @@ void AFuelWorld::SpawnBurst(const FVector& Pos, int32 Count, float Scale)
 }
 
 // ----------------------------------------------------------------------------
+// P36 流体力学工具：无散度 Curl 噪声（二维流函数 ψ 的旋度，∇·u ≡ 0 的不可压缩湍流）
+//   ψ(x,y) = S1·sin(a1)·cos(b1) + S2·sin(a2)·cos(b2)
+//   u = (∂ψ/∂y, −∂ψ/∂x, 0)
+//   主涡：k1 = 2π/420cm（波长 ~4.2m），相位随 t 演化 0.9/−0.7 rad/s，|u|max ≈ S1·k1 ≈ 330cm/s
+//   细涡：k2 = 2π/190cm（波长 ~1.9m），|u|max ≈ S2·k2 ≈ 172cm/s
+//   高度 z 进相位（×0.004/×0.007），不同高度的涡错开 → 尘云被拉成丝、绕成涡，而不是整块平移
+// ----------------------------------------------------------------------------
+static FVector FuelDustCurlNoise(const FVector& P, float T)
+{
+	const float K1 = 2.f * PI / 420.f, K2 = 2.f * PI / 190.f;
+	const float Pz = P.Z * 0.004f;
+	const float A1 = K1 * P.X + T * 0.9f + Pz;
+	const float B1 = K1 * P.Y - T * 0.7f;
+	const float A2 = K2 * P.X * 1.1f - T * 1.7f + Pz * 1.7f;
+	const float B2 = K2 * P.Y * 0.95f + T * 1.4f;
+	const float S1 = 22000.f, S2 = 5200.f;
+	const float Ux = -S1 * K1 * FMath::Sin(A1) * FMath::Sin(B1) - S2 * K2 * FMath::Sin(A2) * FMath::Sin(B2);
+	const float Uy = -S1 * K1 * FMath::Cos(A1) * FMath::Cos(B1) - S2 * K2 * FMath::Cos(A2) * FMath::Cos(B2);
+	return FVector(Ux, Uy, 0.f);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SampleEddyFlow
+// 作用：P36 Lamb-Oseen 涡街速度场——求 P 点处全部活跃涡管诱导出的速度（cm/s），并把切向量级累加到 OutSwirl。
+//   r = P − C；r_perp = r − Axis·(r·Axis)（到涡轴的垂直距离向量），d = |r_perp|；
+//   v_θ = Γ/(2πd) · (1 − e^{−d²/r_c²})   （d→0 线性为 0、d≫r_c 衰减为 1/d 势涡：真实粘性涡核）
+//   速度方向 = Axis × r_perp_hat（正 Γ 且 Axis≈车右向时：贴地向后、后缘上升、顶部向前 → 翻滚尘浪）
+//   4.5r_c 以外的远场忽略（势涡 1/d 已很弱，省算力）。
+// ----------------------------------------------------------------------------
+FVector AFuelWorld::SampleEddyFlow(const FVector& P, float& OutSwirl) const
+{
+	FVector V = FVector::ZeroVector;
+	OutSwirl = 0.f;
+	for (const FVortexEddy& E : DustEddies)
+	{
+		if (!E.bActive) continue;
+		const FVector R = P - E.C;
+		const float Ax = FVector::DotProduct(R, E.Axis);
+		const FVector Perp = R - E.Axis * Ax;
+		const float D2 = Perp.SizeSquared();
+		const float Rc2 = E.CoreR * E.CoreR;
+		if (D2 > Rc2 * 20.f) continue;
+		const float D = FMath::Sqrt(D2) + 1.f;
+		const float F = E.Gamma / (2.f * PI * D) * (1.f - FMath::Exp(-D2 / Rc2));
+		V += FVector::CrossProduct(E.Axis, Perp) * (F / D);
+		OutSwirl += F / 110.f; // 切向速度 330cm/s ≈ 3rad/s 的翻滚角速度量级
+	}
+	return V;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateDustEddies
+// 作用：推进涡街池（每帧一次，仅尘烟池）。
+//   Age 递增，超寿命失活；涡核半径随粘性扩散线性扩张 r_c = r_c0·(1 + 0.85·t/Life)；
+//   环量按湍流能量耗散指数衰减 Γ *= e^{−dt/0.95}；涡核中心被 Carry + 0.55×风 带走（Carry 自身 0.45/s 衰减）；
+//   涡核不低于“地形高 + 0.55×r_c”（贴地滚动的涡管压在地面上，不会掉进地里）。
+// ----------------------------------------------------------------------------
+void AFuelWorld::UpdateDustEddies(float Dt)
+{
+	const FVector WindV(CurWindX, CurWindY, 0.f);
+	for (FVortexEddy& E : DustEddies)
+	{
+		if (!E.bActive) continue;
+		E.Age += Dt;
+		if (E.Age >= E.Life) { E.bActive = 0; continue; }
+		const float T = E.Age / E.Life;
+		E.CoreR = E.CoreR0 * (1.f + 0.85f * T);
+		E.Gamma *= FMath::Exp(-Dt / 0.95f);
+		E.C += (E.Carry + WindV * 0.55f) * Dt;
+		E.Carry *= FMath::Exp(-0.45f * Dt);
+		const float Gz = FFuelTerrain::HeightCm(E.C.X, E.C.Y);
+		const float Fz = Gz + E.CoreR * 0.55f;
+		if (E.C.Z < Fz) E.C.Z = Fz;
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::EmitDustEddy
+// 作用：在车轮接地点后方脱落一根横向涡管（Lamb-Oseen 涡丝）：
+//   - 涡轴 ≈ 车右向（±14° 随机偏航），即涡丝横在车后；
+//   - 初始核半径 r_c0 = 42..88cm × (0.85 + 0.30·SpeedF)；
+//   - 核处切向速度 Vt = clamp(车速×10..20% + 120, 180, 620) × (0.85 + 0.35·PowF)；
+//   - 环量 Γ = 2π·r_c·Vt / 0.64（Lamb-Oseen 在 d≈1.12r_c 处峰值速度 = 0.64·Γ/(2πr_c)）；
+//   - 中心位于接地点后 0..40cm、上方 0.85·r_c；Carry = 车速×(0.28..0.46) + 风×0.35（涡管随尾流后移逐渐减速）。
+//   12% 概率反向（负 Γ）产生少量反向小涡，让流场不呆板。
+// ----------------------------------------------------------------------------
+void AFuelWorld::EmitDustEddy(AFuelVehicle* V, int32 Wheel, float SpeedF, float PowF)
+{
+	if (!V || DustEddies.Num() == 0) return;
+	FVortexEddy& E = DustEddies[EddyCursor % DustEddies.Num()];
+	EddyCursor = (EddyCursor + 1) % DustEddies.Num();
+	const FVector C = V->GetWheelContactWorld(Wheel);
+	const FVector Right = V->GetRight2D();
+	const FVector Fwd = V->GetForward2D();
+	const FVector Vcm = V->GetVelocityM() * 100.f;
+	const float CarSpd = Vcm.Size();
+	const float R0 = FMath::FRandRange(50.f, 105.f) * (0.85f + 0.30f * SpeedF);
+	const float Vt = FMath::Clamp(CarSpd * FMath::FRandRange(0.12f, 0.22f) + 140.f, 200.f, 680.f) * (0.85f + 0.35f * PowF);
+	const float Sign = (FMath::FRand() < 0.12f) ? -1.f : 1.f;
+	E.C = C + FVector(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f), R0 * 0.85f) - Fwd * FMath::FRandRange(0.f, 40.f);
+	{
+		const float Gz = FFuelTerrain::HeightCm(E.C.X, E.C.Y);
+		if (E.C.Z < Gz + R0 * 0.55f) E.C.Z = Gz + R0 * 0.55f;
+	}
+	const float Yaw = FMath::DegreesToRadians(FMath::FRandRange(-1.f, 1.f) * 14.f);
+	E.Axis = (-Fwd * FMath::Sin(Yaw) + Right * FMath::Cos(Yaw)).GetSafeNormal();
+	E.CoreR0 = R0; E.CoreR = R0;
+	E.Gamma = Sign * 2.f * PI * R0 * Vt / 0.64f;
+	E.Age = 0.f; E.Life = FMath::FRandRange(1.5f, 2.3f);
+	E.Carry = Vcm * FMath::FRandRange(0.28f, 0.46f) + FVector(CurWindX, CurWindY, 0.f) * 0.35f;
+	E.bActive = 1;
+}
+
+// ----------------------------------------------------------------------------
 // 函数：AFuelWorld::UpdatePuffPool
 // 作用：推进尘烟池或信号弹池并写回 ISM：非活跃/寿命到期的粒子移到 z=-50000cm 隐藏；活跃粒子 aging、位置积分、
 //   速度按 exp(-1.15Dt) 衰减；P26 热浮力随风力变化（无风仅 8cm/s²、大风 70cm/s²），且风力 <0.30 时限制上升速度
@@ -346,6 +464,8 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 {
 	if (!ISM || Pool.Num() == 0) return;
 	TArray<FTransform>& Xf = (&Pool == &DustPool) ? DustPoolTransforms : FlarePoolTransforms;
+	// ── P36 先推进涡街（尘烟池）：涡核老化/核半径扩张/环量耗散/尾流漂移/贴地约束 ──
+	if (&Pool == &DustPool) UpdateDustEddies(Dt);
 	for (int32 I = 0; I < Pool.Num(); ++I)
 	{
 		FPuff& P = Pool[I];
@@ -367,45 +487,27 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		const float WindK = FMath::Clamp(FMath::Sqrt(CurWindX * CurWindX + CurWindY * CurWindY) / 900.f, 0.f, 1.f);
 		if (bDustPool)
 		{
-			// ── P34 湍流卷吸：以年龄+种子驱动的正弦加速度，让相邻烟团互相掺混、左右摆动、边升边滚 ──
-			const float Ph = P.Seed * 6.2831853f;
-			const float Sw = 140.f;
-			P.Vel.X += (FMath::Sin(P.Age * 3.1f + Ph) + 0.45f * FMath::Sin(P.Age * 5.3f + Ph * 2.7f)) * Sw * Dt;
-			P.Vel.Y += (FMath::Cos(P.Age * 2.7f + Ph * 1.7f) + 0.45f * FMath::Cos(P.Age * 4.6f + Ph * 3.1f)) * Sw * Dt;
-			P.Vel.Z += FMath::Sin(P.Age * 2.4f + Ph * 2.3f) * 42.f * Dt;
-			const float Tt = P.Age / P.Life;
-			if (P.bRoll)
-			{
-				// ── P35 中层翻卷：轨道卷动（像翻涌的浪头/滚滚尘卷）——
-				//   轨道平面由 RollB（水平后抛方向）与世界上方向张成；Pos = RollC + (cosφ·RollB + sinφ·Up)·R。
-				//   φ 递增时：贴地处向后 → 后方抬升 → 顶部翻向前方 → 前侧下沉（破浪卷曲方向），
-				//   中心 RollC 由 Carry（尾流携带）+ Drift（横向铺展）+ 风 缓慢漂移，半径随年龄扩张 55%（越滚越大）。──
-				P.RollC += (P.Carry + P.Drift + FVector(CurWindX, CurWindY, 0.f) * 0.22f) * Dt;
-				P.Carry *= FMath::Exp(-0.10f * Dt);
-				P.Drift *= FMath::Exp(-0.45f * Dt);
-				P.RollPhase += P.RollW * Dt;
-				// 半径扩张 + 轻微呼吸（让轨道不完全规整，读成湍流卷动而不是机械圆周）
-				const float RR = P.RollR * (1.f + 0.55f * Tt) * (1.f + 0.10f * FMath::Sin(P.Age * 4.3f + Ph));
-				P.Pos = P.RollC + (P.RollB * FMath::Cos(P.RollPhase) + FVector::UpVector * FMath::Sin(P.RollPhase)) * RR;
-				// 轨道团速度只用于诊断/湍流项，避免与轨道位置打架
-				P.Vel = FVector::ZeroVector;
-			}
-			else
-			{
-				// ── P34u 抛射“加力段”：出轮后头 0.09s 内沿当前相对速度方向再加速度（轮胎把沙尘甩出去的二次加速），
-				//    随后按 1.45/s 的阻力衰减 → 甩出有冲劲、到顶点后自然失速散开 ──
-				if (P.Age < 0.09f)
-				{
-					const float VS = P.Vel.Size();
-					if (VS > 1.f) P.Vel += (P.Vel / VS) * (1400.f * Dt);
-				}
-				// ── P34u/P35 双分量运动：Carry = 车速尾流携带（30..48% 车速、0.10/s 缓慢衰减）；Drift = 贴地横向铺展（0.55/s 衰减，
-				//    底层尘墙沿地面向左右/后方弥漫）；Vel = 相对抛射速度（1.45/s 阻力快速衰减）──
-				P.Carry *= FMath::Exp(-0.10f * Dt);
-				P.Drift *= FMath::Exp(-0.55f * Dt);
-				P.Vel *= FMath::Exp(-1.45f * Dt);
-				P.Pos += (P.Carry + P.Vel + P.Drift) * Dt;
-			}
+			// ══ P36 气动/流体力学尘团 ══（取代 P35 的“人为轨道 + 分量衰减”模型）
+			//   把每团尘当作惯性颗粒（dust as inertial particle），不自己带轨道，只被真实流场 u 用曳力拖着走：
+			//     dv/dt = (u − v)/τ + 浮力        （Stokes 曳力线性化：松弛时间 τ = FlowTau）
+			//   流场 u = 环境风×0.85 + 尾流 Carry（车速携带、0.22/s 衰减） + Lamb-Oseen 涡街 EddyV + 无散度 Curl 湍流 CurlV
+			//   → 贴地尘墙被涡街底部向后拖、后缘被上升气流卷起、顶部被向前推回：真实的“翻滚尘浪”；
+			//   → Curl 湍流满足 ∇·u=0（流函数旋度），尘云会像真实烟羽一样被拉成丝、绕成涡，而不是各自乱飘。
+			float Swirl = 0.f;
+			const FVector EddyV = SampleEddyFlow(P.Pos, Swirl);
+			const FVector CurlV = FuelDustCurlNoise(P.Pos, ParticleTime);
+			const FVector FlowV = FVector(CurWindX * 0.85f, CurWindY * 0.85f, 0.f) + P.Carry + EddyV + CurlV;
+			const float K = 1.f - FMath::Exp(-Dt / FMath::Max(0.05f, P.FlowTau));
+			// 竖直方向弛豫更慢（τ_z = 2·τ，下限 0.28s）：尘团被轮胎向上甩出后靠惯性继续爬升，曳力主要耗散水平相对速度
+			// （否则 Up 初速在 0.3s 内就被抹平，尘云整团压回地面 → p36 首拍只剩贴地暗条的根因）
+			const float Kz = 1.f - FMath::Exp(-Dt / FMath::Max(0.28f, P.FlowTau * 2.0f));
+			P.Vel.X += (FlowV.X - P.Vel.X) * K;
+			P.Vel.Y += (FlowV.Y - P.Vel.Y) * K;
+			P.Vel.Z += (FlowV.Z - P.Vel.Z) * Kz;
+			P.Carry *= FMath::Exp(-0.22f * Dt);
+			P.Pos += P.Vel * Dt;
+			// 广告牌翻滚由当地涡量驱动（涡街切向速度量级 Swirl + 自身随机自转）：涡越强、翻卷越快
+			P.RollPhase += (Swirl * 1.35f + P.SpinRate * 0.22f) * Dt;
 		}
 		else
 		{
@@ -447,9 +549,10 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		}
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
 		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
-		// ── 近相机淡出距离：尘烟池 300→70cm，信号弹池 750→180cm ──
-		const float FadeStart = bDustPool ? 300.f : 750.f;
-		const float FadeEnd = bDustPool ? 70.f : 180.f;
+		// ── P36b 近相机淡出距离：尘烟池 300→190cm（FadeEnd 70→50）：追尾相机离车 ~5..7m，原先 3m 内淡出会把“车后 2..3m 的尘墙”整段抹掉，
+	//    只剩低矮地表尘条；收紧后最近的翻卷尘团也能入画（仅在贴脸 0.5m 内才缩没，不会糊满镜头）──
+		const float FadeStart = bDustPool ? 190.f : 750.f;
+		const float FadeEnd = bDustPool ? 50.f : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		// ── 末段淡出：寿命最后 30% 平滑缩到 0（smoothstep），避免大烟团突然消失 ──
@@ -470,11 +573,9 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			FVector XHint = FVector::CrossProduct(FVector::UpVector, ToCam);
 			if (XHint.SizeSquared() < 1e-6f) XHint = FVector(1.f, 0.f, 0.f);
 			const FQuat Face = FRotationMatrix::MakeFromZX(ToCam, XHint).ToQuat();
-			// ── P35 广告牌滚转：普通团保持 ±0.70 的轻微摆动；卷动轨道团的滚转角跟随轨道相位（φ×0.75，不钳制），
-			//    sprite 内部的花椰菜纹理随团一起翻卷 → 肉眼可见“卷动”而不只是平移 ──
-			const float Roll = P.bRoll
-				? ((P.Seed * 2.f - 1.f) * 0.40f + P.RollPhase * 0.75f + P.SpinRate * P.Age * 0.20f)
-				: FMath::Clamp((P.Seed * 2.f - 1.f) * 0.40f + P.SpinRate * P.Age * 0.30f, -0.70f, 0.70f);
+			// ── P36 广告牌滚转：RollPhase 由当地涡量（SampleEddyFlow 的切向速度量级）逐帧积分，被涡街卷着的尘团
+			//    连 sprite 内部的花椰菜纹理一起翻滚；积分值钳制在 ±2.6rad，避免长时间原地打转 ──
+			const float Roll = (P.Seed * 2.f - 1.f) * 0.40f + FMath::Clamp(P.RollPhase, -2.6f, 2.6f) * 0.75f;
 			const FQuat Q = Face * FQuat(FVector(0.f, 0.f, 1.f), Roll);
 			Xf[I] = FTransform(Q, P.Pos, FVector(S * P.Aspect.X, S * P.Aspect.Y, 1.f));
 			// ── P35 写入每实例自定义数据：[0]=明暗偏移（0.5 为中性；底层尘墙 <0.5 更暗、顶层絮团 >0.5 更亮），
@@ -520,9 +621,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };
 	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
 	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
-	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float Inten; float Size; };
+	// P36：每车再加一个涡街发射率 EddyRate（Lamb-Oseen 横向涡管，颗/秒）
+	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float Inten; float Size; };
 	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
-	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f;
+	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f;
 	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
 	{
 		AFuelVehicle* V = *It;
@@ -555,8 +657,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── P35 粒子效果增强：砾石与沙粒发射速率各抬约 35%（云内飞石/沙粒条带更密），由 FuelWorldWheelSpray.cpp 发射 ──
 		const float GritRate = (22.f + 76.f * SpeedF + 40.f * SlipF + 54.f * PowF) * CarK;
 		const float GrainRate = (150.f + 560.f * SpeedF + 240.f * SlipF + 230.f * PowF) * CarK;
-		Trail.Add({ V, Rate, GritRate, GrainRate, Inten, SizeK });
-		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate;
+		// ── P36d 涡街发射率：每秒脱落 6..19 根涡管（随速度/油门增强，p36 的 4..13 太稀 → 涡街连不成片），寿命 1.5..2.3s → 满速同时活跃 ~30 根 ──
+		const float EddyRate = (6.f + 9.f * SpeedF + 4.f * PowF) * CarK;
+		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, Inten, SizeK });
+		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate;
 	}
 	// QA diag (`FR_DUST_LOG=1`): how many cars emit, emission budget and live puffs.
 	{
@@ -579,18 +683,22 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			}
 		}
 	}
-	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; return; }
+	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; EddyAccum = 0.f; return; }
 
-	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains)
-	// ── 按指定层的发射速率加权随机挑选一台车 ──
-	auto PickTrail = [&Trail](int32 Layer) -> const FTrailVeh&
+	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains, 3 = vortex eddies)
+	// ── 按指定层的发射速率加权随机挑选一台车（P36 增加第 3 层：涡街）──
+	auto LayerRate = [](const FTrailVeh& T, int32 Layer) -> float
+	{
+		return (Layer == 0) ? T.Rate : (Layer == 1) ? T.GritRate : (Layer == 2) ? T.GrainRate : T.EddyRate;
+	};
+	auto PickTrail = [&Trail, &LayerRate](int32 Layer) -> const FTrailVeh&
 	{
 		float Total = 0.f;
-		for (int32 I = 0; I < Trail.Num(); ++I) Total += (Layer == 0) ? Trail[I].Rate : (Layer == 1) ? Trail[I].GritRate : Trail[I].GrainRate;
+		for (int32 I = 0; I < Trail.Num(); ++I) Total += LayerRate(Trail[I], Layer);
 		float Pick = FMath::FRand() * Total;
 		for (int32 I = 0; I < Trail.Num(); ++I)
 		{
-			Pick -= (Layer == 0) ? Trail[I].Rate : (Layer == 1) ? Trail[I].GritRate : Trail[I].GrainRate;
+			Pick -= LayerRate(Trail[I], Layer);
 			if (Pick <= 0.f) return Trail[I];
 		}
 		return Trail.Last();
@@ -631,7 +739,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── P35 层配比：0..0.30 底层尘墙（贴地浓密暗核）/ 0.30..0.70 中层翻卷（轨道卷动）/ 0.70..1.0 顶层受光絮团（亮金云顶）──
 		//    （p35 首拍底层占比 42% 且过暗 → 整团读成一块深褐色平地；改为 30% 并把中层翻卷提到 40%、顶层 30%）
 		const float TierR = FMath::FRand();
-		const int32 Tier = (TierR < 0.30f) ? 0 : (TierR < 0.70f) ? 1 : 2;
+		const int32 Tier = (TierR < 0.25f) ? 0 : (TierR < 0.75f) ? 1 : 2;
 		const float CarSpeed = Vcm.Size();
 		const FVector WindV(CurWindX, CurWindY, 0.f);
 		// ── 后抛主方向：绕车正后方 ±(10°+12°·侧滑) 扇散 ──
@@ -641,99 +749,88 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		float Buoy = 1.f, LitBias = 0.f, OpK = 1.f, UpCap = 320.f, CarryK = 0.40f;
 		float BackMulA = 0.30f, BackMulB = 0.62f, BackAddA = 90.f, BackAddB = 300.f;
 		float DriftSide = 0.f, DriftBack = 0.f;
-		bool bRoll = false;
-		float RollR = 0.f, RollW = 0.f, RollPhase = 0.f;
+		// ── P36 惯性弛豫时间 τ：底层重尘团 0.42（跟流慢、沿地面拖行）/ 中层 0.30（被涡街卷着翻）/ 顶层轻絮 0.52（弹道更远、受浮力高扬）──
+		float FlowTau = 0.34f;
 		if (Tier == 0)
 		{
-			// ── 底层尘墙：大团、长命、几乎不上升（上抛 15..95cm/s、浮力 0.10）→ 沿地面向两侧/后方漫开成浓密暗色尘墙（贴地）──
+			// ── 底层尘墙：大团、长命、低浮力 → 一出生就被涡街贴地气流（向后 200..500cm/s）沿地面拖走，形成浓密暗色尘墙 ──
 			StartSz = FMath::FRandRange(22.f, 40.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(2.0f, 2.6f);
-			// P35e：底层寿命 1.5..2.4 → 1.2..1.95s（更高发射速率下控制活跃总数不把 4200 池顶满）
 			Life = FMath::FRandRange(1.20f, 1.95f) * (0.85f + 0.30f * SpeedF);
-			// Lift 加 0..70cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
-			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 70.f);
-			UpLo = 15.f; UpHi = 95.f;
+			// Lift 加 0..60cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
+			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 60.f);
+			UpLo = 10.f; UpHi = 70.f;
 			SideFanAmp = 90.f + 140.f * SlipF;
 			SideOff = FMath::FRandRange(-70.f, 70.f);
 			JitR = 34.f;
 			CarryK = FMath::FRandRange(0.30f, 0.48f);
 			BackMulA = 0.22f; BackMulB = 0.48f; BackAddA = 50.f; BackAddB = 180.f;
-			DriftSide = 80.f + 140.f * SlipF; DriftBack = 60.f;
-			// P35c：p35d 整体发白 → 底层 bias 0.0→−0.02（暗赭暗核，保留细节不压死）、厚 1.15、UpCap 55 贴地
-			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.02f; OpK = 1.15f;
-			// 30% 底层团带慢速“滚地卷动”（大半径、慢角速度）→ 整道尘墙缓缓翻涌而不是静止堆着
-			if (FMath::FRand() < 0.30f)
-			{
-				bRoll = true;
-				RollR = FMath::FRandRange(45.f, 110.f) * (0.85f + 0.30f * SpeedF);
-				RollW = (FMath::FRand() < 0.72f ? 1.f : -1.f) * FMath::FRandRange(0.45f, 0.95f);
-				RollPhase = -PI * 0.5f + FMath::FRandRange(-0.9f, 0.9f);
-			}
+			DriftSide = 70.f + 120.f * SlipF; DriftBack = 50.f;
+			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.02f; OpK = 1.15f; FlowTau = 0.42f;
 		}
 		else if (Tier == 1)
 		{
-			// ── 中层翻卷：固定走“轨道卷动”——半径 32..78cm、角速度 1.30..2.60rad/s 的浪卷（贴地→后→上→前），
-			//    中心随 Carry 后移 + Drift 横向铺开，半径随年龄扩张 55% → 一团团翻卷上升的尘浪（层次中段、暖金褐）──
+			// ── 中层翻卷：中等团、τ 最小（最跟流）→ 被车轮后方脱落的涡管（涡核在 0.6..1.5m 高）带着公转翻卷；
+			//    涡街贴地向后→后缘上升→顶部向前，尘团自然绕涡核滚成浪头，配合 Swirl 驱动的 sprite 翻滚 ──
 			StartSz = FMath::FRandRange(16.f, 34.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.90f, 2.30f);
-			Life = FMath::FRandRange(0.85f, 1.35f) * (0.85f + 0.30f * SpeedF);
-			Lift = 0.f; UpLo = 0.f; UpHi = 0.f;
-			SideFanAmp = 0.f; SideOff = 0.f; JitR = 28.f;
+			EndSz = StartSz * FMath::FRandRange(2.0f, 2.5f);
+			Life = FMath::FRandRange(1.00f, 1.50f) * (0.85f + 0.30f * SpeedF);
+			Lift = StartSz * 0.45f + FMath::FRandRange(6.f, 52.f);
+			UpLo = 240.f; UpHi = 500.f;
+			SideFanAmp = 65.f + 95.f * SlipF;
+			SideOff = FMath::FRandRange(-40.f, 40.f);
+			JitR = 30.f;
 			CarryK = FMath::FRandRange(0.30f, 0.50f);
-			DriftSide = 80.f + 120.f * SlipF; DriftBack = 120.f;
-			// P35c：中层处在轨道中段（下半圈暗褐、上半圈受光金褐，一团之内自带明暗渐变），轨道 40..95cm（顶缘 1.2..2.9m），UpCap=0 全靠轨道运动
-			Buoy = 0.35f; UpCap = 0.f; LitBias = 0.02f; OpK = 1.00f;
-			bRoll = true;
-			RollR = FMath::FRandRange(40.f, 95.f) * (0.82f + 0.32f * SpeedF);
-			RollW = (FMath::FRand() < 0.72f ? 1.f : -1.f) * FMath::FRandRange(1.30f, 2.60f);
-			RollPhase = -PI * 0.5f + FMath::FRandRange(-1.1f, 1.1f);
+			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 60.f; BackAddB = 220.f;
+			DriftSide = 70.f + 110.f * SlipF; DriftBack = 80.f;
+			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.02f; OpK = 1.00f; FlowTau = 0.30f;
 		}
 		else
 		{
-			// ── 顶层受光絮团：向上飘（420..900cm/s、浮力 1.0、UpCap 700 → 可升到 4..5.5m）收到阳光 → 金亮云顶与飞散絮边 ──
+			// ── 顶层受光絮团：小团、轻（τ 0.52，初速高）→ 弹道冲到 3..5m 高处被阳光照亮成暖金云顶，再被风剪切成絮状飞散 ──
 			StartSz = FMath::FRandRange(12.f, 26.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(1.60f, 2.00f);
-			Life = FMath::FRandRange(0.60f, 1.05f) * (0.85f + 0.30f * SpeedF);
+			Life = FMath::FRandRange(0.65f, 1.10f) * (0.85f + 0.30f * SpeedF);
 			Lift = StartSz * 0.42f + 2.f;
-			UpLo = 420.f; UpHi = 900.f;
+			UpLo = 500.f; UpHi = 1020.f;
 			SideFanAmp = 85.f + 130.f * SlipF;
 			SideOff = FMath::FRandRange(-55.f, 55.f);
 			JitR = 30.f;
 			CarryK = FMath::FRandRange(0.32f, 0.52f);
 			BackMulA = 0.28f; BackMulB = 0.60f; BackAddA = 90.f; BackAddB = 300.f;
 			DriftSide = 90.f + 130.f * SlipF; DriftBack = 60.f;
-			// P35c：顶层絮团 bias +0.08（受光暖金云顶，不是过曝奶白）、不透明度 0.80、UpCap 560 → 在暗色底层/中层之上形成清晰第三层
-			Buoy = 1.0f; UpCap = 700.f; LitBias = 0.08f; OpK = 0.80f;
+			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.05f; OpK = 0.80f; FlowTau = 0.52f;
 		}
 		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
-		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（不再 1:1 跟车飘）；Drift = 贴地横向/后向铺展速度（UpdatePuffPool 中 0.55/s 衰减）──
+		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（尾流携带速度，0.22/s 衰减）；Drift 直接叠进初速度（贴地横向/后向铺展的甩出分量）──
 		const FVector Carry = Vcm * CarryK + WindV * 0.24f;
 		const FVector Drift = Right2D * (FMath::FRandRange(-1.f, 1.f) * DriftSide) + BackDir * (FMath::FRandRange(0.30f, 1.f) * DriftBack) + Right2D * SideOff;
-		FPuff* NewP = nullptr;
-		if (bRoll)
-		{
-			// ── 轨道卷动团：RollC 置于接地点上方 R+3cm（轨道底缘贴地），出生相位在轨道底部附近 → 刚出轮就贴地滚起来；
-			//    位置由 UpdatePuffPool 每帧按 RollC + (cosφ·RollB + sinφ·Up)·R 计算 ──
-			const FVector RollC = C + Jit + FVector(0.f, 0.f, RollR + 3.f);
-			const FVector SpawnPos = RollC + (BackDir * FMath::Cos(RollPhase) + FVector::UpVector * FMath::Sin(RollPhase)) * RollR;
-			NewP = SpawnDustPuff(SpawnPos, FVector::ZeroVector, Life, StartSz, EndSz, Carry);
-			if (NewP) { NewP->bRoll = 1; NewP->RollC = RollC; NewP->RollB = BackDir; NewP->RollR = RollR; NewP->RollPhase = RollPhase; NewP->RollW = RollW; }
-		}
-		else
-		{
-			// ── 自由弹道团（底层尘墙 / 顶层絮团）：后抛 BackDir×BackSpd + 侧滑/扇散 + 上抛；
-			//    出轮后 0.09s 内 1400cm/s² 加力段（UpdatePuffPool），之后 1.45/s 阻力衰减，靠 Carry+Drift 沿地面铺开 ──
-			const float BackSpd = CarSpeed * FMath::FRandRange(BackMulA, BackMulB) + FMath::FRandRange(BackAddA, BackAddB);
-			const float SideFan = FMath::FRandRange(-1.f, 1.f) * SideFanAmp;
-			const float UpSpd = FMath::FRandRange(UpLo, UpHi) * (0.75f + 0.40f * SpeedF + 0.30f * SlipF);
-			const FVector PuffVel = BackDir * BackSpd + Right2D * (LatV * 0.30f + SideFan) + FVector(FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(-60.f, 60.f), UpSpd);
-			NewP = SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
-		}
+		// ── 后抛/上抛初速分量：BackSpd 沿 BackDir 向后甩出；SideFan 侧向扇散；UpSpd 竖向抛起（随速度/侧滑放大）──
+		const float BackSpd = CarSpeed * FMath::FRandRange(BackMulA, BackMulB) + FMath::FRandRange(BackAddA, BackAddB);
+		const float SideFan = FMath::FRandRange(-1.f, 1.f) * SideFanAmp;
+		const float UpSpd = FMath::FRandRange(UpLo, UpHi) * (0.75f + 0.40f * SpeedF + 0.30f * SlipF);
+		// ── 统一初速：世界系初速 = Carry（尾流携带的前向分量）+ 车轮向后甩出 BackDir×BackSpd + 侧滑/扇散 + Drift + 上抛；
+		//   之后交给惯性颗粒模型（曳力弛豫到流场 + 涡街 + 无散度湍流）。若不含 Carry，尘团出生瞬间相对流场落后 ~10m/s 会被甩得过快过散
+		const FVector PuffVel = Carry + BackDir * BackSpd + Right2D * (LatV * 0.30f + SideFan) + Drift
+			+ FVector(FMath::FRandRange(-50.f, 50.f), FMath::FRandRange(-50.f, 50.f), UpSpd);
+		FPuff* NewP = SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
 		if (NewP)
 		{
-			// ── 分层着色/厚薄参数：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）──
-			NewP->Drift = Drift; NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->LitBias = LitBias; NewP->OpK = OpK;
+			// ── 分层着色/厚薄参数 + P36 惯性弛豫时间：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）──
+			NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->LitBias = LitBias; NewP->OpK = OpK; NewP->FlowTau = FlowTau;
 		}
+	}
+
+	// ---- P36 layer 0（涡街）：在车轮接地点后方脱落 Lamb-Oseen 横向涡管（每根寿命 1.3..2.1s，池 96 槽） ----
+	EddyAccum = FMath::Min(EddyAccum + TotalEddy * Dt * VehFx, 4.f);
+	while (EddyAccum >= 1.f)
+	{
+		EddyAccum -= 1.f;
+		const FTrailVeh& E = PickTrail(3);
+		AFuelVehicle* V = E.V;
+		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
+		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
+		EmitDustEddy(V, PickWheel(V, WheelEddyWheel), SpeedF, PowF);
 	}
 
 	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
