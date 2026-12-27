@@ -148,7 +148,7 @@ public:
 	float GetSecondFogDensity() const { return CurSecondFogFinal; }
 
 	// 粒子池接口：生成一团尘土烟（DustPool）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
-	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
+	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry = FVector::ZeroVector);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	// 在 Pos 处一次性生成 Count 个尘烟粒子（尺寸按 Scale 缩放），用于撞击/落地/爆发效果
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
@@ -399,6 +399,13 @@ private:
 		float StartSize = 100.f;
 		float EndSize = 300.f;
 		bool bActive = false;
+		// ── P34：伪体积翻滚尘团（仅尘烟池使用；信号弹池保持默认值=不旋转/正球）──
+		FQuat Rot = FQuat::Identity;                 // 当前翻滚姿态（随机初始朝向 + 慢速自转）
+		FVector SpinAxis = FVector::UpVector;        // 自转轴（世界空间，单位向量）
+		float SpinRate = 0.f;                        // 自转角速度 rad/s
+		FVector Aspect = FVector::OneVector;         // 三轴椭球比例（打破千篇一律的正球轮廓）
+		float Seed = 0.f;                            // 随机种子（湍流摆动相位）
+		FVector Carry = FVector::ZeroVector;         // 气流携带速度（继承车速的尾流分量，缓慢衰减，让尘云跟着车尾翻卷而不是立刻被甩在身后）
 	};
 
 	// P19 wheel roostertail particles (FuelWorldWheelSpray.cpp) ------------------------------------------------

@@ -131,8 +131,8 @@ void AFuelWorld::BuildPuffPools()
 		return ISM;
 	};
 
-	// ── 池容量：尘烟 880 个、信号弹烟雾 144 个 ──
-	const int32 DustCount = 880, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
+	// ── 池容量：尘烟 1400 个（P34 放大加密体积云：更大的烟团 + 更长寿命需要更多槽位）、信号弹烟雾 144 个 ──
+	const int32 DustCount = 1400, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
 	// P19: 384 -> 512 -> 640 so the denser roostertail plume + gravel impact puffs never starve each other
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
 	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
@@ -274,12 +274,24 @@ void AFuelWorld::UpdateParticles(float Dt)
 // 作用：从尘烟池按循环游标 DustCursor 取下一个槽位并覆盖为新的活跃粒子（位置/初速度/寿命/起始与终止尺寸）。
 // 说明：池满时直接覆盖最旧的粒子（环形缓冲），保证发射永不失败、无动态分配。
 // ----------------------------------------------------------------------------
-void AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm)
+void AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry)
 {
 	if (DustPool.Num() == 0) return;
 	FPuff& P = DustPool[DustCursor % DustPool.Num()];
 	DustCursor = (DustCursor + 1) % DustPool.Num();
 	P.Pos = Pos; P.Vel = Vel; P.Age = 0.f; P.Life = Life; P.StartSize = StartSizeCm; P.EndSize = EndSizeCm; P.bActive = true;
+	P.Carry = Carry;
+	// P34: random tumble pose + ellipsoid proportions + seed so every puff is a differently shaped rolling billow
+	// ── P34：随机初始朝向 + 慢速翻滚轴 + 三轴椭球比例 + 湍流相位种子，让每团烟形状各异、边升边滚 ──
+	const FVector RA(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-0.6f, 0.6f));
+	P.Rot = FQuat(RA.GetSafeNormal(), FMath::FRandRange(0.f, 2.f * PI));
+	if (RA.IsNearlyZero()) P.Rot = FQuat::Identity;
+	P.SpinAxis = FVector(FMath::FRandRange(-0.7f, 0.7f), FMath::FRandRange(-0.7f, 0.7f), 1.f).GetSafeNormal();
+	P.SpinRate = FMath::FRandRange(-0.55f, 0.55f);
+	// ── P34e 近球形椭球比例（0.92..1.14 / 0.88..1.08 / 0.82..1.02）：避免随机翻滚把扁平椭球侧过来读成“薄片/条带” ──
+	const float AX = FMath::FRandRange(0.92f, 1.14f), AY = FMath::FRandRange(0.88f, 1.08f), AZ = FMath::FRandRange(0.82f, 1.02f);
+	P.Aspect = FVector(AX, AY, AZ);
+	P.Seed = FMath::FRand();
 }
 
 // 信号弹烟雾池生成：同上，按 FlareCursor 环形覆盖（带发光色的细高烟雾柱）
@@ -335,30 +347,81 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Xf[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 			continue;
 		}
-		P.Pos += P.Vel * Dt;
-		// ── 空气阻力衰减速度 ──
-		P.Vel *= FMath::Exp(-1.15f * Dt);
+		// 判空已在上方完成，这里确定当前池类型（尘烟池启用 P34 翻滚/湍流/贴地约束）
+		const bool bDustPool = (&Pool == &DustPool);
+		const float WindK = FMath::Clamp(FMath::Sqrt(CurWindX * CurWindX + CurWindY * CurWindY) / 900.f, 0.f, 1.f);
+		if (bDustPool)
+		{
+			// ── P34 湍流卷吸：以年龄+种子驱动的正弦加速度，让相邻烟团互相掺混、左右摆动、边升边滚 ──
+			const float Ph = P.Seed * 6.2831853f;
+			const float Sw = 140.f;
+			P.Vel.X += (FMath::Sin(P.Age * 3.1f + Ph) + 0.45f * FMath::Sin(P.Age * 5.3f + Ph * 2.7f)) * Sw * Dt;
+			P.Vel.Y += (FMath::Cos(P.Age * 2.7f + Ph * 1.7f) + 0.45f * FMath::Cos(P.Age * 4.6f + Ph * 3.1f)) * Sw * Dt;
+			P.Vel.Z += FMath::Sin(P.Age * 2.4f + Ph * 2.3f) * 42.f * Dt;
+		}
+		if (bDustPool)
+		{
+			// ── P34 双分量运动：Carry = 车速尾流携带（衰减很慢 0.10/s，让尘云跟着车尾翻卷而不是被立刻甩出画面）；
+			//    Vel = 相对抛射速度（阻力 1.70 快速衰减，向后/向上的颗粒很快被空气拖住，悬停在车后）──
+			P.Carry *= FMath::Exp(-0.10f * Dt);
+			P.Vel *= FMath::Exp(-1.45f * Dt);
+			P.Pos += (P.Carry + P.Vel) * Dt;
+		}
+		else
+		{
+			P.Pos += P.Vel * Dt;
+			P.Vel *= FMath::Exp(-1.15f * Dt);
+		}
 		// P26 ("无风的情况下不要扬太高"): thermal lift follows the wind — calm air barely lifts the plume (10 cm/s²
 		// vs 70), and with no wind the upward speed is capped while the puff still lingers low over the ground.
 		// ── P26 热浮力随风力：WindK = 风速/9m/s（0..1），加速度 8 + 62×WindK cm/s²（无风时几乎不上升）──
-		const float WindK = FMath::Clamp(FMath::Sqrt(CurWindX * CurWindX + CurWindY * CurWindY) / 900.f, 0.f, 1.f);
 		P.Vel.Z += (8.f + 62.f * WindK) * Dt;
-		// ── 微风/无风时钳制上升速度（0 风上限 50cm/s，随风力升到 230cm/s），烟团保持低矮贴近地面 ──
-		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(50.f, 230.f, WindK / 0.30f));
+		// ── 微风/无风时钳制上升速度（0 风上限 60cm/s，随风力升到 250cm/s），烟团保持低矮贴近地面 ──
+		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(60.f, 250.f, WindK / 0.30f));
 		const float T = P.Age / P.Life;
-		float Size = FMath::Lerp(P.StartSize, P.EndSize, FMath::Sqrt(T)) * 0.78f;
+		// ── P34 尺寸曲线：1-(1-T)^1.9，出生后迅速膨大再趋缓（云团主体快速成形，尾段缓慢摊开）──
+		const float Grow = 1.f - FMath::Pow(1.f - T, 1.9f);
+		float Size = FMath::Lerp(P.StartSize, P.EndSize, Grow);
+		// ── P34 贴地约束：尘烟球心不低于“地形高 + 0.30×尺寸”，云团底部贴着沙面铺开，不会被地形切出硬边椭圆 ──
+		if (bDustPool)
+		{
+			const float FloorZ = FFuelTerrain::HeightCm(P.Pos.X, P.Pos.Y) + Size * 0.30f;
+			if (P.Pos.Z < FloorZ)
+			{
+				P.Pos.Z = FloorZ;
+				if (P.Vel.Z < 0.f) P.Vel.Z *= -0.15f;
+			}
+		}
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
 		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
-		const bool bDustPool = (&Pool == &DustPool);
 		// ── 近相机淡出距离：尘烟池 300→70cm，信号弹池 750→180cm ──
 		const float FadeStart = bDustPool ? 300.f : 750.f;
 		const float FadeEnd = bDustPool ? 70.f : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
-		const float Fade = (T > 0.72f) ? FMath::Max(0.02f, 1.f - (T - 0.72f) / 0.28f) : 1.f;
+		// ── 末段淡出：寿命最后 30% 平滑缩到 0（smoothstep），避免大烟团突然消失 ──
+		float Fade = 1.f;
+		if (T > 0.70f)
+		{
+			const float K = FMath::Clamp((1.f - T) / 0.30f, 0.f, 1.f);
+			Fade = FMath::Max(0.02f, K * K * (3.f - 2.f * K));
+		}
 		const float S = (Size / 100.f) * Fade;
-		// ── 写入世界变换：无旋转，Z 方向压扁到 0.82 倍，更像贴地的烟团 ──
-		Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));
+		if (bDustPool)
+		{
+			// ── P34 尘团：缓慢翻滚 + 三轴椭球比例（不同烟团轮廓各异，不再是统一压扁的圆球）──
+			if (P.SpinRate != 0.f)
+			{
+				P.Rot = FQuat(P.SpinAxis, P.SpinRate * Dt) * P.Rot;
+				P.Rot.Normalize();
+			}
+			Xf[I] = FTransform(P.Rot, P.Pos, FVector(S * P.Aspect.X, S * P.Aspect.Y, S * P.Aspect.Z));
+		}
+		else
+		{
+			// ── 信号弹烟雾：保持原样（无旋转，Z 压扁 0.82 贴近地面）──
+			Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));
+		}
 	}
 	ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
 }
@@ -419,10 +482,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float CarK = (V->IsAIDriven() ? 0.7f : 1.f) * Inten;
 		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
 		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
-		// ── 三层发射速率（粒子/秒）：尘烟 / 砾石 / 沙粒，均随速度、打滑、油门增大 ──
-		const float Rate = (48.f + 92.f * SpeedF + 82.f * SlipF + 56.f * PowF) * CarK;
-		const float GritRate = (9.f + 38.f * SpeedF + 22.f * SlipF + 26.f * PowF) * CarK;
-		const float GrainRate = (110.f + 540.f * SpeedF + 175.f * SlipF + 195.f * PowF) * CarK;
+		// ── P34 三层发射速率（粒子/秒）：尘烟大幅加密成浓密体积云，砾石加密让土块沿云顶飞溅，沙粒条带压低保持克制 ──
+		const float Rate = (130.f + 230.f * SpeedF + 170.f * SlipF + 170.f * PowF) * CarK;
+		const float GritRate = (16.f + 58.f * SpeedF + 30.f * SlipF + 42.f * PowF) * CarK;
+		const float GrainRate = (70.f + 320.f * SpeedF + 130.f * SlipF + 130.f * PowF) * CarK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, Inten, SizeK });
 		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate;
 	}
@@ -477,8 +540,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	// P27: vehicle-only quality tier scales the whole wheel-FX emission budget (LOW 0.5x .. ULTRA 1.25x)
 	// ── P27 车辆单独画质档位：缩放全部车轮特效发射预算（LOW 0.5× .. ULTRA 1.25×）──
 	const float VehFx = FFuelGraphics::GetVehicleFxScale();
-	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 12.f * VehFx); // cap the burst after a long frame hitch
-	// ── 第 1 层：柔边尘烟团（每次累加器 ≥1 发射一个，单帧上限为速率×12×VehFx 防长帧卡顿后爆发）──
+	// ── P34 单帧上限抬到 20×VehFx：高帧率下也要喂饱更大更密的体积尘云 ──
+	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 20.f * VehFx); // cap the burst after a long frame hitch
+	// ── 第 1 层：柔边伪体积尘烟团（每次累加器 ≥1 发射一个）──
 	while (WheelDustAccum >= 1.f)
 	{
 		WheelDustAccum -= 1.f;
@@ -493,31 +557,49 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const FVector FwdCm = V->GetForward2D() * 100.f;
 		const FVector Right2D = V->GetRight2D();
 		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
-		const float SizeM = E.Size * (0.85f + 0.35f * SpeedF + 0.25f * SlipF);
-		const float StartSz = FMath::FRandRange(92.f, 150.f) * SizeM;
-		// P28: the P27 puffs ballooned to 5.8x while living 2.1 s, so the trail thinned into separated blobs seen from
-		// behind. Tighter growth (2.6-3.8x) + shorter life (0.95-1.65 s) + calmer upward kick keeps a continuous,
-		// low roostertail that hugs the ground under the chase camera.
-		const float EndSz = StartSz * FMath::FRandRange(2.6f, 3.8f);
-		const float Life = FMath::Lerp(0.95f, 1.65f, SpeedF) * FMath::FRandRange(0.85f, 1.2f);
-		const FVector Jit(FMath::FRandRange(-24.f, 24.f), FMath::FRandRange(-24.f, 24.f), 0.f);
-		// P19 pass 2: the puff is a depth-tested sphere — if its centre sits lower than its radius the sand slices it into a
-		// hard-edged ellipse. Spawn it a full radius above the contact point (displayed radius = 0.78 * StartSz * 0.5).
-		// ── P19 抬升：烟团的显示半径约 0.39×StartSz，出生时整体抬高一个半径以上，避免球心低于沙面被地形切成硬边 ──
-		const float Lift = StartSz * 0.39f * FMath::FRandRange(0.92f, 1.10f);
-		// P19 roostertail: more of the plume is thrown backwards + upwards off the tread, not left flat on the ground
-		const float SideFan = FMath::FRandRange(-1.f, 1.f) * (55.f + 70.f * SlipF);
-		const FVector PuffVel = Vcm * FMath::FRandRange(0.09f, 0.21f)
-			- FwdCm * FMath::FRandRange(100.f, 260.f) * (0.6f + 0.5f * SpeedF)
-			+ Right2D * (LatV * 0.35f + SideFan)
-			+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(180.f, 420.f) * (0.8f + 0.4f * SpeedF + 0.3f * SlipF))
-			+ FVector(CurWindX, CurWindY, 0.f) * 0.35f;
-		// ── 生成烟团：接地点 + 随机抖动 + 抬升；速度继承部分车速并向后/侧向/向上抛出 ──
-		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz);
+		// ── P34e 尺寸（云团改为紧跟车尾，不再靠超大尺寸补偿可见性）：起始直径 0.6..1.1m × 地表/速度/侧滑系数（SS2 高速约 0.9~1.6m），
+		//    终态再膨大 1.9..2.7 倍 → 1.7~4.2m 的翻滚云团错落叠在车尾，形成贴车的浓密体积云尾巴 ──
+		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF);
+		// ── P34g 尺寸分两级：大烟团（0.55..0.98m → 1.9..2.7 倍，构成体积主体）+ 小花椰菜团（0.24..0.52m → 1.8..2.5 倍，
+		//    贴在云顶/外侧，把圆形球边打散成翻滚的絮状花椰菜轮廓）──
+		const bool bFloret = FMath::FRand() < 0.35f;
+		float StartSz, EndSz, Life, Lift, SideFanAmp, SideOff, JitR;
+		if (bFloret)
+		{
+			StartSz = FMath::FRandRange(24.f, 52.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.8f, 2.5f);
+			Life = FMath::Lerp(0.50f, 0.85f, SpeedF) * FMath::FRandRange(0.80f, 1.20f);
+			Lift = FMath::FRandRange(20.f, 120.f) + StartSz * 0.42f;
+			SideFanAmp = 90.f + 140.f * SlipF;
+			SideOff = FMath::FRandRange(-55.f, 55.f);
+			JitR = 40.f;
+		}
+		else
+		{
+			StartSz = FMath::FRandRange(55.f, 98.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.9f, 2.7f);
+			Life = FMath::Lerp(0.80f, 1.38f, SpeedF) * FMath::FRandRange(0.80f, 1.15f);
+			Lift = StartSz * 0.42f * FMath::FRandRange(0.92f, 1.12f);
+			SideFanAmp = 80.f + 110.f * SlipF;
+			SideOff = FMath::FRandRange(-40.f, 40.f);
+			JitR = 35.f;
+		}
+		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
+		// ── 出生抬升：球体半径约 0.5×StartSz，抬高 0.42×StartSz 保证出生瞬间不切地；之后由 UpdatePuffPool 贴地约束接管 ──
+		// ── P34g 初速：Carry = 车速 95..101%（贴近车尾的尾流携带：高速下烟团也咬在车后 1~3m，不再被甩出追随相机画面）；
+		//    相对速度 Vel = 轻微后抛 15..160 ×（0.6+0.5·速度）+ 侧向侧滑/扇散 ±SideFanAmp + 上抛（小花椰菜团 300..820 / 大团 180..560）──
+		const float UpLo = bFloret ? 160.f : 180.f, UpHi = bFloret ? 480.f : 560.f;
+		const float SideFan = FMath::FRandRange(-1.f, 1.f) * SideFanAmp;
+		const FVector Carry = Vcm * FMath::FRandRange(0.95f, 1.01f) + FVector(CurWindX, CurWindY, 0.f) * 0.25f;
+		const FVector PuffVel = -FwdCm * FMath::FRandRange(15.f, 160.f) * (0.6f + 0.5f * SpeedF)
+			+ Right2D * (LatV * 0.20f + SideFan + SideOff)
+			+ FVector(FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(UpLo, UpHi) * (0.70f + 0.35f * SpeedF + 0.30f * SlipF));
+		// ── 生成烟团：接地点 + 随机抖动 + 抬升；Carry 让云团跟随车尾翻卷 ──
+		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
 	}
 
 	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
-	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt * VehFx, 8.f * VehFx);
+	WheelGritAccum = FMath::Min(WheelGritAccum + TotalGrit * Dt * VehFx, 14.f * VehFx);
 	// ── 第 2 层：弹道砾石（翻滚扫描石网格，见 FuelWorldWheelSpray.cpp EmitWheelGrit）──
 	while (WheelGritAccum >= 1.f)
 	{
@@ -530,7 +612,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	}
 
 	// ---- layer 3: motion-blurred sand grain streaks (FuelWorldWheelSpray.cpp) ----
-	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt * VehFx, 140.f * VehFx);
+	WheelGrainAccum = FMath::Min(WheelGrainAccum + TotalGrain * Dt * VehFx, 90.f * VehFx);
 	// ── 第 3 层：运动模糊沙粒条带（见 FuelWorldWheelSpray.cpp EmitWheelGrain）──
 	while (WheelGrainAccum >= 1.f)
 	{

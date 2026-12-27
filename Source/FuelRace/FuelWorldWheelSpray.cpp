@@ -63,9 +63,9 @@ namespace FuelSprayLocal
 	const TCHAR* const GritTexNames[4] = {
 		TEXT("T_FH_Stone01_diff"), TEXT("T_FH_Rock09_diff"), TEXT("T_FH_Rock07_diff"), TEXT("T_FH_Stone01_diff"),
 	};
-	// Pool slots per variant (total 512 chunk slots; ~200 tris each -> cheap).
-	// ── 四种砾石变体的池槽位数（合计 512，约 200 三角面/块，开销很低）──
-	const int32 GritCounts[4] = { 152, 128, 128, 104 };
+	// Pool slots per variant (P34: 512 -> 840 chunk slots so a dense fringe of clods arcs along the top of the dust cloud).
+	// ── 四种砾石变体的池槽位数（P34：合计 840，让土块沿烟云顶部形成密集飞溅带，约 200 三角面/块，开销很低）──
+	const int32 GritCounts[4] = { 240, 220, 200, 180 };
 	// Mean half-extent of each mesh at scale 1 (cm): contact radius so a tumbling chunk never sinks in the sand.
 	const float GritRadiusCm[4] = { 3.0f, 1.7f, 3.4f, 2.5f };
 	// Sand-grain streak slots (2-tri planes).
@@ -229,18 +229,18 @@ void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float 
 
 	// Chunk size: mesh at 1.0 is the real scanned stone (3..10.5 cm); a long tail of bigger fist-sized chunks sells the
 	// roostertail from the chase camera.
-	// ── 尺寸：幂分布偏向小尺寸但带长尾的“拳头大”石块，再乘地表尺寸与油门系数；三轴加 ±14~18% 不规则缩放 ──
-	const float Base = FMath::Lerp(0.80f, 1.55f, FMath::Pow(FMath::FRand(), 1.50f)) * (0.84f + 0.30f * SizeK) * (0.85f + 0.35f * PowF);
+	// ── P34 尺寸：幂分布更偏向细碎土块（0.55..1.55，长尾保留拳头大石块），三轴加 ±14~18% 不规则缩放；砾石半径按其基准×Base×0.92 ──
+	const float Base = FMath::Lerp(0.55f, 1.55f, FMath::Pow(FMath::FRand(), 1.70f)) * (0.84f + 0.30f * SizeK) * (0.85f + 0.35f * PowF);
 	const FVector Sc(Base * FMath::FRandRange(0.86f, 1.14f), Base * FMath::FRandRange(0.86f, 1.14f), Base * FMath::FRandRange(0.82f, 1.18f));
 	const float Radius = GritRadiusCm[Vari] * Base * 0.92f;
 
 	// Launch: a tyre rolling over a stone squeezes it backwards and lifts it. It keeps a share of the car's velocity
 	// (inertia), gets kicked up + rearwards inside a ±(24°+14°) fan, with a sideways scatter that grows in a slide.
-	// ── 发射方向：绕正后方 ±(24°+14°×侧滑) 扇形；初速 = 车速惯性 + 后抛 + 侧向散开，竖直上抛 ──
+	// ── P34 发射方向：绕正后方 ±(24°+14°×侧滑) 扇形；后抛 340..880、上抛 420..1050（抛物线更高，土块沿烟云上缘划弧飞溅）──
 	const float Yaw = FMath::FRandRange(-1.f, 1.f) * FMath::DegreesToRadians(24.f + 14.f * SlipF);
 	const FVector Back = (-Fwd * FMath::Cos(Yaw) + Right * FMath::Sin(Yaw)).GetSafeNormal();
-	const float BackSpd = FMath::FRandRange(300.f, 800.f) * (0.72f + 0.45f * SpeedF + 0.34f * PowF);
-	const float UpSpd = FMath::FRandRange(300.f, 760.f) * (0.70f + 0.45f * SpeedF + 0.25f * SlipF);
+	const float BackSpd = FMath::FRandRange(340.f, 880.f) * (0.75f + 0.45f * SpeedF + 0.36f * PowF);
+	const float UpSpd = FMath::FRandRange(420.f, 1050.f) * (0.72f + 0.42f * SpeedF + 0.25f * SlipF);
 
 	G.Pos = C - Fwd * FMath::FRandRange(8.f, 38.f) + Right * FMath::FRandRange(-15.f, 15.f) + FVector(0.f, 0.f, Radius + 2.f);
 	G.Vel = Vcm * FMath::FRandRange(0.12f, 0.42f) + Back * BackSpd + Right * FMath::FRandRange(-150.f, 150.f);
@@ -295,9 +295,9 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 	G.Age = 0.f;
 	G.Life = FMath::FRandRange(0.16f, 0.42f) * (0.85f + 0.40f * SizeK);
 	const float Spd = G.Vel.Size();
-	// ── 条带长度与速度成正比（12..88cm），形成运动模糊拖影 ──
-	G.Len = FMath::Clamp(Spd * FMath::FRandRange(0.012f, 0.023f), 12.f, 88.f);
-	G.Wid = FMath::FRandRange(1.8f, 4.2f) * (0.8f + 0.4f * SizeK);
+	// ── P34 条带长度与速度成正比（10..64cm，比原来更短更细），读成细碎沙粒拖影而不是白色羽毛划痕 ──
+	G.Len = FMath::Clamp(Spd * FMath::FRandRange(0.010f, 0.019f), 10.f, 64.f);
+	G.Wid = FMath::FRandRange(1.4f, 3.4f) * (0.8f + 0.4f * SizeK);
 	G.Seed = FMath::FRand();
 	G.bActive = true;
 }
@@ -327,35 +327,49 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	const FVector Cam = LastCamPos;
 
 	// ---- sun / clock driven tint so the spray obeys the 24h cycle (no self-glowing grains or dust at night) ----
-	// ── 沙粒条带材质动态调色：昼夜 × 日照色 × 风暴衰减 × 暖沙金；M_SandTwister 无光照，故发光值需略高于受光地面亮度但仍为沙色 ──
+	// ── P34 沙粒条带调色：改为跟随地面主色（不再用亮金白），压低不透明度，避免读成白色羽毛状划痕 ──
 	if (GrainMID)
 	{
 		const float DayL = FMath::Lerp(0.10f, 1.0f, CurDayFactor);
-		const float StormL = FMath::Clamp(1.10f - 0.32f * CurCloudStorm, 0.60f, 1.10f);
-		// M_SandTwister is unlit, so the emissive must sit ABOVE the sun-lit sand luminance to read as bright grains.
-		// Pass 2: 1.45/1.12/0.72 clipped to white after tone-mapping (looked like white feathers) -> warm sand-gold
-		// 1.02/0.80/0.50, still brighter than the ground but unmistakably sand-coloured.
-		const FLinearColor Warm(1.04f, 0.82f, 0.52f);
-		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.45f);
-		// P26: in sandstorm / heavy cloud the streak brightness drops with the storm so grains stay sand-coloured
-		// instead of reading as white dashes against the orange haze.
-		const float L = DayL * StormL * FMath::Clamp(1.f - 0.52f * CurCloudStorm, 0.35f, 1.f);
-		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Warm.R * SunTint.R * L, Warm.G * SunTint.G * L, Warm.B * SunTint.B * L, 1.f));
-		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.34f, 0.70f, CurDayFactor));
-	}
-	// ── P26 烟尘颜色跟随追尾相机脚下地面主色（FFuelTerrain::ColorAt）：沙地沙色、砾石灰、峡谷红土；抬亮度并混 26% 暖白，夜间/风暴变暗 ──
-	if (DustPuffMID)
-	{
-		// P26 ("烟尘是白色的且贴图不正确，应根据当前地面的贴图颜色动态调整"): the plume now takes the colour of the ground
-		// under the chase camera (FFuelTerrain::ColorAt) — sand reads sandy, gravel grey, canyon soil reddish — lifted
-		// toward sun-lit powder by mixing 35 % warm white and normalising luminance so dust stays brighter than the
-		// surface it was kicked from. Night / storm dimming still applies through CurDayFactor / CurCloudStorm.
+		const float StormL = FMath::Clamp(1.08f - 0.30f * CurCloudStorm, 0.60f, 1.08f);
 		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
 		const float Lum = FMath::Max(0.06f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
-		const float Lift = FMath::Clamp(0.84f / FMath::Max(Lum, 0.22f), 0.55f, 1.9f); // bounded: never blows out to white
-		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.92f, 0.80f), 0.26f) * Lift;
-		const float L = FMath::Lerp(0.30f, 1.05f, CurDayFactor) * FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.55f, 1.06f);
+		const float Lift = FMath::Clamp(1.02f / FMath::Max(Lum, 0.22f), 0.62f, 1.75f);
+		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.88f, 0.70f), 0.12f) * Lift;
+		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.40f);
+		const float L = DayL * StormL;
+		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
+		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.16f, 0.42f, CurDayFactor));
+	}
+	// ── P34e 伪体积尘云调色（按参考图实测标定）：
+	//    BaseColor = 地面主色归一化后混 40% 暖白 ×0.95（保留“随地面贴图变色”，但不再被地面亮度带成柠檬黄）；
+	//    SunColor/ShadeColor 直接给出线性色（亮部≈奶金 0.86/0.53/0.255、暗部≈深赭 0.050/0.021/0.006，
+	//    对应参考图 sRGB 亮部 0.87/0.67/0.46、暗部 0.27/0.16/0.07）——材质内再按伪光照 lerp 出强明暗对比
+	if (DustPuffMID)
+	{
+		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
+		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
+		const FLinearColor Gn(G.R / Lum, G.G / Lum, G.B / Lum);
+		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.93f, 0.86f), 0.40f) * 0.95f;
+		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
+		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
+		const float L = Day * Storm;
 		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * L, Mix.G * L, Mix.B * L, 1.f));
+		// 光照方向：SunDir 是“地面指向太阳”的单位向量；夜间/异常时回退左上方 45°
+		const FVector Ld = SunDir.IsNearlyZero() ? FVector(0.35f, 0.25f, 0.90f) : SunDir.GetSafeNormal();
+		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
+		// 受光色：暖金（线性 0.94/0.56/0.25，随日照略降）
+		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.94f * SunL, 0.56f * SunL, 0.25f * SunL, 1.f));
+		// 背光色：深赭褐（线性 0.040/0.016/0.005），这是参考图体积感的来源
+		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.040f * ShadeL, 0.016f * ShadeL, 0.005f * ShadeL, 1.f));
+		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
+		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.30f, CurDayFactor));
+		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
+		// P34i 云内高度梯度：云底 Z = 相机脚下地形高，云顶距底 240cm → 贴地烟团深褐、上扬云顶奶金（整团云的自遮挡）
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 240.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

@@ -775,3 +775,37 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `run_qa.ps1 -Mode pitch -Tag p33b -Extra '-PitchStage=1 -StartHour=11 -StartWeather=0'`（SS2 沙丘）：`PitchTest stage=2 ... peakDeg=2.57 meanDeg=1.33 peakRate=0.21 airPeak=0.09 topMps=84.3 bodyPen=0.0 resets=0`。
   - `run_qa.ps1 -Mode race -Tag p33r -Extra '-AutoEvent=0 -AutoRaceTime=36 -AutoShotEvery=4 -StartHour=11 -StartWeather=0'`：0→302km/h（6 档）、static=0 knocked=0 crush=18，截图 `Screenshots/QA_p33r/`（`Auto_Race_02.png` 250km/h 车身贴地）。
   - `build.ps1` Result: Succeeded。
+
+## P34 — 车辆轮胎甩尘：伪体积花椰菜沙尘云（2026-12-27，多轮实拍迭代）
+
+用户需求：把车轮卷起的扬尘/抛射做成参考图观感——巨大、浓密、暖金色、翻卷湍流的沙尘云，从轮胎向后上方喷涌并带飞石碎块，持续迭代。
+参考图实测色（`dust_ref.png` 云团区域，sRGB）：亮部 (0.87,0.67,0.46)、中部 (0.47,0.29,0.12)、暗部 (0.27,0.16,0.07) → 线性约 0.73/0.41/0.18、0.19/0.068/0.013、0.058/0.022/0.006。
+
+### 改动文件
+- `Tools/build_puff_noise_textures.py`：`build_a` 重写为“19 个实心圆瓣并集”的花椰菜轮廓（4 个大瓣 r0.34..0.44 + 15 个外围瓣 r0.13..0.25，平顶 0.92、软边 0.055，方形边 0.07 淡出）；输出 `RawAssets/Textures/Sandstorm/T_PuffNoiseA.png`（mean 0.244，中心平顶、r=0.8 外为 0）。B/C/D 未改。
+- `Tools/build_puffball_material.py`（`M_SoftPuffBall`，Unlit+Translucent+TwoSided，需 `-AllowCommandletRendering` 才真编译）：
+  - 覆盖：`core=saturate(A*1.9-0.03)`、`lob=0.62B+0.38C`、`nlob=max(lob-0.52,-0.20)`、`F=core-0.42+nlob*1.35`、`cov0=saturate(F*3.2)`、`cov=cov0*(0.90+0.26D)` —— 内部恒不透明（不再出现“饼干孔洞”），外缘被大块噪声啃出絮状凹凸。
+  - 明暗：`nl=saturate(0.45*wrap + 0.95*h - 0.36 + brk)`，`brk=(B-0.52)*0.42+(C-0.48)*0.22+(D-0.50)*0.30`（σ≈0.15），`lit=smoothstep(nl)^1.22`；`h=saturate((WorldZ-CloudBaseZ)*CloudInvTop)` 为云内高度梯度（云底深褐、云顶奶金，模拟整团尘云自遮挡；两个标量参数由 C++ 每帧写入）。
+  - 默认参数：`SunColor (0.94,0.56,0.25)`、`ShadeColor (0.040,0.016,0.005)`、`BaseColor (0.90,0.84,0.78)`、`Opacity 0.94`、`RimPower 0.38`、`BackGlow 0.30`、边光指数 3→4。
+- `Source/FuelRace/FuelWorld.h` / `FuelWorldParticles.cpp`：FPuff 增加 `Rot/SpinAxis/SpinRate/Aspect/Seed/Carry`；`SpawnDustPuff(...,Carry)`；`UpdatePuffPool` 尘烟池新增正弦湍流卷吸（Sw=140）、双分量运动（`Carry*=exp(-0.10Dt)` 尾流携带 + `Vel*=exp(-1.45Dt)` 相对抛射）、尺寸曲线 `1-(1-T)^1.9`、贴地约束 `FloorZ=Height+0.30*Size`、末段 30% smoothstep 淡出、三轴椭球近球形 Aspect(0.92..1.14/0.88..1.08/0.82..1.02) 与慢速翻滚。
+  - `UpdateWheelDustTrails` 尘烟层：`Rate=(130+230*SpeedF+170*SlipF+170*PowF)*CarK`，单帧上限 20×VehFx；两种尺寸——大烟团 StartSz=55..98cm×SizeM、EndSz×1.9..2.7、Life=Lerp(0.80,1.38,SpeedF)×0.80..1.15；小花椰菜团（35% 概率）StartSz=24..52cm、EndSz×1.8..2.5、Life=Lerp(0.50,0.85,SpeedF)。`Carry=Vcm*0.95..1.01+风*0.25`（高速下烟团咬在车后 1~3m，不再被甩出追尾/追随相机画面），相对后抛仅 15..160cm/s，上抛大团 180..560 / 小花椰菜团 160..480。砾石 840 槽、沙粒条带 2400 槽保持 P19 规模（Grit 尺寸 0.55..1.55 倍、条带长 10..64cm 宽 1.4..3.4cm）。
+- `Source/FuelRace/FuelWorldWheelSpray.cpp`：`UpdateWheelSpray` 每帧写 `DustPuffMID`：`BaseColor=归一化地面主色混 40% 暖白 ×0.95 × Day × Storm`（保留“随地面贴图变色”但不再偏柠檬黄）、`LightDir=SunDir`、`SunColor/ShadeColor`（按参考图线性实测标定，随昼夜缩放）、`Opacity=Lerp(0.62,1.0,CurDayFactor)`、`BackGlow=Lerp(0.08,0.30,CurDayFactor)`、`RimPower=0.38`、`CloudBaseZ=FFuelTerrain::HeightCm(camX,camY)`、`CloudInvTop=1/240`。沙粒条带 `GrainMID` 调色继续跟随地面主色（Lift 0.62..1.75、混 12% 暖白，Opacity 0.16..0.42）。
+
+### 实拍迭代（`run_qa.ps1 -Mode spray -Tag p34x -Extra '-StartHour=11 -StartWeather=0'`，`FR_DUST_LOG=1`；SS2 16% 起跑，追尾 4 张 + 后侧低位跟拍 6 张）
+| 轮次 | 现象 | 结论 |
+|---|---|---|
+| p34a | 近景奶黄云糊满镜头；rear3/rear5 完全看不到烟尘 | puff 只继承车速 20–45%，瞬间被甩到 6.6m 跟拍相机之后 |
+| p34b | 车尾一个边缘清晰淡黄“气泡球” | Carry 提到 0.84–0.97 仍偏小；尺寸过大靠远离补偿 |
+| p34c | 半透明柠檬黄絮状雾 + 竖条火焰纹 | 覆盖率乘积式 0.55 左右太透；无暗部 |
+| p34d | 有撕裂轮廓，但脱离车尾 8–10m，sRGB≈(0.83,0.70,0.45) 很平 | 世界空间噪声未被“亮暗分离”利用；Carry 不足 |
+| p34e | 浓密抱车、暖棕但每团是清楚的圆气球（明暗 (0.62,0.38,0.16)…(0.92,0.77,0.47)） | 根因：旧 A 是平滑径向高斯圆斑（r0.6 仍有 0.54 亮度）→ 轮廓必为圆 |
+| p34f | 圆球上出现“弹坑”暗斑 | brk 幅度 ±0.4 过大；thr=0.86(1-core) 只在窄带起作用，轮廓仍圆 |
+| p34g | 饼干/甜甜圈（球面打孔） | F 场阈值在低 lob 处把内部挖穿 |
+| p34h | 花椰菜轮廓成形（A 重做）但像奶油/面团，暗部泛灰 | 需整体云团的明暗梯度 |
+| p34i | 轮廓凹凸 + 底部略暗，整体米色偏平 | 高度梯度已接，但亮度基线偏高、内部半透“鬼影” |
+| p34j | 暖金褐云团，顶部奶金、底部深赭，抱车翻卷，有体积感 | 本轮交付：`Screenshots/QA_p34j/` |
+
+### 验证
+- `build.ps1` Result: Succeeded；材质重建 exit 0、无 `LogMaterial: Error`；参数列表核对含 `CloudBaseZ/CloudInvTop`。
+- QA：`Screenshots/QA_p34j/`（`Spray_chase1..4`、`Spray_rear1..6`）；对比拼图 `.tmp/ref/p34j_sheet.jpg`、裁剪 `.tmp/ref/p34j_dust1.jpg`。
+- 未决/后续可迭代：无风时受 P26 约束（VelZ ≤ 60cm/s）云团偏矮；云体边缘仍个别出现薄片状瓣；颜色随正午日光偏米黄（黄昏/逆光时 `SunColor*SunL` 会更接近参考图金色）。

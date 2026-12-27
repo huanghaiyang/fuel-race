@@ -66,34 +66,49 @@ def save_gray(name, arr):
 
 
 def build_a():
-    """Billowing silhouette: warped multi-lobe cloud, zero alpha at the border (no card/disc edge)."""
+    """P34h 花椰菜轮廓贴图：由 19 个“带软边的实心圆瓣”取并集拼成积云/花椰菜外形。
+
+    旧版是 11 个高斯瓣取 max，叠出来仍是一个大而圆的软球（实测径向亮度 r<0.2 为 1.0、r=0.6 为 0.54、r=0.8 为 0.21），
+    映射到引擎球体上每团烟都读成标准圆球/饼干。新版：
+      * 4 个大圆瓣（半径 0.34..0.44，偏心 ≤0.16）搭出饱满主体；
+      * 15 个中/小圆瓣（半径 0.13..0.25，圆心落在半径 0.24..0.48 的外圈）形成凹凸花椰菜边缘；
+      * 每个圆瓣内部近似平顶（0.92）只在边缘 0.055 软过渡 → 并集轮廓有清晰的瓣与瓣凹口，而非高斯圆晕；
+      * 轻微域扭曲 + 内部亮度起伏（不产生孔洞）；方形边界 0.07 内淡出到 0，避免 UV 接缝/球极硬边。
+    """
     c = (np.arange(N, dtype=np.float32) + 0.5) / N
     X, Y = np.meshgrid(c, c)
     dx = (X - 0.5) * 2.0
     dy = (Y - 0.5) * 2.0
     rng = np.random.default_rng(4101)
-    # domain warp
-    wx = (fbm_tile(N, 3, 4, 501) - 0.5) * 0.42
-    wy = (fbm_tile(N, 3, 4, 733) - 0.5) * 0.42
-    dxw = dx + wx
-    dyw = dy + wy
-    # 7 gaussian lobes scattered in the disc -> cauliflower silhouette instead of a circle
-    field = np.zeros((N, N), dtype=np.float32)
-    for k in range(7):
+    # 轻微域扭曲，让圆瓣边缘不是标准圆
+    wx = (fbm_tile(N, 5, 3, 501) - 0.5) * 0.10
+    wy = (fbm_tile(N, 5, 3, 733) - 0.5) * 0.10
+    xw = dx + wx
+    yw = dy + wy
+    lobes = []
+    # 4 个主体大圆瓣
+    for k in range(4):
         ang = rng.uniform(0, 2 * np.pi)
-        rad = rng.uniform(0.0, 0.30)
-        cx, cy = np.cos(ang) * rad, np.sin(ang) * rad
-        s = rng.uniform(0.30, 0.44)
-        w = rng.uniform(0.75, 1.15) if k > 0 else 1.0
-        field = np.maximum(field, w * np.exp(-(((dxw - cx) ** 2 + (dyw - cy) ** 2) / (s * s))))
-    # break it up with billow fbm (abs-noise gives puffy rounded cells)
-    f1 = fbm_tile(N, 4, 5, 911, gain=0.55)
+        rad = rng.uniform(0.02, 0.16)
+        lobes.append((np.cos(ang) * rad, np.sin(ang) * rad, rng.uniform(0.34, 0.44)))
+    # 15 个外围花椰菜瓣
+    for k in range(15):
+        ang = rng.uniform(0, 2 * np.pi)
+        rad = rng.uniform(0.24, 0.48)
+        lobes.append((np.cos(ang) * rad, np.sin(ang) * rad, rng.uniform(0.13, 0.25)))
+    field = np.zeros((N, N), dtype=np.float32)
+    for (cx, cy, s) in lobes:
+        d = np.sqrt((xw - cx) ** 2 + (yw - cy) ** 2)
+        disc = np.clip((s - d) / 0.055, 0.0, 1.0)
+        field = np.maximum(field, disc * 0.92)
+    # 内部蓬松起伏（只调亮度，不挖孔）
+    f1 = fbm_tile(N, 6, 4, 911, gain=0.55)
     bill = 1.0 - np.abs(f1 * 2.0 - 1.0)
-    field = field * (0.62 + 0.55 * bill)
-    # enforce zero at the sprite border so the sphere UV seam / card edge never shows
-    edge = np.clip((1.0 - np.maximum(np.abs(dx), np.abs(dy))) / 0.22, 0.0, 1.0)
+    field = np.clip(field * (0.86 + 0.22 * bill), 0.0, 1.0)
+    # 方形边界淡出（0.07 内），保证 UV 边框为 0
+    edge = np.clip((1.0 - np.maximum(np.abs(dx), np.abs(dy))) / 0.07, 0.0, 1.0)
     edge = edge * edge * (3 - 2 * edge)
-    field = np.clip(field * edge * 1.12, 0.0, 1.0)
+    field = np.clip(field * edge, 0.0, 1.0)
     save_gray('T_PuffNoiseA.png', field)
 
 
