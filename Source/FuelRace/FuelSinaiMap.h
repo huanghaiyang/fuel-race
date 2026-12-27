@@ -161,6 +161,9 @@ protected:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> MapMIDs;
 	// MID 缓存：键 -> 材质实例（同键复用，避免重复创建）
 	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
+	// P48：FH 散布网格常驻引用——初始化时把全部散射网格钉住（加载界面已异步预取全部游戏包），
+	// 行驶中 AcquireSlot 再 LoadObject 时直接命中内存，不再同步读几十 MB 的全精度 Nanite 网格包造成卡顿
+	UPROPERTY() TArray<TObjectPtr<UObject>> FHScatterKeepAlive;
 	// 宿主 AFuelWorld（共享道具工厂、碰撞注册、光照/天气/沙暴服务）
 	UPROPERTY() TObjectPtr<AFuelWorld> Host;
 

@@ -23,10 +23,9 @@ EAL = unreal.EditorAssetLibrary
 MEL = unreal.MaterialEditingLibrary
 AT = unreal.AssetToolsHelpers.get_asset_tools()
 
-# P22: the project runs with r.Nanite.ProjectEnabled=False (Config/DefaultEngine.ini), so a Nanite-only static
-# mesh produces NO fallback render data and draws nothing at all (the P22 valley trees were invisible because of
-# this).  Never build Nanite for imported FH models.
-NANITE_MIN_TRIS = 10 ** 9
+# P48：运行时 LOD 减免改用 Nanite 虚拟几何，不再靠低模。≥ NANITE_MIN_TRIS 的网格导入时直接烘焙 Nanite 数据并在
+# 网格资源上启用 nanite_settings.enabled；更小的细碎植物（草簇/小花）本来就只有几百~几千三角，保持经典 LOD0 全精度。
+NANITE_MIN_TRIS = 8000
 
 
 def log(m):

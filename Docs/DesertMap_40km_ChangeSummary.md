@@ -1020,3 +1020,18 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - 屏幕雨滴：`M_RainScreenDrops`（静止水珠层 sc 14/26、exists step(0.78-0.26Amount)、rad lerp(0.10,0.24)；高光 0.30、rim 0.16；下滑滴 cols 4/7、概率 crnd.x>0.56+0.22Amount、rhead 0.11+0.04、wT lerp(0.080,0.020)、高光 0.28；SCREEN_MIX High 系数 0.22），雷雨截图可见屏幕圆水珠 + 下滑滴。
   - 定稿实拍：`Screenshots/QA_p47final_rain2/Spray_chase4.png`（雷暴 173km/h：冷色雨幕、细雨丝、屏幕水珠、湿地面反光、车后尘团被雨压暗）。
 - **验证**：`build.ps1` Result: Succeeded（本轮共 7 轮：骸骨 QA 环诊断 ×3、最终密度/色调 ×1、雨丝调整 ×1 等）；UE python 命令脚本：`Tools/import_bone_assets.py`（3 网格 + 9 贴图）、`.tmp/pf/reimport_bone_tex.py`（9/9 重导）；QA：`QA_p47final_bone`（photo 12 张）、`QA_p47final_sun`（spray 10 张）、`QA_p47final_rain2`（spray 10 张）。已知遗留：rear 机位尘团近景斑块、雷雨地面略偏蓝灰“冰面感”。
+
+## P48 模型 LOD 减免改 Nanite（恢复全精度，无低模）
+
+- **用户需求**：「优化模型lod减免技术，切勿使用低模」。
+- **背景**：P22 时 `r.Nanite.ProjectEnabled=False`，用 `PH_DECIMATE_MAX_TRIS=16000`（+4 棵大树 30000）把 60 个 FH 模型**永久减面**（11.65M → 0.995M tris），`FuelGraphics.cpp::Apply` 强制 `r.Nanite=0`，332 个 StaticMesh 只有 1 级 LOD——即"低模常驻，没有合法 LOD 减免"。
+- **P48-1 恢复全精度网格（`ArtSource/Blender/ph_forge_gltf2fbx.py` / `Tools/import_ph_forge_models.py` / `RawAssets/Meshes/SM_FH_*.fbx` / `Content/FuelRace/Meshes/SM_FH_*.uasset`）**：
+  - `ph_forge_gltf2fbx.py` 加 `PH_NO_DECIMATE` 环境开关、`DECIMATE_MAX_TRIS` 默认改 0（不再减面）；Blender 后台重导 61 模型耗时 189.4s 无 FAIL → 165 个 `SM_FH_*.fbx` 恢复原始全精度（总 466.5MB：TreeSmall02 80.5MB / IslandTree03 72.0MB / IslandTree01 55.5MB / IslandTree02 37.2MB / SandRocksSmall01 24.5MB …）。
+  - UE 重导入 165 个网格（ok=165 fail=0，~583s），全部重建 Nanite 数据；`import_ph_forge_models.py` 设 `NANITE_MIN_TRIS=8000`：源三角 ≥8000 的 80 个网格开 `nanite_settings.enabled`（IslandTree03 2,085,320 / TreeSmall02 2,062,487 / IslandTree01 1,599,403 / IslandTree02 1,072,212 / SandRocksSmall01 739,469 …），<8000 的 85 个小草/小花/小石保持原始全精度普通网格（P22 减面对它们几乎无损：225,651 vs 208,878 tris）。
+  - 坑：`StaticMesh.get_num_triangles(0)` 对开 Nanite 的网格返回 fallback 三角数，Nanite 开关须按源网格三角数（`.tmp/pf/p48_mesh_tris.json`）判定。
+- **P48-2 运行时 Nanite 虚拟几何 LOD（`Source/FuelRace/FuelGraphics.cpp` L284-296）**：
+  - `r.Nanite=1`；`r.Nanite.MaxPixelsPerEdge` 按画质档位：Base≥2 → 1.0（逐像素全精度）、Base==1 → 1.25、LOW → 1.5（远处更快塌成粗簇）。LOD 减免完全由 Nanite 簇层级按屏幕像素误差自动完成，不依赖任何低模/LOD 网格；VSM 阴影同步走 Nanite。日志：`[FuelRace] P48 nanite LOD: r.Nanite=1 maxPixelsPerEdge=1.00`。
+- **P48-3 散布网格预热常驻（`Source/FuelRace/FuelSinaiMap.h` `FHScatterKeepAlive` / `FuelSinaiScatterStream.cpp::InitScatterStream`）**：
+  - 恢复全精度 Nanite 后单个包几十 MB，散布流式槽位首次 `LoadObject` 同步读盘造成 250~360ms 级卡顿尖峰（`slot=3.9s/1424 avgCell=13ms`）。预热块遍历 `S.Defs` 唯一 Mesh → `CreateFHScatterComponent` 建一次临时 HISM → 网格钉进 `FHScatterKeepAlive` → 销毁临时 HISM；日志 `[FR-SCATTER] P48 prewarm: 180/180 FH scatter assets pinned (meshes=180)`。预热后 `avgCell 13→5.1ms`、`slot 3.9→1.2s`、读盘尖峰消失。
+- **性能实测（1920×1080「高」预设/4K 贴图，RTX 3060 Laptop 6GB，perf 模式 SS2 16% 自动驾驶 12s 窗口，多次独立运行）**：P47 基线 avg=53.69ms → P48 实测 53.1 / 53.4 / 59.3 / 60.3 / 62.2 / 89.8 ms（中位 ≈59ms；窗口内路段植被密度不同波动较大，稀疏路段稳定段 38~40ms 快于基线）。ProfileGPU：Nanite 自身极轻（VisBuffer ~1.0~1.4ms、VSM Nanite ~2ms、NaniteBasePass <1ms），大头仍是经典 BasePass 的地形/小植被；显存峰值 ~5.2~5.9GB（6GB 卡贴顶）。`r.Nanite=0` 对照 47ms 是回退低模的路径，不采用。
+- **验证**：`build.ps1` Result: Succeeded；photo QA 12 张 `Screenshots/QA_p48photo/`（SS03_Canyon/SS08_Maze 等：龙血树/岩石为全精度 Nanite 观感，阴影正常，无缺材质警告）；perf QA 无 Error/Fatal；临时诊断（FR_PERF_SAMPLE / FR_PROBE_CMD / FR_RECREATE / r.MeshDrawCommands.DumpStats 探针）已全部移除。

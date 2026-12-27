@@ -3,6 +3,9 @@
 Usage:  D:\\blender\\blender.exe -b -P ArtSource/Blender/ph_forge_gltf2fbx.py
 Env:    PH_ONLY=<id,id,...>   convert only these manifest ids (report is merged with existing entries)
         PH_NO_SPLIT=1         never split multi-object models
+        PH_NO_DECIMATE=1      P48: export the ORIGINAL full-detail mesh (no collapse-decimation at all).  Used to
+                              rebuild the 45 FH models that P22 had permanently decimated into low-poly meshes; the
+                              runtime LOD reduction is done by Nanite virtual geometry instead of low-poly meshes.
 Reads  Tools/ph_forge_models.json  (gltf paths, mesh names)
 Writes RawAssets/Meshes/SM_FH_<Name>.fbx  (joined, transforms applied, pivot moved to bottom-centre of the bbox so
        every instance sits flush on the terrain when placed at ground height)
@@ -31,7 +34,11 @@ DST = os.path.join(ROOT, 'RawAssets', 'Meshes')
 REPORT = os.path.join(ROOT, '.tmp', 'pf', 'convert_report.json')
 os.makedirs(DST, exist_ok=True)
 os.makedirs(os.path.dirname(REPORT), exist_ok=True)
-DECIMATE_MAX_TRIS = int(os.environ.get('PH_DECIMATE_MAX_TRIS', '110000'))
+# P48：默认不再减面（0 = 禁止减面）。用户明确要求"切勿使用低模"，LOD 减免改由 Nanite 虚拟几何在运行时完成；
+# 只有显式设置 PH_DECIMATE_MAX_TRIS=<n> 且 PH_NO_DECIMATE=0 时才走旧的减面路径。
+DECIMATE_MAX_TRIS = int(os.environ.get('PH_DECIMATE_MAX_TRIS', '0'))
+# P48: 全精度导出开关——跳过一切减面（含 split 变体预算），用于恢复被 P22 减面成低模的模型
+NO_DECIMATE = bool(os.environ.get('PH_NO_DECIMATE')) or DECIMATE_MAX_TRIS <= 0
 TRUNK_SHARE = 0.28
 BRANCH_SHARE = 0.22
 MIN_TRUNK_TRIS = 8000
@@ -85,7 +92,7 @@ def decimate_model(obj, budget):
     """Budgeted decimation.  Single-material meshes: plain collapse.  Multi-material: per material slot with a
     protected trunk budget, then re-joined with the original slot order preserved."""
     t0 = tris_of(obj)
-    if t0 <= budget:
+    if budget <= 0 or t0 <= budget:   # P48：budget<=0 表示禁止减面，原样返回全精度网格
         return obj
     names = [m.name if m else '' for m in obj.data.materials]
     if len(names) <= 1:
@@ -223,7 +230,9 @@ def convert(rec):
         splits = []
         for i, o in enumerate(meshes):
             vname = '%sV%d' % (name, i + 1)
-            o = decimate_model(o, budget)
+            # P48：PH_NO_DECIMATE=1 时保留原始全精度网格（silhouette / 细枝 / 叶片全部保留），不再生成低模变体
+            if not NO_DECIMATE:
+                o = decimate_model(o, budget)
             o.name = vname
             o.data.name = vname
             r = export_fbx(o, vname, rec)
@@ -239,7 +248,9 @@ def convert(rec):
     obj = bpy.context.view_layer.objects.active
     obj.name = name
     obj.data.name = name
-    obj = decimate_model(obj, DECIMATE_MAX_TRIS)
+    # P48：PH_NO_DECIMATE=1 时不做减面，直接导出原始全精度网格
+    if not NO_DECIMATE:
+        obj = decimate_model(obj, DECIMATE_MAX_TRIS)
     obj.name = name
     obj.data.name = name
     rep = export_fbx(obj, name, rec)

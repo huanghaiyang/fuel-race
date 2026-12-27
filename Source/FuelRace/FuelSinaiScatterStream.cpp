@@ -1666,6 +1666,30 @@ void AFuelSinaiMap::InitScatterStream()
 	// ── P31：加载逐 FBX 调参文件（首次运行会写出注释模板）并重新解算全部定义 ──
 	S.InitTunes(); // P31: load ScatterPerAsset.ini (writes the commented template on first run) + re-resolve defs
 	S.BuildRoadSegs();
+	// ── P48 预热：在预取句柄释放前把全部 FH 散布网格 + 每个模型的 MID/贴图提前建好并常驻（FHScatterKeepAlive + MIDCache）──
+	//    之前 P47 的低模网格只有几 MB，运行中 AcquireSlot 同步 LoadObject 的卡顿不明显；全精度恢复后单个 Nanite 网格包 20–80MB，
+	//    行驶中每次新建槽位都会同步读盘 + FlushAsyncLoading（实测 12s 窗口内几百 ms 级卡顿、slot 累计 3.9s）。
+	//    预热后运行期 CreateFHScatterComponent 只做 NewObject / 内存命中，彻底消除流式散布的读盘卡顿。
+	{
+		TSet<FString> SeenMesh;
+		int32 WarmOk = 0;
+		for (const FFuelScatterStream::FDefInfo& DI : S.Defs)
+		{
+			if (!DI.D || !DI.D->Mesh) continue;
+			const FString MeshName(DI.D->Mesh);
+			if (SeenMesh.Contains(MeshName)) continue;
+			SeenMesh.Add(MeshName);
+			if (UHierarchicalInstancedStaticMeshComponent* Warm = CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, DI.D->CullCm, false, DI.D->TexBase))
+			{
+				// 网格引用钉在 Map 上；MID/贴图由 MIDCache 持有；临时 HISM 组件销毁即可
+				FHScatterKeepAlive.AddUnique(Warm->GetStaticMesh());
+				SinaiISMs.Remove(Warm);
+				Warm->DestroyComponent();
+				++WarmOk;
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P48 prewarm: %d/%d FH scatter assets pinned (meshes=%d)"), WarmOk, SeenMesh.Num(), FHScatterKeepAlive.Num());
+	}
 	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P24 stream init: defs=%d roadSegs=%d roadBuckets=%d nearCell=%.0fm (L0<=%.0fm, load<=%.0fm, keep<=%.0fm) farCell=%.0fm (load<=%.0fm) budget=%.1fms density=%.2f enabled=%d"),
 		S.Defs.Num(), S.RoadSegs.Num(), S.RoadBucket.Num(), GCellNear * 0.01f, GNearL0 * 0.01f, GNearLoad * 0.01f, GNearKeep * 0.01f, GCellFar * 0.01f, GFarLoad * 0.01f, S.BudgetMs, S.DensityMul, S.bEnabled ? 1 : 0);
 }
