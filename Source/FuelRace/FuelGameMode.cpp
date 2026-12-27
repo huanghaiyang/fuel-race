@@ -129,6 +129,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("cel")) AutoMode = 23; // P27 celestial QA: free camera aimed at sun / moon + facing-sun vignette
 		else if (ModeStr == TEXT("tree")) AutoMode = 26; // P43: uprootable tree / woody plant collision + knock QA
 		else if (ModeStr == TEXT("nav")) AutoMode = 27; // P44: co-driver pace-note HUD QA (Sinai stage autopilot drive + shots)
+		else if (ModeStr == TEXT("mudflap")) AutoMode = 28; // P49: rear soft-body mudflap QA (rest / high-speed / brake close-ups)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -189,7 +190,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21 || AutoMode == 22) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too; P21 FH scatter probe)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21 || AutoMode == 22 || AutoMode == 28) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too; P21 FH scatter probe; P49 mudflap close-ups)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else

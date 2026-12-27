@@ -407,6 +407,8 @@ private:
 void AutoDemoTree(float Dt);
 	// P44: 领航系统 QA 巡游（AutoMode 27）：传送到西奈某赛段（-NavStage/-NavAtM）自动驾驶，周期截图并打印路书状态日志
 	void AutoDemoNav(float Dt);
+	// P49: 后轮软体挡泥板 QA 巡游（AutoMode 28）：静止近景 2 张 → SS2 高速自动驾驶追尾后侧 4 张 → 全力刹车前甩 2 张
+	void AutoDemoMudflap(float Dt);
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

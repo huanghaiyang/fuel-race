@@ -980,3 +980,155 @@ void AFuelGameMode::AutoDemoSpray(float Dt)
 		ExitAutoDemo();
 	}
 }
+
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoMudflap（AutoMode=28，P49）—— 后轮软体挡泥板 QA 巡游
+// 流程：
+//   Stage0：StartEvent(0)，冻结玩家；
+//   Stage1：等进入 Racing 后生成跟随相机并隐藏 HUD，把车停到 SS2 16% 起点，切 Stage2；
+//   Stage2（静止近景，2.3s）：相机按后轮世界坐标摆机位——1.0s 截 Mudflap_rest1（右后 3/4 近景），1.8s 截 Mudflap_rest2（正后方）；
+//     2.3s 后切 Stage3：回到 SS2 16% 起点、解锁并自动驾驶全油门；
+//   Stage3（高速后飘，4.3s）：相机跟随右后轮后侧近景；1.4/2.2/3.0/3.8s 截 Mudflap_drive1..4；
+//     4.3s 后切 Stage4：关自动驾驶，改脚本全力刹车（SetScriptedInput(0,1,0,false,false)）；
+//   Stage4（刹车前甩，1.5s）：0.35s 截 Mudflap_brake1，0.85s 截 Mudflap_brake2，1.5s 输出 MUDFLAP QA 日志并退出。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoMudflap(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		// QA 可选环境变量 FR_QA_VEH=0/1/2：强制用指定车型（Dune/Ridge/Viper）跑挡泥板实拍
+		const FString VehEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_VEH"));
+		if (!VehEnv.IsEmpty()) GarageVehicle = FMath::Clamp(FCString::Atoi(*VehEnv), 0, FFuelVehicles::Count() - 1);
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	// 在 SS2 6%..40% 间挑一处“车后方 2.35m 地形不比车下高”的点（挡泥板静置时能自由下垂、不蹭地折弯）
+	auto PickFlatSpot = [this](FVector& OutP, FVector& OutDir, float& OutFrac)
+	{
+		float BestDrop = -1e9f;
+		OutFrac = 0.16f;
+		OutP = FVector::ZeroVector; OutDir = FVector(1.f, 0.f, 0.f);
+		for (float Fr = 0.06f; Fr <= 0.4001f; Fr += 0.02f)
+		{
+			FVector D;
+			const FVector P = World->SinaiStagePointCm(1, Fr, &D);
+			D.Z = 0.f; D = D.GetSafeNormal();
+			const float Drop = FFuelTerrain::HeightCm(P.X, P.Y) - FFuelTerrain::HeightCm(P.X - D.X * 235.f, P.Y - D.Y * 235.f);
+			if (Drop > BestDrop) { BestDrop = Drop; OutP = P; OutDir = D; OutFrac = Fr; }
+		}
+	};
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		APlayerController* SPC = UGameplayStatics::GetPlayerController(this, 0);
+		if (!SprayCam)
+		{
+			FActorSpawnParameters SP;
+			SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			SprayCam = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Player->GetActorLocation() + FVector(0.f, 0.f, 250.f), FRotator::ZeroRotator, SP);
+		}
+		if (SprayCam && SPC)
+		{
+			SPC->SetViewTarget(SprayCam);
+			if (AHUD* H = SPC->GetHUD()) H->bShowHUD = false;
+		}
+		FVector Dir, Pose;
+		float Fr;
+		PickFlatSpot(Pose, Dir, Fr);
+		Player->PlaceOnGround(Pose.X, Pose.Y, Dir, true);
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] MUDFLAP QA rest spot SS2 %.0f%%"), Fr * 100.f);
+		Player->RaceSeq = 1;
+		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+		Player->SetAutoPilot(false);
+		Player->SetControlsEnabled(false);
+		Player->SetFrozen(true);
+		AutoStage = 2; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (!Player || !World) return;
+	if (!SprayCam) { ExitAutoDemo(); return; }
+
+	const FVector F = Player->GetForward2D();
+	const FVector R = Player->GetRight2D();
+	const FVector WheelR = Player->GetWheelWorldLocation(3);   // 右后轮世界坐标（含悬挂）
+
+	if (AutoStage == 2)
+	{
+		// ── 静止近景：0..1.0s 右后 3/4 机位；1.0..1.8s 正后方机位（看两片挡泥板与车尾） ──
+		AutoStageTime += Dt;
+		FVector CamLoc, LookAt;
+		if (AutoStageTime < 1.0f)
+		{
+			CamLoc = WheelR - F * 82.f + R * 58.f + FVector(0.f, 0.f, 14.f);
+			LookAt = WheelR + F * 12.f + FVector(0.f, 0.f, -6.f);
+		}
+		else
+		{
+			CamLoc = WheelR - F * 235.f + FVector(0.f, 0.f, 10.f);
+			LookAt = WheelR - R * 92.f + F * 35.f + FVector(0.f, 0.f, -5.f);
+		}
+		SprayCam->SetActorLocationAndRotation(CamLoc, (LookAt - CamLoc).Rotation());
+		if (AutoShotIdx == 0 && AutoStageTime >= 1.0f) { TakeShot(TEXT("Mudflap_rest1")); ++AutoShotIdx; }
+		if (AutoShotIdx == 1 && AutoStageTime >= 1.8f) { TakeShot(TEXT("Mudflap_rest2")); ++AutoShotIdx; }
+		if (AutoStageTime >= 2.3f)
+		{
+			// 切高速段：重新放回同一平坦起点，解锁并自动驾驶全油门
+			FVector Dir2, Pose2;
+			float Fr2;
+			PickFlatSpot(Pose2, Dir2, Fr2);
+			Player->PlaceOnGround(Pose2.X, Pose2.Y, Dir2, true);
+			Player->RaceSeq = 1;
+			Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+			Player->SetFrozen(false);
+			Player->SetAutoPilot(true);
+			Player->SetControlsEnabled(true);
+			AutoStage = 3; AutoStageTime = 0.f; AutoShotIdx = 0;
+		}
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		// ── 高速段：右侧面近景（右后轮外侧 1.9m，略靠后），可清楚看到挡泥板后飘角度与抖动；1.4/2.2/3.0/3.8s 截 4 张 ──
+		const FVector CamLoc = WheelR + R * 150.f - F * 85.f + FVector(0.f, 0.f, 6.f);
+		const FVector LookAt = WheelR - F * 48.f + FVector(0.f, 0.f, -26.f);
+		SprayCam->SetActorLocationAndRotation(CamLoc, (LookAt - CamLoc).Rotation());
+		AutoStageTime += Dt;
+		static const float ShotAtC[4] = { 1.4f, 2.2f, 3.0f, 3.8f };
+		if (AutoShotIdx < 4 && AutoStageTime >= ShotAtC[AutoShotIdx])
+		{
+			TakeShot(FString::Printf(TEXT("Mudflap_drive%d"), AutoShotIdx + 1));
+			++AutoShotIdx;
+		}
+		if (AutoStageTime >= 4.3f)
+		{
+			// 切刹车段：关掉自动驾驶，改脚本输入全力刹车（方向 0）
+			Player->SetAutoPilot(false);
+			Player->ClearScriptedInput();
+			Player->SetScriptedInput(0.f, 1.f, 0.f, false, false);
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] MUDFLAP QA drive end spd=%.0f kmh"), Player->GetSpeedKmh());
+			AutoStage = 4; AutoStageTime = 0.f; AutoShotIdx = 0;
+		}
+		return;
+	}
+	if (AutoStage == 4)
+	{
+		// ── 刹车段：右侧面近景继续追右后轮，0.35s / 0.85s 截 2 张（挡泥板因惯性前甩），1.5s 结束 ──
+		const FVector CamLoc = WheelR + R * 150.f - F * 85.f + FVector(0.f, 0.f, 6.f);
+		const FVector LookAt = WheelR - F * 48.f + FVector(0.f, 0.f, -26.f);
+		SprayCam->SetActorLocationAndRotation(CamLoc, (LookAt - CamLoc).Rotation());
+		AutoStageTime += Dt;
+		if (AutoShotIdx == 0 && AutoStageTime >= 0.35f) { TakeShot(TEXT("Mudflap_brake1")); ++AutoShotIdx; }
+		if (AutoShotIdx == 1 && AutoStageTime >= 0.85f) { TakeShot(TEXT("Mudflap_brake2")); ++AutoShotIdx; }
+		if (AutoStageTime >= 1.5f)
+		{
+			Player->ClearScriptedInput();
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] MUDFLAP QA done shots=%d spd=%.0f kmh"), AutoShotIdx + 6, Player->GetSpeedKmh());
+			ExitAutoDemo();
+		}
+		return;
+	}
+	if (AutoStage > 4) ExitAutoDemo();
+}

@@ -640,6 +640,9 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 void AFuelWorld::UpdateWheelDustTrails(float Dt)
 {
 	if (Dt <= 0.f || DustPool.Num() == 0 || !GetWorld()) return;
+	// QA 环境变量 FR_NO_DUST=1：本进程关闭车轮扬尘/砾石/沙粒（P49 挡泥板软体行驶近景实拍时避免尘团遮挡；正常游戏不设置）
+	static const bool bNoDustQA = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_NO_DUST")) == TEXT("1");
+	if (bNoDustQA) return;
 	// Sinai surface response SS1..SS10: coastal, dunes, canyon, coral coast, wadi, salt pan, mountain, maze, gravel, city.
 	// ── 西奈 SS1..SS10 地表响应系数：海岸/沙丘/峡谷/珊瑚海岸/干谷/盐碱地/山地/迷宫/碎石/城市 ──
 	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };

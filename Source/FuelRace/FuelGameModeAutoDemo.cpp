@@ -104,6 +104,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 22) { AutoDemoFHProbe(Dt); return; }
 	if (AutoMode == 26) { AutoDemoTree(Dt); return; } // P43: 撞树/木质物可撞断验证
 	if (AutoMode == 27) { AutoDemoNav(Dt); return; }  // P44: 领航系统（路书 HUD）自动驾驶实拍验证
+	if (AutoMode == 28) { AutoDemoMudflap(Dt); return; } // P49: 后轮软体挡泥板（静止/高速/刹车近景 QA）
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);

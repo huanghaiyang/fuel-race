@@ -101,6 +101,9 @@ void AFuelVehicle::UpdateVisuals(float Dt)
 			FlameMeshes[I]->SetRelativeScale3D(FVector(0.62f * Pulse, 0.15f * (0.9f + 0.2f * Pulse), 0.15f));
 		}
 	}
+
+	// ── P49：推进两片后轮软体挡泥板（气动/惯性/约束/碰撞 → 写回网格）──
+	UpdateMudflaps(Dt);
 }
 
 // ----------------------------------------------------------------------------

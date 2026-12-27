@@ -208,6 +208,8 @@ void AFuelVehicle::ApplyVehicleQuality()
 	const bool bPartShadow = Q >= 2;
 	for (UStaticMeshComponent* M : WheelMeshes) { if (M) { M->SetCastShadow(bCarShadow); } }
 	for (UStaticMeshComponent* P : PartMeshes) { if (P) { P->SetCastShadow(bPartShadow); } }
+	// ── P49：挡泥板同零件级投影（中档以上才投影）──
+	if (MudflapMesh) { MudflapMesh->SetCastShadow(bPartShadow); }
 	if (BodyMesh) { BodyMesh->SetCastShadow(bCarShadow); }
 	for (UStaticMeshComponent* F : FlameMeshes) { if (F) { F->SetCastShadow(false); } }
 	const bool bLampShadow = Q >= 3;
@@ -560,6 +562,9 @@ void AFuelVehicle::ApplyAppearance()
 	{
 		HeadlightR->SetRelativeLocationAndRotation(FVector(FrontX, SideY, 10.f), FRotator(-7.f, 0.f, 0.f));
 	}
+
+	// ── P49：后轮软体挡泥板（不改原车建模，程序化网格挂在 BodyRoot 后轮后方；几何/材质随车型重建）──
+	BuildMudflaps();
 }
 
 // ----------------------------------------------------------------------------

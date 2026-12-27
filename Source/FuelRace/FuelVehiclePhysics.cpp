@@ -749,6 +749,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		UpdateCamera(Dt);
 		UpdateAudio(Dt);
 		UpdateHeadlights();
+		// ── P49：展厅/菜单背景里车辆静止展示，挡泥板仍要随风轻摆（展厅分支不经 UpdateVisuals，这里单独推进）──
+		UpdateMudflaps(Dt);
 		return;
 	}
 

@@ -1035,3 +1035,26 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - 恢复全精度 Nanite 后单个包几十 MB，散布流式槽位首次 `LoadObject` 同步读盘造成 250~360ms 级卡顿尖峰（`slot=3.9s/1424 avgCell=13ms`）。预热块遍历 `S.Defs` 唯一 Mesh → `CreateFHScatterComponent` 建一次临时 HISM → 网格钉进 `FHScatterKeepAlive` → 销毁临时 HISM；日志 `[FR-SCATTER] P48 prewarm: 180/180 FH scatter assets pinned (meshes=180)`。预热后 `avgCell 13→5.1ms`、`slot 3.9→1.2s`、读盘尖峰消失。
 - **性能实测（1920×1080「高」预设/4K 贴图，RTX 3060 Laptop 6GB，perf 模式 SS2 16% 自动驾驶 12s 窗口，多次独立运行）**：P47 基线 avg=53.69ms → P48 实测 53.1 / 53.4 / 59.3 / 60.3 / 62.2 / 89.8 ms（中位 ≈59ms；窗口内路段植被密度不同波动较大，稀疏路段稳定段 38~40ms 快于基线）。ProfileGPU：Nanite 自身极轻（VisBuffer ~1.0~1.4ms、VSM Nanite ~2ms、NaniteBasePass <1ms），大头仍是经典 BasePass 的地形/小植被；显存峰值 ~5.2~5.9GB（6GB 卡贴顶）。`r.Nanite=0` 对照 47ms 是回退低模的路径，不采用。
 - **验证**：`build.ps1` Result: Succeeded；photo QA 12 张 `Screenshots/QA_p48photo/`（SS03_Canyon/SS08_Maze 等：龙血树/岩石为全精度 Nanite 观感，阴影正常，无缺材质警告）；perf QA 无 Error/Fatal；临时诊断（FR_PERF_SAMPLE / FR_PROBE_CMD / FR_RECREATE / r.MeshDrawCommands.DumpStats 探针）已全部移除。
+
+## P49 后轮挡泥板（不改原车建模直接挂载 + Verlet 软体物理）
+
+- **用户需求**：为车辆后轮添加挡泥板，允许不修改原车建模直接挂上去，并实现软体物理模拟（随车速、加速、刹车、颠簸、气动甩动与形变）。
+- **P49-1 程序化挂载（`Source/FuelRace/FuelVehicleMudflap.cpp` 新建；`FuelVehicle.h/.cpp`、`FuelVehiclePresentation.cpp`、`FuelVehiclePhysics.cpp`）**：
+  - 不改原车 FBX：运行时为每辆车生成两块后轮挡泥板，挂在 `BodyRoot` 下的 `UProceduralMeshComponent`（`MudflapMesh`，NoCollision / Movable / 投影 / `bUseAsyncCooking=false` / `SetBoundsScale(3)`），随车身升降与俯仰运动；`ApplyAppearance()` 末尾 `BuildMudflaps()`（幂等），`UpdateVisuals(Dt)` 末尾与 `Tick` 的 bShowroom 早退分支调用 `UpdateMudflaps(Dt)`。
+  - 尺寸随车型（按 `ArtSource/Blender/build_vehicles.py` 车身几何核对）：宽 = 胎宽+8cm（Dune 44 / Ridge 46.5 / Viper 48），高 34.5 / 39.5 / 33 cm；挂点 `mountX = RearAxle·100 − MountOffK·R·100`、`mountZ`、`centerY` 居中轮距。Ridge 原厂自带静态挡泥板（中心 `(RA−0.72, ±1.05, −0.16)`），动态板挂于其正后方紧贴着覆盖，不改原网格。
+  - 日志：`[FR-MUDFLAP] built veh=0 width=44.0 height=34.5 mountX=-209.8 mountZ=-4.0 centerY=92.0 verts=108 mat=ok`（veh=1 `46.5/39.5/-234.0/2.0/98.0`；veh=2 `48.0/33.0/-187.2/-4.0/86.0`）。
+- **P49-2 网格与外观（`Tools/build_mudflap_material.py` → `Content/FuelRace/Materials/M_MudflapRubber.uasset`）**：
+  - 5×8 段（6 列 × 9 行，单片 54 顶点、双片 108 顶点共用一个 PMC section），顶行 6 个顶点钉在挂点；顶点色 R 存积沙脏污量 `Dust = Clamp((V−0.18)/0.72,0,1)^1.35 × (0.62+0.38·Streak)`（上黑下沙、带纵向流痕）。
+  - `M_MudflapRubber`：双面 Opaque DefaultLit；`RubberColor (0.022,0.023,0.024)`、`DustColor (0.36,0.27,0.17)`；随 `MPC_FuelWet.Wetness` 湿润（Roughness lerp(0.88→0.123)、BaseColor ×lerp(1→0.55)）；因 Programmatic Mesh 不进 Lumen 表面缓存，阴影里会死黑，加 `Emissive = BaseColor × 0.06` 提亮（投影 `SetCastShadow(bPartShadow)` 随车辆画质档位）。
+- **P49-3 软体物理（局部坐标系 Verlet + 差分惯性力 + 顺流压差阻力气动）**：
+  - 粒子位置 `MudPos/MudPrev/MudVerts` 全在组件/`BodyRoot` 局部系（cm）；顶行每轮约束钉回 `PinL`。车体运动学逐帧差分：`Vw=(PinCenterW−LastPinCenter)/Dt`、`Aw=(Vw−BodyVel)/Dt`、`MudBodyAcc` 与 `MudOmegaL`（由 `Q·LastQ⁻¹` 求轴角再转局部）指数平滑 → `BaseAcc = InvQ·(0,0,−980) − InvQ·BodyAcc`。
+  - 子步 `Sub = Clamp(Ceil(Dt/0.0085),1,4)`、步长上限 0.034s、`Damp = Clamp(1−2.2H, 0.90, 0.995)`；约束 6 轮：结构 1.0、剪切对角线 0.8、横向隔点 0.5、纵向隔点 0.14。
+  - 气动（顺流压差阻力 + 切向曳力）：`Dir = VRel/Sp`，`VRel = WindL + (0,0,AirSpd·G2) − (Vel + ω×Cen)`（相对件），`Aero = Dir·KD·Sp²·(0.32+0.68·|Dir·Nrm|) + (VRel − Nrm·Vn)·KT`，clamp 到 `AMax`；常数 `KD=1.25e-3、KT=2e-3、AMax=6500、MaxStep=14cm`。入流优先用 `World->GetWindVectorCm()`（>80 时），否则用车尾→车头微风 `170·Gust`（多频正弦摆动）。所以高速后飘、刹车前甩、怠速自然抖动全由物理产生，无手写动画。
+  - 碰撞：① 后轮圆柱（局部系，中心 `(RearAxle·100, ±centerY, RestLenCm − WheelSusp·100)`，半径 `WheelR·100+1.5`，径向推到柱面外）避免穿轮；② 地形每帧一次（`FFuelTerrain::HeightCm + 1.2` 夹住，并写回 `MudPrev` 消抖）用于贴地不穿地。
+  - 迭代踩坑：初版世界系 Verlet + 纯法向压力会让高速升力把板掀过顶（±90°）；挂点每帧瞬移 1–4m 导致约束投影产生 16000cm/s 速度尖峰；最终改局部系 Verlet + 差分惯性力后数值稳定（静止 back 1–2°、高速 40–56° 抖动至 64–86°、刹车 −45° 前甩、lat ±0.1–2.7cm）。
+  - 遥测：`FR_MUDFLAP_LOG=1` 每 0.5s 输出 `[FR-MUDFLAP] v%d t=.. spd=..km/h backL=.. backR=.. latL=.. latR=.. | dvx=.. dvz=.. bx=.. bz=.. w=.. gap=..`。
+- **QA 模式 28 `mudflap`（`FuelGameMode.cpp/.h`、`FuelGameModeAutoDemo.cpp`、`FuelAutoDemoMisc.cpp::AutoDemoMudflap`）**：Stage0 StartEvent(0) 冻结（支持 `FR_QA_VEH=0/1/2` 强制车型）；Stage1 等 Racing 后生成 `SprayCam` 隐藏 HUD、`PickFlatSpot` 在 SS2 6%..40% 选平整段放车；Stage2 静止两机位 `Mudflap_rest1/rest2`；Stage3 自动驾驶右侧近景 `Mudflap_drive1..4`（1.4/2.2/3.0/3.8s）；Stage4 急刹 `Mudflap_brake1/brake2`。`FR_NO_DUST=1`（`FuelWorldParticles.cpp::UpdateWheelDustTrails` 顶部 QA 开关）去尘避免高速尘团遮住挡泥板；正常游玩不受影响。
+- **实拍验证（1920×1080，晴天 11 点，SS2 36% 段）**：
+  - Dune：`Screenshots/QA_p49mf6/`（rest1/rest2 两片下垂积沙、drive2/4 后飘 ~45–60°）；Ridge：`Screenshots/QA_p49mf_r/`（rest 双片宽挡泥板挂于原厂板后、drive 后飘清晰）；Viper：`Screenshots/QA_p49mf_v/`（rest 双片方块、drive 后飘）；回归 `Screenshots/QA_p49spray/Spray_*.png`（63/107 km/h 扬尘+HUD 正常，无遮挡异常）。
+  - 已知现象：QA 放车点因车身未随坡度俯仰，挡泥板尾端轻贴沙面（`gap=1.2`），静止略前倾；刹车帧挡泥板前甩后被车身部分遮挡（遥测确认前甩）。Ridge 原厂静态挡泥板未删，动态板覆盖在其后。
+- **验证**：`build.ps1` Result: Succeeded（共 5 轮迭代）；UE python 重建材质 `Tools/build_mudflap_material.py` 成功；QA 7 轮（`p49mf`..`p49mf6`、`p49mf_r`、`p49mf_v`、`p49spray`）无 Error/Fatal。

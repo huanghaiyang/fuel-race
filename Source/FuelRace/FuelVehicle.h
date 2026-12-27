@@ -27,6 +27,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "FuelTypes.h"
+#include "ProceduralMeshComponent.h"
 #include "FuelVehicle.generated.h"
 
 class UStaticMeshComponent;
@@ -228,6 +229,9 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMIDs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
+	// ── P49：后轮软体挡泥板（左后 0 / 右后 1 两片共用一个程序化网格段；程序化生成，不改原车建模）──
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MudflapMesh;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MudflapMID;
 
 private:
 	// ── 私有每帧函数：读取玩家输入、AI 输入、物理步进 SimulateStep、视觉/镜头/音频更新、单轮视觉、参数化材质、音频初始化、车灯更新 ──
@@ -238,6 +242,10 @@ private:
 	void UpdateCamera(float Dt);
 	void UpdateAudio(float Dt);
 	void UpdateWheelVisual(int32 Index);
+	// P49：构建后轮挡泥板（ApplyAppearance 末尾调用；按车型规格算挂点/尺寸并建程序化网格段）
+	void BuildMudflaps();
+	// P49：每帧推进两片后轮挡泥板的 Verlet 软体模拟（气动/重力/约束/后轮碰撞/地面），写回网格顶点与法线
+	void UpdateMudflaps(float Dt);
 	UMaterialInstanceDynamic* MakeParamMaterial(const FLinearColor& Color, float Metallic, float Roughness, float Emissive, FName ParamSet = NAME_None);
 	void SetupAudio();
 	void UpdateHeadlights();
@@ -355,4 +363,33 @@ private:
 	bool bHasCamState = false;
 	// 平滑后的车身俯仰（外观/镜头用）──
 	float BodyPitchSmoothed = 0.f;
+
+	// ── P49：后轮挡泥板软体状态（每片 6 列 × 9 行 = 54 粒子，两片共 108；Verlet 位置为组件/BodyRoot 局部坐标 cm）──
+	static constexpr int32 MudNX = 5;                               // 横向分段（6 列）
+	static constexpr int32 MudNY = 8;                               // 纵向分段（9 行）
+	static constexpr int32 MudRow = MudNX + 1;                      // 每行顶点数
+	static constexpr int32 MudPerFlap = MudRow * (MudNY + 1);       // 每片顶点数 54
+	static constexpr int32 MudTotal = MudPerFlap * 2;               // 两片共 108
+	float MudWidthCm = 44.f;      // 挡泥板宽（胎宽 + 8cm）
+	float MudHeightCm = 35.f;     // 挡泥板高（后轴上方挂点 → 下缘）
+	float MudMountX = -210.f;     // 顶部固定行 X（BodyRoot 局部，cm；后轴后方）
+	float MudMountZ = -4.f;       // 顶部固定行 Z（BodyRoot 局部，cm；后轮中心平面为 0）
+	float MudCenterY = 92.f;      // 左右挡泥板中心 ±Y（半轮距 cm）
+	float MudSimTime = 0.f;
+	float MudLogTimer = 0.f;
+	bool bMudflapsBuilt = false;
+	FVector MudLastPinCenter = FVector::ZeroVector;   // 上一帧挂点中心世界坐标（差分车体速度，并检测瞬移复位）
+	bool bMudHasLastPin = false;
+	FVector MudBodyVel = FVector::ZeroVector;         // 车体（挂点中心）世界速度 cm/s（逐帧差分）
+	FVector MudBodyAcc = FVector::ZeroVector;         // 车体世界加速度 cm/s²（低通平滑，局部系惯性力 -a）
+	FVector MudOmegaL = FVector::ZeroVector;          // 车体角速度（组件局部系 rad/s）
+	FQuat MudLastQ = FQuat::Identity;                 // 上一帧组件姿态（差分角速度）
+	TArray<FVector> MudPos;                               // 粒子当前位置（组件局部系 cm）
+	TArray<FVector> MudPrev;                              // 上一子步位置（Verlet，组件局部系）
+	TArray<FVector> MudVerts;                             // 写回网格的局部坐标（= MudPos）
+	TArray<FVector> MudNormals;
+	TArray<FVector2D> MudUVs;
+	TArray<FLinearColor> MudColors;                       // R = 泥沙脏污量（上净下脏）
+	TArray<FProcMeshTangent> MudTangents;
+	TArray<int32> MudTris;
 };
