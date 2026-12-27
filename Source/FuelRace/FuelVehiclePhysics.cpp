@@ -330,7 +330,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const bool bHandbrake = bInHandbrake && bControlsEnabled;
 		float MuWheel = Mu;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
-		const float MaxLat = MuWheel * Fz;
+		// ── P34u 落地抓地兜底：落地后的 0.65s 内，即使悬挂回弹让某轮 Fz 瞬时变低（软弹簧+阻尼回弹 → 轮胎卸载打滑），
+		//    该轮仍按至少 0.42g 的等效载荷提供侧向/纵向抓地，避免“落地瞬间轮子离地/卸载 → 整车横着滑出去” ──
+		const float FzGrip = (LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.42f) : Fz;
+		const float MaxLat = MuWheel * FzGrip;
 		// ── 侧向轮胎力：-VLat×LatStiff，夹在 ±MaxLat(μ×Fz) 内（P26 5.8→7.2，P28 7.2→7.8，P33 7.8→9.2 让车头更快咬进弯心）；手刹时后轮 μ×0.40 甩尾 ──
 		const float LatStiff = TuneMass * 9.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2 (sharper turn-in)
 		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
@@ -491,6 +494,18 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const FVector Accel = ForceSum / TuneMass + WindAccelM;
 	VelM += Accel * Dt;
 	PosM += VelM * Dt;
+	// ── P34u 落地收侧滑：落地稳定窗口内且至少两轮接地时，把“车身侧向速度分量”按 exp(-6/s) 快速收掉（约 0.3s 消除 85%），
+	//    前向分量不动 → 修掉“落地后整车横着滑出去”的手感 ──
+	if (LandingTractionT > 0.f && Grounded >= 2)
+	{
+		FVector FH(BodyFwd.X, BodyFwd.Y, 0.f);
+		if (FH.Normalize())
+		{
+			const FVector RH = FVector::CrossProduct(FVector::UpVector, FH);
+			const float VLatNow = FVector::DotProduct(VelM, RH);
+			VelM += RH * (VLatNow * (FMath::Exp(-6.0f * Dt) - 1.f));
+		}
+	}
 
 	// Integrate angular motion using the body-aligned inertia tensor
 	// ── 角运动积分：合力矩转到机体系，按 Roll/Pitch/Yaw 三轴惯量求角加速度；角速度按接地(1.15)/腾空(0.35)指数阻尼，上限 6rad/s；用轴角四元数积分姿态并归一化 ──
@@ -748,6 +763,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	if (!bFrozen)
 	{
 		// ── 物理固定 3 子步积分（提升高速碰撞稳定性）；随后让 SlabBump 以 1.1/s 衰减（约 0.1s 消退，一块石板只颠一下）──
+		// ── P34u：落地抓地稳定窗口倒计时（在子步消耗之前先递减）──
+		LandingTractionT = FMath::Max(0.f, LandingTractionT - Dt);
 		const int32 Steps = 3;
 		const float SDt = Dt / static_cast<float>(Steps);
 		for (int32 S = 0; S < Steps; ++S) SimulateStep(SDt);
@@ -804,6 +821,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		else
 		{
 			if (AirborneTimer > 0.25f) LastLanding = AirborneTimer;
+			// ── P34u 落地抓地稳定：滞空 >0.12s 后重新接地 → 开 0.65s 稳定窗口（侧向抓地兜底 + 收侧滑）──
+			if (AirborneTimer > 0.12f) LandingTractionT = 0.65f;
 			AirborneTimer = 0.f;
 			AirTime = 0.f;
 		}

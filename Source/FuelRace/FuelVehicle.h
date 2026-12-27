@@ -199,6 +199,8 @@ public:
 	float SurfaceGrip = 1.f;
 	float AirTime = 0.f;
 	float LastLanding = 0.f;
+	/** P34u：落地抓地稳定窗口（秒）。腾空后轮子第一次接地起的 0.65s 内，给侧向抓地兜底并主动收掉侧滑速度，修复“落地侧向打滑严重” */
+	float LandingTractionT = 0.f;
 	float SlipAmount = 0.f;
 	bool bBoosting = false;
 	bool bOnTrack = false;

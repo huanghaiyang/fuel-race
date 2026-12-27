@@ -100,6 +100,7 @@ void AFuelVehicle::ResetVehicleState()
 	FlipTimer = StuckTimer = WrongWayTimer = AirborneTimer = IdleTime = 0.f;
 	AirTime = 0.f;
 	LastLanding = 0.f;
+	LandingTractionT = 0.f;
 	NumGrounded = 0;
 	SpeedKmh = ForwardSpeed = EngineRPM = 0.f;
 	SlipAmount = 0.f;

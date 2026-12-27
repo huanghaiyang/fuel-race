@@ -364,8 +364,15 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		}
 		if (bDustPool)
 		{
-			// ── P34 双分量运动：Carry = 车速尾流携带（衰减很慢 0.10/s，让尘云跟着车尾翻卷而不是被立刻甩出画面）；
-			//    Vel = 相对抛射速度（阻力 1.70 快速衰减，向后/向上的颗粒很快被空气拖住，悬停在车后）──
+			// ── P34u 抛射“加力段”：出轮后头 0.09s 内沿当前相对速度方向再加速度（轮胎把沙尘甩出去的二次加速），
+			//    随后按 1.45/s 的阻力衰减 → 甩出有冲劲、到顶点后自然失速散开 ──
+			if (P.Age < 0.09f)
+			{
+				const float VS = P.Vel.Size();
+				if (VS > 1.f) P.Vel += (P.Vel / VS) * (1400.f * Dt);
+			}
+			// ── P34u 双分量运动：Carry = 车速尾流携带（只继承 30..55% 车速、以 0.10/s 缓慢衰减，车会很快把它甩在身后）；
+			//    Vel = 相对抛射速度（初速向后上方，1.45/s 阻力快速衰减 → 世界系里刚出轮接近静止，之后慢慢向前漂散）──
 			P.Carry *= FMath::Exp(-0.10f * Dt);
 			P.Vel *= FMath::Exp(-1.45f * Dt);
 			P.Pos += (P.Carry + P.Vel) * Dt;
@@ -386,10 +393,10 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		const float Grow = 1.f - FMath::Pow(1.f - T, 1.9f);
 		// ── P34s 单团尺寸上限 520→460cm（主团上限随级配缩小，避免大圆球排排站）──
 		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 460.f);
-		// ── P34 贴地约束：尘烟球心不低于“地形高 + 0.30×尺寸”，云团底部贴着沙面铺开，不会被地形切出硬边椭圆 ──
+		// ── P34u 贴地约束：尘烟牌中心不低于“地形高 + 0.38×尺寸”（原 0.30），广告牌底部不再插进地面切出“平贴地的深色块” ──
 		if (bDustPool)
 		{
-			const float FloorZ = FFuelTerrain::HeightCm(P.Pos.X, P.Pos.Y) + Size * 0.30f;
+			const float FloorZ = FFuelTerrain::HeightCm(P.Pos.X, P.Pos.Y) + Size * 0.38f;
 			if (P.Pos.Z < FloorZ)
 			{
 				P.Pos.Z = FloorZ;
@@ -614,9 +621,19 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float UpLo = bTiny ? 240.f : (bFloret ? 250.f : 290.f);
 		const float UpHi = bTiny ? 640.f : (bFloret ? 700.f : 800.f);
 		const float SideFan = FMath::FRandRange(-1.f, 1.f) * SideFanAmp;
-		const FVector Carry = Vcm * FMath::FRandRange(0.95f, 1.01f) + FVector(CurWindX, CurWindY, 0.f) * 0.25f;
-		const FVector PuffVel = -FwdCm * FMath::FRandRange(15.f, 160.f) * (0.6f + 0.5f * SpeedF)
-			+ Right2D * (LatV * 0.20f + SideFan + SideOff)
+		// ── P34u 修正甩尘物理：沙子/烟尘必须是从车轮“向后甩出去”的抛射体，而不是从车后方飘出来 ──
+		//   ① 动量：尘团只继承 30..55% 车速（Carry 缓慢衰减 0.10/s），不再 1:1 跟着车飘；
+		//   ② 初速：沿车后方向（±扇散）相对车体 0.30..0.62×车速 + 90..300cm/s 的后抛速度，叠加侧滑/扇散侧向与 240..800 上抛
+		//      → 世界系里刚出轮时几乎“定在甩出点”，随后被车甩在身后形成拖尾云墙；
+		//   ③ 加速度：出轮后 0.09s 内沿抛射方向再加力 1400cm/s²（轮胎甩出的二次加速，见 UpdatePuffPool），
+		//      之后靠 1.45/s 阻力衰减 + 浮力（8+62·WindK）继续上升 + 湍流摆动 → “甩出→加速→减速→消散”完整曲线 ──
+		const FVector Carry = Vcm * FMath::FRandRange(0.30f, 0.55f) + FVector(CurWindX, CurWindY, 0.f) * 0.25f;
+		const float CarSpeed = Vcm.Size();
+		const float BackSpd = CarSpeed * FMath::FRandRange(0.30f, 0.62f) + FMath::FRandRange(90.f, 300.f);
+		const float FanYaw = FMath::DegreesToRadians(FMath::FRandRange(-1.f, 1.f) * (10.f + 12.f * SlipF));
+		const FVector BackDir = (-FwdCm * FMath::Cos(FanYaw) + Right2D * FMath::Sin(FanYaw)).GetSafeNormal();
+		const FVector PuffVel = BackDir * BackSpd
+			+ Right2D * (LatV * 0.30f + SideFan + SideOff)
 			+ FVector(FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(-60.f, 60.f), FMath::FRandRange(UpLo, UpHi) * (0.75f + 0.40f * SpeedF + 0.30f * SlipF));
 		// ── 生成烟团：接地点 + 随机抖动 + 抬升；Carry 让云团跟随车尾翻卷 ──
 		SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);

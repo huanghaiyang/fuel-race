@@ -89,8 +89,8 @@ def build_a():
         t = np.clip((v - e0) / (e1 - e0), 0.0, 1.0)
         return t * t * (3 - 2 * t)
 
-    wx = (fbm_tile(n, 3, 4, 501) - 0.5) * 0.55
-    wy = (fbm_tile(n, 3, 4, 733) - 0.5) * 0.55
+    wx = (fbm_tile(n, 3, 4, 501) - 0.5) * 0.72
+    wy = (fbm_tile(n, 3, 4, 733) - 0.5) * 0.72
     xw = x + wx
     yw = y + wy
     r = np.sqrt(xw * xw + yw * yw)
@@ -99,7 +99,9 @@ def build_a():
     b2 = 1.0 - np.abs(2.0 * fbm_tile(n, 8, 4, 1213, gain=0.55) - 1.0)
     b3 = 1.0 - np.abs(2.0 * fbm_tile(n, 14, 3, 1717, gain=0.55) - 1.0)
     raw = env * (0.48 + 0.48 * b1 + 0.20 * b2 + 0.06 * b3)
-    alpha = sm(0.36, 0.60, raw)
+    # P34u：alpha 过渡带 0.36..0.60 → 0.24..0.74（宽羽化 + 半透明毛边），相邻烟团重叠时互相融成一片，
+    #   不再每团都有一圈“云朵贴纸”般的硬轮廓
+    alpha = sm(0.24, 0.74, raw)
     edge = sm(0.0, 0.05, 1.0 - np.maximum(np.abs(x), np.abs(y)))
     alpha = np.clip(alpha * edge, 0.0, 1.0)
     ys, xs = np.nonzero(alpha > 0.05)
