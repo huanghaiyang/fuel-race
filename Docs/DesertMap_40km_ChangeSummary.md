@@ -824,3 +824,13 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - p34v（用户：“烟团贴图太大”）：`FuelWorldParticles.cpp` SizeM 乘数 1.75→1.15、三档 StartSz 9..20/15..36/40..68、单团上限 300、Rate ×1.65、DustCount 1400→2400；噪声 fbm 格数 4/8/14→5/11/18。实拍云变细但稀疏发淡（覆盖率仅剩 p34u 的 ~72%）。
 - p34w：SizeM 1.15→1.38、Rate 再 +12%（460+720S+420Slip+400Pow）、单帧上限 20→26。实拍（`Screenshots/QA_p34w/`、`.tmp/ref/p34w_sheet.jpg`、`p34w_dust1.jpg`、`p34w_compare.jpg`）：细碎花椰菜颗粒 + 浓密暖金云墙并存，向后甩出轨迹清楚。
 - 验证：`build.ps1` Result: Succeeded；`puffmat_p34v.log` `Success - 0 error(s)`；QA `shots=10`（chase1..4 + rear1..6，1920×1080）。
+
+### P35 贴地分层翻滚尘云（用户：过于稀疏、没有层次感、没有卷动效果、要贴地、加入粒子效果）
+- **三层结构**（`FuelWorldParticles.cpp` `UpdateWheelDustTrails`，总发射 800+1200·速度+720·打滑+640·油门 ≈ 2700团/秒，尘烟池 4200，单团倍率 1.45）：
+  - 底层尘墙（30%）：StartSz 22..40cm×SizeM → End×2.0..2.6，寿命 1.2..1.95s，上抛仅 15..95cm/s、浮力 0.10、UpCap 55 → **贴地**；Drift 横向 80..220cm/s 沿地面向两侧/后方弥漫（0.55/s 衰减）；LitBias −0.02、OpK 1.15（暗赭浓密核）；30% 带 45..110cm 大半径慢速滚地卷动。
+  - 中层翻卷（40%）：**轨道卷动**——RollC + (cosφ·RollB + sinφ·Up)·R，R 40..95cm 随年龄 ×1.55 扩张、角速度 ±1.3..2.6rad/s（72% 取“浪卷”方向：贴地→后→上→前），RollC 由 Carry+Drift+风 缓慢漂移；广告牌滚转角跟随 φ×0.75，花椰菜纹理随团翻卷；LitBias +0.02、OpK 1.0。
+  - 顶层受光絮团（30%）：StartSz 12..26cm×SizeM，上抛 420..900、浮力 1.0、UpCap 700 → 升到 4..5.5m 受光；LitBias +0.08、OpK 0.80 → 暖金云顶。
+- **每实例自定义数据（层次感）**：`MakePoolISM(..., CustomFloats=2)`、`ISM->NumCustomDataFloats=2`（AddInstances 前设置）；`UpdatePuffPool` 写 `CustomData[0]=0.5+LitBias`、`[1]=OpK`；`Tools/build_puffball_material.py` 用 `MaterialExpressionPerInstanceCustomData`（DataIndex 0 默认 0.5 / 1 默认 1.0）：`nl += (CD0−0.5)×0.90`，`Opacity ×= CD1`。材质受光曲线重标定：`hterm = h×0.95`，基线 −0.18（`CloudInvTop = 1/220`）。
+- **粒子效果**：砾石速率 (22+76S+40Slip+54Pow)、单帧上限 18；沙粒速率 (150+560S+240Slip+230Pow)、池 1200→2000、单帧上限 130、条带半宽 1.8..4.0cm/长 ≤72cm、不透明度 0.30..0.62。
+- **性能**：FPuff 增加地形高度缓存 `GRef/GZ`（水平移动 >150cm 才重采样 HeightCm）。
+- **实拍迭代**：p35（底层 42%+bias −0.17+1/320 → 全黑褐平地）→ p35b（1/220+曲线 0.85h−0.05 → 变金但只有 1m 高，因上升上限 170×Buoy 压死）→ p35c/d（每层 UpCap：55/0/560、轨道放大 40..95、顶层上抛 350..820 → 云墙成形但偏奶白）→ p35e/f（曲线 0.95h−0.18、bias −0.02/+0.02/+0.08、发射 2700/s、顶层 UpCap 700 → 暗赭底层 + 暖金云顶 + 翻滚中段，实拍 `Screenshots/QA_p35f/`、`.tmp/ref/p35f_sheet.jpg`/`p35f_dust1.jpg`）。

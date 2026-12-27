@@ -231,16 +231,33 @@ def build():
     #   nl = saturate( h*1.15 - 0.36 + (A.r-0.62)*1.15 + (D-0.5)*0.12 )
     #   其中 A.r 已烘焙“顶部亮 1.12 → 底部暗 0.70”的受光衰减 + 花椰菜隆起/沟壑细节（1.15 权重），
     #   h 为整团云在世界高度上的梯度 → 整片云从底到顶统一受光，重叠的烟团融成一片云墙
-    hterm = mul(m, hh, '', const(m, 1.15, -980, 1280), '', -840, 1260)
+    # P35c：p35d 整体过亮发白（奶白轻飘）→ 斜率 0.85→0.95、基线 −0.05→−0.18 收回对比：
+    #   Z≈0.2..0.6m 底层尘墙 → nl≈0..0.15（深赭暗核+细节起伏）；Z≈0.6..2.2m 中层翻卷 → nl 0.15..0.85（暗褐→暖金褐）；
+    #   Z≈1.8m+ 顶层絮团 → nl 0.65..0.95（暖金云顶，不是过曝奶白）
+    hterm = mul(m, hh, '', const(m, 0.95, -980, 1280), '', -840, 1260)
     brD = mul(m, sub(m, td, 'R', const(m, 0.50, -1850, 1400), '', -1700, 1400), '',
               const(m, 0.12, -1700, 1480), '', -1560, 1400)
     brk = brD
     # sprite 细节项：sd = (A.r - 0.62) * 0.62（P34u：1.00→0.62，单团内部对比过强会读成一颗颗“爆米花球”，降低后彼此融成整片云墙）
     sdet = mul(m, sub(m, ta, 'R', const(m, 0.62, -1850, 1560), '', -1700, 1560), '',
                const(m, 0.62, -1700, 1640), '', -1560, 1560)
-    nlbase = sub(m, hterm, '', const(m, 0.28, -700, 1300), '', -560, 1180)
+    nlbase = sub(m, hterm, '', const(m, 0.18, -700, 1300), '', -560, 1180)
     nlb2 = add(m, nlbase, '', brk, '', -420, 1040)
-    nl = sat(m, add(m, nlb2, '', sdet, '', -300, 1040), '', -180, 1040)
+    nlb3 = add(m, nlb2, '', sdet, '', -300, 1040)
+    # P35 per-instance lit bias（CustomData[0]，默认 0.5 = 无偏移）：同一张材质按实例分层明暗——
+    #   底层尘墙写 <0.5（更暗的深赭核心）、顶层受光絮团写 >0.5（更亮的奶金云顶）→ 云体立体层次
+    #   bias = (CD0 - 0.5) * 0.90，加在 saturate 之前
+    try:
+        cd0 = expr(m, unreal.MaterialExpressionPerInstanceCustomData, -560, 900)
+        cd0.set_editor_property('data_index', 0)
+        cd0.set_editor_property('const_default_value', 0.5)
+        bias = mul(m, sub(m, cd0, '', const(m, 0.5, -430, 880), '', -310, 880), '',
+                   const(m, 0.90, -330, 780), '', -200, 880)
+        nlb4 = add(m, nlb3, '', bias, '', -80, 1000)
+    except Exception as ex:
+        log('PerInstanceCustomData[0] unavailable: %s' % ex)
+        nlb4 = nlb3
+    nl = sat(m, nlb4, '', 40, 1040)
     # smoothstep(nl) = nl*nl*(3 - 2*nl)，再 ^1.22 把中间调压暗 → 只有云顶/受光面真正亮，暗部面积更大（参考图 2/3 是暗部）
     lit0 = mul(m, nl, '', nl, '', -140, 1040)
     lit1 = sub(m, const(m, 3.0, -280, 1180), '', mul(m, nl, '', const(m, 2.0, -280, 1260), '', -140, 1200), '', 0, 1140)
@@ -283,7 +300,16 @@ def build():
     MEL.connect_material_expressions(nv, '', pw, 'Base')
     MEL.connect_material_expressions(rimp, '', pw, 'Exp')
     opa = scalar_param(m, 'Opacity', 0.94, 380, 120)
-    op = mul(m, mul(m, cov, '', opa, '', 580, -200), '', pw, '', 760, -60)
+    op0 = mul(m, mul(m, cov, '', opa, '', 580, -200), '', pw, '', 760, -60)
+    # P35 per-instance opacity scale（CustomData[1]，默认 1.0）：底层尘墙 1.28 更厚实、顶层絮团 0.72 更轻薄
+    try:
+        cd1 = expr(m, unreal.MaterialExpressionPerInstanceCustomData, 600, -380)
+        cd1.set_editor_property('data_index', 1)
+        cd1.set_editor_property('const_default_value', 1.0)
+        op = mul(m, op0, '', cd1, '', 920, -160)
+    except Exception as ex:
+        log('PerInstanceCustomData[1] unavailable: %s' % ex)
+        op = op0
     MEL.connect_material_property(op, '', unreal.MaterialProperty.MP_OPACITY)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh'):

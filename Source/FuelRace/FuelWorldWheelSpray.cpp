@@ -69,8 +69,8 @@ namespace FuelSprayLocal
 	// Mean half-extent of each mesh at scale 1 (cm): contact radius so a tumbling chunk never sinks in the sand.
 	const float GritRadiusCm[4] = { 3.0f, 1.7f, 3.4f, 2.5f };
 	// Sand-grain streak slots (2-tri planes).
-	// ── 沙粒条带池槽位数（每粒为 2 三角面的 Plane）──
-	const int32 GrainCount = 1200;
+	// ── 沙粒条带池槽位数（每粒为 2 三角面的 Plane）；P35：1200→2000 让云内沙粒飞溅明显可见（“加入粒子效果”）──
+	const int32 GrainCount = 2000;
 	const float HiddenZ = -50000.f;
 }
 
@@ -296,9 +296,9 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 	G.Age = 0.f;
 	G.Life = FMath::FRandRange(0.16f, 0.42f) * (0.85f + 0.40f * SizeK);
 	const float Spd = G.Vel.Size();
-	// ── P34 条带长度与速度成正比（10..64cm，比原来更短更细），读成细碎沙粒拖影而不是白色羽毛划痕 ──
-	G.Len = FMath::Clamp(Spd * FMath::FRandRange(0.010f, 0.019f), 10.f, 64.f);
-	G.Wid = FMath::FRandRange(1.4f, 3.4f) * (0.8f + 0.4f * SizeK);
+	// ── P35 沙粒条带更亮更粗（云内飞溅的沙粒粒子效果）：半宽 1.4..3.4→1.8..4.0 cm，条带长上限 64→72cm ──
+	G.Len = FMath::Clamp(Spd * FMath::FRandRange(0.010f, 0.019f), 10.f, 72.f);
+	G.Wid = FMath::FRandRange(1.8f, 4.0f) * (0.8f + 0.4f * SizeK);
 	G.Seed = FMath::FRand();
 	G.bActive = true;
 }
@@ -340,7 +340,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.40f);
 		const float L = DayL * StormL;
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
-		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.16f, 0.42f, CurDayFactor));
+		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor)); // P35: 0.16..0.42→0.30..0.62 沙粒更醒目
 	}
 	// ── P34e 伪体积尘云调色（按参考图实测标定）：
 	//    BaseColor = 地面主色归一化后混 40% 暖白 ×0.95（保留“随地面贴图变色”，但不再被地面亮度带成柠檬黄）；
@@ -369,9 +369,10 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// P34r 边缘逆光 0.12→0.18（广告牌法线恒朝相机，边缘透光靠 sprite 边缘渐变体现）
 		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.04f, 0.18f, CurDayFactor));
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
-		// P34i 云内高度梯度：云底 Z = 相机脚下地形高，云顶距底 340cm → 贴地烟团深褐、上扬云顶奶金（整团云的自遮挡）
+		// P34i/P35 云内高度梯度：云底 Z = 相机脚下地形高；p35 首拍 1/320 太高（1m 处仍判暗）→ 改 1/220：
+		//   贴地尘墙(Z<0.3m)深褐、中层翻卷(0.5..1.6m)由暗转暖赭金、上扬云顶(1.8m+)奶金 → 三层层次+整团自遮挡
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 340.f);
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 220.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

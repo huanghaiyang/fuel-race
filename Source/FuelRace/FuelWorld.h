@@ -147,8 +147,43 @@ public:
 	float GetAerialPerspectiveScale() const { return CurAerialFinal; }
 	float GetSecondFogDensity() const { return CurSecondFogFinal; }
 
-	// 粒子池接口：生成一团尘土烟（DustPool）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
-	void SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry = FVector::ZeroVector);
+	// ── P35：FPuff（尘烟/信号弹共用粒子结构）上移到公有区，供下方 SpawnDustPuff 返回其指针 ──
+	// 通用烟雾粒子（尘烟/信号弹共用池元素）：位置、速度、年龄/寿命、起止尺寸、是否激活
+	struct FPuff
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 0.f;
+		float StartSize = 100.f;
+		float EndSize = 300.f;
+		bool bActive = false;
+		// ── P34：伪体积翻滚尘团（仅尘烟池使用；信号弹池保持默认值=不旋转/正球）──
+		FQuat Rot = FQuat::Identity;                 // 当前翻滚姿态（随机初始朝向 + 慢速自转）
+		FVector SpinAxis = FVector::UpVector;        // 自转轴（世界空间，单位向量）
+		float SpinRate = 0.f;                        // 自转角速度 rad/s
+		FVector Aspect = FVector::OneVector;         // 三轴椭球比例（打破千篇一律的正球轮廓）
+		float Seed = 0.f;                            // 随机种子（湍流摆动相位）
+		FVector Carry = FVector::ZeroVector;         // 气流携带速度（继承车速的尾流分量，缓慢衰减，让尘云跟着车尾翻卷而不是立刻被甩在身后）
+		// ── P35 分层贴地翻滚尘云（仅尘烟池使用；信号弹池保持默认值）──
+		//   目标：底层贴地浓密尘墙（暗）→ 中层沿轨道翻卷（暖）→ 顶层受光絮团（亮），三层一起卷动流动
+		FVector RollC = FVector::ZeroVector;         // 卷动轨道中心（由 Carry+Drift 携带移动）
+		FVector RollB = FVector::ForwardVector;      // 轨道平面水平基向量（车后抛方向，单位向量）
+		float RollR = 0.f;                           // 轨道半径 cm（随年龄扩张）
+		float RollPhase = 0.f;                       // 当前轨道相位 rad（位置 = RollC + (cosφ·RollB + sinφ·Up)·R）
+		float RollW = 0.f;                           // 卷动角速度 rad/s（带符号：正=贴地→后→上→前 的浪卷方向）
+		FVector Drift = FVector::ZeroVector;         // 贴地横向铺展速度 cm/s（底层尘墙向两侧/后方弥漫，指数衰减）
+		float Buoy = 1.f;                            // 浮力与上升上限系数（底层 0.10 / 中层 0.35 / 顶层 1.0）
+		float UpCap = 320.f;                         // 无风时上升速度上限 cm/s（底层 55 贴地 / 中层 0 / 顶层 560 高扬受光）
+		float LitBias = 0.f;                         // 自定义数据 0：明暗偏移（写入 0.5+LitBias；核心暗、云顶亮）
+		float OpK = 1.f;                             // 自定义数据 1：不透明度倍率（底层厚 1.28、顶层薄 0.72）
+		uint8 bRoll = 0;                             // 1 = 走“轨道卷动”运动（中层翻卷团），0 = 自由弹道+漂移
+		// ── P35c 地形高度缓存（每帧对 4000+ 烟团调用 HeightCm 太贵：移动超过 150cm 才重采样）──
+		FVector GRef = FVector(1e9f, 1e9f, 0.f);     // 上次采样地形高度的参考位置（XY）
+		float GZ = 0.f;                              // 参考位置处的地形高度 cm
+	};
+	// 粒子池接口：生成一团尘土烟（DustPool，返回该烟团指针供调用方写入分层/卷动参数，P35）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
+	FPuff* SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry = FVector::ZeroVector);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
 	// 在 Pos 处一次性生成 Count 个尘烟粒子（尺寸按 Scale 缩放），用于撞击/落地/爆发效果
 	void SpawnBurst(const FVector& Pos, int32 Count, float Scale);
@@ -389,24 +424,7 @@ private:
 		float CloudStorm = 0.f;                             // StormClouds scalar (dark anvil + lightning cells)
 	};
 
-	// 通用烟雾粒子（尘烟/信号弹共用池元素）：位置、速度、年龄/寿命、起止尺寸、是否激活
-	struct FPuff
-	{
-		FVector Pos = FVector::ZeroVector;
-		FVector Vel = FVector::ZeroVector;
-		float Age = 0.f;
-		float Life = 0.f;
-		float StartSize = 100.f;
-		float EndSize = 300.f;
-		bool bActive = false;
-		// ── P34：伪体积翻滚尘团（仅尘烟池使用；信号弹池保持默认值=不旋转/正球）──
-		FQuat Rot = FQuat::Identity;                 // 当前翻滚姿态（随机初始朝向 + 慢速自转）
-		FVector SpinAxis = FVector::UpVector;        // 自转轴（世界空间，单位向量）
-		float SpinRate = 0.f;                        // 自转角速度 rad/s
-		FVector Aspect = FVector::OneVector;         // 三轴椭球比例（打破千篇一律的正球轮廓）
-		float Seed = 0.f;                            // 随机种子（湍流摆动相位）
-		FVector Carry = FVector::ZeroVector;         // 气流携带速度（继承车速的尾流分量，缓慢衰减，让尘云跟着车尾翻卷而不是立刻被甩在身后）
-	};
+	// P35：FPuff 结构体已上移至公有区（SpawnDustPuff 返回其指针），此处不再重复定义。
 
 	// P19 wheel roostertail particles (FuelWorldWheelSpray.cpp) ------------------------------------------------
 	// Ballistic gravel chunk: real (decimated scanned) rock mesh, gravity + air drag + ground bounce + tumble.
