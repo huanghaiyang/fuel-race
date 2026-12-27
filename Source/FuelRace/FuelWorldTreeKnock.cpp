@@ -41,16 +41,22 @@
 int32 AFuelWorld::RegisterScatterTree(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& Xf, float HeightCm)
 {
 	int32 Idx = -1;
-	for (int32 I = 0; I < TreeKnocks.Num(); ++I)
+	// ── P43 性能：记录池变大（最多 4096）后每次从头线性找空槽会退化为 O(N²)，这里从上次命中位置之后开始扫（环形兜底一圈）──
+	static int32 ScanHint = 0;
+	const int32 N = TreeKnocks.Num();
+	if (ScanHint >= N) ScanHint = 0;
+	for (int32 K = 0; K < N; ++K)
 	{
+		const int32 I = (ScanHint + K) % N;
 		if (!TreeKnocks[I].bActive && !TreeKnocks[I].bSettled && TreeKnocks[I].ISM == nullptr) { Idx = I; break; }
 	}
 	if (Idx < 0)
 	{
-		// ── 记录上限 512：超出则返回 -1（该树退化为普通实心碰撞体）──
-		if (TreeKnocks.Num() >= 512) return -1;
+		// ── 记录上限 4096（P43：木质植物/大灌木也纳入可撞断记录后 512 不够用，调高到 4096；槽位随 cell 卸载回收复用）──
+		if (TreeKnocks.Num() >= 4096) return -1;
 		Idx = TreeKnocks.AddDefaulted();
 	}
+	ScanHint = (Idx + 1) % FMath::Max(1, TreeKnocks.Num());
 	FFuelTreeKnock& K = TreeKnocks[Idx];
 	K.ISM = ISM;
 	K.InstanceIdx = InstanceIdx;
@@ -63,9 +69,10 @@ int32 AFuelWorld::RegisterScatterTree(UInstancedStaticMeshComponent* ISM, int32 
 	K.TiltRate = 0.f;
 	K.TiltAxis = FVector::RightVector;
 	K.FallDir = FVector::ForwardVector;
-	// ── 树根地面高度：西奈区域取西奈渲染高度，否则取主世界高度 ──
+	// ── P43 性能：登记阶段不再采样地形高度（每株植物都要一次 SinaiMeshHeightCm 开销很大）——
+	//    TryKnockTree 真正被撞倒时会重新采样 GroundZ；未倒的树不会用到该值，这里先记实例原点的 Z ──
 	const FVector P = Xf.GetLocation();
-	K.GroundZ = FFuelTerrain::IsSinaiX(P.X) ? FFuelTerrain::SinaiMeshHeightCm(P.X, P.Y) : FFuelTerrain::HeightCm(P.X, P.Y);
+	K.GroundZ = P.Z;
 	K.bActive = false;
 	K.bSettled = false;
 	return Idx;
@@ -85,17 +92,19 @@ bool AFuelWorld::TryKnockTree(int32 TreeIdx, const FVector& Normal, float Impact
 	if (!TreeKnocks.IsValidIndex(TreeIdx)) return false;
 	FFuelTreeKnock& K = TreeKnocks[TreeIdx];
 	if (K.bActive || K.bSettled || !K.ISM) return false;
-	const float Hm = FMath::Max(K.HeightCm, 300.f) * 0.01f;
-	// break threshold scales with the tree's bulk: a 6 m shrub goes down at ~8 m/s, a 40 m giant needs ~26 m/s
-	// ── 撞断阈值随树高体量增大（6m 灌木 ~8m/s，40m 巨树 ~26m/s）；撞击不足则返回 false（按实心墙反弹）──
-	const float NeedMps = FMath::Clamp(5.f + Hm * 0.50f, 6.f, 28.f);
+	const float Hm = FMath::Max(K.HeightCm, 150.f) * 0.01f;
+	// break threshold scales with the tree's bulk: a 3 m shrub goes down at ~3.5 m/s, a 24 m palm needs ~10 m/s
+	// ── P43 撞断阈值下调（用户要求“树木可被撞击撞断撞飞”）：Need = 2.5 + 0.25×树高(米)，夹在 3.5..20 m/s；
+	//    旧值 5 + 0.50×树高 夹 6..28 太高（10–17 m/s）导致正常车速撞树几乎从不触发，树只是硬墙 ──
+	const float NeedMps = FMath::Clamp(2.5f + Hm * 0.25f, 3.5f, 20.f);
 	if (ImpactMps < NeedMps) return false;
 
 	K.bActive = true;
 	if (Colliders.IsValidIndex(K.ColliderIdx))
 	{
+		// ── P43：撞倒后只禁用碰撞体，保留 TreeIdx 关联不变——等该 cell 卸载时由 ReleaseDynamicColliders 统一退休这条树记录
+		//    （若这里就把 TreeIdx 清成 -1，release 时会被“已回收”快速路径跳过，导致树记录槽位泄漏）──
 		Colliders[K.ColliderIdx].bEnabled = false;
-		Colliders[K.ColliderIdx].TreeIdx = -1;
 	}
 	// fall direction = horizontal car velocity (the tree is pushed the way the car was going); push-out normal as fallback
 	// ── 倒向：车辆水平速度方向（车把树往行进方向推）；车速过低时用推出法向兜底 ──
@@ -110,9 +119,10 @@ bool AFuelWorld::TryKnockTree(int32 TreeIdx, const FVector& Normal, float Impact
 	// ── 倾倒角速度 = 树尖线速度 / 树高：树尖以约 1.2×撞击速度飞出，极高树干做上限钳制 ──
 	K.TiltRate = FMath::Clamp((ImpactMps * 100.f) / FMath::Max(K.HeightCm, 500.f) * 1.2f, 0.40f, 4.5f);
 	// the trunk is dragged with the hit and kicked up; heavy tall trees barely leave the ground, shrubs fly
-	// ── 树根弹跳：√撞击速度×70（120..520cm/s），再乘 14/树高 的体量系数（大树几乎不离地，灌木会飞起来）──
-	const float Hop = FMath::Clamp(FMath::Sqrt(ImpactMps) * 70.f, 120.f, 520.f) * FMath::Clamp(14.f / Hm, 0.22f, 1.f);
-	K.LinVel = VehicleVelCmS * 0.35f + FVector(0.f, 0.f, Hop);
+	// ── P43 树根弹跳与飞行：√撞击速度×90（150..620cm/s），体量系数 16/树高（0.25..1）；继承车速 40%——
+	//    较矮的枯树/灌木/树墩会被明显撞飞，高大的棕榈只倾倒并轻微离地 ──
+	const float Hop = FMath::Clamp(FMath::Sqrt(ImpactMps) * 90.f, 150.f, 620.f) * FMath::Clamp(16.f / Hm, 0.25f, 1.f);
+	K.LinVel = VehicleVelCmS * 0.40f + FVector(0.f, 0.f, Hop);
 	K.GroundZ = FFuelTerrain::IsSinaiX(K.Pivot.X) ? FFuelTerrain::SinaiMeshHeightCm(K.Pivot.X, K.Pivot.Y) : FFuelTerrain::HeightCm(K.Pivot.X, K.Pivot.Y);
 
 	// a burst of dust + bark at the impact point sells the break
@@ -218,6 +228,45 @@ void AFuelWorld::UpdateTreeKnocks(float Dt)
 		// ── 写回实例：绕树根倾倒（旋转 = 倾倒 × 静息，位置 = 树根，缩放不变）──
 		const FQuat Q = FQuat(K.TiltAxis, K.Tilt) * K.RestXf.GetRotation();
 		K.ISM->UpdateInstanceTransform(K.InstanceIdx, FTransform(Q, K.Pivot, K.RestXf.GetScale3D()), true, true, true);
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::FindNearestTreeCollider（P43 QA 用）
+// 作用：在全部启用的碰撞体里找水平距离 FromCm 最近（≤ MaxDistCm）、仍关联着“未倒且未躺稳”树木记录的圆柱碰撞体，
+//   返回 Colliders 下标（找不到返回 -1），并输出其圆心/半径/Z 范围，供自动巡游把玩家摆到树前方正对冲刺。
+// ----------------------------------------------------------------------------
+int32 AFuelWorld::FindNearestTreeCollider(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, float& OutRadiusCm, float& OutZMinCm, float& OutZMaxCm) const
+{
+	int32 BestI = -1;
+	float BestD2 = MaxDistCm * MaxDistCm;
+	for (int32 CI = 0; CI < Colliders.Num(); ++CI)
+	{
+		const FFuelCollider& C = Colliders[CI];
+		if (!C.bEnabled || C.TreeIdx < 0 || !TreeKnocks.IsValidIndex(C.TreeIdx)) continue;
+		const FFuelTreeKnock& K = TreeKnocks[C.TreeIdx];
+		if (!K.ISM || K.bActive || K.bSettled) continue;
+		const float DX = C.Center.X - FromCm.X, DY = C.Center.Y - FromCm.Y;
+		const float D2 = DX * DX + DY * DY;
+		if (D2 >= BestD2) continue;
+		BestD2 = D2; BestI = CI;
+		OutCenterCm = C.Center; OutRadiusCm = C.HalfExt.X; OutZMinCm = C.ZMin; OutZMaxCm = C.ZMax;
+	}
+	return BestI;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GetTreeKnockStats（P43 QA 用）
+// 作用：统计可撞断记录池：总数 / 仍直立（未倒、未躺稳且 ISM 有效）/ 正在倒（bActive）/ 已躺稳（bSettled）。
+// ----------------------------------------------------------------------------
+void AFuelWorld::GetTreeKnockStats(int32& OutTotal, int32& OutStanding, int32& OutActive, int32& OutSettled) const
+{
+	OutTotal = TreeKnocks.Num(); OutStanding = OutActive = OutSettled = 0;
+	for (const FFuelTreeKnock& K : TreeKnocks)
+	{
+		if (K.bActive) ++OutActive;
+		else if (K.bSettled) ++OutSettled;
+		else if (K.ISM) ++OutStanding;
 	}
 }
 

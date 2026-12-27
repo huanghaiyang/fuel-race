@@ -755,3 +755,125 @@ void AFuelGameMode::AutoDemoWind(float Dt)
 	}
 	return;
 }
+
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoTree（AutoMode=26，P43）—— 撞树 QA 巡游：开赛后等流式散布加载 2s，找一棵“仍直立”的可撞断树/木质物碰撞体
+//   （先查玩家周围 110m，再沿 10 个赛段各取 4 个采样点、在 140m 内找最近的一棵——棕榈距路≥13.5m，通常靠后者找到）；
+//   把玩家传送到目标树后方 45m 处正对树、开全油门冲刺撞击：
+//   Phase1：每 0.3s 打印追踪日志（位置/车速/静态撞击/最大冲击/树木统计）；一旦树木记录出现 active（正在倒）或 settled（已躺稳）
+//     说明 [P26QA] TreeUprooted 已触发，截 Tree_Hit 进入 Phase2；9 秒内没撞断则截 Tree_Fail 并退出；
+//   Phase2：0.5s 后截 Tree_Fall，3.5s 后打印结果日志并截 Tree_After，进入收尾；
+//   Phase3：0.5s 后退出自动化。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoTree(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		StartEvent(0);
+		if (Player) Player->SetAutoPilot(false);
+		AutoStage = 1; AutoPhase = 0; AutoPhaseTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (Flow != EFuelFlow::Racing || !Player || !World) return;
+	if (AutoPhase == 0)
+	{
+		AutoPhaseTime += Dt;
+		if (AutoPhaseTime < 2.0f) return; // ── 等近层流式散布 cell 生成并登记碰撞体 ──
+		// ── 找目标树：玩家周围 110m，再沿 10 个赛段各 4 个采样点（t=0.15/0.385/0.62/0.855）140m 内找最近的一棵 ──
+		const FVector PM = Player->GetChassisWorldPosM() * 100.f;
+		FVector TC = FVector::ZeroVector; float TR = 0.f, TZMin = 0.f, TZMax = 0.f;
+		int32 ColIdx = World->FindNearestTreeCollider(PM, 11000.f, TC, TR, TZMin, TZMax);
+		if (ColIdx < 0)
+		{
+			float BestD2 = 14000.f * 14000.f;
+			for (int32 St = 0; St < 10 && ColIdx < 0; ++St)
+			{
+				for (int32 S = 0; S < 4; ++S)
+				{
+					const FVector P = World->SinaiStagePointCm(St, 0.15f + 0.235f * S);
+					FVector C2; float R2, A2, B2;
+					const int32 CI = World->FindNearestTreeCollider(P, 14000.f, C2, R2, A2, B2);
+					if (CI >= 0)
+					{
+						const float D2 = FVector::DistSquared2D(P, C2);
+						if (D2 < BestD2) { BestD2 = D2; ColIdx = CI; TC = C2; TR = R2; TZMin = A2; TZMax = B2; }
+					}
+				}
+			}
+		}
+		if (ColIdx < 0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[P43QA] TreeTest: no standing tree collider found"));
+			ExitAutoDemo();
+			return;
+		}
+		int32 Tot, Stand, Act, Set;
+		World->GetTreeKnockStats(Tot, Stand, Act, Set);
+		// ── 把玩家放到目标树 -X 方向 45m 处，正对 +X 冲刺 ──
+		const FVector Aim(1.f, 0.f, 0.f);
+		const FVector S = TC - Aim * 4500.f;
+		Player->SetAutoPilot(false);
+		Player->ClearScriptedInput();
+		Player->SetFrozen(false);
+		Player->SetControlsEnabled(true);
+		Player->PlaceOnGround(S.X, S.Y, Aim, true);
+		Player->ResetQaStats();
+		Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+		AutoPhase = 1; AutoPhaseTime = 0.f; AutoShotIdx = 0; AutoDiagTimer = 0.f;
+		AutoStatA = TC.Z; AutoStatB = TR;
+		UE_LOG(LogTemp, Display, TEXT("[P43QA] TreeTest start: col#%d center=(%.0f,%.0f,%.0f) R=%.0f Z=[%.0f,%.0f] trees=%d standing=%d start=(%.0f,%.0f)"),
+			ColIdx, TC.X, TC.Y, TC.Z, TR, TZMin, TZMax, Tot, Stand, S.X, S.Y);
+		return;
+	}
+	if (AutoPhase == 1)
+	{
+		AutoPhaseTime += Dt;
+		Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+		AutoDiagTimer -= Dt;
+		if (AutoDiagTimer <= 0.f)
+		{
+			AutoDiagTimer = 0.30f;
+			int32 Tot, Stand, Act, Set;
+			World->GetTreeKnockStats(Tot, Stand, Act, Set);
+			const FVector PM = Player->GetChassisWorldPosM() * 100.f;
+			UE_LOG(LogTemp, Display, TEXT("[P43QA] TreeTest trace t=%.2f pos=(%.0f,%.0f,%.0f) spd=%.1f static=%d maxImpact=%.2f trees=%d standing=%d active=%d settled=%d"),
+				AutoPhaseTime, PM.X, PM.Y, PM.Z, Player->GetForwardSpeed(), Player->QaStaticHits, Player->QaMaxImpactMps, Tot, Stand, Act, Set);
+		}
+		int32 Tot, Stand, Act, Set;
+		World->GetTreeKnockStats(Tot, Stand, Act, Set);
+		// ── 撞断判定：有树进入 active（倾倒中）或 settled（已躺稳）即成功 ──
+		if (Act > 0 || Set > 0)
+		{
+			if (AutoShotIdx == 0) { TakeShot(TEXT("Tree_Hit")); ++AutoShotIdx; }
+			AutoPhase = 2; AutoPhaseTime = 0.f;
+			return;
+		}
+		if (AutoPhaseTime >= 9.f)
+		{
+			TakeShot(TEXT("Tree_Fail"));
+			UE_LOG(LogTemp, Display, TEXT("[P43QA] TreeTest FAIL: static=%d maxImpact=%.2f speed=%.1f trees=%d standing=%d"),
+				Player->QaStaticHits, Player->QaMaxImpactMps, Player->GetForwardSpeed(), Tot, Stand);
+			Player->ClearScriptedInput();
+			ExitAutoDemo();
+		}
+		return;
+	}
+	if (AutoPhase == 2)
+	{
+		AutoPhaseTime += Dt;
+		if (AutoShotIdx == 1 && AutoPhaseTime >= 0.5f) { TakeShot(TEXT("Tree_Fall")); ++AutoShotIdx; }
+		if (AutoPhaseTime >= 3.5f)
+		{
+			int32 Tot, Stand, Act, Set;
+			World->GetTreeKnockStats(Tot, Stand, Act, Set);
+			UE_LOG(LogTemp, Display, TEXT("[P43QA] TreeTest done: static=%d maxImpact=%.2f trees=%d standing=%d active=%d settled=%d"),
+				Player->QaStaticHits, Player->QaMaxImpactMps, Tot, Stand, Act, Set);
+			TakeShot(TEXT("Tree_After"));
+			Player->ClearScriptedInput();
+			AutoPhase = 3; AutoPhaseTime = 0.f;
+		}
+		return;
+	}
+	AutoPhaseTime += Dt;
+	if (AutoPhaseTime >= 0.5f) ExitAutoDemo();
+}

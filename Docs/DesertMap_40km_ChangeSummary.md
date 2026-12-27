@@ -902,3 +902,18 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - 高度梯度跨度：`CloudInvTop 1/340→1/400`。
   - 配色去“柠檬黄稻草感”（p42 仍 0.55 增饱和 → p42b 0.18 过灰像烟 → **p42c 定稿 0.35**）：`GnS` 增饱和系数 0.55→**0.35**、`SunColor` 系数 0.52→**0.47**、`ShadeColor` 0.12→**0.115**、`BackGlow` 上限 0.55→**0.50**（仍以地面反照率色相贯穿三段，沙地→暖赭褐、红岩→赭红、盐碱→灰白）。
 - **实拍**：`Screenshots/QA_p42c/`（定稿）；`.tmp/ref/p42_sheet.jpg`、`p42b_sheet.jpg`、`p42c_sheet.jpg`、`p42c_compare.jpg`。验证：`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
+
+## P43 物件体积碰撞与“树木可撞断撞飞”（原因排查 + 修复 + 撞树 QA）
+
+- **用户反馈**：“部分物件为什么没有体积碰撞，尤其是树木无法被撞击撞断撞飞”。
+- **根因（只读排查）**：
+  1. 散布分类里只有 `GFH_Trees`（4 个棕榈）是 `KindTree`（原生带圆柱碰撞体 + `RegisterScatterTree` 可撞倒记录）；**箭袋树 QuiverTree01/02、枯树干 DeadTreeTrunk02/DeadTreeTrunk、枯箭袋干 DeadQuiverTrunk、树墩 TreeStump01 以及全部大灌木/树（SearsiaLucida、SearsiaBurchellii、Othonna、Didelta、Shrub02…）都在 `GFH_Plants` → `KindPlant`**，根本没有碰撞体：整批走 `RegisterISMCrushableBatch` → `ResolveCrushables` 一碰就压扁（Z×0.20 并下沉），所以看起来“没体积、也撞不断”。
+  2. `KindTree` 撞断阈值旧值 `5 + 0.50×树高(m)` 夹 6..28 m/s（棕榈需 10–17 m/s），且历史日志 `[P26QA] TreeUprooted` 全库 0 条——真实游玩中撞断几乎从未触发。
+  3. 可撞断记录池上限 512，木质植物纳入后会溢出退化为不可撞断实心柱。
+- **修复（P43）**：
+  - `FuelSinaiScatterStream.cpp`：`FDefInfo` 新增 `bWoody`，`BuildDefs` 把 `SM_FH_QuiverTree01/02、DeadTreeTrunk02、TreeStump01、DeadTreeTrunk、DeadQuiverTrunk` 标为木质；`CommitCell` 的 `KindPlant` 分支逐实例分流——**木质植物 或 缩放后包围盒高 ≥125cm 的大株植物（1.5–8m 灌木/小树）→ 实体圆柱碰撞体（R=clamp(0.30×半占地, 20..120cm)、半高=BoxExtent.Z×S.Z）+ `RegisterScatterTree` 可撞倒记录**；其余小株（花、矮多肉、矮灌木）仍走可碾压批次（用 `SubIdx` 实例子集下标拆分，避免大株被误压扁）。
+  - `FuelWorld.h` / `FuelWorldCollision.cpp`：`FFuelCrushableBatch` 新增 `InstIdx`，`RegisterISMCrushableBatch(..., const TArray<int32>* SubIdx=nullptr)` 支持只登记子集，`ResolveCrushables`/`FlingCrushableRock` 的实例下标改用 `InstIdx[Item]`（空时回退 `InstanceBase+Item`）；`ReleaseDynamicColliders` 增加“已回收槽位”快速跳过（修 `AddUnique` 在 8000+ 动态碰撞体下的 O(N²)）并改用 `Add`。
+  - `FuelWorldTreeKnock.cpp`：记录上限 512→**4096**；空槽扫描加 `ScanHint` 环形游标（避免 O(N²)）；登记阶段不再采样地形高度（`GroundZ` 先记实例 Z，撞倒时 `TryKnockTree` 会重采样）；**撞断阈值 5+0.50H（6..28）→ 2.5+0.25H（3.5..20 m/s）**；树根弹跳 √v×70→**√v×90（150..620cm/s）**、体量系数 14→**16**、继承车速 0.35→**0.40**；撞倒后只禁用碰撞体**保留 TreeIdx**（等 cell 卸载由 `ReleaseDynamicColliders` 统一退休记录，防槽位泄漏）；新增 QA 查询 `FindNearestTreeCollider` / `GetTreeKnockStats`。
+  - `FuelGameMode.cpp` / `FuelGameMode.h` / `FuelGameModeAutoDemo.cpp` / `FuelAutoDemoDrive.cpp`：新增 `-AutoMode=tree`（AutoMode 26）`AutoDemoTree` 撞树 QA——开赛后找最近直立的可撞断树/木质物（先 110m 再沿 10 个赛段采样 140m），把玩家放到其 -X 侧 45m 正对冲刺，检测到树记录 active/settled 即截 `Tree_Hit`/`Tree_Fall`/`Tree_After` 并输出 `[P43QA] TreeTest …` 日志。
+- **实测（`Screenshots/QA_p43tree/`、`QA_p43tree2/`，`.tmp/ref/p43_tree_sheet.jpg`）**：`[P26QA] TreeUprooted idx=72 H=2.0m need=3.5 impact=6.4 tiltRate=1.53` → 撞断成功，`TreeTest done: … trees=1742 standing=1741 active=0 settled=1`（2m 木质物被撞断→倾倒→躺稳）；两次运行均可复现。流式统计：`crush 10886→8982、dynCol 6208→8006、liveInst ≈15973`（近层 71 格/远层 112 格，与改动前一致）；spray 回归 10 张正常、无 Error/Fatal。计时探针确认 `avgCell 9.5→14.4ms` 的增量主要来自 `AcquireSlot`（新建 HISM 组件，6.6s/470 格=14ms），P43 的碰撞登记本身仅 ~+1.5ms/格；探针已移除。
+- 验证：`build.ps1` Result: Succeeded；QA `-Mode tree`（3 张）与 `-Mode spray`（10 张 1920×1080）通过。

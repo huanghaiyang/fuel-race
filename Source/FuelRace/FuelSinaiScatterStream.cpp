@@ -373,6 +373,9 @@ struct AFuelSinaiMap::FFuelScatterStream
 		bool bSolidRock = false;     // rock tall enough for a round solid collider (0.58 x half footprint)
 		bool bCastShadow = true;
 		bool bSlabRock = false;      // P28: flat rock slab (SM_FH_SandRocksSmall01): never crushed / flung, jolts suspension
+		// P43：木质植物（箭袋树 / 枯树干 / 枯枝干 / 树墩）——无论实例缩放后多矮，都登记为“有体积、可撞断撞飞”的圆柱碰撞体 + 可撞倒记录，
+		// 而不是可碾压物（不再被车一碰就压扁消失）
+		bool bWoody = false;
 		// P31: resolved per-FBX tuning (ScatterPerAsset.ini) — defaults come from the P29 rule
 		float ScaleMin = 1.f, ScaleMax = 1.f; // linear scale bounds relative to the authored FBX (uniform XYZ)
 		float Density = 1.f;                  // spawn-probability multiplier (0 = never placed)
@@ -597,7 +600,20 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		if (I == 0 || I == 3 || I == 4 || I == 8 || I == 9) IdsRockSmall.Add(DefId);
 		if (I <= 5 || I == 8 || I == 9) IdsRockAll.Add(DefId);
 	}
-	for (int32 I = 0; I < NumPlants; ++I) IdsPlant.Add(Add(GFH_Plants[I], KindPlant, 0.55f, 0.20f, false, true));
+	for (int32 I = 0; I < NumPlants; ++I)
+	{
+		const int32 DefId = Add(GFH_Plants[I], KindPlant, 0.55f, 0.20f, false, true);
+		// ── P43：木质植物名单——这些 FBX 即使实例较矮也按“有体积的可撞断木质物”处理（箭袋树、枯树干、树墩、枯枝干）──
+		static const TCHAR* const GWoodyNames[] = {
+			TEXT("SM_FH_QuiverTree01"), TEXT("SM_FH_QuiverTree02"),
+			TEXT("SM_FH_DeadTreeTrunk02"), TEXT("SM_FH_TreeStump01"), TEXT("SM_FH_DeadTreeTrunk"), TEXT("SM_FH_DeadQuiverTrunk"),
+		};
+		for (const TCHAR* N : GWoodyNames)
+		{
+			if (FCString::Stricmp(GFH_Plants[I].Mesh, N) == 0) { Defs[DefId].bWoody = true; break; }
+		}
+		IdsPlant.Add(DefId);
+	}
 	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, false));
 	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, false));
 	for (int32 I = 0; I < NumTrees; ++I) IdsTree.Add(Add(GFH_Trees[I], KindTree, 0.f, 0.03f, false, true));
@@ -1433,6 +1449,42 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 				// ── P26：树登记可撞倒记录（重击后连根拔起、翻倒滚动，而不是像墙一样挡住车）──
 				const int32 TreeIdx = DI.Kind == KindTree ? W->RegisterScatterTree(H, InstanceBase + XI, T, LB.BoxExtent.Z * S.Z) : -1;
 				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, LB.BoxExtent.Z * S.Z, TreeIdx));
+			}
+		}
+		else if (DI.Kind == KindPlant)
+		{
+			// P43（用户：“部分物件为什么没有体积碰撞，尤其是树木无法被撞击撞断撞飞”）：
+			// 植物以前整批走“可碾压批次”——车一碰就被压扁（Z 压到 20% 并下沉），所以箭袋树 / 枯树干 / 树墩 / 大灌木看起来完全没有体积、也撞不断。
+			// 现在逐实例按尺寸分流：
+			//   · 木质植物（DI.bWoody：箭袋树/枯树/树墩/枯枝干）或“缩放后包围盒高 ≥125cm”的大株植物（Searsia/Othonna/Didelta/Shrub02 等 1.5–8m 灌木与树）
+			//     ⇒ 登记为实体圆柱碰撞体 + RegisterScatterTree 可撞倒记录（有体积、可被撞断撞飞）；
+			//   · 其余（花、矮多肉、矮灌木等小株）⇒ 仍进可碾压批次（小物件可碾压）。
+			// 同一个 FBX 批次里的两类实例用 SubIdx（HISM 实例子集下标）拆开登记，避免大株被误压扁。
+			UStaticMesh* SM = H->GetStaticMesh();
+			if (!SM) continue;
+			const FBoxSphereBounds LB = SM->GetBounds();
+			TArray<int32> SmallIdx;
+			for (int32 XI = 0; XI < Xf.Num(); ++XI)
+			{
+				const FTransform& T = Xf[XI];
+				const FVector S = T.GetScale3D().GetAbs();
+				const float InstHCm = 2.f * LB.BoxExtent.Z * S.Z; // 实例缩放后的包围盒全高（cm）
+				const bool bTreeLike = DI.bWoody || InstHCm >= 125.f;
+				if (!bTreeLike) { SmallIdx.Add(XI); continue; }
+				const FVector C = T.TransformPosition(LB.Origin);
+				// 碰撞半径：0.30×半占地（取 XY 最大半宽），夹在 20..120cm——灌木/树干中心实体，不按整片树冠挡车
+				const float HalfMax = FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
+				const float R = FMath::Clamp(0.30f * HalfMax, 20.f, 120.f);
+				const float HH = LB.BoxExtent.Z * S.Z;
+				// ── 登记可撞倒记录（重击后连根拔起、翻倒滚动）并申请动态圆形碰撞槽；TreeIdx 回指该槽（槽位满时为 -1，退化为实心圆柱）──
+				const int32 TreeIdx = W->RegisterScatterTree(H, InstanceBase + XI, T, HH);
+				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, HH, TreeIdx));
+			}
+			if (SmallIdx.Num() > 0)
+			{
+				// ── 小株仍按可碾压批次登记（子集下标 SmallIdx → 只把这几株纳入压扁逻辑，大株不受影响）──
+				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, false, InstanceBase, false, &SmallIdx);
+				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 			}
 		}
 		else

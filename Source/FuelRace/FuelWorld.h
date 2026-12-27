@@ -322,7 +322,7 @@ public:
 	//   InstanceBase 该批在 HISM 中的首个实例下标（流式 cell 追加到共享池时不再从 0 开始）；
 	//   bAffectsSuspension 片状岩板：既不压扁也不飞，而是冲击悬挂（ResolveCrushables 通过 OutSlabHits 报告触点）。
 	// ----------------------------------------------------------------------------
-	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false, int32 InstanceBase = 0, bool bAffectsSuspension = false);
+	int32 RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable = false, int32 InstanceBase = 0, bool bAffectsSuspension = false, const TArray<int32>* SubIdx = nullptr);
 	/** Unregister a batch and free every grid entry it owns (a streamed scatter cell being unloaded). */
 	// 注销可碾压批次并释放它占用的全部 12m 哈希网格条目（流式散布 cell 卸载时调用）
 	void UnregisterCrushableBatch(int32 BatchId);
@@ -349,6 +349,10 @@ public:
 	// 把一颗可碾压的碎石/砾石实例从静息姿态弹出（设置初始速度、旋转轴与角速度），加入 FlyingRocks 列表；UpdateFlyingRocks 每帧推进它们的抛体运动
 	void FlingCrushableRock(UInstancedStaticMeshComponent* ISM, int32 InstanceIdx, const FTransform& RestXf, float RadiusCm, float HalfHeightCm, const FVector& Vel, const FVector& AngAxis, float AngSpeed);
 	void UpdateFlyingRocks(float Dt);
+	// P43 QA：查找距 FromCm 最近（水平距离 ≤ MaxDistCm）且仍直立的可撞断“树/木质物”碰撞体，返回 Colliders 下标（找不到返回 -1）
+	int32 FindNearestTreeCollider(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, float& OutRadiusCm, float& OutZMinCm, float& OutZMaxCm) const;
+	// P43 QA：统计当前已登记的可撞断记录数（含已躺稳残骸）与其中可撞倒（未倒、ISM 有效）的数量
+	void GetTreeKnockStats(int32& OutTotal, int32& OutStanding, int32& OutActive, int32& OutSettled) const;
 	// 延迟释放的树碰撞体槽位列表（避免在碰撞求解过程中直接回收槽位，Tick 末统一处理）
 	TArray<int32> DeferredTreeFree;
 	int32 GetCrushableCount() const { return CrushableItemCount; }
@@ -642,6 +646,9 @@ private:
 		bool bFlingable = false;      // P26: pebbles / gravel flick sideways when the car corners over them
 		int32 InstanceBase = 0;       // P28: first HISM instance index owned by this batch (appended streamed cells)
 		bool bAffectsSuspension = false; // P28: flat slab rocks: never flattened / flung, they jolt the suspension
+		// P43: 批次内第 i 项对应的 HISM 实例下标（植物按“大株=实体碰撞 / 小株=可碾压”拆分登记时，实例下标不再等于 InstanceBase+i；
+		// 为空表示沿用旧约定 InstanceBase + i）
+		TArray<int32> InstIdx;
 	};
 	// 可碾压批次表（BatchId -> 批次）与 12m 网格哈希索引（键 = 网格单元，值 = (BatchId<<32)|item）；NextCrushBatchId 自增 ID；CrushableItemCount 总项数；CrushMaxRadiusCm 最大半径
 	TMap<int32, FFuelCrushableBatch> CrushBatches;

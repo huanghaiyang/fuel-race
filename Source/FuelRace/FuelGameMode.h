@@ -400,6 +400,8 @@ private:
 	void AutoDemoSinai(float Dt);
 	void AutoDemoPitch(float Dt);
 	void AutoDemoHit(float Dt);
+// P43: 撞树/木质物 QA 巡游（AutoMode 26）：找一棵直立的可撞断树/木质物，45m 冲刺撞击并验证 TreeUprooted 触发 + 截图
+void AutoDemoTree(float Dt);
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

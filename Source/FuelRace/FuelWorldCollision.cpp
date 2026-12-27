@@ -153,6 +153,8 @@ void AFuelWorld::ReleaseDynamicColliders(const TArray<int32>& Slots)
 	for (const int32 Idx : Slots)
 	{
 		if (!Colliders.IsValidIndex(Idx)) continue;
+		// ── P43：已回收的槽位（碰撞体已禁用且不再关联树）直接跳过——动态碰撞体涨到 8000+ 后，重复走 AddUnique 的线性查重会退化为 O(N²) ──
+		if (!Colliders[Idx].bEnabled && Colliders[Idx].TreeIdx < 0) continue;
 		// P26: an uprooted tree that still references this slot loses its instance with the cell -> retire the record.
 		const int32 TreeIdx = Colliders[Idx].TreeIdx;
 		if (TreeIdx >= 0 && TreeKnocks.IsValidIndex(TreeIdx))
@@ -164,7 +166,7 @@ void AFuelWorld::ReleaseDynamicColliders(const TArray<int32>& Slots)
 		}
 		Colliders[Idx].TreeIdx = -1;
 		Colliders[Idx].bEnabled = false;
-		DynColliderFreeList.AddUnique(Idx);
+		DynColliderFreeList.Add(Idx);
 	}
 }
 
@@ -515,26 +517,39 @@ namespace
 //   (BatchId<<32)|项号），并对该批占用的网格键排序去重后保存（注销时用）。
 // 返回：批次 ID（0 表示未注册）。
 // ----------------------------------------------------------------------------
-int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable, int32 InstanceBase, bool bAffectsSuspension)
+int32 AFuelWorld::RegisterISMCrushableBatch(UInstancedStaticMeshComponent* ISM, const TArray<FTransform>& Xf, float RadiusFactor, float FlattenZScale, bool bFlingable, int32 InstanceBase, bool bAffectsSuspension, const TArray<int32>* SubIdx)
 {
 	if (!ISM || !ISM->GetStaticMesh() || Xf.Num() == 0) return 0;
 	const FBoxSphereBounds LB = ISM->GetStaticMesh()->GetBounds();
 	const int32 BatchId = NextCrushBatchId++;
 	FFuelCrushableBatch& B = CrushBatches.Add(BatchId);
 	B.ISM = ISM;
-	B.RestXf = Xf; // item index inside the batch -> HISM instance B.InstanceBase + item
 	B.FlattenZ = FlattenZScale;
 	B.bFlingable = bFlingable;
 	B.InstanceBase = FMath::Max(0, InstanceBase);
 	B.bAffectsSuspension = bAffectsSuspension;
-	const int32 N = Xf.Num();
+	// ── P43：SubIdx 非空时只登记这些 Xf 下标（植物拆分：大株走实体碰撞，小株才留在碾压批次）；项下标 k 对应 HISM 实例 InstanceBase + (*SubIdx)[k] ──
+	const int32 N = SubIdx ? SubIdx->Num() : Xf.Num();
+	if (!SubIdx) { B.RestXf = Xf; } // item index inside the batch -> HISM instance B.InstanceBase + item
+	else
+	{
+		B.RestXf.SetNumUninitialized(N);
+		B.InstIdx.SetNumUninitialized(N);
+		for (int32 K = 0; K < N; ++K)
+		{
+			const int32 Src = (*SubIdx)[K];
+			B.RestXf[K] = Xf.IsValidIndex(Src) ? Xf[Src] : FTransform::Identity;
+			B.InstIdx[K] = B.InstanceBase + Src;
+		}
+	}
+	if (N <= 0) { CrushBatches.Remove(BatchId); return 0; }
 	B.RadiusCm.SetNumUninitialized(N);
 	B.HalfHeightCm.SetNumUninitialized(N);
 	B.bCrushed.Init(0, N);
 	B.GridKeys.Reserve(N);
 	for (int32 I = 0; I < N; ++I)
 	{
-		const FTransform& T = Xf[I];
+		const FTransform& T = B.RestXf[I];
 		const FVector S = T.GetScale3D().GetAbs();
 		// ── 每项触碰半径（夹在 14..380cm）、半高，写入网格哈希并累计最大半径 ──
 		const float R = FMath::Clamp(RadiusFactor * FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y), 14.f, 380.f);
@@ -651,6 +666,7 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 					if (B.bFlingable && CornerKick > 130.f)
 					{
 						B.bCrushed[Item] = 1;
+						const int32 InstIdx = (B.InstIdx.Num() == B.RestXf.Num()) ? B.InstIdx[Item] : (B.InstanceBase + Item);
 						const float Side = FMath::Abs(LateralSlipMps) > 0.25f ? FMath::Sign(LateralSlipMps) : FMath::Sign(YawRateRad);
 						const FVector R2(-Fwd2D.Y, Fwd2D.X, 0.f);
 						const float Kick = FMath::Clamp(CornerKick, 160.f, 680.f) * FMath::FRandRange(0.7f, 1.25f);
@@ -659,12 +675,13 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 							+ FVector(FMath::FRandRange(-70.f, 70.f), FMath::FRandRange(-70.f, 70.f), Up);
 						const FVector Axis = FVector(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-0.5f, 0.5f)).GetSafeNormal();
 						// ── 把碎石实例弹出（加入 FlyingRocks 抛体运动，带随机自转）──
-						FlingCrushableRock(B.ISM, B.InstanceBase + Item, Rest, B.RadiusCm[Item], B.HalfHeightCm[Item], V, Axis, FMath::FRandRange(6.f, 15.f));
+						FlingCrushableRock(B.ISM, InstIdx, Rest, B.RadiusCm[Item], B.HalfHeightCm[Item], V, Axis, FMath::FRandRange(6.f, 15.f));
 						++Crushed;
 						continue;
 					}
 					// flatten: squeeze the instance height, sink the remains into the sand, keep its XY / yaw
 					B.bCrushed[Item] = 1;
+					const int32 FlatInstIdx = (B.InstIdx.Num() == B.RestXf.Num()) ? B.InstIdx[Item] : (B.InstanceBase + Item);
 					FTransform Flat = Rest;
 					FVector S = Flat.GetScale3D();
 					S.Z *= B.FlattenZ;
@@ -673,7 +690,7 @@ int32 AFuelWorld::ResolveCrushables(const FVector& PosM, const FVector& Fwd2D, f
 					L.Z = Rest.GetLocation().Z - B.HalfHeightCm[Item] * (1.f - B.FlattenZ) * 0.80f - 2.f;
 					Flat.SetLocation(L);
 					// ── 压扁写回：保留 XY 与偏航，仅压缩 Z 并下沉，使残骸看起来陷进沙面 ──
-					if (B.ISM) B.ISM->UpdateInstanceTransform(B.InstanceBase + Item, Flat, true, true, true);
+					if (B.ISM) B.ISM->UpdateInstanceTransform(FlatInstIdx, Flat, true, true, true);
 					++Crushed;
 					if (Crushed <= 6)
 					{

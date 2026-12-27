@@ -102,6 +102,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 19) { AutoDemoHud(Dt); return; }
 	if (AutoMode == 21) { AutoDemoSpray(Dt); return; }
 	if (AutoMode == 22) { AutoDemoFHProbe(Dt); return; }
+	if (AutoMode == 26) { AutoDemoTree(Dt); return; } // P43: 撞树/木质物可撞断验证
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);
