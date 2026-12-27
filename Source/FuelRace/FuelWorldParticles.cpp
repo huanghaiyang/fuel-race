@@ -144,8 +144,8 @@ void AFuelWorld::BuildPuffPools()
 	// ── 尘烟材质与信号弹烟雾材质（信号弹烟雾更暗更淡），并初始化池数组与默认隐藏变换 ──
 	DustPuffMID = MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.95f);
 	// P34q：尘团池用 Plane 网格（相机朝向广告牌，见 UpdatePuffPool）；信号弹烟雾仍用球体
-	// P35：尘团池开启 2 个每实例自定义数据（明暗偏移 / 不透明度倍率）
-	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), PlaneMesh ? PlaneMesh : Sphere, DustPuffMID, DustCount, 2);
+	// P35：尘团池开启 2 个每实例自定义数据（明暗偏移 / 不透明度倍率）；P37 再加第 3 个：逆光絮边强度 RimK
+	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), PlaneMesh ? PlaneMesh : Sphere, DustPuffMID, DustCount, 3);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), Sphere, MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
@@ -297,6 +297,7 @@ AFuelWorld::FPuff* AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& 
 	P.RollC = FVector::ZeroVector; P.RollB = FVector::ForwardVector; P.RollR = 0.f; P.RollPhase = 0.f; P.RollW = 0.f;
 	P.Drift = FVector::ZeroVector; P.Buoy = 1.f; P.UpCap = 320.f; P.LitBias = 0.f; P.OpK = 1.f; P.bRoll = 0;
 	P.FlowTau = 0.34f; // P36 惯性弛豫时间默认值（调用方按层覆盖）
+	P.RimK = 1.f;      // P37 逆光絮边强度默认值（调用方按层覆盖）
 	P.GRef = FVector(1e9f, 1e9f, 0.f); P.GZ = 0.f;
 	// P34: random tumble pose + ellipsoid proportions + seed so every puff is a differently shaped rolling billow
 	// ── P34：随机初始朝向 + 慢速翻滚轴 + 三轴椭球比例 + 湍流相位种子，让每团烟形状各异、边升边滚 ──
@@ -553,7 +554,7 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		//   固定 190cm（p36c/d 糊屏）或 1.05×Size（p36e chase1 仍被 2..3m 大团盖屏）都不对；
 		//   改为 FadeStart = 1.55×Size + 80cm、FadeEnd = 0.70×Size + 25cm：大团在团心离相机 ~1.5 倍直径时就开始淡出，
 		//   保证追尾相机不会被尘团吞没（能看清车），同时中小团仍能贴近镜头保留体积感 ──
-		const float FadeStart = bDustPool ? (Size * 1.55f + 80.f) : 750.f;
+		const float FadeStart = bDustPool ? (Size * 1.75f + 80.f) : 750.f;
 		const float FadeEnd = bDustPool ? FMath::Max(45.f, Size * 0.70f + 25.f) : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
@@ -582,7 +583,14 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Xf[I] = FTransform(Q, P.Pos, FVector(S * P.Aspect.X, S * P.Aspect.Y, 1.f));
 			// ── P35 写入每实例自定义数据：[0]=明暗偏移（0.5 为中性；底层尘墙 <0.5 更暗、顶层絮团 >0.5 更亮），
 			//    [1]=不透明度倍率（底层 1.28 更厚实、顶层 0.72 更轻薄）→ 同一张材质也能做出三层明暗/厚薄层次 ──
-			if (ISM->NumCustomDataFloats >= 2)
+			if (ISM->NumCustomDataFloats >= 3)
+			{
+				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
+				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
+				ISM->SetCustomDataValue(I, 1, P.OpK, false);
+				ISM->SetCustomDataValue(I, 2, P.RimK, false);
+			}
+			else if (ISM->NumCustomDataFloats >= 2)
 			{
 				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
 				ISM->SetCustomDataValue(I, 1, P.OpK, false);
@@ -752,7 +760,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		float BackMulA = 0.30f, BackMulB = 0.62f, BackAddA = 90.f, BackAddB = 300.f;
 		float DriftSide = 0.f, DriftBack = 0.f;
 		// ── P36 惯性弛豫时间 τ：底层重尘团 0.42（跟流慢、沿地面拖行）/ 中层 0.30（被涡街卷着翻）/ 顶层轻絮 0.52（弹道更远、受浮力高扬）──
-		float FlowTau = 0.34f;
+		// ── P37 逆光透光絮边 RimK：底层 0.35（贴地暗核几乎不透光）/ 中层 0.80 / 顶层 1.25（逆光金边最亮）──
+		float FlowTau = 0.34f, RimK = 0.80f;
 		if (Tier == 0)
 		{
 			// ── 底层尘墙：大团、长命、低浮力 → 一出生就被涡街贴地气流（向后 200..500cm/s）沿地面拖走，形成浓密暗色尘墙 ──
@@ -768,7 +777,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.30f, 0.48f);
 			BackMulA = 0.22f; BackMulB = 0.48f; BackAddA = 50.f; BackAddB = 180.f;
 			DriftSide = 70.f + 120.f * SlipF; DriftBack = 50.f;
-			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.02f; OpK = 1.15f; FlowTau = 0.42f;
+			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.02f; OpK = 1.15f; FlowTau = 0.42f; RimK = 0.35f;
 		}
 		else if (Tier == 1)
 		{
@@ -785,7 +794,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.30f, 0.50f);
 			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 60.f; BackAddB = 220.f;
 			DriftSide = 70.f + 110.f * SlipF; DriftBack = 80.f;
-			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.02f; OpK = 1.00f; FlowTau = 0.30f;
+			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.02f; OpK = 1.00f; FlowTau = 0.30f; RimK = 0.80f;
 		}
 		else
 		{
@@ -801,7 +810,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.32f, 0.52f);
 			BackMulA = 0.28f; BackMulB = 0.60f; BackAddA = 90.f; BackAddB = 300.f;
 			DriftSide = 90.f + 130.f * SlipF; DriftBack = 60.f;
-			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.05f; OpK = 0.80f; FlowTau = 0.52f;
+			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.05f; OpK = 0.80f; FlowTau = 0.52f; RimK = 1.25f;
 		}
 		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
 		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（尾流携带速度，0.22/s 衰减）；Drift 直接叠进初速度（贴地横向/后向铺展的甩出分量）──
@@ -818,8 +827,10 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		FPuff* NewP = SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
 		if (NewP)
 		{
-			// ── 分层着色/厚薄参数 + P36 惯性弛豫时间：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）──
-			NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->LitBias = LitBias; NewP->OpK = OpK; NewP->FlowTau = FlowTau;
+			// ── 分层着色/厚薄参数 + P36 惯性弛豫时间 + P37 逆光絮边强度：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）；
+			//    LitBias 附带 ±0.05 的每团随机抖动（按 Seed）→ 同一层内也有受光/背光错落的斑驳感 ──
+			NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->OpK = OpK; NewP->FlowTau = FlowTau; NewP->RimK = RimK;
+			NewP->LitBias = LitBias + (NewP->Seed * 2.f - 1.f) * 0.05f;
 		}
 	}
 

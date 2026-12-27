@@ -273,24 +273,46 @@ def build():
     tone = lerp(m, shdcol, '', suncol, '', litp, '', 360, 700)
     e1 = mul(m, bcol, '', tone, '', 540, 640)
 
-    # back-lit silver lining: glow = pow(1 - N.V, 2.4) * (0.22 + 0.90 * saturate(V.L)) * BackGlow
+    # P37 逆光透光絮边（重写）：相机朝向广告牌是 Plane，顶点法线恒指向相机 → N·V≡1 → 旧 pow(1−N·V, 4) 恒等于 0
+    #   （BackGlow 项此前对所有尘团都是死代码）。现在改用 sprite 的轮廓通道 core=ta.A 定义“薄边”：
+    #     edge = saturate(4·core·(1−core))   —— core≈0.5 的絮状边缘最亮，实心团心为 0；
+    #     torn = (0.45 + 1.0·D)              —— 用细颗粒噪声把亮边撕成细碎絮丝（不做成规则的圆环）；
+    #     window = 0.18 + 0.82·saturate(V·L) —— 相机迎着太阳看（V·L→1，逆光）时边缘透光最强，顺光时只留一点边光；
+    #     glow = edge · torn · window · BackGlow · RimK（RimK = CustomData[2]，按层给：底层 0.35 / 中层 0.80 / 顶层 1.25）
+    #   Emissive = BaseColor·Tone + BaseColor·SunColor·glow（逆光絮边用纯受光色，不被高度梯度压暗）
     camv = expr(m, unreal.MaterialExpressionCameraVectorWS, -1900, 1480)
+    # nv = saturate(N·V)：广告牌 Plane 恒为 1（opacity 的 RimPower 羽化因子保持原行为，不改变不透明度曲线）
     ndv = expr(m, unreal.MaterialExpressionDotProduct, -1540, 1440)
     MEL.connect_material_expressions(nws, '', ndv, 'A')
     MEL.connect_material_expressions(camv, '', ndv, 'B')
     nv = sat(m, ndv, '', -1400, 1440)
-    invnv = sat(m, sub(m, const(m, 1.0, -1400, 1580), '', nv, '', -1260, 1540), '', -1120, 1540)
-    rim = expr(m, unreal.MaterialExpressionPower, -980, 1540)
-    MEL.connect_material_expressions(invnv, '', rim, 'Base')
-    MEL.connect_material_expressions(const(m, 4.0, -1120, 1660), '', rim, 'Exp')
     vdl = expr(m, unreal.MaterialExpressionDotProduct, -1540, 1720)
     MEL.connect_material_expressions(camv, '', vdl, 'A')
     MEL.connect_material_expressions(ldir, '', vdl, 'B')
     back = sat(m, vdl, '', -1400, 1720)
-    backg = scalar_param(m, 'BackGlow', 0.30, -1400, 1860)
-    g0 = add(m, mul(m, back, '', const(m, 0.90, -1400, 1940), '', -1260, 1780), '', const(m, 0.22, -1260, 1860), '', -1100, 1780)
-    glow = mul(m, mul(m, rim, '', g0, '', -960, 1660), '', backg, '', -820, 1660)
-    e2 = mul(m, mul(m, bcol, '', suncol, '', 140, 1600), '', glow, '', 280, 1600)
+    window = add(m, mul(m, back, '', const(m, 0.82, -1400, 1940), '', -1260, 1780), '', const(m, 0.18, -1260, 1860), '', -1100, 1780)
+    # P37c 高光絮边改用 sprite 烘焙的“隆起脊线”通道 ta.R（不再用 alpha 边缘/DDX）：
+    #   p37（4·core·(1−core)）与 p37b（DDX/DDY）都会把 sprite 内部所有小絮团的边界点亮 → 实拍成“豹纹/蜂窝蕾丝”；
+    #   真正像参考图的那种“絮团脊线受光/逆光金边”应该跟着已烘焙的顶光细节走：
+    #     ridge = saturate((ta.R − 0.62) · 2.4)  → 只点亮 sprite 内部的高隆起（约 15% 面积）
+    #     torn  = (0.55 + 0.9·D)                   → 再用细颗粒打碎，避免整条脊线一样亮
+    #     window= 0.25 + 0.75·saturate(V·L)        → 迎着太阳看（逆光）时最亮
+    ridge = sat(m, mul(m, sub(m, ta, 'R', const(m, 0.62, -1700, 1240), '', -1540, 1240), '',
+                         const(m, 2.4, -1540, 1340), '', -1400, 1240), '', -1260, 1240)
+    torn = add(m, mul(m, td, 'R', const(m, 0.9, -860, 1470), '', -700, 1420), '', const(m, 0.55, -700, 1520), '', -560, 1420)
+    ridge2 = mul(m, ridge, '', torn, '', -1120, 1280)
+    edge2 = ridge2
+    backg = scalar_param(m, 'BackGlow', 0.30, -420, 1560)
+    glow = mul(m, mul(m, edge2, '', window, '', -280, 1360), '', backg, '', -140, 1360)
+    try:
+        cd2 = expr(m, unreal.MaterialExpressionPerInstanceCustomData, -280, 1480)
+        cd2.set_editor_property('data_index', 2)
+        cd2.set_editor_property('const_default_value', 1.0)
+        glow2 = mul(m, glow, '', cd2, '', -20, 1380)
+    except Exception as ex:
+        log('PerInstanceCustomData[2] unavailable: %s' % ex)
+        glow2 = glow
+    e2 = mul(m, mul(m, bcol, '', suncol, '', 140, 1600), '', glow2, '', 280, 1600)
     em = add(m, e1, '', e2, '', 760, 900)
     MEL.connect_material_property(em, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 

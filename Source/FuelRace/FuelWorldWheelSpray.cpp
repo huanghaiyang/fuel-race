@@ -371,8 +371,9 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.085f * ShadeL, 0.034f * ShadeL, 0.011f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
-		// 边缘逆光（广告牌法线恒朝相机，边缘透光靠 sprite 边缘渐变体现）；p36b 0.16→0.10 避免叠层泛白
-		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.03f, 0.10f, CurDayFactor));
+		// P37 逆光透光絮边亮度倍率（材质内改为 sprite 薄边×细节撕裂×迎日窗口×RimK）：p36 的 0.10 是按旧“死代码”调的，
+		// 现在乘满后约 1.0×SunColor 形成暖金亮边；夜间压到 0.10 不自发光
+		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.55f, CurDayFactor));
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
 		// 云内高度梯度：云底 Z = 相机脚下地形高；p36 的 1/220 让中段直接跳到受光色（只剩黑/白两档）→ p36b 放缓到 1/340，
 		//   贴地尘墙深赭、1..2m 的中层翻卷处在暖金橙过渡带、2.5m+ 云顶暖金

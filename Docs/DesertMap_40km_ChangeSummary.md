@@ -846,3 +846,17 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **实拍迭代**：p36（首拍：竖向 τ 太短→整团压回地面只剩暗条）→ p36b（配色：去掉黑泥/奶油两档 → 暖金褐成色）→ p36c（近相机淡出收紧 + 上抛增强 → 仍偏矮）→ **p36d（竖向 τ_z=2τ、初速含 Carry、涡街加密 6..19 根/秒、中层 Up 240..500 → 车后 2..4m 高暖金尘墙成形，实拍 `Screenshots/QA_p36d/`、`.tmp/ref/p36d_sheet.jpg`、`p36d_dust1.jpg`、`p36d_compare.jpg`）**。
 - 验证：`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0`，10 张 1920×1080。
 - **p36e/f 补丁（防大团盖屏）**：近相机淡出改为按尺寸动态判定 `FadeStart = 1.55×Size + 80cm`、`FadeEnd = 0.70×Size + 25cm`（p36c/d 固定 190cm、p36e 1.05×Size 都会被 2..3m 大团糊屏）；实拍 `Screenshots/QA_p36f/`、`.tmp/ref/p36f_sheet.jpg`、`p36f_dust1.jpg`、`p36f_compare.jpg`（chase1 车后整面暖金翻卷尘墙且车辆清晰可见）。
+
+## P37 逆光透光絮边（材质重写 + 实拍迭代 p37 → p37d）
+
+- **根因**：相机朝向广告牌是 `/Engine/BasicShapes/Plane`，顶点法线恒指向相机 → `N·V ≡ 1`，材质里旧的 `pow(1 − N·V, 4)` 恒为 0，`BackGlow` 项对所有尘团都是死代码，逆光下云体没有任何透光/金边。
+- **尝试 1（p37，失败）**：用 sprite 轮廓通道 `core = ta.A` 取 `edge = saturate(4·core·(1−core))` 当薄边 → sprite 内部每颗小絮团的 alpha 边界都被点亮，实拍成“豹纹/蜂窝”。
+- **尝试 2（p37b，失败）**：用 `DDX/DDY(ta.A)` 提取 alpha 边界 ×6 → 仍是蜂窝蕾丝，且边缘抖动。
+- **定稿（p37c/p37d）**：改用 sprite 烘焙的**隆起脊线通道** `ta.R`：
+  - `ridge = saturate((ta.R − 0.62) · 2.4)`（只点亮 sprite 内部约 15% 高隆起，不碰小絮团边界，蜂窝彻底消失）
+  - `torn = 0.55 + 0.9 · D`（细颗粒噪声打碎，避免整条脊线一样亮）
+  - `window = 0.18 + 0.82 · saturate(V·L)`（迎着太阳看逆光最强，顺光只留少许边光）
+  - `glow = ridge · torn · window · BackGlow · RimK`，`Emissive = BaseColor·Tone + BaseColor·SunColor·glow`
+  - C++：`DustPuffISM` 自定义数据扩到 3 个（`CD[2] = RimK`，底层 0.35 / 中层 0.80 / 顶层 1.25），`FPuff` 新增 `RimK`；每团 `LitBias += (Seed·2−1)·0.05` 受光抖动；`BackGlow = Lerp(0.08, 0.55, CurDayFactor)`（p37c 用 0.75 时近处尘雾偏亮，p37d 压到 0.55）；近相机淡出 `FadeStart = 1.75×Size + 80cm`（p37c chase1 高速起步段尘墙罩屏，p37d 外扩）。
+- **实拍**：`Screenshots/QA_p37c/`、`Screenshots/QA_p37d/`、`.tmp/ref/p37d_sheet.jpg`（chase1 车后暖金翻卷尘墙且车辆清晰、rear1/2 带飞石粒子）、`p37d_dust1.jpg`、`p37d_compare.jpg`。
+- 验证：材质重建 `Success - 0 error(s)`；`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
