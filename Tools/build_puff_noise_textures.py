@@ -66,50 +66,64 @@ def save_gray(name, arr):
 
 
 def build_a():
-    """P34h 花椰菜轮廓贴图：由 19 个“带软边的实心圆瓣”取并集拼成积云/花椰菜外形。
+    """P34m/P34n 絮状积云烟团贴图（512×512 RGBA：A=絮状轮廓/透明度，RGB=内部花椰菜明暗细节）。
 
-    旧版是 11 个高斯瓣取 max，叠出来仍是一个大而圆的软球（实测径向亮度 r<0.2 为 1.0、r=0.6 为 0.54、r=0.8 为 0.21），
-    映射到引擎球体上每团烟都读成标准圆球/饼干。新版：
-      * 4 个大圆瓣（半径 0.34..0.44，偏心 ≤0.16）搭出饱满主体；
-      * 15 个中/小圆瓣（半径 0.13..0.25，圆心落在半径 0.24..0.48 的外圈）形成凹凸花椰菜边缘；
-      * 每个圆瓣内部近似平顶（0.92）只在边缘 0.055 软过渡 → 并集轮廓有清晰的瓣与瓣凹口，而非高斯圆晕；
-      * 轻微域扭曲 + 内部亮度起伏（不产生孔洞）；方形边界 0.07 内淡出到 0，避免 UV 接缝/球极硬边。
+    P34h 旧版只是“19 个圆瓣并集”的实心剪影 → 球上像光滑面团；
+    P34m 首版（env*(0.36+0.62b1+0.26b2)，阈值 0.30..0.60）内部会出现螺旋状孔洞 → 实拍每团读成“空壳/蜗牛卷”；
+    P34n（本版）在保留絮状破边的同时保证内部基本实心：
+      * 域扭曲后的半径包络 env = smoothstep(1.06 → 0.10)，云团能占满贴图约 0.85 半径；
+      * 三层 billow 噪声（1-|2fbm-1|，4/8/14 格）→ raw = env*(0.48 + 0.48*b1 + 0.20*b2 + 0.06*b3)；
+      * alpha = smoothstep(0.36, 0.60, raw)：内部 env=1 时 raw≥0.48 → 几乎全实心（仅极深沟壑略透），
+        只有外圈 env<1 才被 billow 切成云瓣/丝絮/凹口；
+      * RGB 细节 = 0.34 + 0.66*b1^1.3*(0.55+0.45*b2)（受光隆起亮、沟壑暗）；
+      * 按 alpha 质心把云团挪到贴图正中（球体 UV 中心），方形边界 0.05 内归零。
     """
-    c = (np.arange(N, dtype=np.float32) + 0.5) / N
+    # P34t：512→1024 提高贴图清晰度（广告牌放大到 3~4.6m 时不再糊成一片），并叠少量细高频 b3 增加花椰菜颗粒感
+    n = 1024
+    c = (np.arange(n, dtype=np.float32) + 0.5) / n
     X, Y = np.meshgrid(c, c)
-    dx = (X - 0.5) * 2.0
-    dy = (Y - 0.5) * 2.0
-    rng = np.random.default_rng(4101)
-    # 轻微域扭曲，让圆瓣边缘不是标准圆
-    wx = (fbm_tile(N, 5, 3, 501) - 0.5) * 0.10
-    wy = (fbm_tile(N, 5, 3, 733) - 0.5) * 0.10
-    xw = dx + wx
-    yw = dy + wy
-    lobes = []
-    # 4 个主体大圆瓣
-    for k in range(4):
-        ang = rng.uniform(0, 2 * np.pi)
-        rad = rng.uniform(0.02, 0.16)
-        lobes.append((np.cos(ang) * rad, np.sin(ang) * rad, rng.uniform(0.34, 0.44)))
-    # 15 个外围花椰菜瓣
-    for k in range(15):
-        ang = rng.uniform(0, 2 * np.pi)
-        rad = rng.uniform(0.24, 0.48)
-        lobes.append((np.cos(ang) * rad, np.sin(ang) * rad, rng.uniform(0.13, 0.25)))
-    field = np.zeros((N, N), dtype=np.float32)
-    for (cx, cy, s) in lobes:
-        d = np.sqrt((xw - cx) ** 2 + (yw - cy) ** 2)
-        disc = np.clip((s - d) / 0.055, 0.0, 1.0)
-        field = np.maximum(field, disc * 0.92)
-    # 内部蓬松起伏（只调亮度，不挖孔）
-    f1 = fbm_tile(N, 6, 4, 911, gain=0.55)
-    bill = 1.0 - np.abs(f1 * 2.0 - 1.0)
-    field = np.clip(field * (0.86 + 0.22 * bill), 0.0, 1.0)
-    # 方形边界淡出（0.07 内），保证 UV 边框为 0
-    edge = np.clip((1.0 - np.maximum(np.abs(dx), np.abs(dy))) / 0.07, 0.0, 1.0)
-    edge = edge * edge * (3 - 2 * edge)
-    field = np.clip(field * edge, 0.0, 1.0)
-    save_gray('T_PuffNoiseA.png', field)
+    x = (X - 0.5) * 2.0
+    y = (Y - 0.5) * 2.0
+
+    def sm(e0, e1, v):
+        t = np.clip((v - e0) / (e1 - e0), 0.0, 1.0)
+        return t * t * (3 - 2 * t)
+
+    wx = (fbm_tile(n, 3, 4, 501) - 0.5) * 0.55
+    wy = (fbm_tile(n, 3, 4, 733) - 0.5) * 0.55
+    xw = x + wx
+    yw = y + wy
+    r = np.sqrt(xw * xw + yw * yw)
+    env = sm(1.06, 0.10, r)
+    b1 = 1.0 - np.abs(2.0 * fbm_tile(n, 4, 5, 911, gain=0.55) - 1.0)
+    b2 = 1.0 - np.abs(2.0 * fbm_tile(n, 8, 4, 1213, gain=0.55) - 1.0)
+    b3 = 1.0 - np.abs(2.0 * fbm_tile(n, 14, 3, 1717, gain=0.55) - 1.0)
+    raw = env * (0.48 + 0.48 * b1 + 0.20 * b2 + 0.06 * b3)
+    alpha = sm(0.36, 0.60, raw)
+    edge = sm(0.0, 0.05, 1.0 - np.maximum(np.abs(x), np.abs(y)))
+    alpha = np.clip(alpha * edge, 0.0, 1.0)
+    ys, xs = np.nonzero(alpha > 0.05)
+    w = alpha[ys, xs]
+    sx = int(round(n / 2 - (w * xs).sum() / w.sum()))
+    sy = int(round(n / 2 - (w * ys).sum() / w.sum()))
+    alpha = np.roll(np.roll(alpha, sy, axis=0), sx, axis=1)
+    det = np.clip(0.34 + 0.66 * (b1 ** 1.3) * (0.55 + 0.45 * b2), 0.0, 1.0)
+    det = det * 0.70 + 0.30 * alpha
+    # P34t：叠细高频 b3（±12%）→ 大烟团近景也有细碎的花椰菜颗粒，不发糊
+    det = np.clip(det * (0.88 + 0.24 * b3), 0.0, 1.0)
+    # P34q：改为相机朝向广告牌后，把“自上而下的受光衰减”烘进 RGB（顶部亮、底部暗 0.70→1.12），
+    #   配合材质里的云内高度梯度，形成整朵云从上到下统一的体积受光
+    y01 = (np.arange(n, dtype=np.float32) / (n - 1))[:, None]
+    shade = 0.70 + 0.42 * (1.0 - y01) ** 1.1
+    det = np.clip(det * shade, 0.0, 1.0)
+    img = np.zeros((n, n, 4), dtype=np.float32)
+    img[..., 0] = det
+    img[..., 1] = det
+    img[..., 2] = det
+    img[..., 3] = alpha
+    out = (np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    Image.fromarray(out, 'RGBA').save(os.path.join(OUT, 'T_PuffNoiseA.png'))
+    print('%-20s alpha_mean=%.3f cover=%.3f det_mean=%.3f' % ('T_PuffNoiseA.png', float(alpha.mean()), float((alpha > 0.5).mean()), float(det[alpha > 0.5].mean())))
 
 
 def build_b():
@@ -151,7 +165,7 @@ if __name__ == '__main__':
     build_d()
     # quick preview contact sheet for visual review
     try:
-        ims = [Image.open(os.path.join(OUT, n)) for n in ('T_PuffNoiseA.png', 'T_PuffNoiseB.png', 'T_PuffNoiseC.png', 'T_PuffNoiseD.png')]
+        ims = [Image.open(os.path.join(OUT, n)).convert('RGB') for n in ('T_PuffNoiseA.png', 'T_PuffNoiseB.png', 'T_PuffNoiseC.png', 'T_PuffNoiseD.png')]
         sheet = Image.new('RGB', (N * 4, N))
         for i, im in enumerate(ims):
             sheet.paste(im, (i * N, 0))

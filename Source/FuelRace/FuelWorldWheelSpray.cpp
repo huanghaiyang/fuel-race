@@ -139,7 +139,8 @@ void AFuelWorld::BuildWheelSprayPools()
 				if (Tex) MID->SetTextureParameterValue(TEXT("Tex"), Tex);
 				if (Nrm) MID->SetTextureParameterValue(TEXT("NormalTex"), Nrm);
 				if (Arm) MID->SetTextureParameterValue(TEXT("RoughTex"), Arm);
-				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.98f, 0.88f, 0.74f, 1.f));
+				// P34r 砾石 Tint 调暗 (0.98,0.88,0.74)→(0.72,0.60,0.45)：之前太亮读成“橙色纸片”，改为深色碎石块
+				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.72f, 0.60f, 0.45f, 1.f));
 				MID->SetScalarParameterValue(TEXT("UVScale"), 1.35f);
 				ISM->SetMaterial(0, MID);
 				GritMIDs.Add(MID);
@@ -358,18 +359,19 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// 光照方向：SunDir 是“地面指向太阳”的单位向量；夜间/异常时回退左上方 45°
 		const FVector Ld = SunDir.IsNearlyZero() ? FVector(0.35f, 0.25f, 0.90f) : SunDir.GetSafeNormal();
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
-		// 受光色：暖金（线性 0.94/0.56/0.25，随日照略降）
+		// P34r 受光色：更浅的奶金（线性 1.00/0.66/0.36），贴近参考图亮部（sRGB 0.93/0.82/0.64）
 		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.98f * SunL, 0.59f * SunL, 0.25f * SunL, 1.f));
-		// 背光色：深赭褐（线性 0.040/0.016/0.005），这是参考图体积感的来源
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(1.00f * SunL, 0.66f * SunL, 0.36f * SunL, 1.f));
+		// P34r 背光色：提亮为暖赭褐（线性 0.100/0.045/0.018），暗部不再黑成一块，与参考图暗部（sRGB 0.40/0.29/0.17）一致
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.040f * ShadeL, 0.016f * ShadeL, 0.005f * ShadeL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.100f * ShadeL, 0.045f * ShadeL, 0.018f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
-		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.30f, CurDayFactor));
+		// P34r 边缘逆光 0.12→0.18（广告牌法线恒朝相机，边缘透光靠 sprite 边缘渐变体现）
+		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.04f, 0.18f, CurDayFactor));
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
-		// P34i 云内高度梯度：云底 Z = 相机脚下地形高，云顶距底 240cm → 贴地烟团深褐、上扬云顶奶金（整团云的自遮挡）
+		// P34i 云内高度梯度：云底 Z = 相机脚下地形高，云顶距底 340cm → 贴地烟团深褐、上扬云顶奶金（整团云的自遮挡）
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 290.f);
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 340.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 
