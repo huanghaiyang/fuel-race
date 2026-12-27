@@ -10,6 +10,8 @@
 //      镜头雨滴 Amount/Aspect 写入后处理 MID。
 //   说明：观感目标——高密度、有纵深层次（近处清晰长雨丝 + 中远景雨幕 + 地面水花 + 镜头水珠）；
 //      暴雨时全模型 PBR 湿润（粗糙度↓、反照率↓）由各主材质读取 MPC_FuelWet.Wetness 实现（见 Tools/add_wetness_to_materials.py）。
+//      P51：另写 MPC_FuelWet.VegWetness（植被土壤保水：随雨 0.22/s 上升、雨停 0.010/s 慢干），供 M_SinaiTerrain 在植被遮罩处加湿
+//      （遮罩存于 SinaiSplatB.a，Tools/build_veg_mask.py 生成；shader 在 Tools/upgrade_terrain_material.py）。
 // ============================================================================
 #include "FuelWorld.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -137,10 +139,14 @@ void AFuelWorld::BuildRainFX()
 	if (WetMPC)
 	{
 		WetMPCInst = GetWorld() ? GetWorld()->GetParameterCollectionInstance(WetMPC) : nullptr;
-		if (WetMPCInst) WetMPCInst->SetScalarParameterValue(TEXT("Wetness"), 0.f);
+		if (WetMPCInst)
+		{
+			WetMPCInst->SetScalarParameterValue(TEXT("Wetness"), 0.f);
+			WetMPCInst->SetScalarParameterValue(TEXT("VegWetness"), 0.f);
+		}
 	}
 
-	RainAmount = 0.f; Wetness = 0.f; RainCurtainSpin = 0.f;
+	RainAmount = 0.f; Wetness = 0.f; VegWetness = 0.f; RainCurtainSpin = 0.f;
 	UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] BuildRainFX streakISM=%s(%d) curtainISM=%s(%d) splashISM=%s(%d) screenMID=%s wetMPC=%s"),
 		RainStreakISM ? TEXT("ok") : TEXT("null"), RainStreaks.Num(),
 		RainCurtainISM ? TEXT("ok") : TEXT("null"), NumCurtains,
@@ -165,6 +171,11 @@ void AFuelWorld::UpdateRainFX(float Dt)
 	const float WetTgt = FMath::Clamp(RainAmount * 0.45f, 0.f, 0.45f);
 	Wetness = FMath::FInterpConstantTo(Wetness, WetTgt, Dt, WetTgt > Wetness ? 0.20f : 0.028f);
 	if (WetMPCInst) WetMPCInst->SetScalarParameterValue(TEXT("Wetness"), Wetness);
+	// P51 植被地面保水：VegWetness 跟随雨量（0→1），湿透 0.22/s，雨停后仅 0.010/s 缓慢风干（裸地风干 0.028/s，比裸地慢约 2.8 倍）；
+	//      地形材质 M_SinaiTerrain 在植被遮罩（SinaiSplatB.a）处把 Wetness*1.15 + VegWetness*0.12 + VegDamp(0.18) 作为有效湿度。
+	const float VegTgt = FMath::Clamp(RainAmount, 0.f, 1.f);
+	VegWetness = FMath::FInterpConstantTo(VegWetness, VegTgt, Dt, VegTgt > VegWetness ? 0.22f : 0.010f);
+	if (WetMPCInst) WetMPCInst->SetScalarParameterValue(TEXT("VegWetness"), VegWetness);
 
 	// 屏幕雨滴后处理：Amount 随雨量淡入（小雨量时只有稀疏水珠）；Aspect 由视口宽高比驱动
 	float Aspect = 1.7778f;
@@ -331,8 +342,8 @@ void AFuelWorld::UpdateRainFX(float Dt)
 				RainLogAcc = 0.f;
 				int32 SplashAct = 0;
 				for (const FRainSplash& Sp : RainSplashPool) if (Sp.bActive) ++SplashAct;
-				UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] amount=%.2f wet=%.2f streaks=%d splash=%d wind=(%.0f,%.0f) camZ=%.0f"),
-					RainAmount, Wetness, RainStreaks.Num(), SplashAct, CurWindX, CurWindY, CamPos.Z);
+				UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] amount=%.2f wet=%.2f vegwet=%.2f streaks=%d splash=%d wind=(%.0f,%.0f) camZ=%.0f"),
+					RainAmount, Wetness, VegWetness, RainStreaks.Num(), SplashAct, CurWindX, CurWindY, CamPos.Z);
 			}
 		}
 	}

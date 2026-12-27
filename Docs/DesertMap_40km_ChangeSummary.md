@@ -1090,3 +1090,30 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `spray` 回归（`QA_p50spray/` 10 张）：末速 160.9 km/h 正常完赛，HUD 车速/挡位、扬尘贴地色、路书与指引正常；`pitch` 截图 `QA_p50pitch1/Pitch_S02_A/B.png` 车姿正常（147 → 279km/h）。
 - **涉及文件**：`Source/FuelRace/FuelAutoDemoMisc.cpp`（`AutoDemoVdyn`）、`FuelGameMode.cpp`、`FuelGameMode.h`、`FuelGameModeAutoDemo.cpp`、`FuelVehicle.h`、`FuelVehiclePhysics.cpp`、`FuelVehiclePresentation.cpp`、`FuelVehicleControl.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（0 warning C）；QA 5 轮：`p50base`/`p50new`（vdyn）、`p50pitch0`/`p50pitch1`（pitch）、`p50spray`（spray）、`p50new_r`（vdyn Ridge）。
+## P51 有植物的地面更湿润（植被湿度遮罩写入 SplatB.a + 地形材质原生湿润 shader + 植被保水 MPC）
+
+- **用户需求**：「有植物的地面，会更湿润些，可以使用 shader 进行效果实现」（P50 之后）。
+- **思路**：地表湿度分两层——裸地沿用 P47 的 `MPC_FuelWet.Wetness`（雷雨稳态 0.45）；有植物的地面在此之上叠加「植被遮罩 × 植被湿度」：晴天也带一点土壤潮气、下雨时湿得更快更透、雨停后风干更慢（保水）。遮罩零新增贴图/采样器：复用 `SinaiSplatB.png` 一直闲置的 A 通道（原恒为 1.0）。
+- **P51-1 植被湿度遮罩**（`Tools/build_veg_mask.py`：生成并写入 `RawAssets/Textures/Sinai/SinaiSplatB.png` 的 A 通道，预览 `.tmp/ref/p51_veg_mask_preview.jpg`；原图备份 `.tmp/pf/SinaiSplatB_orig.png`）：
+  - 数据：`Content/Data/SinaiHeight.bin`（FSHR v2，4097²，步长 976.5625cm；行 0=南、列 0=西）取偶数节点 2049²（格距 19.53m）；路线来自 `Tools/sinai_events.py::route_samples_for(0,16)`（stage 5 = 盐盘）。
+  - 规则对齐 `FuelSinaiScatterStream.cpp` 的植物散布规则：洼地 `hollow = hf × (0.55 + 0.70·gate)`、谷地 `valley = valleyK × 0.36`、路肩草带 `shoulder × (0.42 + 0.50·gate)`、平原稀草 `0.13·plain`，四者取 max 后乘盐碱禁植 `1−SS(0.10,0.45,saltW)`、陡坡 `SS(0.60,0.28,slope)`、海拔带 `SS(0.6,2.5,H)`，最后 σ=0.9 高斯平滑，clamp 0..1。
+  - 统计：veg 均值 0.095；>0.15 占 22.9%、>0.4 占 2.0%、>0.7 占 0.12%（max 0.986）；RGB 与原图逐字节一致。
+  - 导入：`Tools/import_veg_mask.py` 只重导 `SinaiSplatB`（`TC_MASKS`、`srgb=False`，2049×2049）。
+- **P51-2 地形材质 shader**（`Tools/upgrade_terrain_material.py`，重建 `M_SinaiTerrain`）：
+  - PBR 自定义节点新增 `float vegM = saturate(sB.a);`（复用现有 SplatB 采样器，不新增采样器）。
+  - 输出端（原 `return float4(saturate(rr), aoOut, cav, 1.0)`）改为：`wetBare = saturate(Wetness)`；`wetVeg = saturate(Wetness·VegRainMul + VegWetness·VegRetain + VegDamp)`；`wet = lerp(wetBare, wetVeg, vegM)`；`rr = lerp(rr, rr·0.14, wet)`；`cav *= lerp(1.0, 0.55, wet)`。裸地（vegM→0）与 P47 注入公式（粗糙度下限 0.14×、反照率 0.55×）逐项等价。
+  - 新输入：MPC `MPC_FuelWet.Wetness`、`MPC_FuelWet.VegWetness` + 三个标量参数（可被 MI / 运行时覆盖）：`VegDamp=0.18`（干地潮气）、`VegRainMul=1.15`（雨湿增益）、`VegRetain=0.12`（保水回湿）。
+  - 三态有效湿度（vegM=1）：晴天干地 `0.18`（粗糙度 ×0.845、反照率 ×0.919）；雷雨稳态 `0.45×1.15 + 1.0×0.12 + 0.18 = 0.8175`；雨停 20s（Wetness≈0、VegWetness≈0.8）`≈0.276`，而裸地已回干到 0。
+  - `Tools/add_wetness_to_materials.py` 的 `MASTERS` 移除 `M_SinaiTerrain`（避免以后重跑双重湿润）；其余 11 个材质不动，仍读 `MPC_FuelWet.Wetness`。
+- **P51-3 MPC 与 C++ 驱动**（`Tools/build_mpc_wet.py` 改为幂等追加；`Source/FuelRace/FuelWorld.h`、`FuelWorldRain.cpp::UpdateRainFX`）：
+  - `MPC_FuelWet` 追加 `VegWetness`（保留已有 `Wetness` 条目 GUID，其他 11 个材质引用不失效）。
+  - `AFuelWorld::VegWetness`：`VegTgt = clamp(RainAmount, 0, 1)`，上升 0.22/s（比裸地湿透 0.20/s 略快）、下降 0.010/s（裸地 0.028/s，慢约 2.8 倍）；每帧写入 MPC，`[FR-RAIN]` 日志新增 `vegwet=`。
+- **P51-4 实拍 QA（1920×1080，SS2 NORTHERN ERG，spray 模式 10 张，11 点）**：
+
+| 对比 | 基线 | P51 | 观察 |
+|---|---|---|---|
+| 雷雨（StartWeather=2；`Screenshots/QA_p51base_rain` vs `QA_p51rain2`） | 整片地面均匀浅蓝灰湿（Wetness 0.45），植被处与裸沙无差别 | 植被区/谷地地面明显更深、更油亮（反光更强），裸沙与路面保持原状；无过曝/冰面感 | `[FR-RAIN] amount=1.00 wet=0.45 vegwet=1.00` |
+| 晴天（StartWeather=0；`Screenshots/QA_p50spray` vs `QA_p51sun2`） | 干沙 | 干沙画面与基线基本一致（仅植被根部土壤略深，VegDamp 0.18），无回退 | 回归通过 |
+
+- **涉及文件**：`Tools/build_veg_mask.py`（新）、`Tools/import_veg_mask.py`（新）、`Tools/build_mpc_wet.py`、`Tools/upgrade_terrain_material.py`、`Tools/add_wetness_to_materials.py`、`Source/FuelRace/FuelWorld.h`、`Source/FuelRace/FuelWorldRain.cpp`、`RawAssets/Textures/Sinai/SinaiSplatB.png`、`Content/FuelRace/Textures/SinaiSplatB.uasset`、`Content/FuelRace/Materials/MPC_FuelWet.uasset`、`Content/FuelRace/Materials/M_SinaiTerrain.uasset`。
+- **验证**：`build.ps1` Result: Succeeded（0 warning C）；UE python 三步（`build_mpc_wet.py` → `import_veg_mask.py` → `upgrade_terrain_material.py`）均成功（日志：`MPC_FuelWet appended: ['Wetness', 'VegWetness']`、`reimported SinaiSplatB (2049x2049, TC_MASKS)`、`M_SinaiTerrain rebuilt`，rgh_inputs 26 项含 `Wetness/VegWetness/VegDamp/VegRainMul/VegRetain`）；QA 5 轮：`p51base_rain`（基线）、`p51rain1`/`p51rain2`（雷雨首版/调参后）、`p51sun1`/`p51sun2`（晴天回归）。

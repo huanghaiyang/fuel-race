@@ -3,7 +3,9 @@
 湿润模型（由 MPC_FuelWet.Wetness ∈ [0,1] 驱动，C++ 每帧写入）：
   Roughness' = lerp(Roughness, Roughness * 0.14, Wetness)       —— 湿表面粗糙度大幅下降 → 强烈天光/环境反射
   BaseColor' = BaseColor * lerp(1.0, 0.55, Wetness)             —— 湿表面反照率压暗（水膜/浸湿变深）
-覆盖母材质：地形/地面/混合地面/道路/植被/建筑/车辆/道具/路标/海面（存在即注入，缺失跳过）。
+覆盖母材质：地面/混合地面/道路/植被/建筑/车辆/道具/路标/海面（存在即注入，缺失跳过）。
+P51: M_SinaiTerrain 已从 MASTERS 移除——地形材质改由 Tools/upgrade_terrain_material.py 原生实现湿润
+     （裸地同此公式；植被地面经 SinaiSplatB.a 植被遮罩 + MPC_FuelWet.VegWetness 额外加湿/保水），不可在此重复注入。
 Run: UnrealEditor-Cmd.exe FuelRace.uproject -run=pythonscript -script=D:/sgames/fuel-race/Tools/add_wetness_to_materials.py -unattended -nosplash -AllowCommandletRendering
 """
 import unreal
@@ -15,7 +17,7 @@ MPC_PATH = BASE + '/Materials/MPC_FuelWet'
 TAG = 'FRWet'
 
 MASTERS = [
-    'M_SinaiTerrain', 'M_SinaiGround', 'M_SinaiGroundBlend', 'M_SinaiRoad',
+    'M_SinaiGround', 'M_SinaiGroundBlend', 'M_SinaiRoad',
     'M_SinaiFoliage', 'M_BuildingPBR', 'M_FuelVehiclePBR', 'M_PropPBR',
     'M_Sign', 'M_Sea', 'M_Track', 'M_Terrain',
 ]

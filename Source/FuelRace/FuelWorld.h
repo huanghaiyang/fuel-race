@@ -867,6 +867,7 @@ private:
 
 	// ──【P47 雨天系统状态】雨丝/水花池与变换缓存、雨量 RainAmount（0..1 当前降雨强度）、
 	//   Wetness（0..1 全模型湿润度：湿透快、风干慢，写入 MPC_FuelWet）、雨幕卡慢转相位 RainCurtainSpin ──
+	// ──【P51 植被地面保水】VegWetness（0..1 植被土壤额外含水：随雨上升快、雨停后极慢风干，写入 MPC_FuelWet.VegWetness）──
 	TArray<FRainStreak> RainStreaks;
 	TArray<FTransform> RainStreakXfs;
 	TArray<FRainSplash> RainSplashPool;
@@ -875,6 +876,7 @@ private:
 	float RainSplashAccum = 0.f;
 	float RainAmount = 0.f;
 	float Wetness = 0.f;
+	float VegWetness = 0.f;
 	float RainCurtainSpin = 0.f;
 	// ──【P47 尘幕层状态】尘幕池/变换缓存/游标/发射累加器（FuelWorldDustVeil.cpp）──
 	TArray<FDustVeil> DustVeilPool;

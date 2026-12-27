@@ -30,6 +30,12 @@ in T_SinaiHeightAtlas.json). One extra sampler (28/32) feeds three things:
   (2) parallax: every layer albedo / normal / rock fetch is shifted along the view ray (world-planar tangent frame)
       by the sampled relief (-0.5..0.5) * ParallaxDepth metres, faded out beyond ~25-60 m; Parallax 0 disables it;
   (3) rock face shares the same height cell for its parallax offset.
+
+P51 vegetation-soil wetness (docs in Docs/DesertMap_40km_ChangeSummary.md P51): the PBR custom node reads MPC_FuelWet
+Wetness / VegWetness plus the vegetation-ground mask stored in SinaiSplatB.a (built by Tools/build_veg_mask.py). Bare
+ground keeps the P47 formula R'=lerp(R,R*0.14,Wetness) / BC'=BC*lerp(1,0.55,Wetness); vegetated ground gets a higher
+effective wetness (dry baseline dampness VegDamp + faster rain gain VegRainMul + slower drying via VegWetness*VegRetain).
+M_SinaiTerrain is therefore NOT in Tools/add_wetness_to_materials.py MASTERS (no double wetting).
 """
 import json
 import os
@@ -585,6 +591,8 @@ selBase = smoothstep(0.30, 0.70, selBase);
 float4 gNR = Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0);
 float rr = wBase * gNR.b;
 float ao = wBase * gNR.a;
+// P51: 植被地面湿度遮罩权重（SinaiSplatB.a：洼地底植物带/路肩草带/谷地/稀疏平原草，盐碱与陡坡为 0；由 Tools/build_veg_mask.py 写入）
+float vegM = saturate(sB.a);
 '''
 
 PBR_LAYER = r'''
@@ -608,7 +616,14 @@ ao = lerp(ao, aRock, slope);
 ao = saturate(ao);
 float aoOut = saturate(lerp(1.0, ao, AOStrength));
 float cav = saturate(lerp(1.0, ao, AOCavity));
-return float4(saturate(rr), aoOut, cav, 1.0);
+// ---- P51 植被地面更湿润：植被遮罩 vegM（SinaiSplatB.a）处土壤保水——无雨也带一点潮气，下雨更湿、雨后风干更慢（VegWetness）----
+// 裸地（vegM→0）wet = Wetness，与 P47 全模型湿润公式完全一致：R' = lerp(R, R*0.14, wet)，BC' = BC * lerp(1, 0.55, wet)。
+float wetBare = saturate(Wetness);
+float wetVeg = saturate(Wetness * VegRainMul + VegWetness * VegRetain + VegDamp);
+float wet = lerp(wetBare, wetVeg, vegM);
+rr = lerp(rr, rr * 0.14, wet);
+cav *= lerp(1.0, 0.55, wet);
+return float4(saturate(rr), aoOut, saturate(cav), 1.0);
 '''
 
 
@@ -804,6 +819,23 @@ def main():
     w_dir = mpc_param(mat, mpc, mpc_ids, 'WindDir', -2600, -940)
     wind_in = [('WindPhase', w_phase), ('WindStrength', w_strength), ('WindDir', w_dir)]
 
+    # ---- P51 全局湿润（MPC_FuelWet：Wetness 雨湿 + VegWetness 植被保水），只进 PBR 节点（粗糙度 + 反照率压暗）----
+    wet_mpc = None
+    wet_mpc_path = BASE + '/Materials/MPC_FuelWet'
+    if EAL.does_asset_exist(wet_mpc_path):
+        wet_mpc = EAL.load_asset(wet_mpc_path)
+    if wet_mpc is None:
+        log('ABORT: MPC_FuelWet unavailable — run Tools/build_mpc_wet.py first')
+        return
+    w_wet = mpc_param(mat, wet_mpc, None, 'Wetness', -2600, -820)
+    w_vegwet = mpc_param(mat, wet_mpc, None, 'VegWetness', -2600, -760)
+    # P51 植被湿润强度（可在 MI / 运行时调）：干地潮气 / 雨湿增益 / 保水回湿
+    #   干地（Wetness=0, VegWetness=0）veg=1 时 wet=0.18 → 粗糙度 ×0.845、反照率 ×0.919（植物根部土壤常年带潮气）
+    #   雷雨稳态（Wetness=0.45, VegWetness=1）：裸地 0.45；植被 0.45×1.15+0.12+0.18=0.8175
+    p_vegdamp = scalar_param(mat, 'VegDamp', 0.18, -2600, -700)
+    p_vegrain = scalar_param(mat, 'VegRainMul', 1.15, -2600, -640)
+    p_vegret = scalar_param(mat, 'VegRetain', 0.12, -2600, -580)
+
     COLOR = unreal.MaterialSamplerType.SAMPLERTYPE_COLOR
     NORM = unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL
     splatA_node = tex_obj_param(mat, 'SplatATex', texs['SinaiSplatA'], COLOR, -2600, 1000)
@@ -924,6 +956,10 @@ def main():
                   ('AOStrength', p_ao_str), ('AOCavity', p_ao_cav)]
     rgh_inputs += ['Erode', 'Sharp', 'Apron']
     rgh_conns += [('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
+    # P51 植被地面湿润：MPC_FuelWet 两个标量 + 三个强度标量参数
+    rgh_inputs += ['Wetness', 'VegWetness', 'VegDamp', 'VegRainMul', 'VegRetain']
+    rgh_conns += [('Wetness', w_wet), ('VegWetness', w_vegwet), ('VegDamp', p_vegdamp),
+                  ('VegRainMul', p_vegrain), ('VegRetain', p_vegret)]
     log('rgh_inputs=%d %s' % (len(rgh_inputs), rgh_inputs))
     custom_r = add_custom(mat, rgh_code, rgh_inputs, rgh_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -900, 1320, preamble=SAND_PREAMBLE)
     mr_r = mask_rgba(mat, custom_r, True, False, False, False, -560, 1240)
