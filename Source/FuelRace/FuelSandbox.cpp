@@ -41,6 +41,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "HAL/PlatformMisc.h"
 #include "FuelSandboxInternal.h"
 
 // ----------------------------------------------------------------------------
@@ -72,8 +73,8 @@ AFuelSandboxActor::AFuelSandboxActor()
 	VolumeBox->SetCastShadow(false);
 	VolumeBox->bReceivesDecals = false;
 
-	// ── 龙卷风基线（满尺寸）参数：环量 Γ=2.6e8 cm²/s、涡核半径 11m、特征半径 34m、高度 300m；SetTornadoSize 按倍率从基线重算 ──
-	TornadoGammaBase = 2.6e8f; TornadoCoreBase = 1100.f; TornadoR0Base = 3400.f; TornadoHeightBase = 30000.f;
+	// ── 龙卷风基线（满尺寸）参数：P52 放大 1.6 倍 → 环量 Γ=6.656e8 cm²/s、涡核半径 17.5m、特征半径 55m、高度 480m；SetTornadoSize 按生长系数从基线重算 ──
+	TornadoGammaBase = 6.656e8f; TornadoCoreBase = 1750.f; TornadoR0Base = 5500.f; TornadoHeightBase = 48000.f;
 	TornadoGamma = TornadoGammaBase; TornadoCoreCm = TornadoCoreBase; TornadoR0Cm = TornadoR0Base; TornadoHeightCm = TornadoHeightBase;
 }
 
@@ -147,6 +148,23 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	if (!FwdFlat.Normalize()) FwdFlat = FVector::ForwardVector;
 	LastCamRight = FVector::CrossProduct(FVector::UpVector, FwdFlat).GetSafeNormal();
 
+	// P52 QA (AutoMode 30 tornado): environment overrides for close-up inspection of the sandbox funnel — production never reads these
+	// and always keeps the >= 1 km formation floor.
+	//   FR_QA_TW_DIST=<m>  place the funnel at a fixed distance straight ahead of the parked camera (40..2500 m)
+	//   FR_QA_TW_AZ=<deg>  ... rotated to the right of that axis (default 0)
+	//   FR_QA_TW_BIRTH=<s> override the grow-in duration TornadoBirthDur (2..120 s)
+	// ── P52 QA 环境变量（仅沙盒/QA 生效，正式模式不读取、仍保持 ≥1km 成形）：固定距离/偏角/成形时长 ──
+	float QaTwDist = 0.f, QaTwAz = 0.f, QaTwBirth = 0.f;
+	{
+		const FString DistS = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_TW_DIST"));
+		if (!DistS.IsEmpty()) QaTwDist = FCString::Atof(*DistS);
+		const FString AzS = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_TW_AZ"));
+		if (!AzS.IsEmpty()) QaTwAz = FCString::Atof(*AzS);
+		const FString BirthS = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_TW_BIRTH"));
+		if (!BirthS.IsEmpty()) QaTwBirth = FCString::Atof(*BirthS);
+		if (QaTwBirth > 0.f) TornadoBirthDur = FMath::Clamp(QaTwBirth, 2.f, 120.f);
+	}
+
 	// P3: single-shot storm cell — born far out on the horizon and driven in by the scheduled approach (InitTornadoSchedule),
 	// never popping into existence right next to the vehicle.
 	InitTornadoSchedule(CamLoc, FwdFlat);
@@ -163,6 +181,17 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 			TornadoBaseZ = FMath::Max(60.f, FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y));
 		}
 	}
+	// ── P52 QA 环境变量生效：把漏斗放到相机前方 QaTwDist 米、右偏 QaTwAz 度处（仅沙盒）──
+	if (QaTwDist > 40.f && QaTwDist < 2500.f)
+	{
+		const float Az = FMath::DegreesToRadians(QaTwAz);
+		const float C = FMath::Cos(Az), S = FMath::Sin(Az);
+		const FVector2D Dir(FwdFlat.X * C - FwdFlat.Y * S, FwdFlat.X * S + FwdFlat.Y * C);
+		TornadoXY = FVector2D(CamLoc.X + Dir.X * QaTwDist * 100.f, CamLoc.Y + Dir.Y * QaTwDist * 100.f);
+		TornadoSpawnDist = QaTwDist * 100.f;
+		TornadoAngStart = 0.f; TornadoAngHold = 0.f; TornadoHoldDist = TornadoSpawnDist;
+		TornadoBaseZ = FMath::Max(60.f, FFuelTerrain::SinaiMeshHeightCm(TornadoXY.X, TornadoXY.Y));
+	}
 	SandOrigin = TornadoXY - FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 
 	// Sun azimuth inferred from the parked view: key light comes from screen-right, slightly behind camera, high in the sky.
@@ -172,6 +201,8 @@ void AFuelSandboxActor::InitSandbox(const FVector& CamLoc, const FVector& CamFwd
 	InitSand();
 	InitTwisterParticles();
 	InitFunnelMesh();
+	// P52：建 6 组卷起物（草/灌木/枯枝/石子）ISM
+	InitTwisterDebris();
 	InitFluid();
 	InitWindField();
 	InitAmbientStorm();
@@ -217,6 +248,8 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	InitSand();
 	InitTwisterParticles();
 	InitFunnelMesh();
+	// P52：建 6 组卷起物（草/灌木/枯枝/石子）ISM
+	InitTwisterDebris();
 	InitFluid();
 	InitAmbientStorm();
 	// ── 预热 8 步（0.4 秒）让新补丁有初始沙纹；上传沙床；流体盒初始化并立即对齐相机；应用淡入并输出日志 ──
@@ -330,11 +363,20 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	const bool bTwisterDetail = (TornadoState < 3) && (TornadoCamDist < 260000.f);
 	if (bTwisterDetail || TwisterDtAccum >= 0.08f)
 	{
-		StepTwister(TwisterDtAccum);
-		UpdateFunnelMesh(TwisterDtAccum);
+		const float TwDt = TwisterDtAccum;
+		StepTwister(TwDt);
+		// P52: orbiting debris (grass / shrubs / twigs / stones lifted around the funnel) rides the same cadence as the particles.
+		// ── P52：卷起物（草/灌木/枯枝/石子绕漏斗旋转上升）与粒子同步节奏推进 ──
+		StepTwisterDebris(TwDt);
+		UpdateFunnelMesh(TwDt);
 		TwisterDtAccum = 0.f;
 		if (TwisterISM) TwisterISM->BatchUpdateInstancesTransforms(0, TwisterXf, true, true, true);
 		if (VeilISM) VeilISM->BatchUpdateInstancesTransforms(0, VeilXf, true, true, true);
+		// ── P52：6 组卷起物 ISM 批量上传实例变换 ──
+		for (int32 M = 0; M < TwDebrisISM.Num(); ++M)
+		{
+			if (TwDebrisISM[M] && TwDebrisXf.IsValidIndex(M)) TwDebrisISM[M]->BatchUpdateInstancesTransforms(0, TwDebrisXf[M], true, true, true);
+		}
 	}
 	// ── 环境吹沙条带与飞石 ISM 每帧批量刷新实例变换 ──
 	if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
@@ -391,10 +433,11 @@ FString AFuelSandboxActor::GetDiag() const
 		PSizeAvg += P.Size;
 	}
 	PSizeAvg /= FMath::Max(1, TwisterParticles.Num());
-	return FString::Printf(TEXT("t=%.1f | ema ms: wind=%.2f sand=%.2f fluid=%.2f twister=%.2f upload=%.2f | total=%.2f | sand mean=%.1f max=%.1f scour=%.1f | dust mean=%.3f max=%.2f | tw Tp=[%.2f..%.2f] size=%.0f"),
+	return FString::Printf(TEXT("t=%.1f | ema ms: wind=%.2f sand=%.2f fluid=%.2f twister=%.2f upload=%.2f | total=%.2f | sand mean=%.1f max=%.1f scour=%.1f | dust mean=%.3f max=%.2f | tw Tp=[%.2f..%.2f] size=%.0f | P52 grow=%.3f R0=%.0f H=%.0f core=%.0f gamma=%.2e windK=%.2f state=%d debris=%d | P52-4 tintG=%.2f,%.2f,%.2f lum=%.2f"),
 		SimTime, WindEmaMs, SandEmaMs, FluidEmaMs, TwisterEmaMs, UploadEmaMs,
 		WindEmaMs + SandEmaMs + FluidEmaMs + TwisterEmaMs + UploadEmaMs, SandDepMean, SandDepMax, SandScourMin, FluidMean, FluidMax,
-		PTMin, PTMax, PSizeAvg);
+		PTMin, PTMax, PSizeAvg, TornadoGrow, TornadoR0Cm, TornadoHeightCm, TornadoCoreCm, TornadoGamma, TornadoWindK, TornadoState, TwDebris.Num(),
+		FunnelTintG.R, FunnelTintG.G, FunnelTintG.B, FunnelTintG.A);
 }
 
 // 函数：LogDiag —— 以 [FR-SANDBOX] <Tag> 前缀输出 GetDiag 诊断串 ──

@@ -1117,3 +1117,35 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 
 - **涉及文件**：`Tools/build_veg_mask.py`（新）、`Tools/import_veg_mask.py`（新）、`Tools/build_mpc_wet.py`、`Tools/upgrade_terrain_material.py`、`Tools/add_wetness_to_materials.py`、`Source/FuelRace/FuelWorld.h`、`Source/FuelRace/FuelWorldRain.cpp`、`RawAssets/Textures/Sinai/SinaiSplatB.png`、`Content/FuelRace/Textures/SinaiSplatB.uasset`、`Content/FuelRace/Materials/MPC_FuelWet.uasset`、`Content/FuelRace/Materials/M_SinaiTerrain.uasset`。
 - **验证**：`build.ps1` Result: Succeeded（0 warning C）；UE python 三步（`build_mpc_wet.py` → `import_veg_mask.py` → `upgrade_terrain_material.py`）均成功（日志：`MPC_FuelWet appended: ['Wetness', 'VegWetness']`、`reimported SinaiSplatB (2049x2049, TC_MASKS)`、`M_SinaiTerrain rebuilt`，rgh_inputs 26 项含 `Wetness/VegWetness/VegDamp/VegRainMul/VegRetain`）；QA 5 轮：`p51base_rain`（基线）、`p51rain1`/`p51rain2`（雷雨首版/调参后）、`p51sun1`/`p51sun2`（晴天回归）。
+## P52 龙卷风：体积放大 + 成形由小变大 + 卷起草石旋转 + 条带/壳体随地面环境动态变色
+
+- **用户需求**：「龙卷风再体积再放大一些，且需要注意龙卷风成型时应该是由小变大的，风力逐渐增强，为龙卷风四周添加一些草、石子等物件跟随旋转，另外要注意，龙卷风的条带不应该是白色的，应该根据地面、周围环境，动态改变」（P51 之后）。
+- **P52-1 QA 模式 30 `tornado`**（`Source/FuelRace/FuelAutoDemoTornado.cpp::AutoDemoTornado`，`FuelGameMode.cpp` 加 `tornado→30` 与 ULTRA 预设，`FuelGameMode.h` / `FuelGameModeAutoDemo.cpp` 分发）：
+  - 流程：`StartEvent(0)` → 传送 SS2 22% 停车冻结 + `SetWeather(Clear,true)` → 0.6s 后在 PCM 相机脚下 spawn `AFuelSandboxActor` + `InitSandbox` → 挂 `ACameraActor` 为视图目标并隐藏 HUD → Phase2 固定宽景机位（`TwWideDist=max(12000,1.2×fullH)`、右偏 26%、抬高 0.26H、注视 0.40H）按出生进度在 `{0.8s, 0.22D, 0.42D, 0.60D, 0.78D, 0.92D, D+1.0, D+3.5}` 截 `Tornado_01..08` → Phase3 三个实时跟随机位（1.70/2.60/1.35×R0Full，方位 +26/−32/+64°）在 t=0.5/2.3/4.1s 截 `Tornado_09..11` → 打印 `TornadoQA frames=.. avgFps=..` 后 `ExitAutoDemo()`。每张截图同步打 `TornadoQA shot=.. grow=.. R0=.. H=.. windK=..` 与 `LogDiag`。
+  - 仅沙盒路径读取的 QA 环境变量（`FuelSandbox.cpp::InitSandbox` 顶部，生产模式不读、成形位置仍 ≥1km）：`FR_QA_TW_DIST`（m）、`FR_QA_TW_AZ`（deg）、`FR_QA_TW_BIRTH`（s，2..120）。
+- **P52-2 体积放大 + 由小变大 + 风力渐强**（`FuelSandbox.h/.cpp`、`FuelSandboxTornado.cpp`、`FuelSandboxFunnel.cpp`、`FuelSandboxWind.cpp`）：
+  - 基线放大 1.6×：`TornadoHeightBase 30000→48000cm`（480m）、`R0Base 3400→5500`（55m）、`CoreBase 1100→1750`（17.5m）、`GammaBase 2.6e8→6.656e8`（×1.6²）；强模式仍 ×1.3（高 624m、R0 71.5m）。体积约 ×4.1。
+  - 出生：`InitTornadoSchedule` 末尾 `SetTornadoSize(TornadoBirthC0=0.06)`；`SetTornadoMode` 非 OFF 分支重应用当前生长系数；`UpdateProdFollow` 出生段 `C = C0 + (1−C0)·SmoothStep(P)^1.35`（P 为出生进度 0..1）。
+  - `SetTornadoSize(C)` 新幂律：高度 `0.10+0.90·C^1.15`、涡核 `0.35+0.65·C`、环量 `0.04+0.96·C^1.6`、新增风力系数 `TornadoWindK = clamp((C−0.05)/0.95,0,1)^1.35`（0→1）。
+  - 风力渐强接线：`TwisterFlowAt` 的切向/径向/上升分量 ×(0.25+0.75·WK)/×WK；`StepTwister` 上升速率/相位 ×(0.3+0.7WK)/(0.4+0.6WK)，粒子尺寸 ×SK=clamp(R0/3400,0.2,2.2)；`FuelSandboxWind.cpp::GetWindAccelAt` 的 Suck/Swirl/Up ×TornadoWindK；`StepWindAndFlux` 入流环中心 0.70×R0、宽 max(0.5R0,700)、幅 420×WK；`StepSand` 冲刷 σ=max(0.25R0,500)、沉积环 0.82R0（σ=max(0.185R0,400)）、作用半径 1.6×R0、强度 SrcK=0.25+0.75WK；`TornadoAxisAt` 轴弯幅度 ×K=clamp(R0/5500,0.12,2.5)。
+  - 修掉旧缺陷：`FParticle` 新增 `Size0`（`InitTwisterParticles` 写入初始尺寸），地面碎屑裙逐帧缩放改为乘 `Size0`（原 `P.Size×factor` 自乘反馈导致裙边粒子尺寸闪变）。
+- **P52-3 四周卷起的草/石子等物件**（新文件 `Source/FuelRace/FuelSandboxDebris.cpp`，`FuelSandbox.h` 加 `FTwDebris` / `TwDebrisXf`（`TArray<TArray<FTransform>>` 按网格分组，`BatchUpdateInstancesTransforms` 需要数组引用）/ `TwDebrisISM` / `DebRng`）：
+  - `InitTwisterDebris()` 建 6 组运行时 ISM（每类 80 实例、共 480）：`SM_FH_GrassMedium01V5` / `GrassMedium02V3` / `Shrub02V2`（植被走 `M_SinaiFoliage` + 对应 `T_FH_*_diff`）、`SM_FH_DryBranchesMedium01V1` / `BarkDebris01V1` / `NamaqualandRocks01V2`（`M_SinaiGround` + 对应图集）；材质装配复制 `FuelSinaiScatter.cpp`（`FuelFHAlbedoGain.inl` 取 AlbedoGain，AOStrength 0.45，UVScale 1，Tint 白）。ISMs `SetCastShadow(true)`、`SetBoundsScale(1500)`。
+  - 目标世界半径：草 80..150、灌木 120..220、枯枝 100..190、树皮 55..110、石子 30..70cm（Size=目标/网格包围球半径）；`InitSandbox`（`InitTwisterDebris()`+`StepTwisterDebris(TwDt)`+6 组 `BatchUpdateInstancesTransforms`）与 `InitProduction` 同步接入。
+  - 运动（`StepTwisterDebris(Dt)`）：与 `StepTwister` 同源 Rw(Tp)/Ω；`Act=Smooth01((WK−0.03)/0.25)` 可见度（成形初期隐藏、结束隐藏）、`SpinK=0.35+0.65WK`、`RiseK=0.30+0.70WK`；草/灌木全高螺旋上升（MaxTp 1.0/0.88、Rise 0.045..0.085/s、角速度系数 0.85..1.25），枯枝/树皮 MaxTp 0.55..0.78、Rise 0.032..0.058，石子 MaxTp 0.10..0.22、贴地弹跳 HopAmp 25..95cm；到达 MaxTp 用 `DebRng` 在基部重生。
+- **P52-4 条带/壳体去白 + 随地面环境动态变色**（`FuelSandboxFunnel.cpp::UpdateFunnelMesh` / `UpdateFunnelRopes` / `InitFunnelMesh` / `InitTwisterParticles`，`FuelSandbox.h` 新增 `FunnelTintG`，`FuelSandbox.cpp::GetDiag` 追加 `P52-4 tintG=.. lum=..`）：
+  - 首版实拍（`QA_p52a`）暴露：宽景漏斗为奶白"编织篮"粗丝带 + 白色外袖，近景尘绳白色细亮带 —— P28 的 `Desat 0.30..0.42 / L 0.25..0.46 / 通道≤0.62` 去饱和过强，且 1600+2600 粒子 MID（`TwisterMID` 固定 (0.66,0.50,0.34)、`VeilMID` 固定 (0.80,0.64,0.46)）未接地、为白色薄纱来源。
+  - 改为 **5 点地面反照率均值**：`G = avg(ColorAt(中心), ColorAt(±0.6R0 X), ColorAt(±0.6R0 Y))` 每 0.25s 一次 → 亮度 `Lum=max(0.08, .30R+.59G+.11B)` → 归一化色相 `Hue=G/Lum` → `Tint(L,Desat)=min(lerp(Hue,white,Desat)·L, 0.40)`。
+  - 新参数（低去饱和 + 低亮度 + 通道上限 0.62→0.40）：内核 `L0.150/Desat0.05`、外袖 `0.225/0.12`、内尘绳 `0.165/0.06`、外尘绳 `0.255/0.14`、`TwisterMID 0.340/0.12`、`VeilMID 0.440/0.20`；首帧初始色同步压暗（内核 (0.24,0.145,0.07)、外袖 (0.36,0.235,0.12)、内绳 (0.25,0.155,0.075)、外绳 (0.38,0.255,0.135)、Twister (0.42,0.29,0.17)、Veil (0.54,0.40,0.24)），0.25s 后由采样色覆盖。
+  - 尘绳减重（R0×1.6 后原管径粗成 13~23m"藤编带"）：内组 `RadFactor 0.90→0.86 / TubeFactor 0.145→0.060`、外组 `1.16→1.10 / 0.105→0.042`；收尖指数 `0.55→0.72`、最小管半径 14→10cm；Shade 区间 `0.58..1.16→0.44..0.94`（内组 ×0.82、上限 0.90）；上冲脉冲 `0.78±0.22→0.74±0.26`；VC alpha `内 0.96/外 0.85→0.88/0.76`；MID Opacity：内绳 1.0→0.62、外绳 0.72→0.44、外袖 0.62→0.55（Gain 2.9→2.75 / 1.45→1.15 / 2.6→2.4 / 1.25→1.15）。
+  - 壳体顶点色不再往蓝白偏：`(0.86+0.14W, 0.82+0.16W, 0.78+0.20W)×Shade → (0.95+0.05W, 0.90+0.06W, 0.82+0.08W)×Shade`，色相交给 BaseColor。
+- **实拍复核**（`Screenshots/QA_p52b/Tornado_01..11.png`，拼图 `.tmp/ref/p52b_birth.jpg` / `p52b_full.jpg` / `p52b_close.jpg`；`-StartHour=11 -StartWeather=0`，`FR_QA_TW_DIST=420 AZ=0 BIRTH=18`）：
+
+| 项 | 数据/观察 |
+|---|---|
+| 出生序列（01→06，18s） | `grow 0.062→0.126→0.349→0.627→0.884→0.992`；`R0 339→5458cm`；`H 65.5→476m`；`windK 0.00→0.03→0.21→0.51→0.84→0.99`；实拍 01 为细灰褐尘柱（约画面 1/8 高）→04 粗壮 →05/06 满尺寸占宽景约 3/4 屏高 |
+| 地面动态色 | `tintG=0.80,0.55,0.28 lum=0.60` → `Hue≈(1.33,0.92,0.47)`（SS2 深橙沙丘色板 0.80/0.52/0.215），漏斗/尘绳/薄纱由奶白变为与脚下沙地一致的暖沙褐（`p52a_full` 对比 `p52b_full`）；近景 `Tornado_09..11` 尘带为半透明沙褐、不再有白色亮带 |
+| 卷起物 | `P52 tornado debris: meshes=6/6 pieces=480 perKind=80`；宽景漏斗顶部可见飞散碎屑；近景四周可见草团/枯枝/黑褐石子绕漏斗盘旋上升，地面上方石子贴地弹跳 |
+| 性能 | `tornado final` 沙盒 21.3fps（`avgFrameMs=46.9`，twister ema≈6.5ms、总≈33ms），与 P52 首版持平（480 实例 ISM 批量上传无额外卡顿） |
+- **涉及文件**：`Source/FuelRace/FuelSandbox.h`、`FuelSandbox.cpp`、`FuelSandboxTornado.cpp`、`FuelSandboxFunnel.cpp`、`FuelSandboxWind.cpp`、`FuelSandboxDebris.cpp`（新）、`FuelAutoDemoTornado.cpp`（新）、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p52a.log` / `build_p52b.log`，0 error / 0 warning C）；QA 2 轮：`p52a`（首版，暴露去白不足）、`p52b`（调参后，11 张实拍 + 日志复核通过）。

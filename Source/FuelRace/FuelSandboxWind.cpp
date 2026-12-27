@@ -500,12 +500,13 @@ FVector AFuelSandboxActor::GetWindAccelAt(const FVector& PosCm) const
 			const float Q = D / Reach;
 			const float Prof = FMath::Square(1.f - Q);
 			const float Rx = DX / D, Ry = DY / D;
-			// ── 2) 龙卷风涡旋：高度在 [基高-4m, 0.8×高度] 且水平距离 D<Reach=max(5200cm, 2.6×R0) 时，剖面 Prof=(1-D/Reach)²；向内吸 11×Prof、切向涡旋 10×Prof、上升 1.3×Prof×(1-0.6×高度占比)，均 ×Fade ──
-			const float Suck = 11.0f * Prof * Fade;
-			const float Swirl = 10.0f * Prof * Fade;
+			// ── 2) 龙卷风涡旋：高度在 [基高-4m, 0.8×高度] 且水平距离 D<Reach=max(5200cm, 2.6×R0) 时，剖面 Prof=(1-D/Reach)²；向内吸 11×Prof、切向涡旋 10×Prof、上升 1.3×Prof×(1-0.6×高度占比)，均 ×Fade×TornadoWindK（P52：风力随成形由 0 渐强到 1，刚成形的细尘柱几乎不吸车）──
+			const float WK = TornadoWindK;
+			const float Suck = 11.0f * Prof * Fade * WK;
+			const float Swirl = 10.0f * Prof * Fade * WK;
 			Out.X += -Rx * Suck - Ry * Swirl;
 			Out.Y += -Ry * Suck + Rx * Swirl;
-			Out.Z += 1.3f * Prof * Fade * (1.f - 0.6f * FMath::Clamp(Dz / (TornadoHeightCm * 0.8f), 0.f, 1.f));
+			Out.Z += 1.3f * Prof * Fade * WK * (1.f - 0.6f * FMath::Clamp(Dz / (TornadoHeightCm * 0.8f), 0.f, 1.f));
 		}
 	}
 	// ── 加速度上限 12m/s²（144 的平方根）防止极端叠加把车吹飞 ──
@@ -563,6 +564,9 @@ void AFuelSandboxActor::StepWindAndFlux(float Dt)
 	const float Kq = 1.55e-3f;
 	// P14: saltation vortex spin halved alongside the visible funnel (same TornadoSpinScale as TwisterFlowAt).
 	const float Gamma = TornadoGamma * TornadoSpinScale, Rc = TornadoCoreCm;
+	// P52: inflow ring follows the funnel girth (centre 0.70×R0, width max(0.5×R0,7m)) and its strength ramps with growth (TornadoWindK).
+	// ── P52：入流环随漏斗粗细缩放（中心 0.70×R0、宽 max(0.5×R0, 700cm)），强度 ×TornadoWindK（成形初期几乎不起沙）──
+	const float InflowC = 0.70f * TornadoR0Cm, InflowW = FMath::Max(0.5f * TornadoR0Cm, 700.f), InflowAmp = 420.f * TornadoWindK;
 
 	for (int32 J = 0; J < N; ++J)
 	{
@@ -575,11 +579,11 @@ void AFuelSandboxActor::StepWindAndFlux(float Dt)
 			const float DX = WX - TornadoXY.X, DY = WY - TornadoXY.Y;
 			const float R = FMath::Sqrt(DX * DX + DY * DY) + 1.e-3f;
 			// Burgers-Lamb tangential profile, strongest inside the core; gentle radial inflow ring around the funnel wall.
-			// ── 龙卷风风场（P14 半速）：Burgers-Lamb 切向剖面 Vt=Γ_eff×R/(R²+Rc²)（核心内最强）叠到 (ux,uy)；壁外半径 2400cm 附近高斯入流环 Inflow=420×exp(-((R-2400)/1700)²) 指向轴心 ──
+			// ── 龙卷风风场（P14 半速；P52 入流环随 R0/风力系数缩放）：Burgers-Lamb 切向剖面 Vt=Γ_eff×R/(R²+Rc²)（核心内最强）叠到 (ux,uy)；壁外 InflowC=0.70×R0 附近高斯入流环 Inflow=InflowAmp×exp(-((R-InflowC)/InflowW)²) 指向轴心 ──
 			const float Vt = Gamma * R / (R * R + Rc * Rc);
 			UX += -DY / R * Vt;
 			UY += DX / R * Vt;
-			const float Inflow = 420.f * FMath::Exp(-FMath::Square((R - 2400.f) / 1700.f));
+			const float Inflow = InflowAmp * FMath::Exp(-FMath::Square((R - InflowC) / InflowW));
 			UX += -DX / R * Inflow;
 			UY += -DY / R * Inflow;
 
@@ -628,6 +632,11 @@ void AFuelSandboxActor::StepSand(float Dt)
 	const int32 N = SandN;
 	const float Inv2C = 1.f / (2.f * SandCellCm);
 	const float Burn = 0.0035f; // turbulent diffusion smoothing
+	// P52: tornado scour / deposition-ring geometry follows the funnel girth: scour sigma 0.25×R0, ring at 0.82×R0 (sigma 0.185×R0),
+	// active inside 1.6×R0; strengths ramp with growth (0.25+0.75×TornadoWindK).
+	// ── P52 龙卷风源汇随漏斗粗细缩放：冲刷σ=0.25×R0、沉积环 0.82×R0（σ=0.185×R0）、作用半径 1.6×R0；强度 ×(0.25+0.75×TornadoWindK) ──
+	const float ScourSig = FMath::Max(0.25f * TornadoR0Cm, 500.f), ScourR = 1.6f * TornadoR0Cm;
+	const float RingC = 0.82f * TornadoR0Cm, RingSig = FMath::Max(0.185f * TornadoR0Cm, 400.f), SrcK = 0.25f + 0.75f * TornadoWindK;
 
 	// 1) Flux divergence + tornado source/sink + gentle lateral diffusion.
 	for (int32 J = 0; J < N; ++J)
@@ -650,13 +659,13 @@ void AFuelSandboxActor::StepSand(float Dt)
 
 			const float WX = SandOrigin.X + I * SandCellCm, WY = SandOrigin.Y + J * SandCellCm;
 			const float R = FMath::Sqrt(FMath::Square(WX - TornadoXY.X) + FMath::Square(WY - TornadoXY.Y));
-			// ── 龙卷风源汇（距轴 <52m 且非边缘）：核心 R≈850cm 高斯冲刷（-4.0cm/s，把沙卷走），外墙 R≈2850cm 沉积环（+0.9cm/s，入流停滞处堆出环状沙墙）；赛道格削弱 95% ──
-			if (R < 5200.f && Edge > 0.01f)
+			// ── 龙卷风源汇（P52 随 R0 缩放：距轴 <1.6×R0 且非边缘）：核心 σ=0.25×R0 高斯冲刷（-4.0×SrcK cm/s，把沙卷走），外墙 0.82×R0 沉积环（+0.9×SrcK cm/s，入流停滞处堆出环状沙墙）；赛道格削弱 95% ──
+			if (R < ScourR && Edge > 0.01f)
 			{
 				// Scour inside the core, deposition ring at the eyewall where the radial inflow stalls.
-				const float Scour = FMath::Exp(-FMath::Square(R / 850.f));
-				const float Ring = FMath::Exp(-FMath::Square((R - 2850.f) / 620.f));
-				D += Edge * (1.f - 0.95f * Road) * (-4.0f * Scour + 0.9f * Ring) * Dt;
+				const float Scour = FMath::Exp(-FMath::Square(R / ScourSig));
+				const float Ring = FMath::Exp(-FMath::Square((R - RingC) / RingSig));
+				D += Edge * (1.f - 0.95f * Road) * (-4.0f * Scour + 0.9f * Ring) * SrcK * Dt;
 			}
 			if (Road > 0.5f && Eco > 0.5f) D -= (Eco - 0.5f) * FMath::Min(1.f, Dt * 6.f);
 			SandTmp[Idx] = SandH[Idx] + D;

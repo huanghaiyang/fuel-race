@@ -90,6 +90,10 @@ void AFuelSandboxActor::InitTwisterParticles()
 			P.Tp = Rng.FRand() * 0.085f;
 			P.Size = FMath::Lerp(200.f, 460.f, P.Seed);
 		}
+		// P52: keep the initial (unscaled) size as Size0 — the ground skirt's per-frame scale multiplies Size0 instead of its own
+		// previous output (the old `P.Size * factor` feedback compounded every frame and made skirt puffs flicker in size).
+		// ── P52：记录初始基准尺寸 Size0（地面碎屑裙逐帧缩放改为乘 Size0，修掉旧代码 P.Size 自乘反馈造成的尺寸闪变）──
+		P.Size0 = P.Size;
 		// ── 漏斗半径剖面 R(T)：T^0.58 缓扩 + T^6 顶部急剧外翻；按类型乘半径倍率（核心 1.0、外纱 1.15..1.70、碎屑裙 1.2..2.1）；方位角 = Phase + 臂偏移 + Tp×扭曲量（核心 7.5、其他 4.0）；写入初始实例变换 ──
 		const float Rw = TornadoR0Cm * (0.34f + 0.90f * FMath::Pow(P.Tp, 0.58f) + 0.8f * FMath::Pow(P.Tp, 6.f));
 		const float Rad = (P.Kind == 2 ? Rw * (1.2f + 0.9f * P.Seed) : Rw * (P.Kind == 1 ? 1.15f + 0.55f * P.Seed : 1.0f));
@@ -133,17 +137,17 @@ void AFuelSandboxActor::InitTwisterParticles()
 			// Core wisps: sparse soft accents hugging the shell (the shell mesh carries the main silhouette).
 			TwisterMID = UMaterialInstanceDynamic::Create(Master, this);
 			if (Tex) TwisterMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-			// ── 核心细丝 MID（M_SandTwister + T_TwisterPuff）：棕色 (0.66,0.50,0.34)、Opacity 0.36、Gain 0.55（主轮廓由壳网格承担，粒子只作稀疏软点缀）──
-			TwisterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.66f, 0.50f, 0.34f, 1.f));
-			TwisterMID->SetScalarParameterValue(TEXT("Opacity"), 0.36f);
+			// ── 核心细丝 MID（M_SandTwister + T_TwisterPuff）：P52-4 初始改暖沙褐 (0.42,0.29,0.17)、Opacity 0.34、Gain 0.55（随后每 0.25s 按地面色重设 BaseColor）──
+			TwisterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.42f, 0.29f, 0.17f, 1.f));
+			TwisterMID->SetScalarParameterValue(TEXT("Opacity"), 0.34f);
 			TwisterMID->SetScalarParameterValue(TEXT("Gain"), 0.55f);
 			TwisterISM->SetMaterial(0, TwisterMID);
 			// Outer wisps + base skirt: paler, sun-bleached dust with softer coverage.
 			VeilMID = UMaterialInstanceDynamic::Create(Master, this);
 			if (Tex) VeilMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-			// ── 外层薄纱 + 地面碎屑裙 MID：更浅的日晒褪色沙尘 (0.80,0.64,0.46)、Opacity 0.32、Gain 0.55 ──
-			VeilMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.80f, 0.64f, 0.46f, 1.f));
-			VeilMID->SetScalarParameterValue(TEXT("Opacity"), 0.32f);
+			// ── 外层薄纱 + 地面碎屑裙 MID：P52-4 初始改沙黄褐 (0.54,0.40,0.24)、Opacity 0.30、Gain 0.55（不再用固定浅米白；随后按地面色重设）──
+			VeilMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.54f, 0.40f, 0.24f, 1.f));
+			VeilMID->SetScalarParameterValue(TEXT("Opacity"), 0.30f);
 			VeilMID->SetScalarParameterValue(TEXT("Gain"), 0.55f);
 			VeilISM->SetMaterial(0, VeilMID);
 		}
@@ -287,38 +291,38 @@ void AFuelSandboxActor::InitFunnelMesh()
 		FunnelCoreMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelCoreMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		// ── section 0 内核：深暗乌褐尘、不透明、Gain 2.9（密度最重）──
-		FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.30f, 0.19f, 0.095f, 1.f));
+		// ── section 0 内核：深暗乌褐尘、不透明、Gain 2.75（密度最重）；P52-4：初始色同步压暗去白，运行 0.25s 后由 UpdateFunnelMesh 按地面色动态覆盖 ──
+		FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.24f, 0.145f, 0.07f, 1.f));
 		FunnelCoreMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
-		FunnelCoreMID->SetScalarParameterValue(TEXT("Gain"), 2.90f);
+		FunnelCoreMID->SetScalarParameterValue(TEXT("Gain"), 2.75f);
 		FunnelCoreMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(0, FunnelCoreMID);
 		// Outer sleeve: sun-bleached sand dust, pale and translucent.
 		FunnelOuterMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelOuterMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		// ── section 1 外袖：日晒浅沙尘、透明 0.62、Gain 1.45；section 2 内尘绳：深褐 (0.32,0.20,0.10) 不透明 Gain 2.6；section 3 外尘绳：浅沙色 (0.50,0.35,0.20) 透明 0.72 Gain 1.25 ──
-		FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.42f, 0.29f, 0.16f, 1.f));
-		FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.62f);
-		FunnelOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.45f);
+		// ── section 1 外袖：P52-4 压暗减透明（0.36,0.235,0.12，不透明 0.55、Gain 1.15），避免叠层泛白 ──
+		FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.36f, 0.235f, 0.12f, 1.f));
+		FunnelOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.55f);
+		FunnelOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.15f);
 		FunnelOuterMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(1, FunnelOuterMID);
 		// Inner helical dust ropes: dark, dense umber strands.
 		FunnelRopeInnerMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelRopeInnerMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.32f, 0.20f, 0.10f, 1.f));
-		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
-		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Gain"), 2.60f);
+		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.25f, 0.155f, 0.075f, 1.f));
+		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Opacity"), 0.62f);
+		FunnelRopeInnerMID->SetScalarParameterValue(TEXT("Gain"), 2.40f);
 		FunnelRopeInnerMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(2, FunnelRopeInnerMID);
 		// Outer helical bands: pale sunlit sand ribbons.
 		FunnelRopeOuterMID = UMaterialInstanceDynamic::Create(Master, this);
 		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_FunnelShell.T_FunnelShell"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			FunnelRopeOuterMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.50f, 0.35f, 0.20f, 1.f));
-		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.72f);
-		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.25f);
+		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.38f, 0.255f, 0.135f, 1.f));
+		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Opacity"), 0.44f);
+		FunnelRopeOuterMID->SetScalarParameterValue(TEXT("Gain"), 1.15f);
 		FunnelRopeOuterMID->SetVectorParameterValue(TEXT("UVTiling"), FLinearColor(1.f, 1.f, 0.f, 0.f));
 		FunnelMesh->SetMaterial(3, FunnelRopeOuterMID);
 	}
@@ -342,29 +346,42 @@ void AFuelSandboxActor::InitFunnelMesh()
 void AFuelSandboxActor::UpdateFunnelMesh(float Dt)
 {
 	if (!FunnelMesh) return;
-	// P28 ("龙卷风贴图是白色的"): M_SandFunnelShell is UNLIT — four stacked shells at the old pale base colours
-	// tone-mapped to a near-white column. Re-tint every shell with the ground albedo under the vortex (luminance
-	// normalised, then scaled to a low dust value) so the funnel reads as sun-lit earth: dark umber core, sandy sleeve.
+	// P28 ("龙卷风贴图是白色的"): M_SandFunnelShell is UNLIT — stacked shells at pale base colours tone-mapped to a
+	// near-white column. Re-tint every shell with the ground albedo under the vortex so the funnel reads as sun-lit earth.
+	// P52-4 ("龙卷风条带不应是白色，应按地面/周围环境动态改变"): average FIVE ground albedo samples (vortex centre + four
+	// points 0.6×R0 around it — "surrounding environment"), keep the hue SATURATED (Desat 0.06..0.20 instead of 0.30..0.42)
+	// and DARK (L 0.17..0.28, channel cap 0.42 instead of 0.62), and tint the two particle MIDs (Twister/Veil) too — the old
+	// fixed pale (0.66,0.50,0.34)/(0.80,0.64,0.46) puffs were the white veil; ropes/sleeve were cream ribbons from the high L.
 	{
 		static float TintAccum = 0.f;
 		TintAccum += Dt;
-		// ── P28：每 0.25s 采样一次龙卷风位置地面颜色 ColorAt→亮度 Lum(≥0.08)→归一化色相 Hue，4 个壳按各自亮度/去饱和重设 BaseColor（单通道≤0.62，避免 Unlit 材质再被 tonemap 成白色柱）──
+		// ── P52-4：每 0.25s 采样一次龙卷风脚下地面反照率（中心 + 四周 0.6×R0 共 5 点取均值）→ 亮度 Lum(≥0.08)→归一化色相 Hue，
+		//    4 个壳 MID + 2 个粒子 MID 全部按 Hue 重设 BaseColor（低去饱和 0.05..0.15 保留土色、低亮度 0.15..0.26、单通道≤0.40，去白）──
 		if (TintAccum >= 0.25f)
 		{
 			TintAccum = 0.f;
-			const FLinearColor G = FFuelTerrain::ColorAt(TornadoXY.X, TornadoXY.Y);
+			const float RS = FMath::Max(TornadoR0Cm * 0.6f, 300.f);
+			FLinearColor G = FFuelTerrain::ColorAt(TornadoXY.X, TornadoXY.Y);
+			G += FFuelTerrain::ColorAt(TornadoXY.X + RS, TornadoXY.Y);
+			G += FFuelTerrain::ColorAt(TornadoXY.X - RS, TornadoXY.Y);
+			G += FFuelTerrain::ColorAt(TornadoXY.X, TornadoXY.Y + RS);
+			G += FFuelTerrain::ColorAt(TornadoXY.X, TornadoXY.Y - RS);
+			G *= 0.2f;
 			const float Lum = FMath::Max(0.08f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
+			FunnelTintG = FLinearColor(G.R, G.G, G.B, Lum);
 			const FLinearColor Hue(G.R / Lum, G.G / Lum, G.B / Lum, 1.f);
-			// ── Tint lambda：色相向白去饱和 Desat 后乘亮度 L，并夹每通道≤0.62 ──
+			// ── Tint lambda：色相向白去饱和 Desat 后乘亮度 L，并夹每通道≤0.40（避免 Unlit 材质再被 tonemap 成白色带）──
 			auto Tint = [&Hue](float L, float Desat) -> FLinearColor
 			{
 				const FLinearColor C = FMath::Lerp(Hue, FLinearColor(1.f, 1.f, 1.f, 1.f), Desat) * L;
-				return FLinearColor(FMath::Min(C.R, 0.62f), FMath::Min(C.G, 0.62f), FMath::Min(C.B, 0.62f), 1.f);
+				return FLinearColor(FMath::Min(C.R, 0.40f), FMath::Min(C.G, 0.40f), FMath::Min(C.B, 0.40f), 1.f);
 			};
-			if (FunnelCoreMID) FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.25f, 0.30f));
-			if (FunnelOuterMID) FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.39f, 0.38f));
-			if (FunnelRopeInnerMID) FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.29f, 0.30f));
-			if (FunnelRopeOuterMID) FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.46f, 0.42f));
+			if (FunnelCoreMID) FunnelCoreMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.150f, 0.05f));
+			if (FunnelOuterMID) FunnelOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.225f, 0.12f));
+			if (FunnelRopeInnerMID) FunnelRopeInnerMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.165f, 0.06f));
+			if (FunnelRopeOuterMID) FunnelRopeOuterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.255f, 0.14f));
+			if (TwisterMID) TwisterMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.340f, 0.12f));
+			if (VeilMID) VeilMID->SetVectorParameterValue(TEXT("BaseColor"), Tint(0.440f, 0.20f));
 		}
 	}
 	const float H = TornadoHeightCm;
@@ -443,7 +460,8 @@ void AFuelSandboxActor::UpdateFunnelMesh(float Dt)
 					Alpha *= 0.58f + 0.28f * Arm;
 					Shade *= 0.68f + 0.42f * Arm + 0.10f * Arm2;
 				}
-				C[Idx] = FLinearColor(Shade * (0.86f + 0.14f * Wrap), Shade * (0.82f + 0.16f * Wrap), Shade * (0.78f + 0.20f * Wrap), FMath::Clamp(Alpha, 0.f, 1.f));
+				// ── P52-4：顶点色改为近中性的带暖明暗（R 0.95..1.0 / G 0.90..0.96 / B 0.82..0.90 ×Shade），不额外往蓝白偏，色相交给 BaseColor ──
+				C[Idx] = FLinearColor(Shade * (0.95f + 0.05f * Wrap), Shade * (0.90f + 0.06f * Wrap), Shade * (0.82f + 0.08f * Wrap), FMath::Clamp(Alpha, 0.f, 1.f));
 			}
 		}
 	}
@@ -481,9 +499,10 @@ void AFuelSandboxActor::UpdateFunnelRopes(float Dt)
 		TArray<FVector>& V = bInner ? RopeInV : RopeOutV;
 		TArray<FVector>& N = bInner ? RopeInN : RopeOutN;
 		TArray<FLinearColor>& C = bInner ? RopeInC : RopeOutC;
-		const float RadFactor = bInner ? 0.90f : 1.16f;
-		const float TubeFactor = bInner ? 0.145f : 0.105f;
-		// ── 内组（RadFactor 0.90、管径系数 0.145、1.85 圈、自转 6.6rad/s）/ 外组（1.16、0.105、1.20 圈、4.2rad/s）──
+		const float RadFactor = bInner ? 0.86f : 1.10f;
+		const float TubeFactor = bInner ? 0.060f : 0.042f;
+		// ── P52-4：尘绳改为细软尘缕（原 0.145/0.105 在 R0×1.6 后粗成 13~23m 的"藤编带"抢戏且发白）：内组 RadFactor 0.86/Tube 0.060/1.85 圈/自转 6.6rad/s，
+		//    外组 1.10/0.042/1.20 圈/4.2rad/s；内组收进内核壳（0.74）与外袖（1.06）之间半遮挡，外组贴外袖外侧；管径减至约 1/2.4，端部更早收尖溶入尘体 ──
 		const float TwistTurns = bInner ? 1.85f : 1.20f;   // full turns each rope wraps from base to top
 		const float SpinRate = bInner ? 6.6f : 4.2f;       // rad/s around the axis
 		const float ZBase = TornadoBaseZ + (bInner ? 60.f : -20.f);
@@ -499,7 +518,7 @@ void AFuelSandboxActor::UpdateFunnelRopes(float Dt)
 				const float Taper = FMath::Sin(FMath::Clamp(T, 0.f, 1.f) * PI);
 				const float Rshape = TornadoR0Cm * (0.34f + 0.90f * FMath::Pow(T, 0.58f) + 0.8f * FMath::Pow(T, 6.f));
 				const float Rc = FMath::Max(30.f, Rshape * RadFactor);
-				const float TubeR = FMath::Max(14.f, Rshape * TubeFactor) * FMath::Pow(FMath::Max(Taper, 0.02f), 0.55f);
+				const float TubeR = FMath::Max(10.f, Rshape * TubeFactor) * FMath::Pow(FMath::Max(Taper, 0.02f), 0.72f);
 				// ── 螺旋角 A：起始角 A0（3 条均分 2π）+ 随高度扭 TwistTurns 整圈 + 整体自转 KS×SpinRate；中心线叠加 6% 呼吸摆动（湍流感）──
 				const float A = A0 + T * K2PI * TwistTurns + KS * SpinRate;
 				// Slight breathing wobble of the rope centreline so it reads as turbulent dust, not a metal spring.
@@ -511,8 +530,8 @@ void AFuelSandboxActor::UpdateFunnelRopes(float Dt)
 				const FVector Up(0.f, 0.f, 1.f);
 				const float Fade = Smooth01(T / 0.05f) * Smooth01((1.f - T) / 0.22f);
 				// Pulses travel up each rope (~2.2 tiles/s in T) so the updraft reads even in motion.
-				// ── 上冲脉冲：T×22 相位沿绳向上传播（约 2.2 段/秒），即使静止画面也能读出上升气流；alpha = 底/顶渐隐 × Pulse ×（内 0.96/外 0.85）──
-				const float Pulse = 0.78f + 0.22f * FMath::Sin(T * 22.f - KS * 8.0f + HIdx * 2.3f);
+				// ── 上冲脉冲：T×22 相位沿绳向上传播（约 2.2 段/秒），即使静止画面也能读出上升气流；alpha = 底/顶渐隐 × Pulse ×（P52-4 内 0.88/外 0.76，压淡尘缕不抢壳体）──
+				const float Pulse = 0.74f + 0.26f * FMath::Sin(T * 22.f - KS * 8.0f + HIdx * 2.3f);
 				for (int32 J = 0; J <= RopeSides; ++J)
 				{
 					const int32 Idx = Base + R * (RopeSides + 1) + J;
@@ -524,10 +543,11 @@ void AFuelSandboxActor::UpdateFunnelRopes(float Dt)
 					const float DNL = FVector::DotProduct(Nrm, SunDir);
 					const float Wrap = FMath::Clamp(DNL * 0.5f + 0.5f, 0.f, 1.f);
 					const float WrapS = Wrap * Wrap * (3.f - 2.f * Wrap);
-					float Shade = FMath::Lerp(0.58f, 1.16f, WrapS);
-					if (bInner) Shade *= 0.86f;
-					Shade = FMath::Min(Shade, 1.08f);
-					const float Alpha = FMath::Clamp(Fade * Pulse * (bInner ? 0.96f : 0.85f), 0.f, 1.f);
+					// ── P52-4：尘缕半兰伯特 Shade 区间压到 0.44..0.94（内组再 ×0.82、上限 0.90），避免叠加后过亮显白 ──
+					float Shade = FMath::Lerp(0.44f, 0.94f, WrapS);
+					if (bInner) Shade *= 0.82f;
+					Shade = FMath::Min(Shade, 0.90f);
+					const float Alpha = FMath::Clamp(Fade * Pulse * (bInner ? 0.88f : 0.76f), 0.f, 1.f);
 					C[Idx] = FLinearColor(Shade, Shade * 0.97f, Shade * 0.93f, Alpha);
 				}
 			}

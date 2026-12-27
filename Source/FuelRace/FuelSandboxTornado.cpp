@@ -132,8 +132,12 @@ void AFuelSandboxActor::InitTornadoSchedule(const FVector& CamLoc, const FVector
 	TornadoSpeed = Rng.FRandRange(650.f, 950.f); // roaming ground speed cm/s (~23-34 km/h)
 	ProdSide = Side;
 	bTornadoAnchorValid = true;
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado #%d forms %.0f m from camera (>=1 km), heading %.0f deg, spin x%.2f, free roam speed %.0f cm/s"),
-		TornadoAnchorCounter, TornadoSpawnDist * 0.01f, FMath::RadiansToDegrees(TornadoRoamYaw), TornadoSpinScale, TornadoSpeed);
+	// P52: start the funnel at the tiny birth size (TornadoBirthC0) so the very first rendered frame is already consistent.
+	// ── P52：排程即把尺寸设为出生初始值（极小尘柱 C0），保证粒子/漏斗网格初始化时尺度一致，随后在 UpdateProdFollow 中逐帧长大 ──
+	SetTornadoSize(TornadoBirthC0);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado #%d forms %.0f m from camera (>=1 km), heading %.0f deg, spin x%.2f, free roam speed %.0f cm/s, full size H=%.0fm R0=%.0fm core=%.0fm (birth C=%.2f over %.0fs)"),
+		TornadoAnchorCounter, TornadoSpawnDist * 0.01f, FMath::RadiansToDegrees(TornadoRoamYaw), TornadoSpinScale, TornadoSpeed,
+		TornadoHeightBase * 0.01f, TornadoR0Base * 0.01f, TornadoCoreBase * 0.01f, TornadoBirthC0, TornadoBirthDur);
 }
 
 // ----------------------------------------------------------------------------
@@ -148,12 +152,12 @@ void AFuelSandboxActor::SetTornadoMode(int32 Mode)
 	const int32 M = FMath::Clamp(Mode, 0, 2);
 	const int32 Prev = TornadoMode;
 	TornadoMode = M;
-	// ── 倍率：强模式 Mul=1.3 → 高度/R0/涡核 ×1.3，环量 Base = 2.6e8×Mul² ──
+	// ── 倍率：强模式 Mul=1.3 → 高度/R0/涡核 ×1.3，环量 Base = GammaBase×Mul²；P52 基线整体放大 1.6 倍（480m / 55m / 17.5m / 6.656e8）──
 	const float Mul = (M == 2) ? 1.30f : 1.f;
-	TornadoHeightBase = 30000.f * Mul;
-	TornadoR0Base = 3400.f * Mul;
-	TornadoCoreBase = 1100.f * Mul;
-	TornadoGammaBase = 2.6e8f * Mul * Mul;
+	TornadoHeightBase = 48000.f * Mul;
+	TornadoR0Base = 5500.f * Mul;
+	TornadoCoreBase = 1750.f * Mul;
+	TornadoGammaBase = 6.656e8f * Mul * Mul;
 	// ── OFF：状态置 Done、缩没（0.05）并输出日志；从 OFF 重新启用且已初始化相机时重新 InitTornadoSchedule；其他切换只打印模式变化 ──
 	if (M == 0)
 	{
@@ -169,31 +173,39 @@ void AFuelSandboxActor::SetTornadoMode(int32 Mode)
 		InitTornadoSchedule(ProdCamLoc, ProdCamFwd);
 		UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado mode -> %s (re-armed)"), M == 2 ? TEXT("STRONG") : TEXT("STANDARD"));
 	}
-	else if (M != Prev)
+	else
 	{
-		UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado mode -> %s"), M == 2 ? TEXT("STRONG") : TEXT("STANDARD"));
+		// P52: base sizes changed -> re-apply the current growth factor so the derived size/wind factors match the new base.
+		// ── P52：基线尺寸变化后立刻按当前生长系数重算派生尺寸/环量/风力系数（生长中保持原来的 C，已长成保持 1.0）──
+		SetTornadoSize(FMath::Max(TornadoGrow, TornadoBirthC0));
+		if (M != Prev) UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado mode -> %s"), M == 2 ? TEXT("STRONG") : TEXT("STANDARD"));
 	}
 }
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelSandboxActor::SetTornadoSize
-// 作用：按生长/呼吸系数 S（夹 0.05..1.15）从基线（Base）重算龙卷风当前尺寸：TornadoGrow=C；R0 = R0Base×C；高度 =
-//   HeightBase×(0.30+0.70C)；涡核 = CoreBase×(0.55+0.45C)；环量 = GammaBase×(0.25+0.75C)（小的时候细短弱，大的时候粗壮强）。
+// 作用：按生长/呼吸系数 S（夹 0.05..1.15）从基线（Base）重算龙卷风当前尺寸（P52 由小变大）：
+//   TornadoGrow=C；R0 = R0Base×C；高度 = HeightBase×(0.10+0.90×C^1.15)；涡核 = CoreBase×(0.35+0.65×C)；
+//   环量 = GammaBase×(0.04+0.96×C^1.6)；风力系数 TornadoWindK = clamp((C-0.05)/0.95)^1.35（出生≈0 → 长成 1）。
+//   小的时候是一根又细又矮、几乎没风的尘柱，越大越粗越高越强。
 // ----------------------------------------------------------------------------
 void AFuelSandboxActor::SetTornadoSize(float S)
 {
-	// ── 夹取生长系数并按上述比例缩放四参数 ──
+	// ── 夹取生长系数并按 P52 幂律缩放五参数（半径线性、高度/环量/风力带幂次，出生极弱、长成满值）──
 	const float C = FMath::Clamp(S, 0.05f, 1.15f);
 	TornadoGrow = C;
 	TornadoR0Cm = TornadoR0Base * C;
-	TornadoHeightCm = TornadoHeightBase * (0.30f + 0.70f * C);
-	TornadoCoreCm = TornadoCoreBase * (0.55f + 0.45f * C);
-	TornadoGamma = TornadoGammaBase * (0.25f + 0.75f * C);
+	TornadoHeightCm = TornadoHeightBase * (0.10f + 0.90f * FMath::Pow(C, 1.15f));
+	TornadoCoreCm = TornadoCoreBase * (0.35f + 0.65f * C);
+	TornadoGamma = TornadoGammaBase * (0.04f + 0.96f * FMath::Pow(C, 1.6f));
+	// P52: wind strength ramps from ~0 at birth (C≈0.06) to 1.0 fully grown; drives vehicle suction/swirl/updraft and particle uplift.
+	// ── P52 风力系数：出生时 ≈0（几乎不吸不旋不升），随生长平滑增强到 1.0；驱动车辆卷吸/切向/上升、粒子与卷起物的上升与环绕速度 ──
+	TornadoWindK = FMath::Pow(FMath::Clamp((C - 0.05f) / 0.95f, 0.f, 1.f), 1.35f);
 }
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelSandboxActor::UpdateProdFollow
-// 作用：龙卷风生命周期/漫游/沙床补丁跟随的每帧主循环（详见文件头 UpdateProdFollow 各要点）：Done→返回；状态 0 长成 C 0.22→1；
+// 作用：龙卷风生命周期/漫游/沙床补丁跟随的每帧主循环（详见文件头 UpdateProdFollow 各要点）：Done→返回；状态 0 长成 C 0.06→1（P52 幂次缓入）；
 //   P14 全图自由漫游（地图边界与车辆靠近均为斥力，无吸引子）；贴地；更新 ProdSide；正式模式下更新/滚动 72m 沙床补丁。
 // 参数：Dt —— 帧时长（秒）
 // ----------------------------------------------------------------------------
@@ -207,7 +219,7 @@ void AFuelSandboxActor::UpdateProdFollow(float Dt)
 	TornadoLife += Dt;
 	TornadoSpawnAge += Dt;
 	TornadoStateT += Dt;
-	float C = 0.22f;
+	float C = TornadoBirthC0;
 
 	// ── 已 Done：不更新龙卷风，只记录相机就绪并返回 ──
 	if (TornadoState >= 3)
@@ -217,17 +229,18 @@ void AFuelSandboxActor::UpdateProdFollow(float Dt)
 		return;
 	}
 
-	// ── 状态 0 长成：C 从 0.22 经 SmoothStep 升到 1.0，持续 TornadoBirthDur(18s) 后在原地长成并切状态 1 输出日志 ──
+	// ── 状态 0 长成（P52 由小变大）：C = C0 + (1-C0)×SmoothStep(P)^1.35，起点是一根极细极矮的尘柱（C0=0.06），
+	//    前段慢慢“攒劲”，中段迅速膨胀，尾段平稳收束到全尺寸，持续 TornadoBirthDur(18s) 后在原地长成并切状态 1 输出日志 ──
 	if (TornadoState == 0)
 	{
-		// Birth — condenses where it formed (>= 1 km out) and swells from a dust column to a full funnel.  The
-		// slower it grows the longer it reads as a distant funnel building up on the horizon.
+		// Birth — condenses where it formed (>= 1 km out) as a tiny dust column and swells into a full funnel.
+		// P52: ease-in profile (pow 1.35) so the first seconds read as a thin wisp that winds up, then balloons.
 		const float P = FMath::Clamp(TornadoStateT / FMath::Max(1.f, TornadoBirthDur), 0.f, 1.f);
-		C = 0.22f + 0.78f * FMath::SmoothStep(0.f, 1.f, P);
+		C = TornadoBirthC0 + (1.f - TornadoBirthC0) * FMath::Pow(FMath::SmoothStep(0.f, 1.f, P), 1.35f);
 		if (TornadoStateT >= TornadoBirthDur)
 		{
 			TornadoState = 1; TornadoStateT = 0.f;
-			UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado fully formed at t=%.0fs, %.0f m from where it formed"), TornadoLife, TornadoSpawnDist * 0.01f);
+			UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] tornado fully formed at t=%.0fs, %.0f m from where it formed, H=%.0fm R0=%.0fm"), TornadoLife, TornadoSpawnDist * 0.01f, TornadoHeightCm * 0.01f, TornadoR0Cm * 0.01f);
 		}
 	}
 
@@ -309,10 +322,13 @@ void AFuelSandboxActor::UpdateProdFollow(float Dt)
 void AFuelSandboxActor::TornadoAxisAt(float T, float& OutX, float& OutY) const
 {
 	const float Tc = FMath::Clamp(T, 0.f, 1.6f);
+	// P52: bend scales with the current funnel girth (R0 / 55m) so the thin birth wisp sways a few cm and the full funnel ~1.6x as before.
+	// ── P52 轴弯系数 K=R0/5500（夹 0.12..2.5）：细尘柱只轻轻扭，大漏斗按比例摆得更开 ──
+	const float K = FMath::Clamp(TornadoR0Cm / 5500.f, 0.12f, 2.5f);
 	// ── 轴弯曲包络：底部小、高处大（T^1.75）──
 	const float Pw = FMath::Pow(Tc, 1.75f);
-	OutX = (760.f * FMath::Sin(TornadoPhase * 0.47f) + 260.f * FMath::Sin(TornadoPhase * 1.13f + 1.7f)) * Pw + 310.f * Tc * FMath::Sin(TornadoPhase * 1.27f + Tc * 5.6f);
-	OutY = (520.f * FMath::Cos(TornadoPhase * 0.39f + 0.6f) + 220.f * FMath::Sin(TornadoPhase * 1.51f + 0.4f)) * Pw + 270.f * Tc * FMath::Cos(TornadoPhase * 0.93f + Tc * 6.4f);
+	OutX = ((760.f * FMath::Sin(TornadoPhase * 0.47f) + 260.f * FMath::Sin(TornadoPhase * 1.13f + 1.7f)) * Pw + 310.f * Tc * FMath::Sin(TornadoPhase * 1.27f + Tc * 5.6f)) * K;
+	OutY = ((520.f * FMath::Cos(TornadoPhase * 0.39f + 0.6f) + 220.f * FMath::Sin(TornadoPhase * 1.51f + 0.4f)) * Pw + 270.f * Tc * FMath::Cos(TornadoPhase * 0.93f + Tc * 6.4f)) * K;
 }
 
 // ----------------------------------------------------------------------------
@@ -357,16 +373,19 @@ FVector AFuelSandboxActor::TwisterFlowAt(const FVector& P, float* OutR, float* O
 
 	const float Gamma = TornadoGamma, Rc = TornadoCoreCm;
 	// P14: tangential speed halved (TornadoSpinScale) -> slower swirl, same funnel size / updraft / suction.
+	// P52: the swirl winds up with growth — a barely-formed column turns at ~25% rate, fully grown at 100% (TornadoWindK).
 	// ── P14：切向速度用开源 Lamb-Oseen 涡（SPIN 0.5 半速），涡核 Rc 内近似刚体旋转、外按 1/r 衰减；Rx/Ry 为切向单位向量 ──
-	const float Vt = FuelThirdParty::FFuelAero::LambOseenVt(R, Rc, Gamma * 2.f * PI) * TornadoSpinScale; // Lamb-Oseen vortex (ThirdParty/StableFluids.h)
+	// ── P52：切向速度再乘 (0.25+0.75×风力系数)：刚成形的小尘柱只慢慢转，长成后才是全速 ──
+	const float WK = TornadoWindK;
+	const float Vt = FuelThirdParty::FFuelAero::LambOseenVt(R, Rc, Gamma * 2.f * PI) * TornadoSpinScale * (0.25f + 0.75f * WK); // Lamb-Oseen vortex (ThirdParty/StableFluids.h)
 	const float Rx = -DY / R, Ry = DX / R;
 	// Radial: suction toward the funnel wall from outside, weak downdraft inside the core, weak outward splash at the very bottom.
 	float Vr;
-	// ── 径向速度：壁外为指向壁的吸力（1.35×(R-Rw)，上限 2400）；壁内近地（ZRel<550）为 260×(1-R/Rw) 弱向外飞溅（入流撞地扬尘）；其余为弱向内卷吸 -0.55×(Rw-R)×(R/Rc)；总夹 -2600..700 ──
+	// ── 径向速度：壁外为指向壁的吸力（1.35×(R-Rw)，上限 2400）；壁内近地（ZRel<550）为 260×(1-R/Rw) 弱向外飞溅（入流撞地扬尘）；其余为弱向内卷吸 -0.55×(Rw-R)×(R/Rc)；总夹 -2600..700，再 ×风力系数 ──
 	if (R > Rw) Vr = -FMath::Min(2400.f, 1.35f * (R - Rw));
 	else if (ZRel < 550.f) Vr = 260.f * (1.f - R / FMath::Max(Rw, 1.f));
 	else Vr = -0.55f * (Rw - R) * (R / FMath::Max(Rc, 1.f));
-	Vr = FMath::Clamp(Vr, -2600.f, 700.f);
+	Vr = FMath::Clamp(Vr, -2600.f, 700.f) * WK;
 
 	// Updraft belt just inside the wall, downdraft in the very core, capped beyond the top.
 	const float Belt = Rw * 0.72f;
@@ -376,7 +395,8 @@ FVector AFuelSandboxActor::TwisterFlowAt(const FVector& P, float* OutR, float* O
 	// ── 核心下沉：-520×高斯(R/(0.55Rc)) + Burgers-Rott 核心下沉 W(Z)（下限 -1500）；从 300..2600cm 高度 SmoothStep 渐入（地面附近不往下压）──
 	const float BR = FMath::Max(-1500.f, FuelThirdParty::FFuelAero::BurgersRottW(ZRel)); // Burgers-Rott core downdraft
 	const float Down = (-520.f * FMath::Exp(-FMath::Square(R / (Rc * 0.55f))) + BR) * FMath::SmoothStep(300.f, 2600.f, ZRel);
-	const float W = (Up + Down) * (T > 1.f ? FMath::Max(0.f, 1.f - (T - 1.f) * 3.f) : 1.f);
+	// P52: updraft/downdraft ramp with the wind strength as well.
+	const float W = (Up + Down) * WK * (T > 1.f ? FMath::Max(0.f, 1.f - (T - 1.f) * 3.f) : 1.f);
 
 	// Ambient wind outside the funnel + inward spiral component so debris converges onto the wall.
 	// ── 漏斗外侧的环境风 (950,260)cm/s ×Outer 渐入（向壁方向形成入流螺旋），再叠加 130cm/s 量级的时空正弦扰动（×min(1,R/2500) 轴心附近减弱）──
@@ -399,6 +419,11 @@ void AFuelSandboxActor::StepTwister(float Dt)
 	const float Rc = TornadoCoreCm;
 	const float K2PI = 2.f * PI;
 	const float H = TornadoHeightCm;
+	// P52: WK — wind strength from the growth factor (0 at birth -> 1 grown) scales particle orbit/uplift speed;
+	//      SK — particle sprite size relative to the old 34 m funnel so the puffs still wrap the enlarged (55 m) funnel wall.
+	// ── P52：WK=风力系数（出生≈0→长成 1，缩放粒子环绕/上升速度）；SK=粒子尺寸倍率（R0/3400，夹 0.2..2.2，放大后的漏斗用同样放大的尘片包裹）──
+	const float WK = TornadoWindK;
+	const float SK = FMath::Clamp(TornadoR0Cm / 3400.f, 0.2f, 2.2f);
 
 	// 1) Filament-surface advection (TwisterForge analogue). Omega = Gamma / (Rw^2 + Rc^2) is the Rankine angular
 	//    velocity at wall radius Rw(z); height-stratified Omega shears the helical arms into spirals by themselves.
@@ -411,9 +436,9 @@ void AFuelSandboxActor::StepTwister(float Dt)
 		if (P.Kind == 2)
 		{
 			// Ground debris skirt: fast orbit near the surface; particles recycle inside the low 8.5% band.
-			// ── Kind2 地面碎屑裙：近地快速绕行（8.6rad/s×(0.75+0.5Seed)×半速），沿低 8.5% 高度带上升 (430+300Seed)cm/s，超出后回收到 0.4%~1.4% 高度并重随种子 ──
-			P.Phase += 8.6f * Dt * (0.75f + 0.5f * P.Seed) * TornadoSpinScale;
-			P.Tp += (430.f + 300.f * P.Seed) * Dt / H;
+			// ── Kind2 地面碎屑裙：近地快速绕行（8.6rad/s×(0.75+0.5Seed)×半速，P52 ×(0.4+0.6WK) 随成形渐强），沿低 8.5% 高度带上升 (430+300Seed)cm/s×(0.3+0.7WK)，超出后回收到 0.4%~1.4% 高度并重随种子 ──
+			P.Phase += 8.6f * Dt * (0.75f + 0.5f * P.Seed) * TornadoSpinScale * (0.4f + 0.6f * WK);
+			P.Tp += (430.f + 300.f * P.Seed) * (0.3f + 0.7f * WK) * Dt / H;
 			if (P.Tp >= 0.085f)
 			{
 				P.Tp = 0.004f + 0.01f * FMath::Frac(P.Seed * 5.1f + TornadoPhase * 0.13f);
@@ -423,10 +448,10 @@ void AFuelSandboxActor::StepTwister(float Dt)
 		else if (P.Kind == 1)
 		{
 			// Outer envelope: slower updraft, swirls at 0.82x wall rate so the sleeve lags the dense core.
-			// ── Kind1 外包围尘纱：以 0.82×壁角速度绕行（落后于致密核心），强上升流约 24m/s（2450±520cm/s）向上流过整个高度后取模回绕 ──
+			// ── Kind1 外包围尘纱：以 0.82×壁角速度绕行（落后于致密核心），上升流约 24m/s（2450±520cm/s，P52 ×(0.3+0.7WK)）向上流过整个高度后取模回绕 ──
 			P.Phase += Omega * 0.82f * Dt;
 			// Strong updraft (~24 m/s) so particles visibly stream UP while orbiting.
-			const float Rise = 2450.f + 520.f * FMath::Sin(P.Seed * 11.f + TornadoPhase * 1.1f + P.Strand * 2.0f);
+			const float Rise = (2450.f + 520.f * FMath::Sin(P.Seed * 11.f + TornadoPhase * 1.1f + P.Strand * 2.0f)) * (0.3f + 0.7f * WK);
 			P.Tp += Rise * Dt / H;
 			if (P.Tp >= 1.f)
 			{
@@ -438,8 +463,8 @@ void AFuelSandboxActor::StepTwister(float Dt)
 		{
 			P.Phase += Omega * Dt;
 			// Core updraft ~38 m/s: strands climb fast along helices instead of loitering at one height.
-			// ── Kind0 核心壁：以 Ω 全速绕行，上升约 38m/s（3800±800cm/s），沿螺旋快速爬升而不悬停；回绕时换臂（Strand=(Strand+1+I%4)%5）──
-			const float Rise = 3800.f + 800.f * FMath::Sin(P.Seed * 9.f + TornadoPhase * 1.2f + P.Strand * 1.1f);
+			// ── Kind0 核心壁：以 Ω 全速绕行，上升约 38m/s（3800±800cm/s，P52 ×(0.3+0.7WK)），沿螺旋快速爬升而不悬停；回绕时换臂（Strand=(Strand+1+I%4)%5）──
+			const float Rise = (3800.f + 800.f * FMath::Sin(P.Seed * 9.f + TornadoPhase * 1.2f + P.Strand * 1.1f)) * (0.3f + 0.7f * WK);
 			P.Tp += Rise * Dt / H;
 			if (P.Tp >= 1.f)
 			{
@@ -473,7 +498,7 @@ void AFuelSandboxActor::StepTwister(float Dt)
 			ZOff = Tc * H + 120.f * FMath::Sin(P.Phase * 1.2f + P.Strand * 1.7f + P.Seed * 6.28f) * (0.4f + Tc);
 			const float EndFade = Smooth01(Tp / 0.025f) * Smooth01((1.f - Tp) / 0.05f);
 			const float Pulse = 0.86f + 0.24f * FMath::Sin(P.Phase * 2.1f + P.Seed * 9.f);
-			Size = FMath::Max(2.f, FMath::Lerp(130.f, 430.f, Tc) * (0.60f + 0.80f * P.Seed) * EndFade * Pulse);
+			Size = FMath::Max(2.f, FMath::Lerp(130.f, 430.f, Tc) * (0.60f + 0.80f * P.Seed) * EndFade * Pulse * SK);
 			Stretch = 1.15f + 0.55f * FMath::Min(1.f, Omega * Rad / 2400.f);
 		}
 		else if (P.Kind == 1)
@@ -486,7 +511,7 @@ void AFuelSandboxActor::StepTwister(float Dt)
 			ZOff = Tc * H * 1.04f + 260.f * FMath::Sin(P.Phase * 0.9f + P.Strand * 1.3f + P.Seed * 6.28f) * (0.35f + Tc);
 			const float EndFade = Smooth01(Tp / 0.055f) * Smooth01((1.f - Tp) / 0.09f);
 			const float Pulse = 0.84f + 0.30f * FMath::Sin(P.Phase * 1.3f + P.Seed * 7.f);
-			Size = FMath::Max(2.f, FMath::Lerp(240.f, 640.f, Tc) * (0.65f + 0.70f * P.Seed) * EndFade * Pulse);
+			Size = FMath::Max(2.f, FMath::Lerp(240.f, 640.f, Tc) * (0.65f + 0.70f * P.Seed) * EndFade * Pulse * SK);
 			Stretch = 1.05f + 0.35f * FMath::Min(1.f, Omega * Rad / 2600.f);
 		}
 		else
@@ -498,7 +523,8 @@ void AFuelSandboxActor::StepTwister(float Dt)
 			Ang = P.Phase + 0.45f * (P.Seed - 0.5f);
 			ZOff = 40.f + Sk * (140.f + 180.f * P.Seed) + 70.f * FMath::Sin(P.Phase * 1.8f + P.Seed * 11.f);
 			const float EndFade = Smooth01(Sk / 0.12f) * Smooth01((1.f - Sk) / 0.30f);
-			Size = FMath::Max(2.f, P.Size * (0.75f + 0.35f * Sk) * EndFade);
+			// P52: ground-skirt size is derived from the fixed base Size0 (no per-frame feedback) and scales with the funnel (SK).
+			Size = FMath::Max(2.f, P.Size0 * (0.75f + 0.35f * Sk) * EndFade * SK);
 			Stretch = 1.35f + 0.35f * (1.f - Sk);
 			VertScale = 0.55f;
 		}

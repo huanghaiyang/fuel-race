@@ -411,6 +411,9 @@ void AutoDemoTree(float Dt);
 	void AutoDemoMudflap(float Dt);
 	// P50: 车辆物理指标校验巡游（AutoMode 29）：SS1 平坦点 0-100km/h 加速 / 100-0 制动 / 75km/h 绕桩侧向 g 三项遥测
 	void AutoDemoVdyn(float Dt);
+	// P52: 龙卷风近距 QA 巡游（AutoMode 30 tornado）：晴天沙盒里固定机位拍摄龙卷风成形（由小变大）全过程 + 基部近景（卷起物/条带颜色），
+	//   支持环境变量 FR_QA_TW_DIST=<米> / FR_QA_TW_AZ=<度> / FR_QA_TW_BIRTH=<秒>
+	void AutoDemoTornado(float Dt);
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

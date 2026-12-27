@@ -85,6 +85,17 @@ public:
 	float GetDepMeanCm() const { return SandDepMean; }
 	bool IsProduction() const { return bProduction; }
 
+	// ── P52 QA 查询接口：龙卷风当前状态（位置/基高/当前与全尺寸高度/半径/生长系数/风力系数/成形时长/卷起物件数），供 AutoMode 30 取景与诊断 ──
+	FVector2D GetTornadoXY() const { return TornadoXY; }
+	float GetTornadoBaseZ() const { return TornadoBaseZ; }
+	float GetTornadoHeightCm() const { return TornadoHeightCm; }
+	float GetTornadoFullHeightCm() const { return TornadoHeightBase; }
+	float GetTornadoR0Cm() const { return TornadoR0Cm; }
+	float GetTornadoGrow() const { return TornadoGrow; }
+	float GetTornadoWindK() const { return TornadoWindK; }
+	float GetTornadoBirthDur() const { return TornadoBirthDur; }
+	int32 GetTornadoDebrisCount() const { return TwDebris.Num(); }
+
 private:
 	// ---- components ----
 	// ── 组件：沙床显示网格（DispN×DispN 四边形，按沙厚位移）、细丝/薄纱/条带/飞石四个 ISM、漏斗网格、体积盒 ──
@@ -140,14 +151,20 @@ private:
 	TArray<float> DispRoad;    // cached road mask at display vertex
 
 	// ---- tornado (TwisterForge-like) ----
-	// ── 龙卷风（类 TwisterForge）参数：漏斗高度 300m、环量 Γ=2.6e8 cm²/s（Lamb-Oseen）、涡核 11m、特征半径 34m ──
+	// ── P52 龙卷风（类 TwisterForge）参数：全尺寸漏斗高 480m、特征半径 R0 55m、涡核 17.5m、环量 Γ=6.656e8 cm²/s（Lamb-Oseen，×1.6² 随尺寸放大）；
+	//    P52：成形从极小尘柱开始（TornadoBirthC0），高度/半径/环量/风力系数（TornadoWindK）随生长系数 C 逐级放大 ──
 	static constexpr int32 Filaments = 40;
-	float TornadoHeightCm = 30000.f; // funnel height (grows in / out with TornadoGrow)
-	float TornadoGamma = 2.6e8f;   // circulation cm^2/s (Lamb-Oseen)
-	float TornadoCoreCm = 1100.f;  // vortex core radius
-	float TornadoR0Cm = 3400.f;    // funnel characteristic radius
-	// base (full-grown) sizes; P2: tornado is ~1.7x wider / 1.7x taller than P1 and forms at random places
-	float TornadoHeightBase = 30000.f, TornadoR0Base = 3400.f, TornadoCoreBase = 1100.f, TornadoGammaBase = 2.6e8f;
+	static constexpr float TornadoBirthC0 = 0.06f; // P52: growth factor the funnel starts from at birth (tiny dust column)
+	float TornadoHeightCm = 48000.f; // funnel height (grows with TornadoGrow)
+	float TornadoGamma = 6.656e8f;   // circulation cm^2/s (Lamb-Oseen)
+	float TornadoCoreCm = 1750.f;    // vortex core radius
+	float TornadoR0Cm = 5500.f;      // funnel characteristic radius
+	// base (full-grown) sizes; P52: enlarged 1.6x over the old 300 m / 34 m / 11 m funnel (volume ~4x); STRONG mode = x1.3 on top
+	float TornadoHeightBase = 48000.f, TornadoR0Base = 5500.f, TornadoCoreBase = 1750.f, TornadoGammaBase = 6.656e8f;
+	// P52: wind strength factor derived from the growth factor (0 at birth -> 1 grown): scales suction/swirl/updraft + particle rise
+	float TornadoWindK = 1.f;
+	// ── P52-4：龙卷风脚下+四周地表反照率 5 点均值采样结果（RGB=地面色，A=亮度 Lum），供 GetDiag 校验动态变色 ──
+	FLinearColor FunnelTintG = FLinearColor(0.69f, 0.46f, 0.235f, 0.5f);
 	bool bTornadoAnchorValid = false;
 	float TornadoLife = 0.f, TornadoLifeSpan = 90.f, TornadoSpawnAge = 0.f, TornadoGrow = 1.f;
 	float TornadoHeading = 0.f, TornadoWanderSeed = 0.f, TornadoSpeed = 240.f;
@@ -210,10 +227,39 @@ bool bTornadoDone = false;
 	FVector SunDir = FVector(0.5f, -0.4f, 0.75f);
 	// Particle roles: 0 = core wall (Tp = height fraction), 1 = outer envelope, 2 = ground debris skirt (Tp in [0, 0.085]).
 	// ── 粒子角色：Kind 0=核心壁（Tp 为高度占比）、1=外包围层、2=地面碎屑裙（Tp∈[0,0.085]）；TwisterXf/VeilXf 为待上传的实例变换缓存 ──
-	struct FParticle { float Tp = 0.f; float Phase = 0.f; float Size = 100.f; float Seed = 0.f; int32 Strand = 0; int32 Kind = 0; };
+	struct FParticle { float Tp = 0.f; float Phase = 0.f; float Size = 100.f; float Size0 = 100.f; float Seed = 0.f; int32 Strand = 0; int32 Kind = 0; };
 	TArray<FParticle> TwisterParticles;
 	TArray<FTransform> TwisterXf; // core instances [0, CoreCount)
 	TArray<FTransform> VeilXf;    // veil instances [0, VeilCount)
+
+	// ---- P52 tornado debris: grass tufts / shrubs / twigs / stones lifted and orbiting around the funnel ----
+	// ── P52 龙卷风卷起物：6 种外部散布网格（草丛/灌木/枯枝/碎石…）× 每类 DebrisPerKind 个实例，共 DebrisCount 个真实网格物件绕漏斗旋转上升 ──
+	//   Kind 0 = 轻质草丛（绕全高螺旋上升）、1 = 枯枝/树皮（中低层上升后抛散）、2 = 石子/碎块（贴地低位绕基部环转）
+	static constexpr int32 DebrisMeshCount = 6;
+	static constexpr int32 DebrisPerKind = 80;
+	static constexpr int32 DebrisCount = DebrisMeshCount * DebrisPerKind;
+	struct FTwDebris
+	{
+		float Seed = 0.f;       // 0..1 随机种子
+		float Phase = 0.f;      // 当前方位角（绕轴）
+		float RadFactor = 1.4f; // 轨道半径 = 当前壁半径 Rw(Tp) × RadFactor
+		float Tp = 0.f;         // 当前高度占比（0..1 × TornadoHeightCm）
+		float MaxTp = 1.f;      // 到达该高度占比即被抛散并回到地面重生
+		float Rise = 0.f;       // 上升速度占满高度的比例/秒（乘风力系数）
+		float AngK = 1.f;       // 角速度系数（相对壁面 Ω）
+		float Size = 1.f;       // 网格缩放（米制 1 倍基准 → 实际米制尺寸）
+		float SpinRate = 4.f;   // 自转/翻滚角速度 rad/s
+		FVector SpinAxis = FVector::UpVector;
+		FQuat Spin = FQuat::Identity;
+		float Hop = 0.f;        // 贴地弹跳相位（石子）
+		float HopAmp = 0.f;     // 贴地弹跳幅度 cm
+		int32 Kind = 0;
+		int32 MeshIdx = 0;      // 所属 ISM 槽（0..DebrisMeshCount-1）
+	};
+	TArray<FTwDebris> TwDebris;
+	TArray<TArray<FTransform>> TwDebrisXf;   // 每个 ISM 的实例变换缓存（DebrisMeshCount 组 × DebrisPerKind）
+	TArray<TArray<FTransform>> TwDebrisInit; // AddInstances 用初始变换（与 TwDebrisXf 同布局）
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> TwDebrisISM;
 
 	// ---- ambient storm particles (blowing sand streaks + flying stones) ----
 	// ── 环境风暴粒子：Streak 1700 条吹沙条带（Pos/Len/Wid/Seed/ZBias），Stone 220 颗飞石（位置/速度/旋转/角轴/角速/半径/种子），及实例变换缓存与随机流 ──
@@ -226,6 +272,7 @@ bool bTornadoDone = false;
 	TArray<FTransform> StreakXfs;
 	TArray<FTransform> StoneXfs;
 	FRandomStream AmbRng;
+	FRandomStream DebRng; // P52：卷起物重生/重随机的随机流（InitTwisterDebris 用固定种子 5220701 初始化）
 
 	// ---- 3D local fluid ----
 	// ── 局部 3D 欧拉流体尘气：32×32×16 网格，单元 120cm×120cm×180cm（48m×48m×28.8m）；图集为 8 列×2 行共 16 切片，每片 32×32 ──
@@ -304,6 +351,9 @@ bool bTornadoDone = false;
 	void InitTwisterParticles();
 	// ── 步进：StepTwister 细丝/薄纱粒子、InitAmbientStorm/StepAmbientStorm 环境吹沙条带与飞石（bUpload 控制是否上传实例）、TickParity 奇偶帧分帧标记、ApplyStormFade 按 ProdFade 应用可见度/密度缩放 ──
 	void StepTwister(float Dt);
+	// ── P52 卷起物：InitTwisterDebris 建 6 组外部网格 ISM 并初始化实例；StepTwisterDebris 每帧推进绕漏斗的螺旋上升/环绕运动（位置/姿态/缩放写入 TwDebrisXf）──
+	void InitTwisterDebris();
+	void StepTwisterDebris(float Dt);
 	void InitAmbientStorm();
 	void StepAmbientStorm(float Dt, bool bUpload = true);
 	int32 TickParity = 0;

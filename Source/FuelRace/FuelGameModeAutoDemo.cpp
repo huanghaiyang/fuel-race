@@ -106,6 +106,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 27) { AutoDemoNav(Dt); return; }  // P44: 领航系统（路书 HUD）自动驾驶实拍验证
 	if (AutoMode == 28) { AutoDemoMudflap(Dt); return; } // P49: 后轮软体挡泥板（静止/高速/刹车近景 QA）
 	if (AutoMode == 29) { AutoDemoVdyn(Dt); return; } // P50: 车辆物理指标校验（加速/制动/绕桩遥测）
+	if (AutoMode == 30) { AutoDemoTornado(Dt); return; } // P52: 龙卷风近距 QA（成形过程 + 基部近景 + 卷起物/条带颜色）
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);
