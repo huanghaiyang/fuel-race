@@ -549,10 +549,12 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		}
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
 		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
-		// ── P36b 近相机淡出距离：尘烟池 300→190cm（FadeEnd 70→50）：追尾相机离车 ~5..7m，原先 3m 内淡出会把“车后 2..3m 的尘墙”整段抹掉，
-	//    只剩低矮地表尘条；收紧后最近的翻卷尘团也能入画（仅在贴脸 0.5m 内才缩没，不会糊满镜头）──
-		const float FadeStart = bDustPool ? 190.f : 750.f;
-		const float FadeEnd = bDustPool ? 50.f : 180.f;
+		// ── P36f 近相机淡出（按“相机到团心的距离 / 该团当前尺寸”动态判定）：
+		//   固定 190cm（p36c/d 糊屏）或 1.05×Size（p36e chase1 仍被 2..3m 大团盖屏）都不对；
+		//   改为 FadeStart = 1.55×Size + 80cm、FadeEnd = 0.70×Size + 25cm：大团在团心离相机 ~1.5 倍直径时就开始淡出，
+		//   保证追尾相机不会被尘团吞没（能看清车），同时中小团仍能贴近镜头保留体积感 ──
+		const float FadeStart = bDustPool ? (Size * 1.55f + 80.f) : 750.f;
+		const float FadeEnd = bDustPool ? FMath::Max(45.f, Size * 0.70f + 25.f) : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		// ── 末段淡出：寿命最后 30% 平滑缩到 0（smoothstep），避免大烟团突然消失 ──
