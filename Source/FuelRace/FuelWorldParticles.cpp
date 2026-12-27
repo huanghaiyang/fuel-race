@@ -145,7 +145,7 @@ void AFuelWorld::BuildPuffPools()
 	DustPuffMID = MakeMID(FLinearColor(0.92f, 0.84f, 0.72f), 0.95f);
 	// P34q：尘团池用 Plane 网格（相机朝向广告牌，见 UpdatePuffPool）；信号弹烟雾仍用球体
 	// P35：尘团池开启 2 个每实例自定义数据（明暗偏移 / 不透明度倍率）；P37 再加第 3 个：逆光絮边强度 RimK
-	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), PlaneMesh ? PlaneMesh : Sphere, DustPuffMID, DustCount, 3);
+	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), PlaneMesh ? PlaneMesh : Sphere, DustPuffMID, DustCount, 4);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), Sphere, MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
@@ -583,7 +583,16 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Xf[I] = FTransform(Q, P.Pos, FVector(S * P.Aspect.X, S * P.Aspect.Y, 1.f));
 			// ── P35 写入每实例自定义数据：[0]=明暗偏移（0.5 为中性；底层尘墙 <0.5 更暗、顶层絮团 >0.5 更亮），
 			//    [1]=不透明度倍率（底层 1.28 更厚实、顶层 0.72 更轻薄）→ 同一张材质也能做出三层明暗/厚薄层次 ──
-			if (ISM->NumCustomDataFloats >= 3)
+			if (ISM->NumCustomDataFloats >= 4)
+			{
+				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
+				// [3]=P38 体积渲染尘团图集格号（4×4=16 格，由该团固定种子决定：同一团形态稳定、不同团形态各异）
+				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
+				ISM->SetCustomDataValue(I, 1, P.OpK, false);
+				ISM->SetCustomDataValue(I, 2, P.RimK, false);
+				ISM->SetCustomDataValue(I, 3, FMath::Clamp(FMath::FloorToFloat(FMath::Frac(P.Seed * 13.37f) * 16.f), 0.f, 15.f), false);
+			}
+			else if (ISM->NumCustomDataFloats >= 3)
 			{
 				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
 				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);

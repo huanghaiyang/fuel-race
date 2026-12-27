@@ -169,7 +169,30 @@ def build():
     # A = billowing silhouette on the sphere UV (zero at sprite border)
     tc = expr(m, unreal.MaterialExpressionTextureCoordinate, -2300, -520)
     ta = tex_sample(m, 'Tex', texs['T_PuffNoiseA'], -2050, -620)
-    MEL.connect_material_expressions(tc, '', ta, 'UVs')
+    # ── P38：Tex（T_PuffNoiseA）改为 Blender Cycles 体积渲染的 4×4 尘团图集（16 种形态，2048²）──
+    #    每实例 CustomData[3] = 格号(0..15) → col = frac(cell*0.25)，row = floor(cell*0.25)*0.25；
+    #    UV = tc*0.25 + (col,row)。类不存在时退回整图 UV（兼容旧贴图）。
+    try:
+        FracCls = getattr(unreal, 'MaterialExpressionFrac', None) or getattr(unreal, 'MaterialExpressionFractional', None)
+        cd3 = expr(m, unreal.MaterialExpressionPerInstanceCustomData, -2900, -900)
+        cd3.set_editor_property('data_index', 3)
+        cd3.set_editor_property('const_default_value', 0.0)
+        cell_xy = mul(m, tc, '', const(m, 0.25, -2700, -480), '', -2560, -520)
+        cell_q = mul(m, cd3, '', const(m, 0.25, -2700, -760), '', -2560, -760)
+        cell_col = expr(m, FracCls, -2400, -860)
+        MEL.connect_material_expressions(cell_q, '', cell_col, '')
+        cell_fl = expr(m, unreal.MaterialExpressionFloor, -2400, -760)
+        MEL.connect_material_expressions(cell_q, '', cell_fl, '')
+        cell_row = mul(m, cell_fl, '', const(m, 0.25, -2240, -820), '', -2080, -780)
+        cell_off = expr(m, unreal.MaterialExpressionAppendVector, -1900, -800)
+        MEL.connect_material_expressions(cell_col, '', cell_off, 'A')
+        MEL.connect_material_expressions(cell_row, '', cell_off, 'B')
+        uv_ta = add(m, cell_xy, '', cell_off, '', -1740, -640)
+        MEL.connect_material_expressions(uv_ta, '', ta, 'UVs')
+        log('P38 atlas UV ok')
+    except Exception as ex:
+        log('P38 atlas UV unavailable: %s' % ex)
+        MEL.connect_material_expressions(tc, '', ta, 'UVs')
 
     # B / C / D = world-space tiled noise on two planar projections (XY for B/D, XZ for C)
     wp = expr(m, unreal.MaterialExpressionWorldPosition, -2700, 60)
@@ -239,9 +262,10 @@ def build():
               const(m, 0.12, -1700, 1480), '', -1560, 1400)
     brk = brD
     # sprite 细节项：sd = (A.r - 0.62) * 0.62（P34u：1.00→0.62，单团内部对比过强会读成一颗颗“爆米花球”，降低后彼此融成整片云墙）
-    sdet = mul(m, sub(m, ta, 'R', const(m, 0.62, -1850, 1560), '', -1700, 1560), '',
-               const(m, 0.62, -1700, 1640), '', -1560, 1560)
-    nlbase = sub(m, hterm, '', const(m, 0.18, -700, 1300), '', -560, 1180)
+    # P38：ta.R 现为 Cycles 体积渲染的真实受光亮度（顶光/自阴影脊线，均值≈0.55）→ 权重 0.95、中心 0.54
+    sdet = mul(m, sub(m, ta, 'R', const(m, 0.54, -1850, 1560), '', -1700, 1560), '',
+               const(m, 0.60, -1700, 1640), '', -1560, 1560)
+    nlbase = sub(m, hterm, '', const(m, 0.08, -700, 1300), '', -560, 1180)
     nlb2 = add(m, nlbase, '', brk, '', -420, 1040)
     nlb3 = add(m, nlb2, '', sdet, '', -300, 1040)
     # P35 per-instance lit bias（CustomData[0]，默认 0.5 = 无偏移）：同一张材质按实例分层明暗——
@@ -297,8 +321,8 @@ def build():
     #     ridge = saturate((ta.R − 0.62) · 2.4)  → 只点亮 sprite 内部的高隆起（约 15% 面积）
     #     torn  = (0.55 + 0.9·D)                   → 再用细颗粒打碎，避免整条脊线一样亮
     #     window= 0.25 + 0.75·saturate(V·L)        → 迎着太阳看（逆光）时最亮
-    ridge = sat(m, mul(m, sub(m, ta, 'R', const(m, 0.62, -1700, 1240), '', -1540, 1240), '',
-                         const(m, 2.4, -1540, 1340), '', -1400, 1240), '', -1260, 1240)
+    ridge = sat(m, mul(m, sub(m, ta, 'R', const(m, 0.72, -1700, 1240), '', -1540, 1240), '',
+                         const(m, 2.8, -1540, 1340), '', -1400, 1240), '', -1260, 1240)
     torn = add(m, mul(m, td, 'R', const(m, 0.9, -860, 1470), '', -700, 1420), '', const(m, 0.55, -700, 1520), '', -560, 1420)
     ridge2 = mul(m, ridge, '', torn, '', -1120, 1280)
     edge2 = ridge2

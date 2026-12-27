@@ -860,3 +860,17 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - C++：`DustPuffISM` 自定义数据扩到 3 个（`CD[2] = RimK`，底层 0.35 / 中层 0.80 / 顶层 1.25），`FPuff` 新增 `RimK`；每团 `LitBias += (Seed·2−1)·0.05` 受光抖动；`BackGlow = Lerp(0.08, 0.55, CurDayFactor)`（p37c 用 0.75 时近处尘雾偏亮，p37d 压到 0.55）；近相机淡出 `FadeStart = 1.75×Size + 80cm`（p37c chase1 高速起步段尘墙罩屏，p37d 外扩）。
 - **实拍**：`Screenshots/QA_p37c/`、`Screenshots/QA_p37d/`、`.tmp/ref/p37d_sheet.jpg`（chase1 车后暖金翻卷尘墙且车辆清晰、rear1/2 带飞石粒子）、`p37d_dust1.jpg`、`p37d_compare.jpg`。
 - 验证：材质重建 `Success - 0 error(s)`；`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
+
+## P38 轮胎甩尘贴图/管线改用开源 Blender Cycles 体积渲染（p38 → p38b）
+
+- **背景**：用户再次判不合格并要求“去开源网站找代码和素材”。排查可用开源素材源：Unity Labs CC0 Houdini flipbook（`unity3d.com/files/labs/downloads/vfx/assets01/...`）链接全部 504 失效、ambientCG 无烟雾类贴图、OpenGameArt 在当前环境被拦截；手写 2D 噪声贴图（`Tools/build_puff_noise_textures.py`）已到上限。
+- **改用开源工具链自烘真实体积贴图**：新增 `Tools/blender_dust_atlas.py`（开源 Blender 5.2.2 LTS + Cycles 路径追踪：Principled Volume 体积散射 + 双 3D fbm 域扭曲噪声雕刻密度 + 椭球包络 + Sun 主/补光 + 6 次体积散射，RTX 3060 GPU 渲染 16 个形态各异的 512² RGBA 尘团 tile）。
+  - 迭代：① 多球并集 → 光滑橡皮泥球（弃用）；② 单椭球 + 紧包络 → 圆毛球（弃用）；③ 放宽包络 + 大尺度域扭曲噪声阈值主导轮廓 + 降光学厚度、压环境光 → 出现撕裂纹理与方向受光。
+  - 新增 `Tools/pack_dust_atlas.py`：16 tile 合成 4×4 = 2048² 图集 `RawAssets/Textures/Sandstorm/T_PuffNoiseA.png`（A=覆盖率：alpha 0.03..0.95 软拉伸 + 四周 6% 窗归零；R=Cycles 渲染直通亮度按 tile 分位归一化 = 真实顶光/自阴影脊线）。
+- **材质 `M_SoftPuffBall`（`Tools/build_puffball_material.py`）**：
+  - `Tex` 采样改图集寻址：`CD[3]`（`PerInstanceCustomData[3]`，默认 0）= 格号 → `col=frac(cell·0.25)`、`row=floor(cell·0.25)·0.25`，`UV = tc·0.25 + (col,row)`；类缺失时回退整图 UV。
+  - 明暗改用真实烘焙亮度：`sdet=(ta.R−0.54)·0.60`、`nl` 基线 −0.18→−0.08（p38 首拍云体偏黑像“树皮”）；逆光絮边 `ridge=sat((ta.R−0.72)·2.8)` 改由真实受光脊线驱动。
+  - p38b 覆盖率改软（取消 0.05..0.82 硬切）→ 边缘从“撕纸/干草”变回轻薄透光尘絮。
+- **C++**：`DustPuffISM` 自定义数据 3→4（`FuelWorldParticles.cpp`：`MakePoolISM(..., 4)`，`CD[3]=clamp(floor(frac(Seed·13.37)·16),0,15)` 每团固定形态）；`FuelWorldWheelSpray.cpp` 背光色 `ShadeColor` (0.085,0.034,0.011)→(0.14,0.060,0.022)，暗部由黑泥改为深赭。
+- **实拍**：`Screenshots/QA_p38/`（首版：纤维撕裂但云体偏黑）、`Screenshots/QA_p38b/`（定稿：暖金絮状尘墙、透光飘散边缘），`.tmp/ref/p38b_sheet.jpg`、`p38b_dust1.jpg`、`p38b_compare.jpg`；`.tmp/ref/dust_atlas_tiles.jpg`（16 tile 预览）、`dust_atlas_packed.jpg`（合成图集）。
+- 验证：材质重建 `Success - 0 error(s)`；`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。

@@ -369,7 +369,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		// P36b 背光色：深赭褐（线性 0.085/0.034/0.011）——×BaseColor ≈ (0.083/0.031/0.008) → sRGB 0.32/0.20/0.10，
 		//   比 p36 的 0.050/0.017/0.0042（sRGB 0.24，读成黑泥块）抬亮 1.7 倍，成为参考图那种“深赭尘土”而不是黑泥
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.085f * ShadeL, 0.034f * ShadeL, 0.011f * ShadeL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.14f * ShadeL, 0.060f * ShadeL, 0.022f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
 		// P37 逆光透光絮边亮度倍率（材质内改为 sprite 薄边×细节撕裂×迎日窗口×RimK）：p36 的 0.10 是按旧“死代码”调的，
 		// 现在乘满后约 1.0×SunColor 形成暖金亮边；夜间压到 0.10 不自发光
