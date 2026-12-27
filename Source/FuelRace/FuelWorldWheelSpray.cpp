@@ -342,34 +342,40 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
 		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor)); // P35: 0.16..0.42→0.30..0.62 沙粒更醒目
 	}
-	// ── P36 伪体积尘云调色（按参考图分区实测重新标定：p35 云顶发白、偏柠檬奶油色 → 压暗去青、加深赭褐暗核）：
-	//   参考图实测（线性 RGB）：暗部 25% ≈ (0.044,0.015,0.003)；中间 50..75% ≈ (0.374,0.151,0.034)；
-	//     亮部 25% ≈ (0.752,0.486,0.261)（sRGB 0.88/0.72/0.54 暖金，R/G≈1.55、B/R≈0.35）
-	//   材质最终色 = BaseColor × lerp(ShadeColor, SunColor, lit)，因此：
-	//     BaseColor = 地面主色归一化 Gn 混 55% 暖白 ×0.86（≈0.86..0.95，保留随地面贴图变色但整体压暗约 15%）；
-	//     SunColor  = (0.88, 0.565, 0.295) × SunL → ×BaseColor ≈ (0.77, 0.49, 0.25) 命中参考亮部暖金；
-	//     ShadeColor= (0.050, 0.017, 0.0042) × ShadeL → ×BaseColor ≈ (0.044, 0.015, 0.0037) 命中参考暗部深赭。
+	// ── P40 沙尘颜色匹配地面颜色（用户：“沙尘匹配地面颜色！”）：
+	//   旧 P36 调色把地面色相向暖白混 60%、再乘固定暖金 SunColor(0.84,0.48,0.24) → 沙丘/砾石/盐碱/红岩全被染成同一种棕金。
+	//   材质最终色 = BaseColor × lerp(ShadeColor, SunColor, lit)，改为“地面反照率 G 的色相贯穿三段”：
+	//     Gn = G 归一化亮度（纯色相，亮度=1）；GnS = 以 1 为中心把色相饱和度放大约 1.55×（Gn + (Gn−1)·0.55，夹 0.2..1.8）
+	//        —— 粉尘在阳光下的散射色比地面漫反射更集中，饱和度略高于地面反照率才读得出“沙=暖金 / 盐=灰白 / 红岩=赭红”
+	//     BaseColor  = lerp(White, GnS, 0.10) × Day × Storm
+	//     SunColor   = lerp(GnS, White, 0.10) × 0.52 × SunTint × SunL   （p40 首拍 0.62 且未增饱和 → 线性 R 1.26 被 tonemap 洗成灰白）
+	//     ShadeColor = lerp(GnS, White, 0.05) × 0.12 × ShadeL
+	//   例（线性）：沙丘 G(0.68,0.53,0.35)→受光≈(0.69,0.47,0.25) 暖沙金；盐碱 G(0.89,0.89,0.90)→≈(0.52,0.50,0.48) 灰白尘；
+	//              砾石 G(0.42,0.40,0.36)→≈(0.55,0.46,0.37) 灰褐尘；红岩 G(0.50,0.31,0.20)→≈(0.88,0.44,0.19) 赭红尘。
 	if (DustPuffMID)
 	{
 		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
-		const FLinearColor Gn(G.R / Lum, G.G / Lum, G.B / Lum);
-		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.94f, 0.86f), 0.60f) * 0.86f;
+		const FLinearColor Gn(FMath::Clamp(G.R / Lum, 0.f, 2.2f), FMath::Clamp(G.G / Lum, 0.f, 2.2f), FMath::Clamp(G.B / Lum, 0.f, 2.2f), 1.f);
+		const FLinearColor GnS(
+			FMath::Clamp(Gn.R + (Gn.R - 1.f) * 0.55f, 0.20f, 1.80f),
+			FMath::Clamp(Gn.G + (Gn.G - 1.f) * 0.55f, 0.20f, 1.80f),
+			FMath::Clamp(Gn.B + (Gn.B - 1.f) * 0.55f, 0.20f, 1.80f), 1.f);
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
 		const float L = Day * Storm;
-		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * L, Mix.G * L, Mix.B * L, 1.f));
+		const FLinearColor Base = FMath::Lerp(FLinearColor::White, GnS, 0.10f);
+		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Base.R * L, Base.G * L, Base.B * L, 1.f));
 		// 光照方向：SunDir 是“地面指向太阳”的单位向量；夜间/异常时回退左上方 45°
 		const FVector Ld = SunDir.IsNearlyZero() ? FVector(0.35f, 0.25f, 0.90f) : SunDir.GetSafeNormal();
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
-		// P36b 受光色：暖金橙（线性 0.84/0.48/0.24）——×BaseColor(≈0.98/0.91/0.70) ≈ (0.82/0.44/0.17) → sRGB 0.92/0.69/0.45，
-		//   命中参考图亮部暖金（0.88/0.72/0.54）且比 p36 的奶油白更浓更暖
 		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.84f * SunL, 0.48f * SunL, 0.24f * SunL, 1.f));
-		// P36b 背光色：深赭褐（线性 0.085/0.034/0.011）——×BaseColor ≈ (0.083/0.031/0.008) → sRGB 0.32/0.20/0.10，
-		//   比 p36 的 0.050/0.017/0.0042（sRGB 0.24，读成黑泥块）抬亮 1.7 倍，成为参考图那种“深赭尘土”而不是黑泥
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.14f * ShadeL, 0.060f * ShadeL, 0.022f * ShadeL, 1.f));
+		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.35f);
+		const FLinearColor SunC = FMath::Lerp(GnS, FLinearColor::White, 0.10f);
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
+		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.12f * ShadeL, ShdC.G * 0.12f * ShadeL, ShdC.B * 0.12f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
 		// P37 逆光透光絮边亮度倍率（材质内改为 sprite 薄边×细节撕裂×迎日窗口×RimK）：p36 的 0.10 是按旧“死代码”调的，
 		// 现在乘满后约 1.0×SunColor 形成暖金亮边；夜间压到 0.10 不自发光

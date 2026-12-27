@@ -881,3 +881,14 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **向外溅射**：尘团新增 `OutDir = Right2D × Side`（右轮 +、左轮 −），前轮外溅强度系数 `OutK=0.62`；初速增加 `OutDir × OutSpd`（底层 70..180 / 中层 120..280 / 顶层 170..400 cm/s，再乘 `(0.55 + 0.75·SpeedF)` 与 `OutK`），前轮上抛 ×0.78；出生点沿外法线外移 `8 + 16·OutK` cm，形成贴地向外甩出的沙帘。
 - **沙尘量 ∝ 车速**：`SpeedQ = (Spd/40m/s)^1.5`（11km/h≈0.02、60km/h≈0.27、100km/h≈0.58、≥144km/h=1），油门项再乘 `ThrK = clamp(Spd/14m/s)`（原地轰油门几乎不起尘）。新发射率：尘烟 `90 + 2900·SpeedQ + 520·Slip + 300·Pow·ThrK`、砾石 `4 + 105·SpeedQ + 34·Slip + 26·Pow·ThrK`、沙粒 `30 + 860·SpeedQ + 210·Slip + 120·Pow·ThrK`、涡街 `1.5 + 15·SpeedQ + 3·Pow`（均 ×CarK）；旧公式常数项 800 使 11km/h 就达 1/3 满额，现已取消。
 - **实拍**：`Screenshots/QA_p39/`（chase1/2：两侧车轮外溅、车体清晰；rear1/2：110km/h 双轮拖尾适中），`.tmp/ref/p39_sheet.jpg`。验证：`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
+
+## P40 沙尘颜色匹配地面颜色（p40 → p40b）
+
+- **问题**：P36 调色 `BaseColor = lerp(Gn, 暖白, 0.60)×0.86` 且 `SunColor/ShadeColor` 为固定暖金褐（0.84,0.48,0.24 / 0.14,0.06,0.022）→ 沙丘、砾石、盐碱、红岩全被染成同一种棕金色，地面变色完全不体现在尘上。
+- **改法**（`FuelWorldWheelSpray.cpp` 的 `DustPuffMID` 调色块）：地面色 `G = FFuelTerrain::ColorAt(相机脚下)` → 色相 `Gn=G/亮度` → **增饱和** `GnS = clamp(Gn + (Gn−1)·0.55, 0.2..1.8)`，三段参数全部由 GnS 生成：
+  - `BaseColor = lerp(White, GnS, 0.10) × Day × Storm`
+  - `SunColor = lerp(GnS, White, 0.10) × 0.52 × SunTint × SunL`（SunTint = 与 CurSunColor 混 35%，保留昼夜/日落偏暖）
+  - `ShadeColor = lerp(GnS, White, 0.05) × 0.12 × ShadeL`
+  - 预期：沙丘→暖沙金（≈0.69,0.47,0.25）、盐碱→灰白尘、砾石→灰褐尘、红岩→赭红尘。
+- **迭代**：p40 首拍（未增饱和 + 系数 0.62，线性 R≈1.26）被 tonemap 洗成灰白烟 → p40b 增饱和 1.55×、系数 0.52，实拍尘色与脚下沙地一致（暖沙黄），不再偏棕褐也不再发白。
+- **实拍**：`Screenshots/QA_p40/`（灰白失败版）、`Screenshots/QA_p40b/`（定稿），`.tmp/ref/p40b_sheet.jpg`、`p40b_compare.jpg`。验证：`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
