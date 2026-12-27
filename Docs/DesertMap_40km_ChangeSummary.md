@@ -933,3 +933,37 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **QA 模式 `-AutoMode=nav`（`AutoDemoNav`，Tag `p44nav`/`p44nav2`/`p44nav3`）**：`-NavStage`（默认 1=SS2）`-NavAtM`（默认段长 30%）`-NavTime`（默认 62s）。Stage0 `StartEvent(0)`+`SetAutoPilot(true)`；Phase0 传送到赛段内指定里程、对齐门目标并 `SetScriptedInput(1,0,0)`；Phase1 翻转 >1.2s / 卡住 >2.6s 自动复位、每 0.5s 打 `[P44QA] Nav t=.. prog=.. lat=.. cur=R4|S368 dist=.. in=.. mod=.. up1=.. up2=.. up3=.. spd=..`、每 5.5s 截 `Nav_00..08`。顺带修复首版 bug：Phase1 未累加 `AutoPhaseTime` 导致 `-NavTime` 超时永不触发、日志 t 恒为 0。
 - **实拍验证（`Screenshots/QA_p44nav3/`，`.tmp/ref/p44nav3_sheet.jpg`、`p44nav3_panel0..3.jpg`）**：`[P44QA] PaceRoute event=0 pts=26056 len=52110m loop=0 notes=177 corners=55 straights=122 sev=[3,9,22,13,6,2] maxGap=410m`；`NavStart stage=1 atM=2081 notes=177`；日志 `cur=S340 dist=59 up1=L3:59 up2=R3:2141 up3=L3:3591` → 进入弯道后 `cur=L3 dist=0 in=1 up1=S368:605…`（P44b 前）；p44nav3 画面：弯道卡“左 3 / 长弯 / 进弯 + 接着 右3 2019米·左3 3469米·左4 4595米”、直道卡“直道 335 m / 直道分段 368 米 + 接着 右3 1809米·左3 3259米·左4 4385米”，中文与排版正常；`NavTest done shots=9`（超时退出正常）。
 - 验证：`build.ps1` Result: Succeeded（p44b 两次）；QA nav 9 张 1920×1080，无 Error/Fatal。
+
+## P45 路书全要素（用户：“全部包含进来！地图中没有的，代码中预留”）
+
+- **用户需求**：确认旧路书只含几何（方向/强度/弯形/直道/终点）后，要求把 WRC 领航路书的**全部要素**纳入——路面类型、路面变化提示、地形起伏特征、操作/危险指令；**西奈地图里没有的（冰面/涉水/草地、变窄/勿切弯/注意/刹车/桥/水/隧道）也必须在代码里预留**（枚举 + 词条 + HUD 渲染路径 + 检测接入点）。
+- **`FuelCopilot.h` 新增数据模型**：
+  - `EFuelPaceSurface`（12 值）：Unknown/Tarmac/Gravel/Sand/Mud/Salt/Rubble/Rock/**Snow** + 预留 **Ice / Water / Grass**；
+  - `EFuelPaceFlag`（14 位）：已检测 Crest 坡顶、Jump 跳坡、Dip 凹谷、Bumps 颠簸、SteepUp 陡上坡、SteepDown 陡下坡；预留 **Loose 松软 / Narrows 变窄 / DontCut 勿切弯 / Caution 注意 / Brake 刹车 / Bridge 桥 / Water 涉水 / Tunnel 隧道**；
+  - `FFuelPaceSurfaceRun{StartM,EndM,Surface,bLoose}`、`FFuelPaceRoute::SurfaceRuns`；
+  - `FFuelPaceNote` 增加 `Surface`（主导路面）与 `Flags`（特征位或）；`FFuelPaceQuery` 增加 `Surface / bSurfaceLoose / NextSurface / NextSurfaceDistM`。
+- **路面识别 `ClassifySurfaceAt`（与车辆物理/HUD 同口径）**：
+  - 西奈：`FFuelTerrain::SinaiNearest` 求最近赛段 K 与到中心线距离，≤ `SinaiRoadHalfWidthCm(K)` 用 `SinaiSurfaceName(K)` 归并（ASPHALT/HIGHWAY/CITY→Tarmac；SAND TRACK→Sand 且 `bLoose=true`；GRAVEL/COARSE/CORAL/CRUSHED→Gravel；CRACKED MUD→Mud 且松软；SALT PAN/SABKHA→Salt；RUBBLE/SCRAP→Rubble；ROCK/CLIFF/CANYON→Rock；破碎带 → Gravel），路外按 7 层权重 + 噪声：盐≥0.55→Salt、红岩≥0.45→Rock、碎石≥0.5→Rubble、砾石≥0.3→Gravel、沙→Sand（松软）；
+  - 主世界：`FFuelTerrain::SnowAmountAt>0.35`→Snow（预留：Ice/Wet 可由结冰量映射）、`TrackMaskAt>0.55`→Mud、Biome Canyon/Basalt→Rock、其余 Sand（松软）；
+  - **预留接入点**（`ClassifySurfaceAt` 末尾注释）：`WaterDepthAt(PX,PY)>0.15`→Water、草地掩码→Grass、结冰量→Ice，返回对应枚举即可，HUD/词条自动生效。
+- **地形特征 `ComputeTerrainProfile`（O(N) 逐点，2m 重采样）**：
+  - 纵断面高程：西奈用 `SinaiMeshHeightCm`（渲染网格实际高度）、主世界 `HeightCm`；平滑高程 `Zs` = ±4 点(±8m) 均值；纵坡 `SL` = Zs 的 ±5 点中心差商再 ±2 点平滑；
+  - **坡顶 Crest**：Zs 在 ±5 点(±10m) 内局部最大，且左右各 12..24m 内最低点比峰顶低 ≥1.2m；
+  - **跳坡 Jump（物理判据）**：过坡顶腾空条件 `v²·κ ≥ g`，参考车速 40 m/s(144 km/h) → 临界曲率 `κc = 9.81/40² ≈ 0.0061 1/m`，κ 取原始纵断面 ±2 点(±4m 弦长)二阶中心差分 `(Z[i-2]-2Z[i]+Z[i+2])/(2·Step)²`；草稿先用“进/出坡度≥0.14”得 0 个 → 改 0.085 得 2 个（±8m 平滑曲率最大仅 0.0021、±4m 最大 0.0064）→ 定稿用曲率判据，实测 **jump=1**（全图 73 个坡顶里唯一一个 144km/h 会腾空的尖坡顶）；
+  - **凹谷 Dip**：Zs 局部最小且两侧 12..24m 内最高点高出谷底 ≥1.2m；
+  - **陡上/陡下坡**：SL ≥ +0.10 / ≤ −0.10（约 5.7°）连续 ≥10 点(20m) 为一段；
+  - **颠簸 Bumps**：去趋势残差 `Z-Zs` 的 ±8 点(±16m) RMS ≥ 0.08m 连续 ≥8 点(16m)；
+  - **预留接入点**（源码“预留”注释）：Narrows（RoadWidthAt 变窄）、DontCut（弯心障碍/落差）、Caution（综合）、Brake（制动距离模型）、Bridge/Water/Tunnel（场景几何/水面）按里程段 `OutFlags[k] |= EFuelPaceFlag::Xxx` 即可，词条与 HUD 已就绪。
+- **路面段压缩（BuildRoute 第 7 步）**：逐点(2m)分类 → 同类合并 → 反复吃掉 <24m 的碎段（并入前段，开头并入后段）→ 再合并相邻同类 → 生成 `SurfaceRuns`（`bLoose` 取段内多数点）。event0 实测 **runs=83**：tarmac 6328m / gravel 11372 / sand 11394 / mud 4864 / salt 9572 / rubble 2274 / rock 6306 / snow 0（合计 52.1km 与 `len=52110m` 吻合）。
+- **特征挂到路书项（BuildRoute 第 8 步）**：每项取窗口 `[入口前 24m, EndM]`（环道取模）内任意点特征位取或；主导路面取区间内计数最多的类型。event0 实测 **notesWithFlags=125/177**（72 坡顶 + 1 跳坡 + 58 凹谷 + 15 段颠簸 + 84 段陡上 + 80 段陡下 分布到 125 条路书项，其余 52 条为平缓直道/弯道）。
+- **`Query` 路面前置**：进入函数即填 `Surface / bSurfaceLoose`（所有提前 return 分支都带路面）；`NextSurface / NextSurfaceDistM` = 后续第一个**不同类型**路面段的起点距离（同类型段累加跳过；只按 Surface 类型判断，松软/硬实切换不播报，修掉首版“砾石 >> 砾石”）。
+- **HUD（`FuelHudRace.cpp`）**：`DrawCopilotPanel` 卡片 464×108 → **464×136**（比赛 TopY=138 → 138..274；自由驾驶 32..168；逆行警示卡 Y 250→288 避让）；新增 `CopilotSurfaceColor`（柏油/雪 灰白、Gravel/Rubble 黄褐、Sand 沙金、Mud 棕、Salt 灰蓝、Grass 绿、Water 蓝、Ice 青）；在 Y0+83 整宽圆角路面条：左色点 + `路面 沙地 · 松软`（松软/硬实按 bLoose），右 `6315 米  >>  岩石`（**≤120m 金色脉冲**提示前方路面变化，实测 tarmac 起段 “173 米 >> 沙地” 金色显示）；弯道/直道特征行追加 ` · 坡顶` ` · 颠簸` ` · 陡上坡` 等后缀（弯最多 2 个、直道最多 1 个，按 `FlagLocKey` 优先级）；分割线、THEN 胶囊顺延下移 28px。**纯 Canvas 无贴图**，沿用现有玻璃卡风格。
+- **本地化（`FuelLocTable.h`）**：新增 16 条路面词条（SURFACE 路面 / SURF UNKNOWN..GRASS 未知路面·柏油·砾石·沙地·泥地·盐壳·碎石·岩石·雪地·冰面·涉水·草地）+ 14 条特征词条（FLAG CREST 坡顶 / JUMP 跳坡 / DIP 凹谷 / BUMPS 颠簸 / STEEP UP 陡上坡 / STEEP DOWN 陡下坡 / LOOSE 松软 / NARROWS 变窄 / DONT CUT 勿切弯 / CAUTION 注意 / BRAKE 刹车 / BRIDGE 桥 / WATER 涉水 / TUNNEL 隧道）+ `%d m  >>  %s`→`%d 米  >>  %s`；预留项词条已入表，检测器接入后 HUD 自动显示中文。
+- **QA 日志**：`[P45QA] PaceTerrain event=0 runs=83 len: tarmac=6328 gravel=11372 sand=11394 mud=4864 salt=9572 rubble=2274 rock=6306 snow=0 | crest=72 jump=1 dip=58 bumps=149 steepUp=84 steepDown=80 maxKappa4=0.0064 maxKappa8=0.0021 | notesWithFlags=125`；`[P44QA] Nav` 行追加 `| surf=SURF MUD loose=1 nxt=SURF SALT@1467 fl=3c`（路面/松软/下一路面变化/特征位十六进制）。
+- **实拍验证（4 个赛段各 9 张 1920×1080）**：
+  - `Screenshots/QA_p45nav/`（`-NavStage=1` 沙丘 SS2）：`路面 沙地 · 松软 | 6315 米 >> 岩石` + `直道分段 340 米 · 颠簸` / `· 坡顶`；
+  - `Screenshots/QA_p45salt/`（`-NavStage=5` 盐盆 SS6）：`路面 盐壳 | 8444 米 >> 砾石` + `· 陡上坡`；
+  - `Screenshots/QA_p45gravel/`（`-NavStage=8` 碎石 SS9）：`路面 砾石 · 松软 | 227 米 >> 碎石` + `· 坡顶` / `· 颠簸`（首版“砾石>>砾石”问题在此发现并修）；
+  - `Screenshots/QA_p45tarmac/`（`-NavStage=0` SS1 起段）：`路面 柏油 | 173 米 >> 沙地`（金色脉冲）+ 弯道卡 `左 3 / 长弯`；
+  - `Screenshots/QA_p45final/`（`-NavStage=4` SS5 龟裂泥地，定稿）：`路面 泥地 · 松软 | 3837 米 >> 盐壳` + `直道分段 382 米 · 坡顶` + `接着 右3 3261米 / 左6 3737米 / 右2 4245米`，日志 `surf=SURF MUD loose=1 nxt=SURF SALT@1467 fl=3c`。拼图 `.tmp/ref/p45*_sheet.jpg`、`p45*_panel0..3.jpg`。
+- 验证：`build.ps1` Result: Succeeded（共 5 轮：首编译 + 阈值/诊断 3 轮 + 路面变化修正 1 轮）；4 次 nav QA `NavTest done shots=9`，无 Error/Fatal。

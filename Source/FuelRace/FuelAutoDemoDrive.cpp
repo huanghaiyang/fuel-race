@@ -966,17 +966,21 @@ void AFuelGameMode::AutoDemoNav(float Dt)
 			if (Q.CurIndex >= 0)
 			{
 				const FFuelPaceNote& N0 = PR->Notes[Q.CurIndex];
-				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=%s dist=%.0f in=%d mod=%d up1=%s:%.0f up2=%s:%.0f up3=%s:%.0f spd=%.0f"),
+				// P45：日志追加 路面类型 / 是否松软 / 下一次路面变化(类型@距离) / 当前路书项地形特征位
+				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=%s dist=%.0f in=%d mod=%d up1=%s:%.0f up2=%s:%.0f up3=%s:%.0f spd=%.0f | surf=%s loose=%d nxt=%s@%.0f fl=%x"),
 					AutoPhaseTime, Copilot.ProgressM, PR->LengthM, Copilot.LateralM,
 					*NoteTag(N0), Q.CurDistM, Q.bInCorner ? 1 : 0, (int32)N0.Modifier,
 					Q.Count > 0 ? *NoteTag(PR->Notes[Q.UpIndex[0]]) : TEXT("-"), Q.Count > 0 ? Q.UpDistM[0] : 0.f,
 					Q.Count > 1 ? *NoteTag(PR->Notes[Q.UpIndex[1]]) : TEXT("-"), Q.Count > 1 ? Q.UpDistM[1] : 0.f,
 					Q.Count > 2 ? *NoteTag(PR->Notes[Q.UpIndex[2]]) : TEXT("-"), Q.Count > 2 ? Q.UpDistM[2] : 0.f,
-					Player->GetForwardSpeed());
+					Player->GetForwardSpeed(),
+					FFuelCopilot::SurfaceLocKey(Q.Surface), Q.bSurfaceLoose ? 1 : 0,
+					FFuelCopilot::SurfaceLocKey(Q.NextSurface), Q.NextSurfaceDistM, (uint32)N0.Flags);
 			}
 			else
 			{
-				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=none done=%d spd=%.0f"), AutoPhaseTime, Copilot.ProgressM, PR->LengthM, Copilot.LateralM, Q.bRouteDone ? 1 : 0, Player->GetForwardSpeed());
+				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=none done=%d spd=%.0f | surf=%s loose=%d nxt=%s@%.0f"), AutoPhaseTime, Copilot.ProgressM, PR->LengthM, Copilot.LateralM, Q.bRouteDone ? 1 : 0, Player->GetForwardSpeed(),
+					FFuelCopilot::SurfaceLocKey(Q.Surface), Q.bSurfaceLoose ? 1 : 0, FFuelCopilot::SurfaceLocKey(Q.NextSurface), Q.NextSurfaceDistM);
 			}
 		}
 	}
