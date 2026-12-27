@@ -814,3 +814,13 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - p34k：无风时上升速度上限 60→170cm/s（风速满时 300）、`CloudInvTop 1/240→1/290`、主团 StartSz 60..105→End×2.0..2.8、`Rate 130+230..→150+250..`、`SunColor (0.94,0.56,0.25)→(0.98,0.59,0.25)`、BaseColor 混暖白 `(1.0,0.93,0.86)@0.40→(1.0,0.90,0.80)@0.35`。云团变高变金，但出现个别 ~4m 的“米色穹顶”大团盖住画面。
 - p34l：`UpdatePuffPool` 尘烟单团尺寸上限 300cm；主团 StartSz 58..94、End×1.7..2.3（1.0~2.8m）。穹顶消失，云团贴后轮翻卷、顶部奶金/底部深赭。实拍：`Screenshots/QA_p34l/`、`.tmp/ref/p34l_sheet.jpg`、`.tmp/ref/p34l_dust1.jpg`。
 - 与参考图仍存差距（如实记录）：参考图云体更高（约 2 倍轮径）、有细碎絮状与颗粒细节、逆光金色更浓；当前正午晴天实拍偏“土黄南瓜瓣”，颗粒/细絮偏少，车辙印痕绘制在烟团之上（半透明后绘）。
+
+### 追加迭代 p34m–p34w（同日：广告牌化 + 向后甩出动量 + 落地抓地 + 缩小烟团）
+- p34m–p34p（材质与贴图）：`T_PuffNoiseA` 重做 1024² RGBA 絮状 sprite（A=花椰菜状轮廓、RGB=内嵌细节并烘焙“顶亮 1.12→底暗 0.70”受光衰减）；`M_SoftPuffBall` 广告牌光照改为高度梯度主导 `nl=saturate(h*1.15-0.28+(ta.R-0.62)*0.62+(D-0.5)*0.12)`、`lit=smoothstep(nl)^1.22`，`Tone=lerp(ShadeColor,SunColor,lit)`；构建脚本 `Tools/build_puff_noise_textures.py`、`Tools/build_puffball_material.py`（材质需 `-AllowCommandletRendering` 才真编译）。
+- p34q：`DustPuffISM` 网格 Sphere→Plane 做成相机朝向广告牌（`UpdatePuffPool` 里 `LastCamPos-P.Pos` 求 quaternion、`MakeFromZX` 保世界朝上、随机 Roll±0.4、缓慢自转），Sphere 气泡/蘑菇轮廓消失。
+- p34r–p34t：配色改由 `FuelWorldWheelSpray.cpp` 每帧写入：`BaseColor=地面主色×0.95×Day×Storm（混 35% 暖白）`、`SunColor=(1.00,0.66,0.36)*SunL`、`ShadeColor=(0.100,0.045,0.018)*ShadeL`、`CloudInvTop=1/340`、`CloudBaseZ=相机脚下地形高`；砾石 Tint 调暗 `(0.72,0.60,0.45)`；云体上升上限 `Lerp(320,470)`、上抛 240..800、主团 Life `Lerp(0.95,1.55,S)`。
+- p34u（用户：“沙子与烟尘要从车轮向后甩出，有动量/加速度/衰减”）：`UpdateWheelDustTrails` 的 Carry 由 `Vcm*0.95..1.01` 改为 `Vcm*0.30..0.55 + Wind*0.25`，初速加 `BackDir*BackSpd`（BackSpd=车速×0.30..0.62 + 90..300，绕正后 ±(10°+12°·Slip) 扇散）+ 侧向 + 上抛；`UpdatePuffPool` 尘烟分支加“加力段” Age<0.09s `Vel += (Vel/|Vel|)*1400*Dt`，之后 `Vel*=exp(-1.45Dt)`、`Carry*=exp(-0.10Dt)`、浮力、无风上限 clamp、贴地 `FloorZ=Size*0.38`。
+- p34u（落地侧打滑修复）：`FuelVehicle.h` 新增 `LandingTractionT`；`FuelVehiclePhysics.cpp::Tick` 空中>0.12s 重新接地置 0.65s；`SimulateStep` 中 `FzGrip=LandingTractionT>0 ? max(Fz, mass*g*0.42) : Fz`，且落地窗口内对水平侧向分量乘 `exp(-6*Dt)`；`FuelVehicleControl.cpp::Reset` 清零。
+- p34v（用户：“烟团贴图太大”）：`FuelWorldParticles.cpp` SizeM 乘数 1.75→1.15、三档 StartSz 9..20/15..36/40..68、单团上限 300、Rate ×1.65、DustCount 1400→2400；噪声 fbm 格数 4/8/14→5/11/18。实拍云变细但稀疏发淡（覆盖率仅剩 p34u 的 ~72%）。
+- p34w：SizeM 1.15→1.38、Rate 再 +12%（460+720S+420Slip+400Pow）、单帧上限 20→26。实拍（`Screenshots/QA_p34w/`、`.tmp/ref/p34w_sheet.jpg`、`p34w_dust1.jpg`、`p34w_compare.jpg`）：细碎花椰菜颗粒 + 浓密暖金云墙并存，向后甩出轨迹清楚。
+- 验证：`build.ps1` Result: Succeeded；`puffmat_p34v.log` `Success - 0 error(s)`；QA `shots=10`（chase1..4 + rear1..6，1920×1080）。

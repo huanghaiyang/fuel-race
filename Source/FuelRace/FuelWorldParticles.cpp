@@ -133,8 +133,8 @@ void AFuelWorld::BuildPuffPools()
 		return ISM;
 	};
 
-	// ── 池容量：尘烟 1400 个（P34 放大加密体积云：更大的烟团 + 更长寿命需要更多槽位）、信号弹烟雾 144 个 ──
-	const int32 DustCount = 1400, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
+	// ── 池容量：尘烟 2400 个（P34v：烟团缩小 + 发射加密 ×1.65 → 需要更多槽位撑住同样的云墙体积）、信号弹烟雾 144 个 ──
+	const int32 DustCount = 2400, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
 	// P19: 384 -> 512 -> 640 so the denser roostertail plume + gravel impact puffs never starve each other
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
 	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
@@ -391,8 +391,8 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		const float T = P.Age / P.Life;
 		// ── P34 尺寸曲线：1-(1-T)^1.9，出生后迅速膨大再趋缓（云团主体快速成形，尾段缓慢摊开）──
 		const float Grow = 1.f - FMath::Pow(1.f - T, 1.9f);
-		// ── P34s 单团尺寸上限 520→460cm（主团上限随级配缩小，避免大圆球排排站）──
-		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 460.f);
+		// ── P34v 单团尺寸上限 460→300cm（烟团整体缩小的一环，避免任一团长成盖屏的大糊团）──
+		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 300.f);
 		// ── P34u 贴地约束：尘烟牌中心不低于“地形高 + 0.38×尺寸”（原 0.30），广告牌底部不再插进地面切出“平贴地的深色块” ──
 		if (bDustPool)
 		{
@@ -497,8 +497,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float CarK = (V->IsAIDriven() ? 0.7f : 1.f) * Inten;
 		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
 		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
-		// ── P34n 三层发射速率（粒子/秒）：烟尘继续加密（云墙要连成一片，不能看出来是一颗颗独立烟球）──
-		const float Rate = (240.f + 380.f * SpeedF + 230.f * SlipF + 220.f * PowF) * CarK;
+		// ── P34v/P34w 更小更密的烟团（“烟团贴图太大”）：单团缩到 p34u 的 ~79%（SizeM ×1.75→1.38），发射速率提到 ×1.85（再 +12%），
+//    颗粒更细碎、贴图细节不再被放大成一片糊，同时覆盖率与 p34u 持平保持云墙浓密 ──
+		const float Rate = (460.f + 720.f * SpeedF + 420.f * SlipF + 400.f * PowF) * CarK;
 		const float GritRate = (16.f + 58.f * SpeedF + 30.f * SlipF + 42.f * PowF) * CarK;
 		const float GrainRate = (70.f + 320.f * SpeedF + 130.f * SlipF + 130.f * PowF) * CarK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, Inten, SizeK });
@@ -556,7 +557,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	// ── P27 车辆单独画质档位：缩放全部车轮特效发射预算（LOW 0.5× .. ULTRA 1.25×）──
 	const float VehFx = FFuelGraphics::GetVehicleFxScale();
 	// ── P34 单帧上限抬到 20×VehFx：高帧率下也要喂饱更大更密的体积尘云 ──
-	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 20.f * VehFx); // cap the burst after a long frame hitch
+	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 26.f * VehFx); // cap the burst after a long frame hitch (P34w: 20→26 适配更高发射速率)
 	// ── 第 1 层：柔边伪体积尘烟团（每次累加器 ≥1 发射一个）──
 	while (WheelDustAccum >= 1.f)
 	{
@@ -572,21 +573,17 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const FVector FwdCm = V->GetForward2D() * 100.f;
 		const FVector Right2D = V->GetRight2D();
 		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
-		// ── P34e 尺寸（云团改为紧跟车尾，不再靠超大尺寸补偿可见性）：起始直径 0.6..1.1m × 地表/速度/侧滑系数（SS2 高速约 0.9~1.6m），
-		//    终态再膨大 1.9..2.7 倍 → 1.7~4.2m 的翻滚云团错落叠在车尾，形成贴车的浓密体积云尾巴 ──
-		// ── P34q：改为广告牌后 sprite 实体只占贴图中间约 55%（球体时圆心填满整个轮廓），整体尺寸 ×1.75 保持屏幕上的云团体量 ──
-		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.75f;
-		// ── P34n 三级拼装花椰菜云：主团 0.62..1.04m（体积主体）+ 小花椰菜团 0.18..0.46m（44%）+ 细絮团 0.11..0.24m（16%）
-		//    P34n：主团更大、侧向扇散收窄、抖动减小 → 烟团彼此重叠连成一片浓密云墙，而不是散开成一颗颗“空壳”──
-		// ── P34t 级配回调：细絮团 20%（<0.20）+ 小花椰菜团 48%（<0.68）+ 主团 32%（P34s 24/52/24 时云柱偏细偏高）──
+		// ── P34w：p34v 缩到 1.15 后云墙变稀变淡（覆盖率只剩 p34u 的 72%）→ 尺寸回调到 1.38 并再加密 12%，找回浓密云墙同时保留细碎颗粒 ──
+		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.38f;
+		// ── P34v 三级拼装：细絮团 26%（<0.26）+ 小花椰菜团 48%（<0.74）+ 主团 26%，各档尺寸同比缩小 ~27% ──
 		const float TierR = FMath::FRand();
-		const bool bTiny = TierR < 0.20f;
-		const bool bFloret = !bTiny && TierR < 0.68f;
+		const bool bTiny = TierR < 0.26f;
+		const bool bFloret = !bTiny && TierR < 0.74f;
 		float StartSz, EndSz, Life, Lift, SideFanAmp, SideOff, JitR;
 		if (bTiny)
 		{
-			StartSz = FMath::FRandRange(11.f, 24.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.6f, 2.3f);
+			StartSz = FMath::FRandRange(9.f, 20.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.5f, 2.0f);
 			Life = FMath::Lerp(0.36f, 0.62f, SpeedF) * FMath::FRandRange(0.80f, 1.20f);
 			Lift = FMath::FRandRange(15.f, 190.f) + StartSz * 0.42f;
 			SideFanAmp = 85.f + 130.f * SlipF;
@@ -595,8 +592,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		}
 		else if (bFloret)
 		{
-			StartSz = FMath::FRandRange(18.f, 46.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.7f, 2.3f);
+			StartSz = FMath::FRandRange(15.f, 36.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.55f, 2.0f);
 			Life = FMath::Lerp(0.46f, 0.80f, SpeedF) * FMath::FRandRange(0.80f, 1.20f);
 			Lift = FMath::FRandRange(20.f, 170.f) + StartSz * 0.42f;
 			SideFanAmp = 70.f + 120.f * SlipF;
@@ -605,8 +602,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		}
 		else
 		{
-			StartSz = FMath::FRandRange(54.f, 88.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.8f, 2.35f);
+			StartSz = FMath::FRandRange(40.f, 68.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.6f, 2.05f);
 			Life = FMath::Lerp(0.95f, 1.55f, SpeedF) * FMath::FRandRange(0.80f, 1.15f);
 			Lift = StartSz * 0.42f * FMath::FRandRange(0.92f, 1.12f);
 			SideFanAmp = 55.f + 80.f * SlipF;
