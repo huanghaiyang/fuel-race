@@ -96,6 +96,8 @@ private:
 	void DrawPause(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawResults(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float Size, bool bFreeRide);
+	// P44 领航系统路书面板（顶部居中；TopY 为卡片顶部 Y：比赛 138（用时卡下方）、自由驾驶 32）
+	void DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float TopY);
 	void DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM);

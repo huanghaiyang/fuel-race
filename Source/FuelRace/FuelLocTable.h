@@ -528,5 +528,24 @@ namespace FuelLocData
 		{ TEXT("DUSK"), TEXT("黄昏") },
 		{ TEXT("STANDARD"), TEXT("标准") },
 		{ TEXT("STRONG"), TEXT("强") },
+		// ---------------------------------------------------------------- P44 co-driver / pace notes（领航员路书）
+		{ TEXT("CO-DRIVER // PACE NOTES"), TEXT("领航员 // 路书") },
+		{ TEXT("LEFT %d"), TEXT("左 %d") },
+		{ TEXT("RIGHT %d"), TEXT("右 %d") },
+		{ TEXT("STRAIGHT"), TEXT("直道") },
+		{ TEXT("OPEN ROAD  //  FLAT OUT"), TEXT("全油门直道") },
+		{ TEXT("NOW"), TEXT("进弯") },
+		{ TEXT("SHORT"), TEXT("短弯") },
+		{ TEXT("LONG"), TEXT("长弯") },
+		{ TEXT("TIGHTENS"), TEXT("收紧") },
+		{ TEXT("OPENS"), TEXT("放开") },
+		{ TEXT("%d° TURN"), TEXT("%d° 转角") },
+		{ TEXT("THEN"), TEXT("接着") },
+		{ TEXT("R%d  %d m"), TEXT("右%d  %d 米") },
+		{ TEXT("L%d  %d m"), TEXT("左%d  %d 米") },
+		// P44b 直道分段项词条：副标题 "直道分段 xxx 米" 与后续胶囊 "直道 xxx 米"
+		{ TEXT("STRAIGHT SPLIT  %d m"), TEXT("直道分段  %d 米") },
+		{ TEXT("STRAIGHT  %d m"), TEXT("直道  %d 米") },
+		{ TEXT("%d m"), TEXT("%d 米") },
 	};
 }

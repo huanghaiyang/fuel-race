@@ -128,6 +128,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("fhprobe")) AutoMode = 22; // P21 hollow-scatter close-up probe (FH rock / plant albedo calibration)
 		else if (ModeStr == TEXT("cel")) AutoMode = 23; // P27 celestial QA: free camera aimed at sun / moon + facing-sun vignette
 		else if (ModeStr == TEXT("tree")) AutoMode = 26; // P43: uprootable tree / woody plant collision + knock QA
+		else if (ModeStr == TEXT("nav")) AutoMode = 27; // P44: co-driver pace-note HUD QA (Sinai stage autopilot drive + shots)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

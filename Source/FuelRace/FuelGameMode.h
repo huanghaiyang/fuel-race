@@ -43,6 +43,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "FuelTypes.h"
 #include "FuelGamepad.h"
+#include "FuelCopilot.h"
 #include "FuelGameMode.generated.h"
 
 class AFuelVehicle;
@@ -137,6 +138,8 @@ public:
 	float WrongWayTime = 0.f;
 	int32 FreeRideCaches = 0;
 	int32 FreeRideWeatherIdx = 0;
+	// P44 领航系统运行时状态（玩家沿路线的进度/游标/横向偏移）：HUD 绘制领航面板时每帧推进（见 FuelCopilot.h）
+	FFuelCopilotState Copilot;
 	// Last weather the HUD/banner announced (auto weather shifts from the 24h timetable show a front-arrival banner).
 	// ── 上一次横幅播报过的天气：24 小时天气表自动切变时据此触发“锋面到达”横幅 ──
 	EFuelWeather LastAnnouncedWeather = EFuelWeather::Clear;
@@ -402,6 +405,8 @@ private:
 	void AutoDemoHit(float Dt);
 // P43: 撞树/木质物 QA 巡游（AutoMode 26）：找一棵直立的可撞断树/木质物，45m 冲刺撞击并验证 TreeUprooted 触发 + 截图
 void AutoDemoTree(float Dt);
+	// P44: 领航系统 QA 巡游（AutoMode 27）：传送到西奈某赛段（-NavStage/-NavAtM）自动驾驶，周期截图并打印路书状态日志
+	void AutoDemoNav(float Dt);
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

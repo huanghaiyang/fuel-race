@@ -45,6 +45,71 @@
 #include "Rendering/SlateRenderer.h"
 #include "Misc/Paths.h"
 #include "FuelHudInternal.h"
+#include "FuelCopilot.h"
+
+// ============================================================================
+// P44 领航系统（路书）HUD 辅助：强度配色 + 弯道箭头图标（供小地图标记与 DrawCopilotPanel 共用）
+// ============================================================================
+// 辅助函数：CopilotSevColor —— 路书强度 1..6 对应的提示色：1-2 青(高速弯)、3 金、4 橙、5-6 红(发夹弯)
+static FLinearColor CopilotSevColor(int32 Sev)
+{
+	if (Sev <= 2) return HC::Cyan;
+	if (Sev == 3) return HC::Gold;
+	if (Sev == 4) return HC::Orange;
+	return HC::Red;
+}
+
+// ----------------------------------------------------------------------------
+// 辅助函数：DrawPaceTurnArrow —— 画弯道箭头图标（方向 + 弯折幅度）：
+//   参数：cx 竖直导入线 X，yBase 箭头底部起点 Y，R 转弯圆弧半径，Dir=+1 右弯 / -1 左弯 / 0 直行，
+//         SweepDeg 弯折扫掠角（°），Col 颜色，Thick 线宽；
+//   几何：先沿竖直线从 (cx,yBase) 向上到 (cx,Cy0)，再沿圆弧 P(a)=(cx+Dir*R*(1-cos a), Cy0-R*sin a)
+//         扫过 SweepDeg；圆弧末端切线 T=(Dir*sin a, -cos a)，沿切线画三角箭头；起点画小圆点。
+// ----------------------------------------------------------------------------
+static void DrawPaceTurnArrow(const FFuelHudPainter& P, float cx, float yBase, float R, int32 Dir, float SweepDeg, const FLinearColor& Col, float Thick)
+{
+	if (Dir == 0)
+	{
+		// 直行箭头：竖直粗线 + 顶部三角箭头
+		const float TipY = yBase - R * 2.f - 6.f;
+		P.Line(cx, yBase, cx, TipY + 9.f, Col, Thick);
+		TArray<FVector2D> Head;
+		Head.Add(FVector2D(cx, TipY));
+		Head.Add(FVector2D(cx + 8.5f, TipY + 13.f));
+		Head.Add(FVector2D(cx - 8.5f, TipY + 13.f));
+		P.Poly(Head, Col);
+		P.Disc(cx, yBase, Thick * 0.62f, Col, 10);
+		return;
+	}
+	const float Cy0 = yBase - 6.f;
+	const float Sweep = FMath::DegreesToRadians(FMath::Clamp(SweepDeg, 14.f, 168.f));
+	TArray<FVector2D> Pts;
+	const int32 Segs = 22;
+	Pts.Reserve(Segs + 2);
+	Pts.Add(FVector2D(cx, yBase));
+	Pts.Add(FVector2D(cx, Cy0));
+	for (int32 i = 1; i <= Segs; ++i)
+	{
+		const float A = Sweep * (float)i / (float)Segs;
+		Pts.Add(FVector2D(cx + Dir * R * (1.f - FMath::Cos(A)), Cy0 - R * FMath::Sin(A)));
+	}
+	for (int32 i = 1; i < Pts.Num(); ++i)
+	{
+		P.Line(Pts[i - 1].X, Pts[i - 1].Y, Pts[i].X, Pts[i].Y, Col, Thick);
+	}
+	// 末端箭头（沿切线朝前）
+	const FVector2D E = Pts.Last();
+	const FVector2D Tg(Dir * FMath::Sin(Sweep), -FMath::Cos(Sweep));
+	const FVector2D Nr(-Tg.Y, Tg.X);
+	const float Hd = FMath::Max(7.5f, R * 0.42f);
+	const float Hw = FMath::Max(5.0f, R * 0.27f);
+	TArray<FVector2D> Head;
+	Head.Add(E + Tg * (Hd * 1.25f));
+	Head.Add(E - Tg * 1.5f + Nr * Hw);
+	Head.Add(E - Tg * 1.5f - Nr * Hw);
+	P.Poly(Head, Col);
+	P.Disc(cx, yBase, Thick * 0.62f, Col, 10);
+}
 
 // ----------------------------------------------------------------------------
 // 函数：DrawMinimap —— 绘制小地图玻璃卡（详见文件头说明）：
@@ -187,6 +252,28 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 		const FVector2D S2 = MP(FFuelTracks::ControlPosCm(GM->SelectedEvent, 0));
 		P.Diamond(S2.X, S2.Y, 6.5f, WithA(HC::Ink, 0.9f));
 		P.Diamond(S2.X, S2.Y, 4.4f, HC::Paper);
+
+		// ── P44 领航：小地图上标出下一个目标弯（弯心位置：强度色脉冲环 + 光晕 + 纸白菱形）──
+		if (GM->Copilot.bValid)
+		{
+			if (const FFuelPaceRoute* PR = FFuelCopilot::GetRoute(GM->SelectedEvent))
+			{
+				FFuelPaceQuery Qm;
+				FFuelCopilot::Query(*PR, GM->Copilot.ProgressM, Qm);
+				// P44b：仅当前项为弯道时标记弯心（直道分段项没有具体弯心，不画）；标记用该弯最强点 ApexM
+				if (Qm.CurIndex >= 0 && PR->Notes.IsValidIndex(Qm.CurIndex) && !PR->Notes[Qm.CurIndex].bStraight && PR->PtsM.Num() > 0)
+				{
+					const FFuelPaceNote& Nt = PR->Notes[Qm.CurIndex];
+					const int32 ApexIdx = FMath::Clamp(FMath::RoundToInt(Nt.ApexM / FMath::Max(0.01f, PR->StepM)), 0, PR->PtsM.Num() - 1);
+					const FVector2D Ap = MP(FVector(PR->PtsM[ApexIdx].X * 100.f, PR->PtsM[ApexIdx].Y * 100.f, 0.f));
+					const FLinearColor Cc = CopilotSevColor(Nt.Severity);
+					const float PulseN = 0.5f + 0.5f * FMath::Sin((float)FPlatformTime::Seconds() * 5.5f);
+					P.Glow(Ap.X, Ap.Y, 11.f + PulseN * 3.f, Cc, 0.55f);
+					P.Ring(Ap.X, Ap.Y, 7.f + PulseN * 3.f, WithA(Cc, 0.92f), 1.8f, 18);
+					P.Diamond(Ap.X, Ap.Y, 3.4f, HC::Paper);
+				}
+			}
+		}
 	}
 
 	// player arrow
@@ -217,6 +304,159 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	// compass
 	P.Diamond(X + Size - 24.f, Y + 29.f, 3.4f, WithA(HC::Paper, 0.55f));
 	P.Text(FFuelLoc::T(TEXT("N")), X + Size - 24.f, Y + 36.f, 11.f, WithA(HC::Paper, 0.62f), 4, 1, 1.f, 0.5f);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：DrawCopilotPanel —— P44 领航系统（Co-driver / Pace Notes）路书面板，顶部居中玻璃卡（464×108）：
+//   1) 先用玩家位置推进 FFuelCopilotState（FFuelCopilot::Update），再按进度查询路书（FFuelCopilot::Query）；
+//      仅在倒计时/比赛/自由驾驶流程工作；未定位或横向偏离路线 >90m（自由驾驶离开赛道）时隐藏；
+//   2) 标题行：左 "领航员 // 路书"、右 路线进度 "x.x / y.y km"；
+//   3) 左侧转向箭头图标：弯道按方向镜像、扫掠角随强度 1..6 从 42° 增至 168°、颜色按强度（青/金/橙/红），
+//      距弯越近背后脉冲光晕越亮；直道项/无路书时为青色直行箭头；
+//   4) 中部：弯道 = 大字方向+强度（"左 4"/"LEFT 4"）+ 特征行（短弯/长弯 · 收紧/放开，皆无时显示总转角）；
+//      直道项 = "直道" + "直道分段 xxx 米"；无路书 = "直道" + "全油门直道"；
+//   5) 右侧：距目标点剩余距离（弯道项=弯入口，直道项=直道终点即下一弯入口；≥100m 取整到 5m，
+//      弯中或距弯入口 <10m 改为脉冲 "进弯/NOW"，≤40m 数字染强度色）；已无路书时显示 "终点" + 剩余米数；
+//   6) 底部（细分割线下方）："接着" + 最多 3 个后续路书项胶囊（强度色圆点 + "右3  180 米" 或 "直道  360 米"）。
+// ----------------------------------------------------------------------------
+void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float TopY)
+{
+	AFuelVehicle* Pl = GM ? GM->Player : nullptr;
+	if (!Pl || !GM->World) return;
+	// 仅倒计时 / 比赛中 / 自由驾驶时更新与显示（菜单、暂停、结算不显示）
+	if (GM->Flow != EFuelFlow::Racing && GM->Flow != EFuelFlow::Countdown && GM->Flow != EFuelFlow::FreeRide) return;
+	FFuelCopilot::Update(GM->SelectedEvent, Pl->GetActorLocation(), GM->Copilot);
+	const FFuelPaceRoute* Rt = FFuelCopilot::GetRoute(GM->SelectedEvent);
+	if (!Rt || Rt->PtsM.Num() < 2) return;
+	if (!GM->Copilot.bValid || FMath::Abs(GM->Copilot.LateralM) > 90.f) return;
+
+	FFuelPaceQuery Q;
+	FFuelCopilot::Query(*Rt, GM->Copilot.ProgressM, Q);
+	const bool bHasNote = (Q.CurIndex >= 0 && Rt->Notes.IsValidIndex(Q.CurIndex));
+	const FFuelPaceNote* Nt = bHasNote ? &Rt->Notes[Q.CurIndex] : nullptr;
+	const bool bHasCorner = bHasNote && !Nt->bStraight;
+	const bool bStraightNow = bHasNote && Nt->bStraight;
+	const float Now = (float)FPlatformTime::Seconds();
+
+	// 颜色与箭头参数：弯道取强度色（1-2 青 / 3 金 / 4 橙 / 5-6 红）；直道项/无路书用青色直行
+	const FLinearColor SevCol = bHasCorner ? CopilotSevColor(Nt->Severity) : HC::Cyan;
+	const int32 Dir = bHasCorner ? (Nt->AngleDeg > 0.f ? 1 : -1) : 0;
+	const float SweepDeg = bHasCorner ? (16.f + 26.f * (float)Nt->Severity) : 0.f; // 1→42° … 6→172°（内部夹到 168°）
+
+	// ── 卡片外框（左侧强调条：弯道为强度色，直道为青色）──
+	const float W = 464.f, H = 108.f;
+	const float X0 = P.DW * 0.5f - W * 0.5f, Y0 = TopY;
+	P.GlassCard(X0, Y0, W, H, 20.f, 1.f, SevCol, 0.9f);
+
+	// ── 标题行：CO-DRIVER // PACE NOTES（左） + 路线进度 km（右）──
+	P.Text(Tracked(FFuelLoc::T(TEXT("CO-DRIVER // PACE NOTES"))), X0 + 24.f, Y0 + 10.f, 9.5f, WithA(HC::Paper, 0.50f), 6, 0, 0.f);
+	P.Text(FString::Printf(TEXT("%.1f / %.1f km"), GM->Copilot.ProgressM * 0.001f, Rt->LengthM * 0.001f), X0 + W - 24.f, Y0 + 10.f, 9.5f, WithA(HC::Paper, 0.42f), 6, 2, 0.f);
+
+	// ── 左侧转向箭头图标：接近弯道时背后出现强度色光晕 ──
+	const float IcX = X0 + 64.f;
+	const float IcBase = Y0 + 80.f;
+	const float Near = bHasCorner ? FMath::Clamp(1.f - Q.CurDistM / 140.f, 0.f, 1.f) : 0.f;
+	if (bHasCorner && Near > 0.05f)
+	{
+		P.Glow(IcX + Dir * 12.f, Y0 + 54.f, 30.f + 10.f * Near, SevCol, 0.10f + 0.22f * Near);
+	}
+	DrawPaceTurnArrow(P, IcX, IcBase, 21.f, Dir, SweepDeg, SevCol, 5.0f);
+
+	// 竖分隔线（图标列 | 文字列）
+	P.Tile(X0 + 122.f, Y0 + 28.f, 1.f, 46.f, WithA(HC::Paper, 0.12f));
+
+	// ── 中部：方向 + 强度 / 特征行 ──
+	const float TX = X0 + 140.f;
+	if (bHasCorner)
+	{
+		const FString Main = FFuelLoc::Tf(Nt->AngleDeg > 0.f ? TEXT("RIGHT %d") : TEXT("LEFT %d"), Nt->Severity);
+		P.Text(Main, TX, Y0 + 25.f, 31.f, HC::Paper, 4, 0, 2.f, 0.55f);
+		// 特征行：短/长弯 + 收紧/放开；二者皆无时显示总转角
+		TArray<FString> Mods;
+		if (Nt->bShort) Mods.Add(FFuelLoc::T(TEXT("SHORT")));
+		if (Nt->bLong) Mods.Add(FFuelLoc::T(TEXT("LONG")));
+		if (Nt->Modifier == 1) Mods.Add(FFuelLoc::T(TEXT("TIGHTENS")));
+		else if (Nt->Modifier == 2) Mods.Add(FFuelLoc::T(TEXT("OPENS")));
+		FString Sub;
+		if (Mods.Num() > 0)
+		{
+			Sub = Mods[0];
+			for (int32 k = 1; k < Mods.Num(); ++k) Sub += TEXT("  ·  ") + Mods[k];
+		}
+		else
+		{
+			Sub = FFuelLoc::Tf(TEXT("%d° TURN"), FMath::Max(1, FMath::RoundToInt(FMath::Abs(Nt->AngleDeg))));
+		}
+		P.Text(Sub, TX, Y0 + 63.f, 12.f, WithA(SevCol, 0.92f), 6, 0, 1.f, 0.45f);
+	}
+	else
+	{
+		// 直道项或无路书：直行大字 + 副标题（直道项显示该分段长度；无路书时为全油门直道）
+		P.Text(FFuelLoc::T(TEXT("STRAIGHT")), TX, Y0 + 25.f, 31.f, HC::Paper, 4, 0, 2.f, 0.55f);
+		const FString Sub = bStraightNow
+			? FFuelLoc::Tf(TEXT("STRAIGHT SPLIT  %d m"), FMath::Max(1, FMath::RoundToInt(Nt->LengthM)))
+			: FFuelLoc::T(TEXT("OPEN ROAD  //  FLAT OUT"));
+		P.Text(Sub, TX, Y0 + 63.f, 12.f, WithA(HC::Cyan, 0.88f), 6, 0, 1.f, 0.45f);
+	}
+
+	// ── 右侧：距目标点距离 / 脉冲 "进弯" / 终点剩余 ──
+	const float RX = X0 + W - 24.f;
+	if (bHasCorner || bStraightNow)
+	{
+		if (bHasCorner && (Q.bInCorner || Q.CurDistM < 10.f))
+		{
+			const float Pulse = 0.72f + 0.28f * FMath::Abs(FMath::Sin(Now * 9.f));
+			P.Text(FFuelLoc::T(TEXT("NOW")), RX, Y0 + 28.f, 34.f, WithA(SevCol, Pulse), 4, 2, 2.f, 0.55f);
+		}
+		else
+		{
+			const int32 Rounded = (Q.CurDistM >= 100.f) ? (FMath::RoundToInt(Q.CurDistM / 5.f) * 5) : FMath::RoundToInt(Q.CurDistM);
+			const FString NumStr = FString::FromInt(FMath::Max(1, Rounded));
+			const FString UnitStr = TEXT(" m");
+			const float WNum = P.TextW(NumStr, 40.f, 4);
+			const float WUnit = P.TextW(UnitStr, 16.f, 6);
+			const bool bHot = Q.CurDistM <= 40.f;
+			const float NX = RX - WNum - WUnit - 2.f;
+			P.Text(NumStr, NX, Y0 + 22.f, 40.f, bHot ? SevCol : HC::Paper, 4, 0, 2.f, 0.55f);
+			P.Text(UnitStr, NX + WNum + 2.f, Y0 + 48.f, 16.f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.45f);
+		}
+	}
+	else if (Q.bRouteDone)
+	{
+		const float Rem = FMath::Max(0.f, Rt->LengthM - GM->Copilot.ProgressM);
+		P.Text(FFuelLoc::T(TEXT("FINISH")), RX, Y0 + 30.f, 20.f, WithA(HC::Paper, 0.86f), 4, 2, 1.5f, 0.5f);
+		P.Text(FFuelLoc::Tf(TEXT("%d m"), FMath::RoundToInt(Rem)), RX, Y0 + 56.f, 15.f, WithA(HC::Cyan, 0.92f), 6, 2, 1.f, 0.45f);
+	}
+
+	// ── 底部：细分割线 + "接着" + 最多 3 个后续路书项胶囊（后续项均为弯道；直道分支保留以兼容旧数据）──
+	P.Tile(X0 + 20.f, Y0 + 85.f, W - 40.f, 1.f, WithA(HC::Paper, 0.10f));
+	P.Text(Tracked(FFuelLoc::T(TEXT("THEN"))), X0 + 24.f, Y0 + 92.f, 9.5f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
+	float ChipX = X0 + 76.f;
+	for (int32 k = 0; k < Q.Count && k < 3; ++k)
+	{
+		if (!Rt->Notes.IsValidIndex(Q.UpIndex[k])) continue;
+		const FFuelPaceNote& Un = Rt->Notes[Q.UpIndex[k]];
+		FString Str;
+		FLinearColor Cc;
+		if (Un.bStraight)
+		{
+			Str = FFuelLoc::Tf(TEXT("STRAIGHT  %d m"), FMath::RoundToInt(Q.UpDistM[k]));
+			Cc = HC::Cyan;
+		}
+		else
+		{
+			Str = (Un.AngleDeg > 0.f)
+				? FFuelLoc::Tf(TEXT("R%d  %d m"), Un.Severity, FMath::RoundToInt(Q.UpDistM[k]))
+				: FFuelLoc::Tf(TEXT("L%d  %d m"), Un.Severity, FMath::RoundToInt(Q.UpDistM[k]));
+			Cc = CopilotSevColor(Un.Severity);
+		}
+		const float TW = P.TextW(Str, 12.5f, 5) + 27.f;
+		P.RoundFill(ChipX, Y0 + 89.f, TW, 15.f, 7.5f, WithA(Cc, 0.22f), WithA(Cc, 0.10f), true);
+		P.Disc(ChipX + 10.f, Y0 + 96.5f, 3.0f, Cc, 12);
+		P.Text(Str, ChipX + 17.f, Y0 + 89.5f, 12.5f, WithA(HC::Paper, 0.86f), 5, 0, 1.f, 0.4f);
+		ChipX += TW + 8.f;
+		if (ChipX > X0 + W - 30.f) break;
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -562,6 +802,9 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.RoundFill(CX - 28.f, Y + CH - 1.6f, 56.f, 3.f, 1.5f, WithA(Accent, 0.30f), Accent, false);
 	}
 
+	// P44：中上领航路书面板（用时卡正下方 Y=138，随赛程实时更新当前弯/距离/后续弯）
+	DrawCopilotPanel(P, GM, 138.f);
+
 	// Weather chip top-right
 	// ── 右上天气卡 + 左下小地图（284×284）+ 右下速度表 + 底部按键图例（据 bUsingGamepad 显示 RT/LT/LS/A/X/Y/B/START 或 W/S/A/D/SPACE/SHIFT/C/R/ESC）──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent);
@@ -621,6 +864,9 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	if (!Pl || !GM->World) return;
 	const EFuelWeather Wx = GM->World->GetWeather();
 	const FLinearColor Accent = (Wx == EFuelWeather::Thunder || Wx == EFuelWeather::Blizzard) ? HC::Cyan : HC::Orange;
+
+	// P44：自由驾驶也显示领航路书面板（顶部居中 Y=32；偏离路线 >90m 时自动隐藏）
+	DrawCopilotPanel(P, GM, 32.f);
 
 	// top-left title cluster
 	// ── 左上标题区：强调色竖条 + 小标题 + OPEN WORLD 大字 + 当前区域与天气行 ──

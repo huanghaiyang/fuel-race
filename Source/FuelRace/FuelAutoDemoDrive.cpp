@@ -877,3 +877,126 @@ void AFuelGameMode::AutoDemoTree(float Dt)
 	AutoPhaseTime += Dt;
 	if (AutoPhaseTime >= 0.5f) ExitAutoDemo();
 }
+
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoNav（AutoMode=27 nav）—— P44 领航系统（路书 HUD）QA 巡游：
+//   Stage 0：StartEvent(0) 并启用自动驾驶；进入 Racing 后（AutoPhase 0）把玩家传送到 -NavStage 指定赛段
+//     （默认 1 = SS2 北沙海多弯段）段内 -NavAtM 米处（默认段长 30%），对齐门目标并给脚本油门；
+//   AutoPhase 1：翻转 >1.2s 或卡住 >2.6s 自动复位；每 0.5s 打印 [P44QA] Nav 日志（进度/横向偏移/当前路书项
+//     ——弯道为方向+强度 R4/L2，直道分段为 S 如 S362——距离/是否弯中/修饰/后续两项/车速）；
+//     每 5.5s 截一张 Nav_xx（最多 9 张）；-NavTime（默认 62s）后退出。
+//   P44b 修复：Phase 1 原先未累加 AutoPhaseTime，导致 -NavTime 超时永远不触发、日志 t 恒为 0。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoNav(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		StartEvent(0);
+		if (Player) Player->SetAutoPilot(true);
+		AutoStage = 1;
+		AutoStageTime = 0.f;
+		AutoPhase = 0;
+		AutoPhaseTime = 0.f;
+		AutoShotIdx = 0;
+		return;
+	}
+	if (Flow != EFuelFlow::Racing || !Player || !World) return;
+	AutoStageTime += Dt;
+
+	// Phase 0：传送到指定赛段内位置（默认 SS2 的 30% 处），对齐门目标并给脚本油门
+	if (AutoPhase == 0)
+	{
+		int32 Stage = 1;
+		FParse::Value(FCommandLine::Get(), TEXT("NavStage="), Stage);
+		Stage = FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1);
+		const float StageLenM = FMath::Max(1.f, World->SinaiStageLengthM(Stage));
+		float AtM = -1.f;
+		if (!FParse::Value(FCommandLine::Get(), TEXT("NavAtM="), AtM)) AtM = 0.30f * StageLenM;
+		AtM = FMath::Clamp(AtM, 20.f, FMath::Max(40.f, StageLenM - 80.f));
+		FVector Dir;
+		const FVector P = World->SinaiStagePointCm(Stage, FMath::Clamp(AtM / StageLenM, 0.01f, 0.97f), &Dir);
+		Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+		Player->ClearScriptedInput();
+		Player->SetFrozen(false);
+		Player->SetControlsEnabled(true);
+		Player->PlaceOnGround(P.X, P.Y, Dir, true);
+		Player->RaceSeq = Stage;
+		const int32 TargetGate = FFuelTracks::GateControl(0, Stage);
+		Player->SetTargetControl(TargetGate);
+		World->SetCheckpointMarker(SelectedEvent, TargetGate, true);
+		Player->SetAutoPilot(true);
+		Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+		// 触发路书构建并打印统计（[P44QA] PaceRoute）
+		const FFuelPaceRoute* PR0 = FFuelCopilot::GetRoute(0);
+		UE_LOG(LogTemp, Display, TEXT("[P44QA] NavStart stage=%d atM=%.0f notes=%d"), Stage, AtM, PR0 ? PR0->Notes.Num() : 0);
+		AutoPhase = 1;
+		AutoPhaseTime = 0.f;
+		AutoShotIdx = 0;
+		AutoDiagTimer = 0.f;
+		AutoPendingShotTimer = 0.f;
+		return;
+	}
+
+	// P44b：Phase 1 计时累加（日志时间戳与 -NavTime 超时退出都依赖它）
+	AutoPhaseTime += Dt;
+
+	// 自动复位（与 AutoDemoSinai 一致：翻转 >1.2s 或卡住 >2.6s 放回赛道）
+	if (Player->FlipTimer > 1.2f || Player->StuckTimer > 2.6f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[P44QA] Nav reset seq=%d flip=%.2f stuck=%.2f prog=%.0f"), Player->RaceSeq, Player->FlipTimer, Player->StuckTimer, Copilot.ProgressM);
+		Player->RecoverToTrack(true);
+		Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+		++Player->Resets;
+	}
+
+	// 每 0.5s 打印领航状态日志：弯道项输出 "R4"/"L2"，直道分段项输出 "S" + 该分段长度（如 S362）
+	AutoDiagTimer -= Dt;
+	if (AutoDiagTimer <= 0.f)
+	{
+		AutoDiagTimer = 0.5f;
+		if (const FFuelPaceRoute* PR = FFuelCopilot::GetRoute(SelectedEvent))
+		{
+			auto NoteTag = [](const FFuelPaceNote& N) -> FString
+			{
+				if (N.bStraight) return FString::Printf(TEXT("S%d"), FMath::RoundToInt(N.LengthM));
+				return FString::Printf(TEXT("%s%d"), N.AngleDeg > 0.f ? TEXT("R") : TEXT("L"), N.Severity);
+			};
+			FFuelPaceQuery Q;
+			FFuelCopilot::Query(*PR, Copilot.ProgressM, Q);
+			if (Q.CurIndex >= 0)
+			{
+				const FFuelPaceNote& N0 = PR->Notes[Q.CurIndex];
+				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=%s dist=%.0f in=%d mod=%d up1=%s:%.0f up2=%s:%.0f up3=%s:%.0f spd=%.0f"),
+					AutoPhaseTime, Copilot.ProgressM, PR->LengthM, Copilot.LateralM,
+					*NoteTag(N0), Q.CurDistM, Q.bInCorner ? 1 : 0, (int32)N0.Modifier,
+					Q.Count > 0 ? *NoteTag(PR->Notes[Q.UpIndex[0]]) : TEXT("-"), Q.Count > 0 ? Q.UpDistM[0] : 0.f,
+					Q.Count > 1 ? *NoteTag(PR->Notes[Q.UpIndex[1]]) : TEXT("-"), Q.Count > 1 ? Q.UpDistM[1] : 0.f,
+					Q.Count > 2 ? *NoteTag(PR->Notes[Q.UpIndex[2]]) : TEXT("-"), Q.Count > 2 ? Q.UpDistM[2] : 0.f,
+					Player->GetForwardSpeed());
+			}
+			else
+			{
+				UE_LOG(LogTemp, Display, TEXT("[P44QA] Nav t=%.1f prog=%.0f/%.0f lat=%.1f cur=none done=%d spd=%.0f"), AutoPhaseTime, Copilot.ProgressM, PR->LengthM, Copilot.LateralM, Q.bRouteDone ? 1 : 0, Player->GetForwardSpeed());
+			}
+		}
+	}
+
+	// 周期截图（每 5.5s 一张，最多 9 张）
+	AutoPendingShotTimer += Dt;
+	if (AutoPendingShotTimer >= 5.5f && AutoShotIdx < 9)
+	{
+		AutoPendingShotTimer = 0.f;
+		TakeShot(FString::Printf(TEXT("Nav_%02d"), AutoShotIdx));
+		++AutoShotIdx;
+	}
+
+	// 超时退出（默认 62s，可用 -NavTime= 覆盖）
+	float NavTime = 62.f;
+	FParse::Value(FCommandLine::Get(), TEXT("NavTime="), NavTime);
+	if (AutoPhaseTime >= NavTime)
+	{
+		Player->ClearScriptedInput();
+		UE_LOG(LogTemp, Display, TEXT("[P44QA] NavTest done shots=%d prog=%.0f seq=%d resets=%d"), AutoShotIdx, Copilot.ProgressM, Player->RaceSeq, Player->Resets);
+		ExitAutoDemo();
+	}
+}
