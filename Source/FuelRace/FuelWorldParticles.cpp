@@ -307,8 +307,8 @@ AFuelWorld::FPuff* AFuelWorld::SpawnDustPuff(const FVector& Pos, const FVector& 
 	P.SpinAxis = FVector(FMath::FRandRange(-0.7f, 0.7f), FMath::FRandRange(-0.7f, 0.7f), 1.f).GetSafeNormal();
 	P.SpinRate = FMath::FRandRange(-0.55f, 0.55f);
 	// P34s 广告牌椭团比例（宽 0.80..1.36 / 高 0.78..1.16）：拉长/压扁的团更容易和邻团咬合成片，而不是一个个圆球
-	// ── P34s 广告牌椭团比例（宽 0.80..1.36 / 高 0.78..1.16）：拉长/压扁的团更容易和邻团咬合成片，而不是一个个圆球 ──
-	const float AX = FMath::FRandRange(0.80f, 1.36f), AY = FMath::FRandRange(0.78f, 1.16f), AZ = FMath::FRandRange(0.82f, 1.02f);
+	// ── P42 更宽扁的椭团（宽 0.92..1.50 / 高 0.80..1.14）：整体横向铺开，减少“竖直麦束”感，团与团更容易横向咬合成云墙 ──
+	const float AX = FMath::FRandRange(0.92f, 1.50f), AY = FMath::FRandRange(0.80f, 1.14f), AZ = FMath::FRandRange(0.82f, 1.02f);
 	P.Aspect = FVector(AX, AY, AZ);
 	P.Seed = FMath::FRand();
 	return &P;
@@ -529,8 +529,8 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		const float T = P.Age / P.Life;
 		// ── P34 尺寸曲线：1-(1-T)^1.9，出生后迅速膨大再趋缓（云团主体快速成形，尾段缓慢摊开）──
 		const float Grow = 1.f - FMath::Pow(1.f - T, 1.9f);
-		// ── P34v/P35 单团尺寸上限 300cm（避免任一团长成盖屏的大糊团）──
-		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 300.f);
+		// ── P42 单团尺寸上限 330cm（P34v 300 → 330，云体更饱满，仍不至于单一团盖屏）──
+		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 330.f);
 		// ── P35 贴地约束：尘烟牌中心不低于“地形高 + 0.42×尺寸”（广告牌半高≈0.49×尺寸 → 底部微嵌入地面 0.07×尺寸，
 		//    读成尘云“压在地上漫开”而不是悬空；卷动轨道团在轨道下半圈会被压平沿地面滑行，像滚地尘浪）──
 		if (bDustPool)
@@ -766,8 +766,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float Side = (Wheel == 1 || Wheel == 3) ? 1.f : -1.f;
 		const float OutK = (Wheel >= 2) ? 1.0f : 0.62f;
 		const FVector OutDir = Right2D * Side;
-		// ── P35c 三层贴地翻滚尘云：单团基础倍率 1.30→1.45（贴地后云层变矮，体积需要更大单团补回来）──
-		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.45f;
+		// ── P42 单团基础倍率 1.45→1.52：整体云体放大 ~5%，云墙更饱满 ──
+		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.52f;
 		// ── P35 层配比：0..0.30 底层尘墙（贴地浓密暗核）/ 0.30..0.70 中层翻卷（轨道卷动）/ 0.70..1.0 顶层受光絮团（亮金云顶）──
 		//    （p35 首拍底层占比 42% 且过暗 → 整团读成一块深褐色平地；改为 30% 并把中层翻卷提到 40%、顶层 30%）
 		const float TierR = FMath::FRand();
@@ -789,7 +789,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			// ── 底层尘墙：大团、长命、低浮力 → 一出生就被涡街贴地气流（向后 200..500cm/s）沿地面拖走，形成浓密暗色尘墙 ──
 			StartSz = FMath::FRandRange(22.f, 40.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(2.0f, 2.6f);
-			Life = FMath::FRandRange(1.20f, 1.95f) * (0.85f + 0.30f * SpeedF);
+			Life = FMath::FRandRange(1.30f, 2.05f) * (0.85f + 0.30f * SpeedF);
 			// Lift 加 0..60cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
 			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 60.f);
 			UpLo = 10.f; UpHi = 70.f;
@@ -800,7 +800,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.30f, 0.48f);
 			BackMulA = 0.22f; BackMulB = 0.48f; BackAddA = 50.f; BackAddB = 180.f;
 			DriftSide = 70.f + 120.f * SlipF; DriftBack = 50.f;
-			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.02f; OpK = 1.15f; FlowTau = 0.42f; RimK = 0.35f;
+			// ── P42 底层压暗加厚：LitBias -0.02→-0.09、OpK 1.15→1.28、RimK 0.35→0.40 → 深赭色浓密尘墙基座（参考图暗部占比大）──
+			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.09f; OpK = 1.28f; FlowTau = 0.42f; RimK = 0.40f;
 		}
 		else if (Tier == 1)
 		{
@@ -818,7 +819,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.30f, 0.50f);
 			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 60.f; BackAddB = 220.f;
 			DriftSide = 70.f + 110.f * SlipF; DriftBack = 80.f;
-			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.02f; OpK = 1.00f; FlowTau = 0.30f; RimK = 0.80f;
+			// ── P42 中层不透明度略提（1.00→1.05），LitBias 回到中性 0.00，与底层暗核/顶层亮冠拉开层次 ──
+			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.00f; OpK = 1.05f; FlowTau = 0.30f; RimK = 0.80f;
 		}
 		else
 		{
@@ -827,7 +829,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			EndSz = StartSz * FMath::FRandRange(1.60f, 2.00f);
 			Life = FMath::FRandRange(0.65f, 1.10f) * (0.85f + 0.30f * SpeedF);
 			Lift = StartSz * 0.42f + 2.f;
-			UpLo = 500.f; UpHi = 1020.f;
+			UpLo = 560.f; UpHi = 1120.f;
 			OutLo = 170.f; OutHi = 400.f;  // P39 顶层受光絮团向外上方飞散
 			SideFanAmp = 85.f + 130.f * SlipF;
 			SideOff = FMath::FRandRange(-55.f, 55.f);
@@ -835,7 +837,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			CarryK = FMath::FRandRange(0.32f, 0.52f);
 			BackMulA = 0.28f; BackMulB = 0.60f; BackAddA = 90.f; BackAddB = 300.f;
 			DriftSide = 90.f + 130.f * SlipF; DriftBack = 60.f;
-			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.05f; OpK = 0.80f; FlowTau = 0.52f; RimK = 1.25f;
+			// ── P42 顶层受光云冠加强：LitBias 0.05→0.12、RimK 1.25→1.38、OpK 0.80→0.78 → 亮金云顶 + 更强逆光絮边 ──
+			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.12f; OpK = 0.78f; FlowTau = 0.52f; RimK = 1.38f;
 		}
 		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
 		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（尾流携带速度，0.22/s 衰减）；Drift 直接叠进初速度（贴地横向/后向铺展的甩出分量）──

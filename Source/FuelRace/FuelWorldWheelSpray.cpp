@@ -358,9 +358,9 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const FLinearColor Gn(FMath::Clamp(G.R / Lum, 0.f, 2.2f), FMath::Clamp(G.G / Lum, 0.f, 2.2f), FMath::Clamp(G.B / Lum, 0.f, 2.2f), 1.f);
 		const FLinearColor GnS(
-			FMath::Clamp(Gn.R + (Gn.R - 1.f) * 0.55f, 0.20f, 1.80f),
-			FMath::Clamp(Gn.G + (Gn.G - 1.f) * 0.55f, 0.20f, 1.80f),
-			FMath::Clamp(Gn.B + (Gn.B - 1.f) * 0.55f, 0.20f, 1.80f), 1.f);
+			FMath::Clamp(Gn.R + (Gn.R - 1.f) * 0.35f, 0.20f, 1.80f),
+			FMath::Clamp(Gn.G + (Gn.G - 1.f) * 0.35f, 0.20f, 1.80f),
+			FMath::Clamp(Gn.B + (Gn.B - 1.f) * 0.35f, 0.20f, 1.80f), 1.f);
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
 		const float L = Day * Storm;
@@ -373,18 +373,19 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
 		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.35f);
 		const FLinearColor SunC = FMath::Lerp(GnS, FLinearColor::White, 0.10f);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.47f * SunL, SunC.G * SunTint.G * 0.47f * SunL, SunC.B * SunTint.B * 0.47f * SunL, 1.f));
 		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
-		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.12f * ShadeL, ShdC.G * 0.12f * ShadeL, ShdC.B * 0.12f * ShadeL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
 		// P37 逆光透光絮边亮度倍率（材质内改为 sprite 薄边×细节撕裂×迎日窗口×RimK）：p36 的 0.10 是按旧“死代码”调的，
 		// 现在乘满后约 1.0×SunColor 形成暖金亮边；夜间压到 0.10 不自发光
-		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.55f, CurDayFactor));
+		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.50f, CurDayFactor));
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
 		// 云内高度梯度：云底 Z = 相机脚下地形高；p36 的 1/220 让中段直接跳到受光色（只剩黑/白两档）→ p36b 放缓到 1/340，
 		//   贴地尘墙深赭、1..2m 的中层翻卷处在暖金橙过渡带、2.5m+ 云顶暖金
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 340.f);
+		// ── P42 云体高度梯度跨度 340→400cm：整片云从底到顶的明暗过渡更细腻（减少一大块均匀亮黄、顶部不过早饱和）──
+	DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 400.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 
