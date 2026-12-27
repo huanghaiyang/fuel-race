@@ -376,12 +376,13 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		// vs 70), and with no wind the upward speed is capped while the puff still lingers low over the ground.
 		// ── P26 热浮力随风力：WindK = 风速/9m/s（0..1），加速度 8 + 62×WindK cm/s²（无风时几乎不上升）──
 		P.Vel.Z += (8.f + 62.f * WindK) * Dt;
-		// ── 微风/无风时钳制上升速度（0 风上限 60cm/s，随风力升到 250cm/s），烟团保持低矮贴近地面 ──
-		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(60.f, 250.f, WindK / 0.30f));
+		// ── 微风/无风时钳制上升速度（P34k：0 风上限 60→170cm/s，随风力升到 300；既保留“无风不扬太高”，又能堆出参考图那样约 2m 高、翻卷的浓密云团）──
+		if (WindK < 0.30f) P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(170.f, 300.f, WindK / 0.30f));
 		const float T = P.Age / P.Life;
 		// ── P34 尺寸曲线：1-(1-T)^1.9，出生后迅速膨大再趋缓（云团主体快速成形，尾段缓慢摊开）──
 		const float Grow = 1.f - FMath::Pow(1.f - T, 1.9f);
-		float Size = FMath::Lerp(P.StartSize, P.EndSize, Grow);
+		// ── P34l 单团尺寸上限 300cm：防止个别大团在车尾长成“米色穹顶/气泡”盖住整片画面（其余团 1.0..2.8m 错落叠成云体）──
+		float Size = FMath::Min(FMath::Lerp(P.StartSize, P.EndSize, Grow), 300.f);
 		// ── P34 贴地约束：尘烟球心不低于“地形高 + 0.30×尺寸”，云团底部贴着沙面铺开，不会被地形切出硬边椭圆 ──
 		if (bDustPool)
 		{
@@ -483,7 +484,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
 		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
 		// ── P34 三层发射速率（粒子/秒）：尘烟大幅加密成浓密体积云，砾石加密让土块沿云顶飞溅，沙粒条带压低保持克制 ──
-		const float Rate = (130.f + 230.f * SpeedF + 170.f * SlipF + 170.f * PowF) * CarK;
+		const float Rate = (150.f + 250.f * SpeedF + 180.f * SlipF + 180.f * PowF) * CarK;
 		const float GritRate = (16.f + 58.f * SpeedF + 30.f * SlipF + 42.f * PowF) * CarK;
 		const float GrainRate = (70.f + 320.f * SpeedF + 130.f * SlipF + 130.f * PowF) * CarK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, Inten, SizeK });
@@ -560,7 +561,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── P34e 尺寸（云团改为紧跟车尾，不再靠超大尺寸补偿可见性）：起始直径 0.6..1.1m × 地表/速度/侧滑系数（SS2 高速约 0.9~1.6m），
 		//    终态再膨大 1.9..2.7 倍 → 1.7~4.2m 的翻滚云团错落叠在车尾，形成贴车的浓密体积云尾巴 ──
 		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF);
-		// ── P34g 尺寸分两级：大烟团（0.55..0.98m → 1.9..2.7 倍，构成体积主体）+ 小花椰菜团（0.24..0.52m → 1.8..2.5 倍，
+		// ── P34g 尺寸分两级：大烟团（0.6..1.05m → 2.0..2.8 倍，构成体积主体）+ 小花椰菜团（0.24..0.52m → 1.8..2.5 倍，
 		//    贴在云顶/外侧，把圆形球边打散成翻滚的絮状花椰菜轮廓）──
 		const bool bFloret = FMath::FRand() < 0.35f;
 		float StartSz, EndSz, Life, Lift, SideFanAmp, SideOff, JitR;
@@ -569,15 +570,15 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			StartSz = FMath::FRandRange(24.f, 52.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(1.8f, 2.5f);
 			Life = FMath::Lerp(0.50f, 0.85f, SpeedF) * FMath::FRandRange(0.80f, 1.20f);
-			Lift = FMath::FRandRange(20.f, 120.f) + StartSz * 0.42f;
+			Lift = FMath::FRandRange(20.f, 140.f) + StartSz * 0.42f;
 			SideFanAmp = 90.f + 140.f * SlipF;
 			SideOff = FMath::FRandRange(-55.f, 55.f);
 			JitR = 40.f;
 		}
 		else
 		{
-			StartSz = FMath::FRandRange(55.f, 98.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.9f, 2.7f);
+			StartSz = FMath::FRandRange(58.f, 94.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.7f, 2.3f);
 			Life = FMath::Lerp(0.80f, 1.38f, SpeedF) * FMath::FRandRange(0.80f, 1.15f);
 			Lift = StartSz * 0.42f * FMath::FRandRange(0.92f, 1.12f);
 			SideFanAmp = 80.f + 110.f * SlipF;

@@ -350,7 +350,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const FLinearColor Gn(G.R / Lum, G.G / Lum, G.B / Lum);
-		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.93f, 0.86f), 0.40f) * 0.95f;
+		const FLinearColor Mix = FMath::Lerp(Gn, FLinearColor(1.0f, 0.90f, 0.80f), 0.35f) * 0.95f;
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
 		const float L = Day * Storm;
@@ -360,7 +360,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
 		// 受光色：暖金（线性 0.94/0.56/0.25，随日照略降）
 		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.94f * SunL, 0.56f * SunL, 0.25f * SunL, 1.f));
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(0.98f * SunL, 0.59f * SunL, 0.25f * SunL, 1.f));
 		// 背光色：深赭褐（线性 0.040/0.016/0.005），这是参考图体积感的来源
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(0.040f * ShadeL, 0.016f * ShadeL, 0.005f * ShadeL, 1.f));
@@ -369,7 +369,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
 		// P34i 云内高度梯度：云底 Z = 相机脚下地形高，云顶距底 240cm → 贴地烟团深褐、上扬云顶奶金（整团云的自遮挡）
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 240.f);
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 290.f);
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

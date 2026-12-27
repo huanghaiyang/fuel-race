@@ -809,3 +809,8 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `build.ps1` Result: Succeeded；材质重建 exit 0、无 `LogMaterial: Error`；参数列表核对含 `CloudBaseZ/CloudInvTop`。
 - QA：`Screenshots/QA_p34j/`（`Spray_chase1..4`、`Spray_rear1..6`）；对比拼图 `.tmp/ref/p34j_sheet.jpg`、裁剪 `.tmp/ref/p34j_dust1.jpg`。
 - 未决/后续可迭代：无风时受 P26 约束（VelZ ≤ 60cm/s）云团偏矮；云体边缘仍个别出现薄片状瓣；颜色随正午日光偏米黄（黄昏/逆光时 `SunColor*SunL` 会更接近参考图金色）。
+
+### 追加迭代 p34k–p34l（同日）
+- p34k：无风时上升速度上限 60→170cm/s（风速满时 300）、`CloudInvTop 1/240→1/290`、主团 StartSz 60..105→End×2.0..2.8、`Rate 130+230..→150+250..`、`SunColor (0.94,0.56,0.25)→(0.98,0.59,0.25)`、BaseColor 混暖白 `(1.0,0.93,0.86)@0.40→(1.0,0.90,0.80)@0.35`。云团变高变金，但出现个别 ~4m 的“米色穹顶”大团盖住画面。
+- p34l：`UpdatePuffPool` 尘烟单团尺寸上限 300cm；主团 StartSz 58..94、End×1.7..2.3（1.0~2.8m）。穹顶消失，云团贴后轮翻卷、顶部奶金/底部深赭。实拍：`Screenshots/QA_p34l/`、`.tmp/ref/p34l_sheet.jpg`、`.tmp/ref/p34l_dust1.jpg`。
+- 与参考图仍存差距（如实记录）：参考图云体更高（约 2 倍轮径）、有细碎絮状与颗粒细节、逆光金色更浓；当前正午晴天实拍偏“土黄南瓜瓣”，颗粒/细絮偏少，车辙印痕绘制在烟团之上（半透明后绘）。
