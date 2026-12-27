@@ -8,7 +8,7 @@
 //        (1) 接地俯仰阻尼（≥2 轮接地时抑制悬挂前后摇摆模态，相当于防倾杆的纵向对偶，不增加弹簧刚度）；
 //        (2) 腾空自动找平（让车身缓慢对齐即将落地的坡度，沙丘飞跃/山脊跳不落地不打尾不栽头）。
 //        命令行 -NoPitchFix 关闭（QA 对照用）；-PitchK=/-PitchC=/-PitchDead=/-PitchAirK=/-PitchAirC=/-PitchLoadG=/
-//        -PitchCap=/-PitchFilter=1 可覆盖各增益而无需重新编译。MaxLoadG 为单轮悬挂缓冲块上限（P26：3.2→2.6g，
+//        -PitchCap=/-PitchFilter=1 可覆盖各增益而无需重新编译。MaxLoadG 为单轮悬挂缓冲块上限（P26：3.2→2.6g；P33：2.6→1.9g，配合软弹簧进一步降低过坎弹飞，
 //        减少冲坡顶起飞）；DeadSin 为车身自由俯仰死区正弦；AirK/AirC 为腾空找平刚度/阻尼；bFilter 为零相位地形预滤波
 //        （默认关：会在沙丘凹处让车轮卸载）。
 //      - bPitchFilterOn()：俯仰保护已启用且开启预滤波时为 true。
@@ -41,7 +41,7 @@ namespace VehicleLocal
 		float GainK = 0.f;       // grounded attitude stiffness (rad/s^2 per unit excess sin(pitch)); 0 = pure damper
 		float GainC = 10.f;      // grounded pitch-rate damping (1/s), halved on 2-wheel contact
 		float DeadSin = 0.045f;  // attitude dead-zone in sin(pitch): ~2.6 degrees of free chassis pitch (GainK / AirK only)
-		float MaxLoadG = 2.6f;   // per-wheel suspension bump-stop ceiling in g (P26: 3.2 -> 2.6, less launch over crests)
+		float MaxLoadG = 1.9f;   // per-wheel suspension bump-stop ceiling in g (P26: 3.2 -> 2.6; P33: 2.6 -> 1.9, softer springs + lower ceiling)
 		float RateCap = 0.f;     // hard cap on grounded pitch rate (rad/s); 0 disables
 		float AirK = 16.f;       // airborne auto-level stiffness toward the landing slope (0 = leave the car free)
 		float AirC = 4.f;        // airborne pitch-rate damping (1/s)

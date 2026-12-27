@@ -945,3 +945,9 @@ Shipping 版不写日志，以退出码 0 + 截图产物 + 结算画面核验。
 ## P32 QA 记录（2026-12-26）
 - `Source` 全部 84 个源文件新增中文注释 6096 行、删除 0 行（`--ignore-cr-at-eol` 统计；新增行全部为 `//` 注释）。
 - `build.ps1` Result: Succeeded。
+
+## P33 QA 记录（2026-12-27）
+- `pitch -Tag p33a`（SS1，16s）：`peakDeg=3.02 meanDeg=1.50 peakRate=0.54 airPeak=0.00 topMps=75.8 bodyPen=0.0 resets=0`。
+- `pitch -Tag p33b -Extra '-PitchStage=1'`（SS2 沙丘）：`peakDeg=2.57 meanDeg=1.33 peakRate=0.21 airPeak=0.09 topMps=84.3 bodyPen=0.0 resets=0`。
+- `race -Tag p33r`（36s）：302km/h，static=0 knocked=0 crush=18，截图 `Screenshots/QA_p33r/`。
+- `build.ps1` Result: Succeeded。

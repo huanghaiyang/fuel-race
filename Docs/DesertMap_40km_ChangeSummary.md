@@ -756,3 +756,22 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **工具**：临时脚本位于 `.tmp/cn/`（`apply_cn.py` 规格驱动插入器 + `spec_*.py`，不入库、不提交）；锚点只在非 `//` 行做唯一子串匹配，任一文件锚点不唯一则整文件不写入。
 - **验证**：`build.ps1` Result: Succeeded；`git diff` 仅新增注释行。
 
+
+## P33 — 降低车辆弹跳 + 转弯更灵活（2026-12-27）
+
+用户反馈：车辆仍然弹跳、没法开，要求降低弹跳系数；转弯要更灵活。全部改动在 `FuelTypesInternal.h`、`FuelVehicleInternal.h`、`FuelVehiclePhysics.cpp` 三个文件。
+
+- **悬挂刚度全线调软**（`BuildVehicles`）：Dune `SpringK 47000→29000`、Ridge `56000→34000`、Viper `37000→23000` N/m；`SpringC` 基本保持（Ridge 5800→5600、Viper 4000→3900）。静态下沉由 ~7.5cm（18% 行程）提高到 ~12cm（~28% 行程），垂向自振频率 1.81→1.42Hz，压缩阻尼比 ~0.77、回弹阻尼比 ~1.1（旧 0.61/0.91 但刚度过高）。
+- **减震器重新调校**（`SimulateStep`）：拐点 `KneeVel 0.90→0.65 m/s`；高速段改为不对称 blow-off——压缩只透传 26%（尖石/落地软吸收），回弹透传 55% 且回弹阀 1.35×（旧压缩 100%/回弹 150% 同一 blow-off 35%），弹簧无法把车身再次顶起（无 pogo）。
+- **缓冲块/限位**：渐进辅助弹簧起点 `0.82→0.86×自由长`、倍率 `2.4→1.5×K`；单轮载荷上限 `MaxLoadG 2.6→1.9g`（`FuelVehicleInternal.h` 默认值及 `SimulateStep` 回退值同步）；车体中心触地反弹 `0.12→0.03`；片状岩石 `SlabBump` 冲击量 `0.06..0.15m → 0.035..0.09m`。
+- **侧倾阻尼**：防倾杆阻尼 3 轮接地 `7.5→9.0`、2 轮 `3.5→4.2`（软弹簧下抑制左右摇摆）。
+- **转弯更灵活**：
+  - 轮胎摩擦系数 `Mu 1.46→1.70`（横向极限约 +16%）；侧向刚度 `LatStiff 7.8→9.2×M`（车头更快咬进弯心）。
+  - 最大转向锁角 `36°/11.5° → 40°/15.5°`（低速/高速），速度衰减指数 `0.62→0.55`。
+  - 转向齿条速率：玩家 `11.0→15.0`、AI/自动驾驶 `8.0→10.0`。
+  - **修复转向灵敏度/驾驶辅助失效**：旧代码把 `InSteer *= TunedSens` 与辅助压缩写在 `SimulateStep` 子步里（每帧 3 次、且下帧即被 `ReadPlayerInput` 覆盖，最终 `SteerSmoothed` 读不到），现移到 `Tick` 平滑前每帧作用一次；驾驶辅助改为仅油门>0.1 时按速度最多收 10% 锁角（旧 22%），灵敏度滑杆 0.6..1.4 真正生效。
+- **QA**：
+  - `run_qa.ps1 -Mode pitch -Tag p33a -Extra '-AutoEvent=0'`（SS1）：`PitchTest stage=1 ... peakDeg=3.02 meanDeg=1.50 peakRate=0.54 airPeak=0.00 topMps=75.8 bodyPen=0.0 resets=0`（P26：peakDeg 3.21 / airPeak 0.07 / peakRate 0.65 → 全程无滞空）。
+  - `run_qa.ps1 -Mode pitch -Tag p33b -Extra '-PitchStage=1 -StartHour=11 -StartWeather=0'`（SS2 沙丘）：`PitchTest stage=2 ... peakDeg=2.57 meanDeg=1.33 peakRate=0.21 airPeak=0.09 topMps=84.3 bodyPen=0.0 resets=0`。
+  - `run_qa.ps1 -Mode race -Tag p33r -Extra '-AutoEvent=0 -AutoRaceTime=36 -AutoShotEvery=4 -StartHour=11 -StartWeather=0'`：0→302km/h（6 档）、static=0 knocked=0 crush=18，截图 `Screenshots/QA_p33r/`（`Auto_Race_02.png` 250km/h 车身贴地）。
+  - `build.ps1` Result: Succeeded。
