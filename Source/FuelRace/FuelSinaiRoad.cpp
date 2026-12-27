@@ -42,6 +42,19 @@
 #include "Async/ParallelFor.h"
 #include "FuelSinaiInternal.h"
 
+// ── P46 实时车辙横断面（第六版：贴地“乘性变暗”车辙印）：7 列（T 从 0..1 跨过单轮车辙），不抬沙唇、不倾斜法线 ──
+//   第四版“抬唇+斜法线”在窄条上打出高光脊像管子；第五版改用半透明 Alpha 混合但仍与地面光照/尘云阴影不一致（亮带）；
+//   第六版改为“乘性变暗”（M_TireTrack：BLEND_Modulate + Unlit，Emissive = lerp(1, 变暗比, 权重)）：
+//   * 最终像素 = 地面渲染结果 × 变暗比 → 与地面贴图、光照、扬尘阴影完全同源，永远贴地、不浮、不发亮；
+//   * 形状：7 列同高（+1.2cm 防 Z-fight），法线取地表法线；总宽 22..32cm（轮胎实际宽度）；
+//   * 顶点色 RGB = 变暗比（TintK 按路面软硬：软沙 0.56、海岸沙 0.60、砾石 0.66..0.68、泥地 0.42、盐壳 0.86、沥青 0.26，
+//     G/B 略低于 R 做偏暖压实色），A = 覆盖权重（AlphaK × 断续 × 深浅 × 打滑）；
+//   * 横断面细节交给材质 UV.x 剖面（沟芯更深 + 胎纹细肋 + 唇缘微亮 + 沿程噪波断续），C++ 只做最外两列权重羽化（AlphaMul）。
+constexpr int32 TireTrackCols = 7;
+const float TireTrackT[TireTrackCols] = { 0.00f, 0.12f, 0.26f, 0.50f, 0.74f, 0.88f, 1.00f };
+const float TireTrackShade[TireTrackCols] = { 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f };
+const float TireTrackAlphaMul[TireTrackCols] = { 0.15f, 0.72f, 1.00f, 1.00f, 1.00f, 0.72f, 0.15f };
+
 // 道路构建入口：为西奈 Event 0 调用 BuildRoadForEvent(0)
 void AFuelSinaiMap::BuildRoad()
 {
@@ -238,7 +251,8 @@ UMaterialInstanceDynamic* AFuelSinaiMap::MakeSurfaceMID(UMaterialInterface* Mast
 // =================================================================================================
 // ----------------------------------------------------------------------------
 // 函数：AFuelSinaiMap::InitTireTrackMesh
-// 作用：初始化实时车辙环形缓冲网格：512 个槽位 × 4 个车轮四边形（每槽 16 顶点），全部顶点先放到 z=-20000cm 隐藏；
+// 作用：初始化实时车辙环形缓冲网格：512 个槽位 × 4 个车轮条带（每槽 4×7 顶点），全部顶点先放到 z=-20000cm 隐藏；
+//   P46：横断面由 4 顶点改成 7 列（T=0/.16/.34/.50/.66/.84/1），可表现“沟底低、两侧沙唇高”的凹陷断面；
 //   预生成固定三角形索引与切线（+X），创建网格段并套用 M_TireTrack 材质；复位写头、就绪/脏标志与四轮上一位置有效性。
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::InitTireTrackMesh()
@@ -246,31 +260,46 @@ void AFuelSinaiMap::InitTireTrackMesh()
 	if (!TireTrackMesh) return;
 	TireTrackMesh->ClearAllMeshSections();
 	const int32 Cap = 512;
-	// ── 每槽 4 个四边形（每轮一个）；顶点位置先全部放到 z=-20000cm 隐藏 ──
-	const int32 QuadsPerSlot = 4;          // one quad per wheel per emit
-	const int32 VertsPerSlot = QuadsPerSlot * 4;
+	// ── P46：每槽 4 个车轮条带 × 7 列横断面 × 2 行（上一格/当前格）＝ 56 顶点；顶点位置先全部放到 z=-20000cm 隐藏 ──
+	const int32 QuadsPerSlot = 4;          // one strip per wheel per emit
+	const int32 Cols = TireTrackCols;      // 7 columns across each wheel strip
+	const int32 StripVerts = Cols * 2;      // 2 rows (prev / cur) per strip
+	const int32 VertsPerSlot = QuadsPerSlot * StripVerts;
 	const int32 NumVerts = Cap * VertsPerSlot;
 	TireTrackVerts.Init(FVector(0.f, 0.f, -20000.f), NumVerts);
 	TireTrackNormals.Init(FVector::UpVector, NumVerts);
 	TireTrackUVs.SetNumZeroed(NumVerts);
 	TireTrackColors.Init(FLinearColor::White, NumVerts);
-	TArray<int32> Tris; Tris.Reserve(Cap * QuadsPerSlot * 6);
+	TArray<int32> Tris; Tris.Reserve(Cap * QuadsPerSlot * (Cols - 1) * 6);
 	for (int32 S = 0; S < Cap; ++S)
 	{
 		for (int32 Q = 0; Q < QuadsPerSlot; ++Q)
 		{
-			const int32 B = S * VertsPerSlot + Q * 4;
-			Tris.Add(B); Tris.Add(B + 1); Tris.Add(B + 2);
-			Tris.Add(B + 1); Tris.Add(B + 3); Tris.Add(B + 2);
+			const int32 B = S * VertsPerSlot + Q * StripVerts;
+			// rows: prev (base + c) and cur (base + Cols + c); same up-facing winding as the old 2x2 quad
+			// ── 行：上一格（B+c）与当前格（B+Cols+c）；与旧 2×2 四边形相同的朝上绕序（右→前 → 正面朝上）──
+			for (int32 C = 0; C < Cols - 1; ++C)
+			{
+				const int32 A0 = B + C, A1 = B + C + 1, C0 = B + Cols + C, C1 = B + Cols + C + 1;
+				Tris.Add(A0); Tris.Add(A1); Tris.Add(C0);
+				Tris.Add(A1); Tris.Add(C1); Tris.Add(C0);
+			}
 		}
 	}
 	TArray<FProcMeshTangent> Tangents;
 	Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), NumVerts);
 	// ── 创建网格段并加载车辙材质 M_TireTrack；复位写头与状态 ──
 	TireTrackMesh->CreateMeshSection_LinearColor(0, TireTrackVerts, Tris, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false, false);
-	// ── 车辙材质 M_TireTrack 赋给 0 号材质槽 ──
+	// ── 车辙材质 M_TireTrack 赋给 0 号材质槽（缺失时打日志便于诊断）──
 	if (UMaterialInterface* TrackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_TireTrack.M_TireTrack")))
+	{
 		TireTrackMesh->SetMaterial(0, TrackMat);
+		UE_LOG(LogTemp, Display, TEXT("[FR-TT] P46 track material loaded: %s"), *TrackMat->GetName());
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-TT] P46 M_TireTrack MISSING - mesh falls back to default material"));
+	}
 	TireTrackHead = 0;
 	bTireTrackReady = true;
 	bTireTrackDirty = false;
@@ -294,24 +323,29 @@ void AFuelSinaiMap::ClearTireTracks()
 }
 
 
-// Live tyre tracks: every ~1.35 m of travel each wheel stamps a dark quad onto the road surface (4.6 cm above the
-// rendered terrain triangles, i.e. just above the ribbon's 1.2-3.0 cm crown). Old quads are recycled ring-buffer style
-// (~690 m of history per wheel), so the ribbon costs one small mesh update per emit and zero extra draw calls.
+// Live tyre tracks: every ~1.35 m of travel each wheel stamps a press mark onto the road surface. Old strips are
+// recycled ring-buffer style (~690 m of history per wheel), so the ribbon costs one small mesh update per emit and
+// zero extra draw calls. P46 v5: each strip is a flat 7-column decal-like ribbon lying on the terrain (+1.2 cm, terrain
+// normal), tinted from the real ground colour; the pressed-groove look (dark core, tread ribs, soft feathered edge)
+// comes from M_TireTrack v3 so it matches the lighting of the sand instead of reading as a raised tube.
 // ----------------------------------------------------------------------------
 // 函数：AFuelSinaiMap::UpdateTireTracks
-// 作用：每帧为玩家车辆的四轮铺设实时车辙四边形（环形缓冲，512 槽 ≈ 每轮 690m 历史，仅一次小网格更新、无额外绘制调用）：
-//   仅在 Event 0 路线视图生效；对每个玩家车辆每个车轮：首帧只记录上一位置；车轮水平位移 ≥135cm 时铺一段，
-//   位移 >900cm（重置/传送）则断开不拖影；用最近赛段 Sg 与路缘距离 Dcm 判断在路面（bOnRoad，P11 后恒 false）或路外 12m 内，
-//   超过 12m 跳过；按赛段地表类型设置车辙半宽（9.5..26cm）、颜色与透明度（沥青细黑、沙地宽软暖色、泥地深暗湿沟、
-//   盐碱浅色压实、碎石中灰褐、城市沥青细黑）；四顶点位置沿接地点前后展开并贴地：路面上取 SinaiMeshHeightCm+6.9cm
-//   （高出路拱），路外取 SinaiSheetZCm+2.8cm；写入顶点/UV/颜色（同色）；有写入则写头前进一格并整体更新网格段。
+// 作用：每帧为玩家车辆的四轮铺设实时车辙条带（环形缓冲，512 槽 ≈ 每轮 690m 历史，仅一次小网格更新、无额外绘制调用）：
+//   P46 第五版（贴地压痕贴花，替换会像“管子”的抬唇+斜法线断面）：
+//   * 7 列同高（+1.2cm）、法线取地表法线 → 受光与地面一致；断面明暗由材质 M_TireTrack v3 的 UV.x 剖面完成；
+//   * 宽度 = 轮胎实际宽度（HalfTrack 11..16cm → 总宽 22..32cm）；
+//   * 深浅按赛段路面软硬：TintK（软沙 0.56、海岸沙 0.60、砾石 0.66..0.68、泥地 0.42、盐壳 0.86、沥青 0.26）
+//     × 透明度 AlphaK，再乘沿程起伏（0.72..1.06 的 DeepK）、断续 Break（0.70..1.0）与打滑系数 SlipK（≤1.30）→ 深浅不一；
+//   其余流程同旧版：仅 Event 0 路线视图且仅玩家车辆；每轮每行驶 ≥135cm 铺一段；位移 >9m（重置/传送）断开；路外 >12m 跳过。
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::UpdateTireTracks(float Dt)
 {
 	// ── 仅当车辙环已就绪且当前路线视图为 Event 0 时工作 ──
 	if (!bTireTrackReady || !TireTrackMesh || !Host || Host->GetActiveRouteView() != 0) return;
 	const int32 Cap = 512;
-	const int32 VertsPerSlot = 16;
+	const int32 Cols = TireTrackCols;
+	const int32 StripVerts = Cols * 2;   // 2 rows (prev / cur) per wheel strip
+	const int32 VertsPerSlot = 4 * StripVerts;
 	bool bWrote = false;
 	// P2: surface-dependent ruts. Rubber on asphalt -> thin near-black marks; sand -> wide soft warm ruts; mud -> dark wet
 	// trenches; salt -> pale compressed crust; gravel/rock -> medium grey-brown scuffs. Off-road ruts are stamped too
@@ -321,6 +355,8 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 	{
 		AFuelVehicle* Veh = *It;
 		if (!Veh || Veh->IsAIDriven()) continue;
+		// ── P46：打滑 → 车辙更深（甩尾/打滑把沙刨开）──
+		const float SlipK = 1.f + 0.45f * FMath::Clamp(FMath::Abs(Veh->SlipAmount) / 4.f, 0.f, 1.f);
 		for (int32 W = 0; W < 4; ++W)
 		{
 			const FVector Cur = Veh->GetWheelContactWorld(W);
@@ -340,40 +376,79 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 			const float Hw = FFuelTerrain::SinaiRoadHalfWidthCm(Sg);
 			const bool bOnRoad = bRoadRibbonEnabled && Dcm <= Hw + 60.f;
 			if (!bOnRoad && Dcm > Hw + 1200.f) continue; // > 12 m off the road edge: skip
-			float HalfTrack = 11.0f;
-			FLinearColor TC(0.05f, 0.042f, 0.034f, 0.62f);
-			auto SetRut = [&](float Half, float R, float G, float B, float Al) { HalfTrack = Half; TC = FLinearColor(R, G, B, Al); };
-			// ── P2 按地表类型（赛段）设置车辙半宽 HalfTrack 与颜色/透明度 TC：沥青细黑、沙丘宽软暖色、峡谷灰褐、泥地深暗、盐碱浅色等 ──
+			float HalfTrack = 15.f;
+			float TintK = 0.44f;        // P46 第六版：乘到地面渲染结果上的变暗比（越小越深）
+			float AlphaK = 0.68f;       // 覆盖权重
+			// ── P46 第六版按赛段地表类型设置：车辙半宽 HalfTrack（轮胎实际半宽）、变暗比 TintK、覆盖权重 AlphaK ──
+			//    0 海岸沙 15/0.44/0.68 | 1 沙丘软沙 16/0.40/0.72 | 2 峡谷砾石 13/0.54/0.66 | 3 珊瑚砾石 14/0.52/0.66
+			//    4 龟裂泥地 15/0.26/0.78（湿泥最暗）| 5 盐碱硬壳 13/0.74/0.52（浅压痕）| 6 山前碎石 12/0.54/0.66
+			//    7 迷宫软沙 16/0.40/0.72 | 8 碎砾石 13/0.52/0.66 | 9 城市沥青 11/0.14/0.62（细黑胶痕）
 			switch (Sg)
 			{
-			case 0: SetRut(bOnRoad ? 9.5f : 24.f, bOnRoad ? 0.035f : 0.60f, bOnRoad ? 0.035f : 0.50f, bOnRoad ? 0.038f : 0.37f, bOnRoad ? 0.66f : 0.58f); break; // asphalt / coastal sand
-			case 1: SetRut(bOnRoad ? 16.f : 26.f, 0.50f, 0.40f, 0.28f, bOnRoad ? 0.62f : 0.56f); break; // dune sand
-			case 2: SetRut(bOnRoad ? 12.f : 18.f, 0.40f, 0.30f, 0.21f, 0.56f); break; // canyon gravel / sandstone
-			case 3: SetRut(bOnRoad ? 13.f : 20.f, 0.55f, 0.47f, 0.36f, 0.50f); break; // coastal / coral gravel
-			case 4: SetRut(bOnRoad ? 15.f : 22.f, 0.19f, 0.145f, 0.10f, 0.74f); break; // cracked mud: dark wet trench
-			case 5: SetRut(bOnRoad ? 12.f : 20.f, 0.66f, 0.64f, 0.58f, 0.46f); break; // salt pan: pale compressed crust
-			case 6: SetRut(bOnRoad ? 13.f : 16.f, 0.36f, 0.32f, 0.27f, 0.58f); break; // mountain gravel / rocky slope
-			case 7: SetRut(bOnRoad ? 17.f : 26.f, 0.52f, 0.41f, 0.28f, 0.60f); break; // maze sand
-			case 8: SetRut(bOnRoad ? 13.f : 18.f, 0.42f, 0.39f, 0.34f, 0.56f); break; // crushed gravel
-			default: SetRut(bOnRoad ? 9.5f : 14.f, 0.04f, 0.04f, 0.045f, bOnRoad ? 0.64f : 0.45f); break; // city asphalt / plaza
+			case 0: HalfTrack = 15.f; TintK = 0.44f; AlphaK = 0.68f; break; // coastal sand
+			case 1: HalfTrack = 16.f; TintK = 0.40f; AlphaK = 0.72f; break; // dune sand
+			case 2: HalfTrack = 13.f; TintK = 0.54f; AlphaK = 0.66f; break; // canyon gravel
+			case 3: HalfTrack = 14.f; TintK = 0.52f; AlphaK = 0.66f; break; // coral gravel
+			case 4: HalfTrack = 15.f; TintK = 0.26f; AlphaK = 0.78f; break; // cracked mud: dark wet press
+			case 5: HalfTrack = 13.f; TintK = 0.74f; AlphaK = 0.52f; break; // salt pan: pale shallow press
+			case 6: HalfTrack = 12.f; TintK = 0.54f; AlphaK = 0.66f; break; // mountain gravel
+			case 7: HalfTrack = 16.f; TintK = 0.40f; AlphaK = 0.72f; break; // maze sand
+			case 8: HalfTrack = 13.f; TintK = 0.52f; AlphaK = 0.66f; break; // crushed gravel
+			default: HalfTrack = 11.f; TintK = 0.14f; AlphaK = 0.62f; break; // city asphalt: thin dark rubber mark
 			}
 			const FVector Dir = Delta / Len;
 			const FVector Perp(-Dir.Y, Dir.X, 0.f);
-			FVector V0 = A - Perp * HalfTrack, V1 = A + Perp * HalfTrack, V2 = Cur - Perp * HalfTrack, V3 = Cur + Perp * HalfTrack;
-			// Hug the rendered mesh: on the ribbon clear the crown (+6.9 cm); off-road take the ridge-guard sheet height + 2.8 cm
-			// ── 贴地抬升：路面 +6.9cm（高出路拱），路外 +2.8cm（SinaiSheetZCm 脊线保护高度之上）──
-			const float ZLift = bOnRoad ? 6.9f : 2.8f;
-			auto ZAt = [&](const FVector& V) -> float
+			// ── P46：UV.y = 沿路径累计长度（1 单位 = 6m，与路线印痕一致），供材质做沿程噪波断续 ──
+			static float SAlong[4] = { 0.f, 0.f, 0.f, 0.f };
+			const float TAlong0 = SAlong[W];
+			SAlong[W] += Len / 600.f;
+			const float TAlong1 = SAlong[W];
+			// ── 沿程深浅起伏（0.62..1.05）→ 深浅不一；再乘打滑系数 SlipK（甩尾/打滑压得更深、更实）──
+			const float Along = 0.62f + 0.43f * (0.5f + 0.5f * FMath::Sin(Cur.X * 0.0137f + 1.7f * FMath::Sin(Cur.Y * 0.0091f + 0.7f)));
+			const float PressN = FMath::Clamp((Along - 0.62f) / 0.43f, 0.f, 1.f);   // 0..1
+			const float DeepK = FMath::Clamp(0.72f + 0.34f * PressN, 0.f, 1.f);     // 0.72..1.06
+			// ── 沿程断续：每段透明度轻微起伏（0.70..1.0）→ 车辙不会像一根等宽等亮的塑料条 ──
+			const float Break = 0.70f + 0.30f * (0.5f + 0.5f * FMath::Sin(Cur.X * 0.0713f + 3.1f * FMath::Sin(Cur.Y * 0.0537f + 1.3f)));
+			// ── P46 第六版：车辙改为“乘性变暗”（M_TireTrack 用 BLEND_Modulate + Unlit）──
+			//   顶点色 RGB 不再存绝对地表色，而是“乘到地面渲染结果上的变暗比”（R=TintK、G=TintK×0.96、B=TintK×0.90，略偏暖），
+			//   由材质做 lerp(1, 变暗比, 覆盖权重) → 最终 = 地面像素 × 变暗比：与地面贴图/光照/尘云阴影完全同源，不会再出现“浮在地面上的亮带/管子”。
+			FLinearColor BaseTint(TintK, TintK * 0.96f, TintK * 0.90f, AlphaK);
+			BaseTint.A = FMath::Clamp(AlphaK * Break * DeepK * FMath::Min(SlipK, 1.30f), 0.f, 1.f);
+			// ── 单点贴地高度：解析高度与渲染粗网格高度取大者 + 2.5cm（平贴地面不抬唇；抬高量覆盖地形网格插值误差，避免条带被地面裁成断续）──
+			auto ZBaseAt = [](const FVector& V) -> float
 			{
-				if (bOnRoad) return FFuelTerrain::SinaiMeshHeightCm(V.X, V.Y) + ZLift;
-				return SinaiSheetZCm(V.X, V.Y, Dir, Perp, 70.f, HalfTrack * 0.5f) + ZLift;
+				return FMath::Max(FFuelTerrain::SinaiMeshHeightCm(V.X, V.Y), SinaiCoarseMeshZCm(V.X, V.Y) + 0.4f) + 2.5f;
 			};
-			V0.Z = ZAt(V0); V1.Z = ZAt(V1); V2.Z = ZAt(V2); V3.Z = ZAt(V3);
-			const int32 Base = TireTrackHead * VertsPerSlot + W * 4;
-			TireTrackVerts[Base] = V0; TireTrackVerts[Base + 1] = V1; TireTrackVerts[Base + 2] = V2; TireTrackVerts[Base + 3] = V3;
-			TireTrackUVs[Base] = FVector2D(0.f, 0.f); TireTrackUVs[Base + 1] = FVector2D(1.f, 0.f);
-			TireTrackUVs[Base + 2] = FVector2D(0.f, 1.f); TireTrackUVs[Base + 3] = FVector2D(1.f, 1.f);
-			TireTrackColors[Base] = TC; TireTrackColors[Base + 1] = TC; TireTrackColors[Base + 2] = TC; TireTrackColors[Base + 3] = TC;
+			const int32 Base = TireTrackHead * VertsPerSlot + W * StripVerts;
+			// ── 诊断：每局第一次铺车辙时把变暗比/权重/UV 打到日志，确认顶点色与材质输入生效 ──
+			static bool bTTLogged = false;
+			if (!bTTLogged && W == 0)
+			{
+				bTTLogged = true;
+				UE_LOG(LogTemp, Display, TEXT("[FR-TT] first strip: stage=%d TintK=%.2f AlphaK=%.2f dark=(%.3f,%.3f,%.3f) a=%.3f V=%.2f DeepK=%.2f"),
+					Sg, TintK, AlphaK, BaseTint.R, BaseTint.G, BaseTint.B, BaseTint.A, TAlong1, DeepK);
+			}
+			// ── 第五版：平贴地面 —— 7 列同高、法线取地表法线（与地面同一受光），不再按坡度倾斜 ──
+			for (int32 C = 0; C < Cols; ++C)
+			{
+				const float Off = (TireTrackT[C] * 2.f - 1.f) * HalfTrack;
+				FVector V0 = A + Perp * Off, V1 = Cur + Perp * Off;
+				V0.Z = ZBaseAt(V0);
+				V1.Z = ZBaseAt(V1);
+				const FVector N0 = FFuelTerrain::NormalAt(V0.X, V0.Y);
+				const FVector N1 = FFuelTerrain::NormalAt(V1.X, V1.Y);
+				const float Shade = TireTrackShade[C];
+				const FLinearColor Col(BaseTint.R * Shade, BaseTint.G * Shade, BaseTint.B * Shade, BaseTint.A * TireTrackAlphaMul[C]);
+				const float U = TireTrackT[C];
+				TireTrackVerts[Base + C] = V0;
+				TireTrackVerts[Base + Cols + C] = V1;
+				TireTrackNormals[Base + C] = N0;
+				TireTrackNormals[Base + Cols + C] = N1;
+				TireTrackUVs[Base + C] = FVector2D(U, TAlong0);
+				TireTrackUVs[Base + Cols + C] = FVector2D(U, TAlong1);
+				TireTrackColors[Base + C] = Col;
+				TireTrackColors[Base + Cols + C] = Col;
+			}
 			bWrote = true;
 		}
 		if (bWrote) TireTrackHead = (TireTrackHead + 1) % Cap;

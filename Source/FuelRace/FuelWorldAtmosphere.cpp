@@ -66,14 +66,15 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.26f;
 	S.bOverride_FilmSlope = true; S.FilmSlope = 0.9f;
 	S.bOverride_FilmToe = true; S.FilmToe = 0.55f;
-	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(1.05, 1.05, 1.05, 1.0);
-	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+	// ── P46 画面质感：对比度/饱和度略提（沙色更通透）、锐化 1.18→1.24；AO 强度 0.68→0.80、半径 120→150cm（P46-5 动态阴影生效后接触阴影更实）──
+	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(1.08, 1.08, 1.08, 1.0);
+	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.09, 1.09, 1.09, 1.0);
 	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.0f;
 	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.4f;
 	// P1 clarity pass: stronger tonemapper sharpen, no film grain (grain read as mush over the sand at 1440p) and very low
 	// chromatic fringe. FFuelGraphics::Apply() now runs TSR at its top history-update permutation + -0.4 mip bias at 4K.
 	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.02f;
-	S.bOverride_Sharpen = true; S.Sharpen = 1.18f;
+	S.bOverride_Sharpen = true; S.Sharpen = 1.24f; // P46 质感：1.18 → 1.24
 	S.bOverride_FilmGrainIntensity = true; S.FilmGrainIntensity = 0.0f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.12f;
@@ -96,8 +97,9 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_AutoExposureMaxBrightness = true; S.AutoExposureMaxBrightness = 1.15f;
 	S.bOverride_AutoExposureSpeedUp = true; S.AutoExposureSpeedUp = 2.4f;
 	S.bOverride_AutoExposureSpeedDown = true; S.AutoExposureSpeedDown = 1.6f;
-	S.bOverride_AmbientOcclusionIntensity = true; S.AmbientOcclusionIntensity = 0.68f;
-	S.bOverride_AmbientOcclusionRadius = true; S.AmbientOcclusionRadius = 120.f;
+	// ── P46 画面质感：AO 强度 0.68→0.80、半径 120→150cm（动态阴影生效后，接触缝隙/车底更“落地”）──
+	S.bOverride_AmbientOcclusionIntensity = true; S.AmbientOcclusionIntensity = 0.80f;
+	S.bOverride_AmbientOcclusionRadius = true; S.AmbientOcclusionRadius = 150.f;
 	S.bOverride_AmbientOcclusionQuality = true; S.AmbientOcclusionQuality = 100.f;
 	// P10 perf: Lumen quality multipliers back to the engine default (1.0). The 1.5-2.0 bumps doubled final-gather and
 	// reflection trace resolution (4x the rays) for detail TSR + the desert albedo never resolves; card detail stays 1.0.

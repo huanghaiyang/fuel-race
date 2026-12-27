@@ -41,7 +41,8 @@ namespace VehicleLocal
 		float GainK = 0.f;       // grounded attitude stiffness (rad/s^2 per unit excess sin(pitch)); 0 = pure damper
 		float GainC = 10.f;      // grounded pitch-rate damping (1/s), halved on 2-wheel contact
 		float DeadSin = 0.045f;  // attitude dead-zone in sin(pitch): ~2.6 degrees of free chassis pitch (GainK / AirK only)
-		float MaxLoadG = 1.9f;   // per-wheel suspension bump-stop ceiling in g (P26: 3.2 -> 2.6; P33: 2.6 -> 1.9, softer springs + lower ceiling)
+		// ── P46 减少触地反弹：1.9g → 1.75g（单轮缓冲块上限再压低，落地/过坎的顶升尖峰更小）──
+		float MaxLoadG = 1.75f;  // per-wheel suspension bump-stop ceiling in g (P26: 3.2 -> 2.6; P33: 2.6 -> 1.9; P46: 1.9 -> 1.75)
 		float RateCap = 0.f;     // hard cap on grounded pitch rate (rad/s); 0 disables
 		float AirK = 16.f;       // airborne auto-level stiffness toward the landing slope (0 = leave the car free)
 		float AirC = 4.f;        // airborne pitch-rate damping (1/s)

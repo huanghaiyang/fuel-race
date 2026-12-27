@@ -106,7 +106,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// P33 ("优化转弯，更灵活些"): more lock at both ends (36/11.5 -> 40/15.5 deg) and a gentler fall-off exponent (0.62 -> 0.55),
 	// so the steering rack keeps a useful angle deeper into the speed range.
 	// ── P26 更易转弯：最大锁角 34°→36°、高速保留 11.5°、指数 0.7→0.62；P33 再放宽到 40°/15.5°、指数 0.55，乘转向调校 ──
-	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(40.f, 15.5f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.55f))) * TuneHandling;
+	// ── P46 强化转弯：锁角 40°/15.5° → 46°/19°、指数 0.55 → 0.50（中高速保留更多转角），配合转向齿条加快与偏航辅助 ──
+	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(46.f, 19.f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.50f))) * TuneHandling;
 	// ── 实际前轮转角：平滑输入×最大锁角，四轮腾空时效力降为 45%（不能凭空转向）──
 	SteerAngleRad = SteerSmoothed * SteerMaxRad * (NumGrounded > 0 ? 1.f : 0.45f);
 
@@ -298,10 +299,11 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P33 降弹跳：拐点 0.65 m/s；压缩高速段透传 26%（软吸收尖石/落地），回弹高速段透传 55%×回弹阀 1.35（把车身拉住不回弹）；辅助弹簧起点 0.86×自由长、刚度 1.5×K；单轮载荷上限 1.9g ──
 		const float KneeVel = 0.65f; // m/s: above this the damper is in blow-off
 		const float HiCompFrac = 0.26f; // compression: share of high-speed damper velocity that still makes force
-		const float HiRebFrac = 0.55f;  // rebound: stronger share so the spring cannot launch the body back up
+		// ── P46 减少触地反弹：高速段回弹占比 0.55 → 0.60、回弹阀 1.35 → 1.45（落地后悬挂回弹更“吸”，不顶起车身）──
+		const float HiRebFrac = 0.60f;  // rebound: stronger share so the spring cannot launch the body back up
 		const float DampShape = FMath::Min(AbsV, KneeVel) + FMath::Max(0.f, AbsV - KneeVel) * (VComp > 0.f ? HiCompFrac : HiRebFrac);
-		// ── 两级（渐进式）阻尼：拐点以下全阻尼（细碎颠簸/制动姿态受控），拐点以上压缩/回弹分别 blow-off；压缩 100% / 回弹 135% 阀值 ──
-		const float Damper = TuneSpringC * (VComp > 0.f ? 1.00f : 1.35f) * (VComp >= 0.f ? DampShape : -DampShape);
+		// ── 两级（渐进式）阻尼：拐点以下全阻尼（细碎颠簸/制动姿态受控），拐点以上压缩/回弹分别 blow-off；压缩 100% / 回弹 145% 阀值 ──
+		const float Damper = TuneSpringC * (VComp > 0.f ? 1.00f : 1.45f) * (VComp >= 0.f ? DampShape : -DampShape);
 		float Fz = TuneSpringK * CompClamped + Damper;
 		// ── 渐进式辅助弹簧：最后 14% 行程刚度逐渐 +1.5×K（软限位，取代旧版硬截断）；弹簧力 Fz = K×压缩 + 阻尼 ──
 		const float BumpStart = TuneRestLen * 0.86f;
@@ -310,8 +312,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			Fz += TuneSpringK * 1.5f * (CompClamped - BumpStart);
 		}
 		// Per-wheel load ceiling: a single crest bump can no longer launch the nose with an unlimited spring spike.
-		// ── 单轮载荷上限（P33 默认 1.9g，可由 PitchFix 覆盖），弹簧尖峰无法再抬起车头；载荷夹 0..MaxWheelLoad 并记入 WheelLoad[I] ──
-		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 1.9f;
+		// ── 单轮载荷上限（P33 默认 1.9g，P46 1.9→1.75g；可由 PitchFix 覆盖），弹簧尖峰无法再抬起车头；载荷夹 0..MaxWheelLoad 并记入 WheelLoad[I] ──
+		const float LoadCapG = VehicleLocal::PitchFix().bEnabled ? VehicleLocal::PitchFix().MaxLoadG : 1.75f;
 		const float MaxWheelLoad = TuneMass * 9.81f * LoadCapG;
 		Fz = FMath::Clamp(Fz, 0.f, MaxWheelLoad);
 		WheelLoad[I] = Fz;
@@ -330,12 +332,15 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const bool bHandbrake = bInHandbrake && bControlsEnabled;
 		float MuWheel = Mu;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
+		// ── P46 强化转弯：前轮侧向抓地上浮 6%（车头更“咬”进弯心，后轴不变 → 抑制推头）──
+		if (bFront) MuWheel *= 1.06f;
 		// ── P34u 落地抓地兜底：落地后的 0.65s 内，即使悬挂回弹让某轮 Fz 瞬时变低（软弹簧+阻尼回弹 → 轮胎卸载打滑），
 		//    该轮仍按至少 0.42g 的等效载荷提供侧向/纵向抓地，避免“落地瞬间轮子离地/卸载 → 整车横着滑出去” ──
-		const float FzGrip = (LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.42f) : Fz;
+		// ── P46 落地侧滑加重修正：兜底载荷 0.42g → 0.70g（落地瞬间即使悬挂把轮子“卸”掉也保有七成载荷的侧向抓地）──
+		const float FzGrip = (LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.70f) : Fz;
 		const float MaxLat = MuWheel * FzGrip;
 		// ── 侧向轮胎力：-VLat×LatStiff，夹在 ±MaxLat(μ×Fz) 内（P26 5.8→7.2，P28 7.2→7.8，P33 7.8→9.2 让车头更快咬进弯心）；手刹时后轮 μ×0.40 甩尾 ──
-		const float LatStiff = TuneMass * 9.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2 (sharper turn-in)
+		const float LatStiff = TuneMass * 10.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2; P46: 9.2 -> 10.2 (sharper turn-in)
 		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
 
 		float FLong = 0.f;
@@ -351,11 +356,15 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 
 		// ── 制动力：前 30%/后 20% 分配，最大 26×M×偏置×刹车量，且不超过“一个子步内停下”的力（+8N 下限），避免倒车 ──
+		// ── P46 刹车甩尾修复①：制动力再按每轮轮胎摩擦上限（0.90×MaxLat）截断——旧版 26×M×Bias 在沙地上约合 2.6g“抱死式”刹车，
+		//    瞬间把车身按下去让后轴卸载、后轮失抓 → 直刹也甩尾；现在按每轮可用抓地出制动（保留前 60%/后 40% 偏置），
+		//    制动更线性，后轴不再被“刹空” ──
 		if (BrakeCmd > 0.f)
 		{
 			const float Bias = bFront ? 0.30f : 0.20f;
 			const float StopForce = FMath::Abs(VLong) * TuneMass * 0.25f / FMath::Max(Dt, 1e-4f);
-			const float FBrake = FMath::Min(26.f * TuneMass * Bias * BrakeCmd, StopForce + 8.f);
+			const float GripBrake = 0.90f * MaxLat;
+			const float FBrake = FMath::Min(FMath::Min(26.f * TuneMass * Bias * BrakeCmd, GripBrake), StopForce + 8.f);
 			FLong -= FMath::Sign(VLong) * FBrake;
 		}
 		if (bHandbrake && !bFront)
@@ -376,6 +385,22 @@ void AFuelVehicle::SimulateStep(float Dt)
 		TorqueSum += FVector::CrossProduct(R, WheelForce);
 	}
 	NumGrounded = Grounded;
+
+	// ── P46 强化转弯 + 刹车稳定：横摆角速度闭环（“打多少转多少”）──
+	//   目标横摆率 = 几何转弯率 v/L·tan(δ)，但不超过当前抓地能提供的侧向加速度上限（μg/v）——高速时不会甩头，
+	//   中低速打方向车头立刻进弯；制动时把反馈增益加大并把目标收回几何值：直刹时由路面横坡/载荷不均引起的横摆被迅速压回 0，
+	//   治“加速后一按刹车就侧弯甩尾”；手刹（漂移）时不介入，保留甩尾玩法。
+	if (Grounded >= 2 && bControlsEnabled && SpeedAbs > 1.5f && !bInHandbrake)
+	{
+		const float WheelBase = FMath::Max(Spec.FrontAxle - Spec.RearAxle, 0.5f);
+		const float YawNow = FVector::DotProduct(OmegaW, FVector::UpVector);
+		const float YawCap = (Mu * 9.81f * 0.95f) / FMath::Max(SpeedAbs, 6.f);
+		const float YawDes = FMath::Clamp((SpeedAlong / WheelBase) * FMath::Tan(SteerAngleRad), -YawCap, YawCap);
+		const bool bBrakingNow = BrakeCmd > 0.15f;
+		const float YawGain = bBrakingNow ? 10.f : 5.f;
+		const float YawCapAcc = bBrakingNow ? 6.f : 3.2f;
+		TorqueSum += FVector::UpVector * (FMath::Clamp((YawDes - YawNow) * YawGain, -YawCapAcc, YawCapAcc) * Spec.YawInertia);
+	}
 
 	// Anti-roll stabiliser: a soft restoring torque while at least two wheels are planted, so a
 	// high-speed slide leans hard without tripping the chassis over onto its side.
@@ -496,6 +521,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	PosM += VelM * Dt;
 	// ── P34u 落地收侧滑：落地稳定窗口内且至少两轮接地时，把“车身侧向速度分量”按 exp(-6/s) 快速收掉（约 0.3s 消除 85%），
 	//    前向分量不动 → 修掉“落地后整车横着滑出去”的手感 ──
+	// ── P46 落地侧滑加重修正：衰减率 6/s → 14/s（0.2s 消掉 ~94% 侧向滑移）；窗口内同时压掉向上的弹起速度与多余横摆 ──
 	if (LandingTractionT > 0.f && Grounded >= 2)
 	{
 		FVector FH(BodyFwd.X, BodyFwd.Y, 0.f);
@@ -503,7 +529,23 @@ void AFuelVehicle::SimulateStep(float Dt)
 		{
 			const FVector RH = FVector::CrossProduct(FVector::UpVector, FH);
 			const float VLatNow = FVector::DotProduct(VelM, RH);
-			VelM += RH * (VLatNow * (FMath::Exp(-6.0f * Dt) - 1.f));
+			VelM += RH * (VLatNow * (FMath::Exp(-14.0f * Dt) - 1.f));
+		}
+		// 落地吸能：窗口内向上的速度按 exp(-8/s) 衰减，减少“触地—弹起”二次离地（P46 减少触地反弹）
+		if (VelM.Z > 0.f) VelM.Z *= FMath::Exp(-8.0f * Dt);
+		// 落地横摆收敛：抑制落地时车身被不平衡地面“拧”出的横摆角速度
+		const float YawLand = FVector::DotProduct(OmegaW, FVector::UpVector);
+		OmegaW -= FVector::UpVector * (YawLand * (1.f - FMath::Exp(-5.0f * Dt)));
+	}
+	else if (BrakeCmd > 0.15f && SpeedAbs > 6.f && Grounded >= 2 && !bInHandbrake)
+	{
+		// ── P46 刹车甩尾修复②：重刹时把“车身侧滑速度”按 exp(-2.5/s) 收掉（ESC 式），抵消路面横坡/载荷不均带来的侧向漂移 ──
+		FVector FH(BodyFwd.X, BodyFwd.Y, 0.f);
+		if (FH.Normalize())
+		{
+			const FVector RH = FVector::CrossProduct(FVector::UpVector, FH);
+			const float VLatNow = FVector::DotProduct(VelM, RH);
+			VelM += RH * (VLatNow * (FMath::Exp(-2.5f * Dt) - 1.f));
 		}
 	}
 
@@ -726,7 +768,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	if (!bFrozen)
 	{
 		// ── 控制输入平滑（P26 转向齿条更快 7.0/8.5→8.0/11.0；P33 更快更跟手：转向 10.0(AI)/15.0(玩家)）：转向、油门 9、刹车 12 的指数逼近 ──
-		const float SteerRate = (bAIControlled || bAutoPilot) ? 10.0f : 15.0f; // P26: faster steering rack (8.0 / 11.0); P33: 10.0 / 15.0
+		// P46 强化转弯：转向齿条响应 15 → 22（AI 10 → 14），打方向“跟手”不拖沓
+		const float SteerRate = (bAIControlled || bAutoPilot) ? 14.0f : 22.0f; // P26: faster steering rack (8.0 / 11.0); P33: 10.0 / 15.0; P46: 14 / 22
 		// P33: steering sensitivity (0.6..1.4) and the optional drive assist are applied ONCE here on the target that feeds
 		// the smoothing filter, so the slider actually changes the steering and the assist only trims ~10 % of lock at top
 		// speed under throttle (was up to 22 % and, being applied inside the physics substeps, never reached SteerSmoothed).
@@ -821,8 +864,9 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		else
 		{
 			if (AirborneTimer > 0.25f) LastLanding = AirborneTimer;
-			// ── P34u 落地抓地稳定：滞空 >0.12s 后重新接地 → 开 0.65s 稳定窗口（侧向抓地兜底 + 收侧滑）──
-			if (AirborneTimer > 0.12f) LandingTractionT = 0.65f;
+			// ── P34u 落地抓地稳定：滞空 >0.12s 后重新接地 → 开落地稳定窗口（侧向抓地兜底 + 收侧滑）──
+			// ── P46 落地侧滑加重修正：窗口 0.65s → 0.90s、滞空阈值 0.12 → 0.08s（小跳落地也保抓地）──
+			if (AirborneTimer > 0.08f) LandingTractionT = 0.90f;
 			AirborneTimer = 0.f;
 			AirTime = 0.f;
 		}

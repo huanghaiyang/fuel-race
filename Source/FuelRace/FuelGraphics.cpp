@@ -281,6 +281,13 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		VSMVar->Set(VSM, ECVF_SetByGameSetting);
 	}
+	// ── P46 阴影修复配套：项目级 r.Nanite.ProjectEnabled=True 才允许 VSM（默认开关）出动态阴影；但开着 Nanite 时
+	//    SM_FH_* 散布网格走 Nanite 光栅，本机 GPU 实测帧时间 56ms→88ms。运行时把 r.Nanite 关回 0：散布网格回普通 LOD 路径
+	//    （画面一致），VSM 走非 Nanite 分支照常出阴影（实测 18 FPS / 56ms，与修复前持平）──
+	if (IConsoleVariable* NaniteVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite")))
+	{
+		NaniteVar->Set(0, ECVF_SetByGameSetting);
+	}
 	// Anti-aliasing: OFF selects no AA at all (method 0); LOW / HIGH / EPIC use TSR with increasing quality.
 	if (IConsoleVariable* AAMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
 	{

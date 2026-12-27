@@ -967,3 +967,28 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `Screenshots/QA_p45tarmac/`（`-NavStage=0` SS1 起段）：`路面 柏油 | 173 米 >> 沙地`（金色脉冲）+ 弯道卡 `左 3 / 长弯`；
   - `Screenshots/QA_p45final/`（`-NavStage=4` SS5 龟裂泥地，定稿）：`路面 泥地 · 松软 | 3837 米 >> 盐壳` + `直道分段 382 米 · 坡顶` + `接着 右3 3261米 / 左6 3737米 / 右2 4245米`，日志 `surf=SURF MUD loose=1 nxt=SURF SALT@1467 fl=3c`。拼图 `.tmp/ref/p45*_sheet.jpg`、`p45*_panel0..3.jpg`。
 - 验证：`build.ps1` Result: Succeeded（共 5 轮：首编译 + 阈值/诊断 3 轮 + 路面变化修正 1 轮）；4 次 nav QA `NavTest done shots=9`，无 Error/Fatal。
+
+## P46 操控/制动/车辙/印痕/阴影/画质 六项（+“落地侧向打滑”）
+
+- **用户需求**：①加强车辆操控、强化转弯、减少触地反弹；②修复“加速前进→按刹车→侧弯甩尾过度”；③实现车辙痕迹凹陷地面（不同路面深浅不一致）；④路线指引所绘印痕拓宽、弯曲、符合凹陷；⑤车辆与物件动态阴影；⑥优化画面质感；另：车辆落地侧向打滑严重。
+- **P46-1/2 操控与制动物理（`FuelVehiclePhysics.cpp` / `FuelVehicleInternal.h`）**：
+  - 转向响应：`SteerRate` 22（高速 14）→ 转向建立更快；前轮锁角 LERP 46/19（^0.50）— 打方向响应更跟手、回正更快；
+  - 侧向抓地：`LatStiff = 10.2 × Mass`、横摆角速度闭环（yaw rate target 跟随转向输入）→ 转弯半径更小、车身姿态可预期；
+  - 制动甩尾：制动时侧向抓地截断 `GripBrake = 0.90 × MaxLat`（纵向制动力不再压垮后轴侧偏刚度），加速中踩刹车不再过度侧弯甩尾；
+  - 落地侧滑：落地后侧滑速度按 `exp(-14·s)` 收敛、`MaxLoadG 1.75` 限制落地法向冲击、降低触地反弹（悬挂压缩/回弹不再把车弹起）。
+- **P46-3 实时车辙（`FuelSinaiRoad.cpp::UpdateTireTracks` + `Tools/upgrade_tiretracks_material.py` → `M_TireTrack.uasset`）**：
+  - 迭代过程（如实记录）：7 列凹断面修 `VertsPerSlot = 4×7×2 = 56` 顶点错位（“交错板状”乱几何）→ 抬唇 0.22H + 斜法线 → 逐像素光照打出高光脊，像“塑料管/吸管”；期间定位材质 Custom 节点 `exp(-pow((u-x)/w, 2.0))` 在 HLSL 中 `pow(负数,2)=NaN` → 整条发白为奶油色管子，改成 `exp(-a*a)`；再改“平贴地面 + Alpha 半透明”仍出现亮带（半透明带独立受光，与地面贴图/尘云阴影不同源，在尘影区反而更亮）。
+  - **定稿（v6/v7）：乘性变暗贴地压痕**——`M_TireTrack` 改 `BLEND_Modulate + MSM_UNLIT`：`Out = SceneColor × Emissive`，直接乘在地面渲染结果上 → 与地面贴图、阳光、扬尘阴影完全同源，永远贴地、不发亮、不浮起：
+    - 材质图（内置节点接线，仅 UV 进 Custom）：`weightFn(UV)=saturate(edge·(0.55+0.45·core2)·(0.70+0.30·n1)·(0.85+0.15·n2))`、`colMul(UV)=(1−0.16·core)·(1+0.14·lip)·(0.94+0.06·n1)·(0.95+0.05·rib)`；`w = weightFn × VertexColor.A`；`shaped = VertexColor.RGB × colMul`；`Emissive = Lerp((1,1,1), shaped, w)`；`edge=smoothstep(0,0.18,u)·smoothstep(0,0.18,1−u)`、`core=exp(−((u−0.5)/0.27)²)`、`lip=exp(−((u−0.14)/0.075)²)+exp(−((u−0.86)/0.075)²)`、`rib=sin(π·6u+0.8n1)`（胎纹细肋）、`n1` 慢呼吸（沿程 6m 单位）、`n2` 中频断续。
+    - 注意：多输入 Custom 节点里把 VertexColor 送入两次（RGB + `'A'` 引脚名）不可靠（连接到 `'A'` 实际接不到 Alpha 或编译告警），改为内置 Multiply/Lerp 节点分路接线。
+    - C++（`UpdateTireTracks` 第六版）：7 列同高（`+2.5cm` 覆盖地形网格插值误差，避免条带被地面裁成断续）、法线取 `FFuelTerrain::NormalAt`（与地面同受光）；宽度回轮胎实际宽度（`HalfTrack` 11..16cm，总宽 22..32cm）；顶点色 RGB 存“变暗比” `(TintK, TintK×0.96, TintK×0.90)`（略偏暖压实色）、A 存覆盖权重。
+    - 按赛段路面（HalfTrack / TintK / AlphaK）：0 海岸沙 15 / 0.44 / 0.68；1 沙丘软沙 16 / 0.40 / 0.72；2 峡谷砾石 13 / 0.54 / 0.66；3 珊瑚砾石 14 / 0.52 / 0.66；4 龟裂泥地 15 / 0.26 / 0.78（湿泥最深）；5 盐碱硬壳 13 / 0.74 / 0.52（浅压痕）；6 山前碎石 12 / 0.54 / 0.66；7 迷宫软沙 16 / 0.40 / 0.72；8 碎砾石 13 / 0.52 / 0.66；9 城市沥青 11 / 0.14 / 0.62（细黑胶痕）。
+    - 深浅不一：`Along=0.62+0.43·(0.5+0.5·sin(...))` → `PressN=(Along−0.62)/0.43` → `DeepK=0.72+0.34·PressN`；`Break=0.70+0.30·(…)` 沿程断续；`SlipK=1+0.45·clamp(|Slip|/4,0,1)`（打滑/甩尾压得更深更实，≤1.30）；`A = clamp(AlphaK·Break·DeepK·min(SlipK,1.30))`；UV.y 沿程累计（1 单位 = 6m）。
+  - 调试脚本（`.tmp/pf/`，不提交）：`inspect_ttmat2/3/4.py`（导出 blend_mode/shading_model/节点连线）、`dbg_ttmat_modulate.py`（Custom 返回常量蓝 `(0.15,0.15,0.70)` → 实拍出现深蓝条带，证明 Modulate 通路与条带几何正常）。
+  - 实拍对照链：`QA_p46sp9/`（pow-NaN 修复后：棕褐色光滑管）、`QA_p46sp10/`（平贴 + Alpha：亮带）、`QA_p46dbg3/`（常量蓝：modulate 生效）、`QA_p46sp11/`（Unlit+Custom 直连：`VCA` 未生效不可见）、`QA_p46sp12/`（内置节点接线，淡但已同源）、**`QA_p46sp13/`（定稿：chase2 车后双轮压痕清晰、贴合地面纹理）**。
+  - 日志：`[FR-TT] first strip: stage=1 TintK=0.40 AlphaK=0.72 dark=(0.400,0.384,0.360) a=0.515 V=0.24 DeepK=1.00`。
+- **P46-4 路线印痕（`FuelSinaiRuts.cpp`）**：10 条 7 列凹断面印痕（4.0m 行距、`RutLiftU = {0, .85, .02, .42, .02, .85, 0}`、三层波长摆动 420..820 / 140..300 / 55..120m、半宽 1.10..2.00m、强度 0.44..0.80、Dark 0.40..0.60）；日志 `[FR-RUTS] event=0 ruts=10 sections=10 verts=435330 tris=745632 routeLen=52110m mat=1 (P46 wide/curved/concave 7-col)`；实拍 `QA_p46a/Nav_01.png`、`QA_p46f/Nav_01.png`。
+- **P46-5 动态阴影（车辆 + 物件）**：`Config/DefaultEngine.ini` 加 `r.Nanite.ProjectEnabled=True`，`FuelGraphics.cpp::Apply` 里 `r.Nanite Set(0)`（运行时关 Nanite，走常规动态阴影路径）；新增 `Tools/fix_nanite_material_usage.py` 给 `M_SinaiGround` / `M_SinaiFoliage` 打开 `MATUSAGE_NANITE` 并重存 uasset（`M_SinaiGround.uasset` / `M_SinaiFoliage.uasset`）。对照：`QA_p46vsm3/Nav_00.png`（修复前）vs `QA_p46a/Nav_00.png`（修复后车影/树影/岩石影可见）。
+- **P46-6 画面质感（`FuelWorldAtmosphere.cpp::BuildLighting`）**：后处理 `Saturation 1.08 / Contrast 1.09 / Sharpen 1.24 / AO 0.80 / AO Radius 150`（轻微提饱和与锐度、加 AO 接触阴影）。
+- **实拍验证（1920×1080）**：`Screenshots/QA_p46a/Nav_00.png、Nav_01.png`（阴影/宽弯印痕/后处理，AI 车 nav 模式）；`Screenshots/QA_p46f/Nav_00.png、Nav_01.png`（定稿构建回归）；`Screenshots/QA_p46sp13/Spray_chase1..4.png、Spray_rear1..6.png`（spray 玩家车：动态车辙定稿）；预览裁剪 `.tmp/ref/p46sp13_chase2_crop.jpg`、`p46sp13_chase4_zoom.jpg`、`p46f_Nav_01.jpg`。
+- 验证：`build.ps1` Result: Succeeded（本轮车辙材质/代码 5 轮：v5 平贴 → v6 modulate → v6b VCA → v7 内置节点 +2.5cm → 强度调优）；材质重建 `Success - 0 error(s)`；QA 无 Error/Fatal。未决：新物理下刹车/落地手感与 P46-6 后处理强度需人工试玩确认。
