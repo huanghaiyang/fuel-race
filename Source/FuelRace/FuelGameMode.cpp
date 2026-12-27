@@ -130,6 +130,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("tree")) AutoMode = 26; // P43: uprootable tree / woody plant collision + knock QA
 		else if (ModeStr == TEXT("nav")) AutoMode = 27; // P44: co-driver pace-note HUD QA (Sinai stage autopilot drive + shots)
 		else if (ModeStr == TEXT("mudflap")) AutoMode = 28; // P49: rear soft-body mudflap QA (rest / high-speed / brake close-ups)
+		else if (ModeStr == TEXT("vdyn")) AutoMode = 29; // P50: vehicle physics validation (accel / brake / skidpad metrics)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

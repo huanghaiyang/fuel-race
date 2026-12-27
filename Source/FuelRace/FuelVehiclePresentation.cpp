@@ -79,10 +79,12 @@ void AFuelVehicle::UpdateVisuals(float Dt)
 		if (bWheelContact[I] || bShowroom)
 		{
 			SpinRate = ForwardSpeed / FMath::Max(Spec.WheelRadius, 0.1f);
-			// ── 起步空转：大油门且低于 75km/h 时额外叠加最多 4.5rad/s 的空转，随速度线性衰减 ──
-			if (InThrottle > 0.4f && SpeedKmh < 75.f && !bShowroom)
+			if (!bShowroom)
 			{
-				SpinRate += InThrottle * 4.5f * (1.f - SpeedKmh / 75.f);
+				// P50：轮滑由物理 WheelSlip 驱动——驱动空转（>0）加速旋转，制动抱死（<0）减速停转（取代旧版“大油门+低速”假空转）
+				const float Slip = FMath::Clamp(WheelSlip[I], -1.f, 1.f);
+				if (Slip > 0.f) SpinRate += Slip * 18.f;
+				else if (Slip < 0.f) SpinRate *= (1.f + Slip);
 			}
 		}
 		WheelSpin[I] = FMath::Fmod(WheelSpin[I] + SpinRate * Dt, PI * 2.f);

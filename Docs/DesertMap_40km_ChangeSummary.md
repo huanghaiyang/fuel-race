@@ -1058,3 +1058,35 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - Dune：`Screenshots/QA_p49mf6/`（rest1/rest2 两片下垂积沙、drive2/4 后飘 ~45–60°）；Ridge：`Screenshots/QA_p49mf_r/`（rest 双片宽挡泥板挂于原厂板后、drive 后飘清晰）；Viper：`Screenshots/QA_p49mf_v/`（rest 双片方块、drive 后飘）；回归 `Screenshots/QA_p49spray/Spray_*.png`（63/107 km/h 扬尘+HUD 正常，无遮挡异常）。
   - 已知现象：QA 放车点因车身未随坡度俯仰，挡泥板尾端轻贴沙面（`gap=1.2`），静止略前倾；刹车帧挡泥板前甩后被车身部分遮挡（遥测确认前甩）。Ridge 原厂静态挡泥板未删，动态板覆盖在其后。
 - **验证**：`build.ps1` Result: Succeeded（共 5 轮迭代）；UE python 重建材质 `Tools/build_mudflap_material.py` 成功；QA 7 轮（`p49mf`..`p49mf6`、`p49mf_r`、`p49mf_v`、`p49spray`）无 Error/Fatal。
+## P50 车辆整体物理升级（摩擦圆 / 四轮抓地 / 气动下压力 / 轮胎柔性）
+
+- **用户需求**：「优化车辆整体的物理效果」（P49 之后）。做法：先建可复现的物理校验 QA 模式采基线，再改物理，用同一组脚本前后对比。
+- **P50-1 物理校验 QA 模式 29 `vdyn`**（`FuelAutoDemoMisc.cpp::AutoDemoVdyn`；`FuelGameMode.cpp` 模式解析 `vdyn→29`、`FuelGameMode.h/.cpp` 分发；日志前缀 `[FuelRace] VDYN`）：
+  - Stage0 `StartEvent(0)` 冻结流程（支持 `FR_QA_VEH=0/1/2` 切车型）；Stage1 等 `Flow==Racing` 后冻结 AI，在 SS1 4%..60% 步进 2% 选最平坦点（沿行进方向 20..140m 与左右 ±8m 高差最小，打印 `VDYN spot <SS> <pct> dev=..cm grip=.. veh=.. pos=..`）；Stage2 静置 0.3s → 脚本全油门 6s（`VDYN accel t100=.. d100=.. v6=.. dist=.. peakSlip=.. slipT=..`）；Stage3 全油门到 100km/h → 全刹到停（`VDYN brake from=.. dist=.. t=.. drift=.. lat=..`）；Stage4 全油门到 75km/h → 0.5 油门 + 满方向 3s（`VDYN turn v0=.. peakLatG=.. avgLatG=.. minV=.. slipDeg=.. peakSlip=.. spin=..`）；结束 `VDYN done` → `ExitAutoDemo()`。
+  - 新增遥测：`AFuelVehicle::WheelSlip[4]`（公开区；驱动空转 >0 / 制动抱死 <0，由物理摩擦圆写入，每子步峰值保持 + `exp(-9·Dt)` 衰减）与 `GetWheelSlipMax()`。
+- **P50-2 物理改动（`FuelVehiclePhysics.cpp::SimulateStep` / `Tick`、`FuelVehicle.h`、`FuelVehiclePresentation.cpp::UpdateVisuals`、`FuelVehicleControl.cpp`）**：
+  1. **四轮独立地表抓地**：原来全车只用「车心处 `FFuelTerrain::GripAt(PosXcm,PosYcm)` × `TuneGrip`」算一个 `Mu`；现在把调校/升级/辅助/天气合成 `GripMul`，每个车轮在自己的接地点 `MuWheel = 1.70 × GripAt(WheelContactWorld[I]) × GripMul`（后轮手刹 ×0.40、前轮 ×1.06 不变）。驶上赛道/路外沙地边缘时前轮先咬地、后轮晚半拍，四轮各自附着不同。
+  2. **轮胎摩擦圆（组合滑移）**：先算每轮纵向需求 `FLong`（驱动前后 24%/26%、制动前 30%/后 20% 且 ≤0.90×MaxLat、手刹、滚阻——公式与原版一致）；若 `|FLong| > MaxLat=μWheel×Fz` 则 `SlipNow = clamp((|FLong|/MaxLat−1)×2.2, 0, 1)×sign(FLong)`、纵向力按动摩擦 `0.94×MaxLat` 封顶，`WheelSlip[I]` 取峰值保持；随后侧向可用容量 `LatBudget = sqrt(max(0, MaxLat²−FLong²)) × (1−0.45·|WheelSlip|)`，`FLat = clamp(−VLat×LatStiff, ±LatBudget)`（`LatStiff=TuneMass×10.2` 不变）。——全油门/重刹时侧向抓地被纵向占用（推头/甩尾由此自然产生），直线制动几乎不受影响。
+  3. **气动下压力 + 空中风标**：`VFrac=Speed3D/TuneTopSpeed`，`DownN = M·g·0.25·VFrac²`，`FDown = −RotUp·DownN` 作用于车尾偏后 0.35m 的 `AeroArm`（`TorqueSum += AeroArm × FDown`）；极速约 0.25g 的额外压地、后轴优先，极速不变（`topMps 84.8→84.7`）。空中（`Grounded==0 && SpeedAbs>4`）按速度方向做风标对正 + 横摆阻尼：`YawAccAir = clamp(YawErr×2.6 − YawRateAir×1.8, ±3.5)` 乘 `Spec.YawInertia` 加到 `TorqueSum`，跳台/沙丘飞跃落地不再横着拍地。
+  4. **轮胎垂直柔性（Tire Compliance）**：每轮接地面高度 `GroundZ` 先过二阶临界阻尼（`ω=2π×7Hz`，半隐式欧拉 `WheelTireZ/WheelTireV`，偏移限幅 ±5cm），吸收碎石/沙纹高频抖动；首帧或 `bNearGround` 为假（离地超过 `RestLen+R+5cm` 或锚点低于地面 25cm 以上）时直接落位清零 → 落地零延迟。只改地面输入，悬挂/接触几何/载荷公式不变。
+  5. **轮滑视觉化 & 车速语义**：`UpdateVisuals` 删掉旧「油门>0.4 且 <75km/h 假空转 +4.5rad/s」，改为 `Slip>0 → SpinRate += Slip×18`、`Slip<0 → SpinRate *= (1+Slip)`（`Slip=clamp(WheelSlip,-1,1)`，展车模式不叠加）——起步沙地打滑时能看到车轮真的空转。`Tick` 两处 `SpeedKmh` 从 `|ForwardSpeed|×3.6` 改为水平速度模长（漂移/侧滑时 HUD 车速与扬尘/喷射阈值不再低估实际车速）。
+  6. **状态复位**：`ResetVehicleState()`/`PlaceOnGround()` 追加清 `bWheelTireValid/WheelTireZ/WheelTireV/WheelSlip`。
+- **P50-3 前后实测对比**（Dune veh=0，SS1 12% 平坦点 dev=18cm grip=1.08，晴天 11 点；`qa_zen.ps1 -Tag p50base/p50new -Mode vdyn`、`-Tag p50pitch0/p50pitch1 -Mode pitch -Extra '-StartHour=11 -StartWeather=0 -PitchStage=1'`）：
+
+| 指标 | 基线（P49） | P50 | 变化 |
+|---|---|---|---|
+| 0→100km/h 时间 / 距离 | 3.55s / 55m | 3.62s / 56m | +0.07s（起步驱动力超过沙地 μFz → 物理空转 0.5s，不再是零滑移的“轨道车”） |
+| 6s 末速 | 146km/h | 146km/h | 持平 |
+| 起步轮滑 peakSlip / slipT | 0.00 / 0.00 | 1.00 / 0.50s | 新增物理轮滑遥测 |
+| 100km/h 全力制动距离 / 时间 / 跑偏 drift / 横移 lat | 21.8m / 1.58s / 0.1 / 0.06 | 21.9m / 1.57s / 0.1 / 0.07 | 持平（P46 稳定刹车不回退） |
+| 绕桩峰值侧向 G / 均值侧向 G | 1.62 / 1.33 | 1.65 / 1.27 | 峰值 +0.03g；均值 −0.06g = 带 0.5 油门过弯时摩擦圆把 6% 侧向预算让给纵向驱动（物理折中） |
+| 绕桩末速 minV | 1km/h | 1km/h | 持平（满方向 3s 本就刮到近停，slipDeg 102.6→116.4 为低速角度退化，不代表甩尾） |
+| 加速稳定性：俯仰峰值 / 均值 / 峰值角速率（`pitch` 16s） | 2.62° / 1.31° / 0.20°/s | 2.15° / 1.33° / 0.20°/s | 峰值 −18%（轮胎柔性 + 下压力稳住车身姿态），均值持平 |
+| 空中俯仰峰值 airPeak | 0.07 | 0.08 | 持平 |
+| 极速 topMps / 护板穿透 bodyPen / 复位 resets | 84.8 / 0.0 / 0 | 84.7 / 0.0 / 0 | 持平（下压力未压穿护板探头） |
+
+- **多车型与回归**：
+  - Ridge（`FR_QA_VEH=1`）`vdyn`：`t100=4.55 d100=73 v6=127 dist=120 peakSlip=0.33 slipT=0.08`（重车 1750kg 起步只轻微滑）、`brake from=100 dist=21.8 t=1.60 drift=0.1 lat=0.09`、`turn peakLatG=1.98 avgLatG=1.46 minV=2`——无翻车/无异常。
+  - `spray` 回归（`QA_p50spray/` 10 张）：末速 160.9 km/h 正常完赛，HUD 车速/挡位、扬尘贴地色、路书与指引正常；`pitch` 截图 `QA_p50pitch1/Pitch_S02_A/B.png` 车姿正常（147 → 279km/h）。
+- **涉及文件**：`Source/FuelRace/FuelAutoDemoMisc.cpp`（`AutoDemoVdyn`）、`FuelGameMode.cpp`、`FuelGameMode.h`、`FuelGameModeAutoDemo.cpp`、`FuelVehicle.h`、`FuelVehiclePhysics.cpp`、`FuelVehiclePresentation.cpp`、`FuelVehicleControl.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（0 warning C）；QA 5 轮：`p50base`/`p50new`（vdyn）、`p50pitch0`/`p50pitch1`（pitch）、`p50spray`（spray）、`p50new_r`（vdyn Ridge）。

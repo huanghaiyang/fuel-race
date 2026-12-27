@@ -108,8 +108,8 @@ void AFuelVehicle::ResetVehicleState()
 	const FVehicleSpec& Spec = GetSpec();
 	MaxBoost = Spec.BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = MaxBoost;
-	// ── 四轮状态复位：悬挂=自由长、车轮转角=0、未接地、载荷=0、地面滤波失效 ──
-	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; }
+	// ── 四轮状态复位：悬挂=自由长、车轮转角=0、未接地、载荷=0、地面滤波失效、P50 轮胎柔性滤波与轮滑清零 ──
+	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; bWheelTireValid[I] = false; WheelTireZ[I] = 0.f; WheelTireV[I] = 0.f; WheelSlip[I] = 0.f; }
 }
 
 // ----------------------------------------------------------------------------
@@ -134,7 +134,7 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	StuckTimer = 0.f;
 	WrongWayTimer = 0.f;
 	AirborneTimer = 0.f;
-	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = EffRestLength(); bWheelContact[I] = false; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; }
+	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = EffRestLength(); bWheelContact[I] = false; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; bWheelTireValid[I] = false; WheelTireZ[I] = 0.f; WheelTireV[I] = 0.f; WheelSlip[I] = 0.f; }
 	ResetQaStats();
 	SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::TeleportPhysics);
 	for (int32 I = 0; I < 4; ++I) UpdateWheelVisual(I);

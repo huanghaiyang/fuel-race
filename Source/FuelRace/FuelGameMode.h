@@ -409,6 +409,8 @@ void AutoDemoTree(float Dt);
 	void AutoDemoNav(float Dt);
 	// P49: 后轮软体挡泥板 QA 巡游（AutoMode 28）：静止近景 2 张 → SS2 高速自动驾驶追尾后侧 4 张 → 全力刹车前甩 2 张
 	void AutoDemoMudflap(float Dt);
+	// P50: 车辆物理指标校验巡游（AutoMode 29）：SS1 平坦点 0-100km/h 加速 / 100-0 制动 / 75km/h 绕桩侧向 g 三项遥测
+	void AutoDemoVdyn(float Dt);
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

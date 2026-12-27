@@ -1132,3 +1132,221 @@ void AFuelGameMode::AutoDemoMudflap(float Dt)
 	}
 	if (AutoStage > 4) ExitAutoDemo();
 }
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoVdyn（AutoMode=29，P50）—— 车辆物理指标校验巡游（加速 / 制动 / 绕桩三项）
+// 流程：
+//   Stage0：StartEvent(0) 冻结玩家（FR_QA_VEH=0/1/2 可切车型）；
+//   Stage1：等进入 Racing 后冻结全部 AI 车（避免测试中被撞）；在 SS1 4%..60% 扫描最平坦点（沿行进方向 20..140m
+//           与左右 ±8m 高差最小），打印 `[FuelRace] VDYN spot ...`；
+//   Stage2（加速）：静置 0.3s 后脚本全油门 6s：记录 0-100km/h 用时/距离、6s 末车速、峰值轮滑与轮滑时长；
+//   Stage3（制动）：回同点，全油门到 100km/h 后切全刹车：记录制动距离/时间、最大航向漂移、横向偏移；
+//   Stage4（绕桩）：回同点，全油门到 75km/h 后保持 0.5 油门 + 满方向 3s：记录峰值/均值侧向 g（V×横摆角速度）、
+//           最小车速、最大车身侧滑角、峰值轮滑、是否甩尾失控（slipDeg>55）；结束打印 VDYN done 并退出。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoVdyn(float Dt)
+{
+	static FVector SpotP = FVector::ZeroVector;
+	static FVector SpotDir = FVector::ForwardVector;
+	static FVector SpotRight = FVector::RightVector;
+	static FVector LastPos = FVector::ZeroVector;
+	static FVector PrevDir = FVector::ForwardVector;
+	static float SubT = 0.f;
+	static int32 Sub = 0;
+	static float AccT100 = -1.f, AccD100 = -1.f, AccDist = 0.f, AccPeakSlip = 0.f, AccSlipT = 0.f;
+	static float BrFrom = 0.f, BrDist = 0.f, BrTime = 0.f, BrDrift = 0.f, BrLat = 0.f;
+	static float TnV0 = 0.f, TnPeakG = 0.f, TnSumG = 0.f, TnSumT = 0.f, TnMinV = 0.f, TnSlip = 0.f, TnPeakSlip = 0.f;
+
+	auto ResetAtSpot = [this]()
+	{
+		Player->ClearScriptedInput();
+		Player->PlaceOnGround(SpotP.X, SpotP.Y, SpotDir, true);
+		Player->RaceSeq = 1;
+		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+		Player->SetFrozen(true);
+		Player->SetControlsEnabled(false);
+	};
+
+	if (AutoStage == 0)
+	{
+		const FString VehEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_VEH"));
+		if (!VehEnv.IsEmpty()) GarageVehicle = FMath::Clamp(FCString::Atoi(*VehEnv), 0, FFuelVehicles::Count() - 1);
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing || !Player || !World) return;
+		// 冻结 AI 对手（避免行驶中撞上正在做测试的玩家车）
+		for (AFuelVehicle* AI : AIVehicles) if (AI) AI->SetFrozen(true, true);
+		// 选最平坦测试点：SS1 4%..60% 扫描，沿行进方向 20..140m 与左右 ±8m 高差最小值
+		float Best = 1e9f, BestFr = 0.1f;
+		for (float Fr = 0.04f; Fr <= 0.6001f; Fr += 0.02f)
+		{
+			FVector D;
+			const FVector P = World->SinaiStagePointCm(0, Fr, &D);
+			D.Z = 0.f;
+			if (!D.Normalize()) continue;
+			const FVector R(-D.Y, D.X, 0.f);
+			const float H0 = FFuelTerrain::HeightCm(P.X, P.Y);
+			float Dev = 0.f;
+			for (int32 K = 1; K <= 7; ++K)
+			{
+				Dev = FMath::Max(Dev, FMath::Abs(FFuelTerrain::HeightCm(P.X + D.X * 2000.f * K, P.Y + D.Y * 2000.f * K) - H0));
+			}
+			Dev = FMath::Max(Dev, FMath::Abs(FFuelTerrain::HeightCm(P.X + R.X * 800.f, P.Y + R.Y * 800.f) - H0));
+			Dev = FMath::Max(Dev, FMath::Abs(FFuelTerrain::HeightCm(P.X - R.X * 800.f, P.Y - R.Y * 800.f) - H0));
+			if (Dev < Best) { Best = Dev; BestFr = Fr; SpotP = P; SpotDir = D; SpotRight = R; }
+		}
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN spot SS1 %.0f%% dev=%.0fcm grip=%.2f veh=%d pos=(%.0f,%.0f)"),
+			BestFr * 100.f, Best, FFuelTerrain::GripAt(SpotP.X, SpotP.Y), GarageVehicle, SpotP.X, SpotP.Y);
+		ResetAtSpot();
+		Sub = 0; SubT = 0.f;
+		AutoStage = 2; AutoStageTime = 0.f;
+		return;
+	}
+	if (!Player || !World) return;
+
+	if (AutoStage == 2)
+	{
+		// ── 加速测试：静置 0.3s → 全油门 6s ──
+		if (Sub == 0)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f)
+			{
+				Player->SetFrozen(false);
+				Player->SetControlsEnabled(true);
+				Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+				LastPos = Player->GetChassisWorldPosM();
+				AccT100 = -1.f; AccD100 = -1.f; AccDist = 0.f; AccPeakSlip = 0.f; AccSlipT = 0.f;
+				Sub = 1; SubT = 0.f;
+			}
+			return;
+		}
+		SubT += Dt;
+		const FVector P = Player->GetChassisWorldPosM();
+		AccDist += FVector::Dist2D(P, LastPos);
+		LastPos = P;
+		const float V = Player->GetSpeedKmh();
+		const float Slip = Player->GetWheelSlipMax();
+		AccPeakSlip = FMath::Max(AccPeakSlip, Slip);
+		if (Slip > 0.30f) AccSlipT += Dt;
+		if (AccT100 < 0.f && V >= 100.f) { AccT100 = SubT; AccD100 = AccDist; }
+		if (SubT >= 6.0f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN accel t100=%.2f d100=%.0f v6=%.0f dist=%.0f peakSlip=%.2f slipT=%.2f"),
+				AccT100, AccD100, V, AccDist, AccPeakSlip, AccSlipT);
+			ResetAtSpot();
+			Sub = 0; SubT = 0.f;
+			AutoStage = 3; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		// ── 制动测试：全油门到 100km/h → 满刹车至停 ──
+		if (Sub == 0)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f)
+			{
+				Player->SetFrozen(false);
+				Player->SetControlsEnabled(true);
+				Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+				Sub = 1; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 1)
+		{
+			SubT += Dt;
+			if (Player->GetSpeedKmh() >= 100.f || SubT >= 8.f)
+			{
+				BrFrom = Player->GetSpeedKmh();
+				Player->SetScriptedInput(0.f, 1.f, 0.f, false, false);
+				LastPos = Player->GetChassisWorldPosM();
+				BrDist = 0.f; BrTime = 0.f; BrDrift = 0.f; BrLat = 0.f;
+				Sub = 2; SubT = 0.f;
+			}
+			return;
+		}
+		SubT += Dt;
+		const FVector P = Player->GetChassisWorldPosM();
+		BrDist += FVector::Dist2D(P, LastPos);
+		LastPos = P;
+		const FVector F = Player->GetForward2D();
+		const float YawNow = FMath::Atan2(F.Y, F.X);
+		const float YawRef = FMath::Atan2(SpotDir.Y, SpotDir.X);
+		BrDrift = FMath::Max(BrDrift, FMath::Abs(FMath::RadiansToDegrees(FMath::FindDeltaAngleRadians(YawNow, YawRef))));
+		BrLat = FMath::Max(BrLat, FMath::Abs(FVector::DotProduct(P - SpotP * 0.01f, SpotRight)));
+		if (Player->GetSpeedKmh() < 1.5f || SubT >= 6.f)
+		{
+			BrTime = SubT;
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN brake from=%.0f dist=%.1f t=%.2f drift=%.1f lat=%.2f"),
+				BrFrom, BrDist, BrTime, BrDrift, BrLat);
+			ResetAtSpot();
+			Sub = 0; SubT = 0.f;
+			AutoStage = 4; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 4)
+	{
+		// ── 绕桩测试：全油门到 75km/h → 0.5 油门 + 满方向 3s ──
+		if (Sub == 0)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f)
+			{
+				Player->SetFrozen(false);
+				Player->SetControlsEnabled(true);
+				Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+				Sub = 1; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 1)
+		{
+			SubT += Dt;
+			if (Player->GetSpeedKmh() >= 75.f || SubT >= 8.f)
+			{
+				TnV0 = Player->GetSpeedKmh();
+				Player->SetScriptedInput(0.5f, 0.f, 1.f, false, false);
+				PrevDir = Player->GetForward2D();
+				TnPeakG = 0.f; TnSumG = 0.f; TnSumT = 0.f; TnMinV = 1e9f; TnSlip = 0.f; TnPeakSlip = 0.f;
+				Sub = 2; SubT = 0.f;
+			}
+			return;
+		}
+		SubT += Dt;
+		const FVector F = Player->GetForward2D();
+		const FVector V3 = Player->GetVelocityM();
+		const FVector V2(V3.X, V3.Y, 0.f);
+		const float V = V2.Size();
+		const float YawRate = FMath::Atan2(PrevDir.X * F.Y - PrevDir.Y * F.X, FVector::DotProduct(PrevDir, F)) / FMath::Max(Dt, 1e-4f);
+		PrevDir = F;
+		const float LatG = FMath::Abs(V * YawRate) / 9.81f;
+		TnPeakG = FMath::Max(TnPeakG, LatG);
+		if (SubT >= 0.6f && SubT <= 2.2f) { TnSumG += LatG * Dt; TnSumT += Dt; }
+		TnMinV = FMath::Min(TnMinV, V);
+		if (V > 1.5f)
+		{
+			const float SlipDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(V2 / V, F), -1.f, 1.f)));
+			TnSlip = FMath::Max(TnSlip, SlipDeg);
+		}
+		TnPeakSlip = FMath::Max(TnPeakSlip, Player->GetWheelSlipMax());
+		if (SubT >= 3.0f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn v0=%.0f peakLatG=%.2f avgLatG=%.2f minV=%.0f slipDeg=%.1f peakSlip=%.2f spin=%d"),
+				TnV0, TnPeakG, TnSumT > 0.01f ? TnSumG / TnSumT : 0.f, TnMinV * 3.6f, TnSlip, TnPeakSlip, TnSlip > 55.f ? 1 : 0);
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN done"));
+			Sub = 3;
+			ExitAutoDemo();
+		}
+		return;
+	}
+	if (AutoStage > 4) ExitAutoDemo();
+}

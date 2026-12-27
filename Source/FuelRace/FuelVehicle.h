@@ -203,6 +203,10 @@ public:
 	/** P34u：落地抓地稳定窗口（秒）。腾空后轮子第一次接地起的 0.65s 内，给侧向抓地兜底并主动收掉侧滑速度，修复“落地侧向打滑严重” */
 	float LandingTractionT = 0.f;
 	float SlipAmount = 0.f;
+	/** P50：四轮纵向轮滑量 -1..1（>0 驱动空转 / <0 制动抱死，0=完全附着；由轮胎摩擦圆与纵向需求力的比值算出） */
+	float WheelSlip[4] = { 0.f, 0.f, 0.f, 0.f };
+	/** P50：四轮最大轮滑强度 |WheelSlip|（HUD / QA 遥测用） */
+	float GetWheelSlipMax() const { return FMath::Max(FMath::Max(FMath::Abs(WheelSlip[0]), FMath::Abs(WheelSlip[1])), FMath::Max(FMath::Abs(WheelSlip[2]), FMath::Abs(WheelSlip[3]))); }
 	bool bBoosting = false;
 	bool bOnTrack = false;
 	FString SurfaceName = TEXT("PACKED DIRT");
@@ -325,6 +329,10 @@ private:
 	// ── 对称（零相位）地形预滤波状态：各轮平滑后的有效接触高度，抑制高频路面抖动避免崎岖赛段把车弹成抬头/栽头 ──
 	float WheelGroundFiltered[4] = { 0.f, 0.f, 0.f, 0.f };
 	bool bWheelGroundValid[4] = { false, false, false, false };
+	// P50：轮胎垂直柔性（tire compliance）二阶跟随状态——滤波后的接地面高度（m）、变化速度（m/s）、是否有效
+	float WheelTireZ[4] = { 0.f, 0.f, 0.f, 0.f };
+	float WheelTireV[4] = { 0.f, 0.f, 0.f, 0.f };
+	bool bWheelTireValid[4] = { false, false, false, false };
 	// P28: flat slab-rock jolt (metres added to the ground height under a wheel for a few physics steps).  Slab rocks
 	// are never flattened or flung — driving over one kicks the suspension instead.
 	// ── P28 片状岩石颠簸：压在轮下的地面高度在若干物理步内临时增加（米）——片状岩石不被碾平也不被撞飞，而是顶起悬挂 ──

@@ -203,17 +203,16 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// ── 车辆当前世界坐标（米→厘米，地形查询接口用 cm）──
 	const float PosXcm = PosM.X * 100.f;
 	const float PosYcm = PosM.Y * 100.f;
-	// ── 地面抓地系数 = 地形 Grip（沙地/岩石/盐碱等）×调校×（玩家：轮胎升级×(1+0.05×等级)，辅助+5%）──
-	const float TerrainGrip = FFuelTerrain::GripAt(PosXcm, PosYcm) * TuneGrip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f));
+	// ── P50：抓地总倍率（调校 × 玩家轮胎升级 × 辅助 × 天气）与车心处 μ（横摆闭环上限用）；四轮各自按接地点地表采样 ──
 	float WeatherGrip = 1.f;
 	if (AFuelGameMode* GM = GetWorld()->GetAuthGameMode<AFuelGameMode>())
 	{
 		WeatherGrip = GM->GetWeatherGrip();
 	}
-	const float SurfaceMu = TerrainGrip * WeatherGrip;
+	const float GripMul = TuneGrip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f)) * WeatherGrip;
 	// ── 轮胎摩擦系数 μ = 1.70 × 地表抓地（P26 1.17→1.32；P28 1.32→1.46；P33 1.46→1.70 让入弯更跟脚、弯中侧向极限更高）──
 	// P33: lateral budget up again (1.46 -> 1.70) so the car carries more speed through bends and rotates without scrubbing.
-	const float Mu = 1.70f * SurfaceMu; // P26: 1.17 -> 1.32, front tyres bite harder so the car turns in; P28: 1.32 -> 1.46 ("提高车辆抓地力")
+	const float Mu = 1.70f * FFuelTerrain::GripAt(PosXcm, PosYcm) * GripMul;
 
 	// ── 四轮循环（0=左前 1=右前 2=左后 3=右后）：逐轮计算悬挂接地、弹簧阻尼载荷与轮胎纵向/侧向力，并累计合力与力矩 ──
 	int32 Grounded = 0;
@@ -253,6 +252,28 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// P28: flat slab rocks never move — the wheel rides up over the slab for a moment (suspension jolt)
 		// ── P28：片状岩石不移动，车轮压上去瞬间抬升地面高度（向该轮悬挂注入一次颠簸），下方衰减逻辑会把冲击抹平 ──
 		GroundZ += SlabBump[I];
+		// ── P50 轮胎垂直柔性（Tire Compliance）：接地面高度经二阶临界阻尼跟随（≈7Hz、偏移限幅 ±5cm）吸收碎石/沙纹高频抖动；
+		//    首帧/离地时不滤波直接落位（落地无延迟），稳态坡度与静态压缩不变 ──
+		{
+			const bool bNearGround = (AnchorW.Z - GroundZ) < (TuneRestLen + Spec.WheelRadius + 0.05f) && AnchorW.Z > GroundZ - 0.25f;
+			if (!bWheelTireValid[I] || !bNearGround)
+			{
+				WheelTireZ[I] = GroundZ;
+				WheelTireV[I] = 0.f;
+				bWheelTireValid[I] = bNearGround;
+			}
+			else
+			{
+				const float TireW = 2.f * PI * 7.f;
+				const float TireAcc = (GroundZ - WheelTireZ[I]) * TireW * TireW - 2.f * TireW * WheelTireV[I];
+				WheelTireV[I] += TireAcc * Dt;
+				WheelTireZ[I] += WheelTireV[I] * Dt;
+				const float TireDev = WheelTireZ[I] - GroundZ;
+				if (TireDev > 0.05f) { WheelTireZ[I] = GroundZ + 0.05f; WheelTireV[I] = FMath::Min(WheelTireV[I], 0.f); }
+				else if (TireDev < -0.05f) { WheelTireZ[I] = GroundZ - 0.05f; WheelTireV[I] = FMath::Max(WheelTireV[I], 0.f); }
+				GroundZ = WheelTireZ[I];
+			}
+		}
 		// ── 悬挂几何：原始长度 = 锚点高度 - 地面高度 - 轮半径；压缩量 = 自由长 - 原始长；压缩>0 且锚点未低/高过阈值即接地；悬挂长度夹 0.06..自由长+0.14，记录轮底接地点 ──
 		const float RawSuspLen = AnchorW.Z - GroundZ - Spec.WheelRadius;
 		const float Compression = TuneRestLen - RawSuspLen;
@@ -330,7 +351,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float VLat = FVector::DotProduct(PointVel, WR2);
 
 		const bool bHandbrake = bInHandbrake && bControlsEnabled;
-		float MuWheel = Mu;
+		// ── P50：每轮在各自接地点采样地表 Grip（赛道/路外沙地混合过渡、四轮附着不同），乘同一抓地倍率 ──
+		float MuWheel = 1.70f * FFuelTerrain::GripAt(WheelContactWorld[I].X, WheelContactWorld[I].Y) * GripMul;
 		if (!bFront && bHandbrake) MuWheel *= 0.40f;
 		// ── P46 强化转弯：前轮侧向抓地上浮 6%（车头更“咬”进弯心，后轴不变 → 抑制推头）──
 		if (bFront) MuWheel *= 1.06f;
@@ -339,10 +361,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P46 落地侧滑加重修正：兜底载荷 0.42g → 0.70g（落地瞬间即使悬挂把轮子“卸”掉也保有七成载荷的侧向抓地）──
 		const float FzGrip = (LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.70f) : Fz;
 		const float MaxLat = MuWheel * FzGrip;
-		// ── 侧向轮胎力：-VLat×LatStiff，夹在 ±MaxLat(μ×Fz) 内（P26 5.8→7.2，P28 7.2→7.8，P33 7.8→9.2 让车头更快咬进弯心）；手刹时后轮 μ×0.40 甩尾 ──
-		const float LatStiff = TuneMass * 10.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2; P46: 9.2 -> 10.2 (sharper turn-in)
-		const float FLat = FMath::Clamp(-VLat * LatStiff, -MaxLat, MaxLat);
 
+		// ── P50 纵向力需求（驱动前后 24%/26%、制动前 30%/后 20% ≤0.90×MaxLat、手刹、滚阻）：先算需求，再交给摩擦圆截断 ──
 		float FLong = 0.f;
 		if (DriveCmd > 0.f)
 		{
@@ -378,6 +398,23 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── 滚动阻力：上限随 |VLong| 缩放（不会过冲反向），实际取 0.016×Fz+15N 与上限的较小值；保持静止车辆稳定并轻微削减非铺装速度 ──
 		const float RollCap = TuneMass * 0.25f * FMath::Abs(VLong) / FMath::Max(Dt, 1e-4f);
 		FLong -= FMath::Sign(VLong) * FMath::Min(RollCap, 0.016f * Fz + 15.f);
+
+		// ── P50 轮胎摩擦圆（组合滑移）：纵向需求超过 μFz 的部分变成轮端滑转（驱动空转 >0 / 制动抱死 <0，WheelSlip 峰值保持+衰减），
+		//    打滑时纵向力按动摩擦 0.94× 封顶；侧向力只能用剩余容量 sqrt(μFz² − FLong²)，空转还再削 45% → 物理的推头/甩尾 ──
+		const float AbsLongDes = FMath::Abs(FLong);
+		float SlipNow = 0.f;
+		if (AbsLongDes > MaxLat && MaxLat > 1.f)
+		{
+			SlipNow = FMath::Clamp((AbsLongDes / MaxLat - 1.f) * 2.2f, 0.f, 1.f) * FMath::Sign(FLong);
+			FLong = FMath::Sign(FLong) * MaxLat * 0.94f;
+		}
+		const float SlipDecay = WheelSlip[I] * FMath::Exp(-9.f * Dt);
+		WheelSlip[I] = FMath::Abs(SlipNow) > FMath::Abs(SlipDecay) ? SlipNow : SlipDecay;
+
+		// ── 侧向轮胎力：-VLat×LatStiff，夹在摩擦圆剩余容量 ±LatBudget 内（P50：不再与纵向力各自满额叠加）──
+		const float LatStiff = TuneMass * 10.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2; P46: 9.2 -> 10.2 (sharper turn-in)
+		const float LatBudget = FMath::Sqrt(FMath::Max(0.f, MaxLat * MaxLat - FLong * FLong)) * (1.f - 0.45f * FMath::Abs(WheelSlip[I]));
+		const float FLat = FMath::Clamp(-VLat * LatStiff, -LatBudget, LatBudget);
 
 		// ── 汇总单个车轮受力（法向 + 侧向 + 纵向）并累加到合力与绕质心力矩 ──
 		const FVector WheelForce = GN * Fz + WR2 * FLat + WF2 * FLong;
@@ -465,6 +502,29 @@ void AFuelVehicle::SimulateStep(float Dt)
 	{
 		const float DragCoeff = TuneMass * TuneEngineAccel / FMath::Max(TuneTopSpeed * TuneTopSpeed, 1.f);
 		ForceSum -= VelM * (Speed3D * DragCoeff * FuelGear::DragFactor);
+	}
+	// ── P50 气动下压力：随速度² 增长，作用点偏车尾 0.35m（气动焦点后移 → 高速后轴载荷↑、尾部更稳），极速时约 0.25g ──
+	if (Speed3D > 3.f)
+	{
+		const float VFrac = Speed3D / FMath::Max(TuneTopSpeed, 1.f);
+		const float DownN = TuneMass * 9.81f * 0.25f * VFrac * VFrac;
+		const FVector FDown = -RotQ.GetUpVector() * DownN;
+		const FVector AeroArm = RotQ.RotateVector(FVector(-0.35f, 0.f, 0.f));
+		ForceSum += FDown;
+		TorqueSum += FVector::CrossProduct(AeroArm, FDown);
+	}
+	// ── P50 空中空气动力：风标对正（车头朝水平速度方向）+ 横摆气动阻尼 → 跳台/沙丘飞跃落地时不再横着拍地 ──
+	if (Grounded == 0 && SpeedAbs > 4.f)
+	{
+		FVector VH(VelM.X, VelM.Y, 0.f);
+		if (VH.Normalize())
+		{
+			const float YawRateAir = FVector::DotProduct(OmegaW, FVector::UpVector);
+			const float CrossZ = Fwd2D.X * VH.Y - Fwd2D.Y * VH.X;
+			const float YawErr = FMath::Atan2(CrossZ, FVector::DotProduct(Fwd2D, VH));
+			const float YawAccAir = FMath::Clamp(YawErr * 2.6f - YawRateAir * 1.8f, -3.5f, 3.5f);
+			TorqueSum += FVector::UpVector * (YawAccAir * Spec.YawInertia);
+		}
 	}
 
 	// Underbody ground guards ("skid plates"): 8 probes on the chassis underside act as very stiff, well-damped
@@ -835,7 +895,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const FVector Fwd2D = GetForward2D();
 		const FVector Right2D = GetRight2D();
 		ForwardSpeed = FVector::DotProduct(VelM, Fwd2D);
-		SpeedKmh = FMath::Abs(ForwardSpeed) * 3.6f;
+		// P50：车速改用水平速度模长（漂移/侧滑时不再低估实际车速）
+		SpeedKmh = FVector(VelM.X, VelM.Y, 0.f).Size() * 3.6f;
 		SlipAmount = FMath::Abs(FVector::DotProduct(VelM, Right2D));
 		const FVehicleSpec& Spec = GetSpec();
 		// P23: engine rpm follows the gearbox (saw-tooth across shifts) instead of raw road speed.
@@ -925,7 +986,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		// VelM), so keep reporting the true forward speed instead of snapping the speedometer to 0.
 		const FVector Fwd2D = GetForward2D();
 		ForwardSpeed = FVector::DotProduct(VelM, Fwd2D);
-		SpeedKmh = FMath::Abs(ForwardSpeed) * 3.6f;
+		// P50：车速改用水平速度模长（与正常分支一致）
+		SpeedKmh = FVector(VelM.X, VelM.Y, 0.f).Size() * 3.6f;
 		SlipAmount = FMath::Abs(FVector::DotProduct(VelM, GetRight2D()));
 		SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::None);
 	}
