@@ -554,8 +554,10 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		//   固定 190cm（p36c/d 糊屏）或 1.05×Size（p36e chase1 仍被 2..3m 大团盖屏）都不对；
 		//   改为 FadeStart = 1.55×Size + 80cm、FadeEnd = 0.70×Size + 25cm：大团在团心离相机 ~1.5 倍直径时就开始淡出，
 		//   保证追尾相机不会被尘团吞没（能看清车），同时中小团仍能贴近镜头保留体积感 ──
-		const float FadeStart = bDustPool ? (Size * 1.75f + 80.f) : 750.f;
-		const float FadeEnd = bDustPool ? FMath::Max(45.f, Size * 0.70f + 25.f) : 180.f;
+		// P47c：近相机淡化范围扩大（Size×1.75+80 起 → Size×2.45+130 起）：追尾相机就悬在车后 5m 的尘团里，
+//   低速时尘团相对车速慢、积在镜头周围成“米色奶雾墙”（p47d chase1）；扩大淡出区间让近镜尘团先变薄变透，远处车后云团不变
+		const float FadeStart = bDustPool ? (Size * 2.45f + 130.f) : 750.f;
+		const float FadeEnd = bDustPool ? FMath::Max(60.f, Size * 1.05f + 45.f) : 180.f;
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		// ── 末段淡出：寿命最后 30% 平滑缩到 0（smoothstep），避免大烟团突然消失 ──
@@ -583,12 +585,15 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Xf[I] = FTransform(Q, P.Pos, FVector(S * P.Aspect.X, S * P.Aspect.Y, 1.f));
 			// ── P35 写入每实例自定义数据：[0]=明暗偏移（0.5 为中性；底层尘墙 <0.5 更暗、顶层絮团 >0.5 更亮），
 			//    [1]=不透明度倍率（底层 1.28 更厚实、顶层 0.72 更轻薄）→ 同一张材质也能做出三层明暗/厚薄层次 ──
+			// P47b 近相机淡出同时写入不透明度：旧版只缩尺寸，大团贴近镜头仍是一张糊屏的亮色平板（spray1 追尾视角被米色平片包住）
+			const float NearOpK = bDustPool ? FMath::Clamp((CamDist - FadeEnd) / FMath::Max(1.f, FadeStart - FadeEnd), 0.12f, 1.f) : 1.f;
+			const float OpKOut = P.OpK * NearOpK;
 			if (ISM->NumCustomDataFloats >= 4)
 			{
 				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
 				// [3]=P38 体积渲染尘团图集格号（4×4=16 格，由该团固定种子决定：同一团形态稳定、不同团形态各异）
 				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, P.OpK, false);
+				ISM->SetCustomDataValue(I, 1, OpKOut, false);
 				ISM->SetCustomDataValue(I, 2, P.RimK, false);
 				ISM->SetCustomDataValue(I, 3, FMath::Clamp(FMath::FloorToFloat(FMath::Frac(P.Seed * 13.37f) * 16.f), 0.f, 15.f), false);
 			}
@@ -596,13 +601,13 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			{
 				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
 				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, P.OpK, false);
+				ISM->SetCustomDataValue(I, 1, OpKOut, false);
 				ISM->SetCustomDataValue(I, 2, P.RimK, false);
 			}
 			else if (ISM->NumCustomDataFloats >= 2)
 			{
 				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, P.OpK, false);
+				ISM->SetCustomDataValue(I, 1, OpKOut, false);
 			}
 		}
 		else
@@ -641,9 +646,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
 	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
 	// P36：每车再加一个涡街发射率 EddyRate（Lamb-Oseen 横向涡管，颗/秒）
-	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float Inten; float Size; };
+	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float VeilRate; float Inten; float Size; };
 	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
-	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f;
+	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f, TotalVeil = 0.f;
 	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
 	{
 		AFuelVehicle* V = *It;
@@ -675,13 +680,16 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		//    旧公式常数项 800 让 11km/h 就有 1/3 满额尘量（低速也糊一团），现在发射率几乎完全由车速主导 ──
 		const float SpeedQ = FMath::Pow(FMath::Clamp(Spd / 40.f, 0.f, 1.f), 1.5f);
 		const float ThrK = FMath::Clamp(Spd / 14.f, 0.f, 1.f);            // 原地轰油门（车不动）刨起的尘土很少
-		const float Rate = (90.f + 2900.f * SpeedQ + 520.f * SlipF + 300.f * PowF * ThrK) * CarK;
+		// ── P47 加厚：尘团 Rate 上调 ~1.24×；新增第 4 类扬尘“竖直尘幕” VeilRate（贴地尘帘，见 FuelWorldDustVeil.cpp）──
+		const float Rate = (90.f + 3600.f * SpeedQ + 620.f * SlipF + 360.f * PowF * ThrK) * CarK;
 		// ── P39 砾石 / 沙粒 / 涡街发射率同样改为车速主导 ──
 		const float GritRate = (4.f + 105.f * SpeedQ + 34.f * SlipF + 26.f * PowF * ThrK) * CarK;
 		const float GrainRate = (30.f + 860.f * SpeedQ + 210.f * SlipF + 120.f * PowF * ThrK) * CarK;
 		const float EddyRate = (1.5f + 15.f * SpeedQ + 3.f * PowF) * CarK;
-		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, Inten, SizeK });
-		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate;
+		// P47c：竖直尘幕降为贴地低矮薄帘（p47b 实拍：大幕卡在低速起步时糊满镜头两侧 → 只当车后低处的一层薄尘帘）
+		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK;
+		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, VeilRate, Inten, SizeK });
+		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate; TotalVeil += VeilRate;
 	}
 	// QA diag (`FR_DUST_LOG=1`): how many cars emit, emission budget and live puffs.
 	{
@@ -704,13 +712,13 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			}
 		}
 	}
-	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; EddyAccum = 0.f; return; }
+	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; EddyAccum = 0.f; DustVeilAccum = 0.f; return; }
 
-	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains, 3 = vortex eddies)
-	// ── 按指定层的发射速率加权随机挑选一台车（P36 增加第 3 层：涡街）──
+	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains, 3 = vortex eddies, 4 = dust veils)
+	// ── 按指定层的发射速率加权随机挑选一台车（P36 增加第 3 层：涡街；P47 增加第 4 层：竖直尘幕）──
 	auto LayerRate = [](const FTrailVeh& T, int32 Layer) -> float
 	{
-		return (Layer == 0) ? T.Rate : (Layer == 1) ? T.GritRate : (Layer == 2) ? T.GrainRate : T.EddyRate;
+		return (Layer == 0) ? T.Rate : (Layer == 1) ? T.GritRate : (Layer == 2) ? T.GrainRate : (Layer == 3) ? T.EddyRate : T.VeilRate;
 	};
 	auto PickTrail = [&Trail, &LayerRate](int32 Layer) -> const FTrailVeh&
 	{
@@ -746,7 +754,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	// ── P27 车辆单独画质档位：缩放全部车轮特效发射预算（LOW 0.5× .. ULTRA 1.25×）──
 	const float VehFx = FFuelGraphics::GetVehicleFxScale();
 	// ── P34 单帧上限抬到 20×VehFx：高帧率下也要喂饱更大更密的体积尘云 ──
-	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 54.f * VehFx); // cap the burst after a long frame hitch (P35e: 40→54 适配 ~2700团/秒)
+	WheelDustAccum = FMath::Min(WheelDustAccum + TotalRate * Dt * VehFx, 68.f * VehFx); // cap the burst after a long frame hitch (P47: 54→68)
 	// ── 第 1 层：柔边伪体积尘烟团（每次累加器 ≥1 发射一个）──
 	while (WheelDustAccum >= 1.f)
 	{
@@ -770,8 +778,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.52f;
 		// ── P35 层配比：0..0.30 底层尘墙（贴地浓密暗核）/ 0.30..0.70 中层翻卷（轨道卷动）/ 0.70..1.0 顶层受光絮团（亮金云顶）──
 		//    （p35 首拍底层占比 42% 且过暗 → 整团读成一块深褐色平地；改为 30% 并把中层翻卷提到 40%、顶层 30%）
+		// ── P47 层配比：底层尘墙 28% / 中层翻卷 48% / 顶层受光絮团 24%（P47b 回调顶层占比：p47a 实拍顶层太薄 → 车后只见贴地暗雾、没有向上翻卷云冠）──
 		const float TierR = FMath::FRand();
-		const int32 Tier = (TierR < 0.25f) ? 0 : (TierR < 0.75f) ? 1 : 2;
+		const int32 Tier = (TierR < 0.28f) ? 0 : (TierR < 0.76f) ? 1 : 2;
 		const float CarSpeed = Vcm.Size();
 		const FVector WindV(CurWindX, CurWindY, 0.f);
 		// ── 后抛主方向：绕车正后方 ±(10°+12°·侧滑) 扇散 ──
@@ -792,7 +801,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			Life = FMath::FRandRange(1.30f, 2.05f) * (0.85f + 0.30f * SpeedF);
 			// Lift 加 0..60cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
 			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 60.f);
-			UpLo = 10.f; UpHi = 70.f;
+			UpLo = 30.f; UpHi = 130.f;     // P47：贴地尘墙也带一点上抛（旧 10..70 太贴地 → 追尾视角只见贴地暗雾）
 			OutLo = 70.f; OutHi = 180.f;   // P39 底层尘墙向外铺出的侧向速度（贴地沙帘）
 			SideFanAmp = 90.f + 140.f * SlipF;
 			SideOff = FMath::FRandRange(-70.f, 70.f);
@@ -801,7 +810,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			BackMulA = 0.22f; BackMulB = 0.48f; BackAddA = 50.f; BackAddB = 180.f;
 			DriftSide = 70.f + 120.f * SlipF; DriftBack = 50.f;
 			// ── P42 底层压暗加厚：LitBias -0.02→-0.09、OpK 1.15→1.28、RimK 0.35→0.40 → 深赭色浓密尘墙基座（参考图暗部占比大）──
-			Buoy = 0.10f; UpCap = 55.f; LitBias = -0.09f; OpK = 1.28f; FlowTau = 0.42f; RimK = 0.40f;
+			Buoy = 0.10f; UpCap = 75.f; LitBias = -0.06f; OpK = 1.18f; FlowTau = 0.42f; RimK = 0.40f;
 		}
 		else if (Tier == 1)
 		{
@@ -810,8 +819,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			StartSz = FMath::FRandRange(16.f, 34.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(2.0f, 2.5f);
 			Life = FMath::FRandRange(1.00f, 1.50f) * (0.85f + 0.30f * SpeedF);
-			Lift = StartSz * 0.45f + FMath::FRandRange(6.f, 52.f);
-			UpLo = 240.f; UpHi = 500.f;
+			Lift = StartSz * 0.55f + FMath::FRandRange(18.f, 88.f);   // P47：中层抬升高度上调，追尾视角 0.2~0.5s 内就翻到 1.5~3m
+			UpLo = 320.f; UpHi = 640.f;
 			OutLo = 120.f; OutHi = 280.f;  // P39 中层翻卷向外甩出
 			SideFanAmp = 65.f + 95.f * SlipF;
 			SideOff = FMath::FRandRange(-40.f, 40.f);
@@ -820,7 +829,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 60.f; BackAddB = 220.f;
 			DriftSide = 70.f + 110.f * SlipF; DriftBack = 80.f;
 			// ── P42 中层不透明度略提（1.00→1.05），LitBias 回到中性 0.00，与底层暗核/顶层亮冠拉开层次 ──
-			Buoy = 0.35f; UpCap = 260.f; LitBias = 0.00f; OpK = 1.05f; FlowTau = 0.30f; RimK = 0.80f;
+			Buoy = 0.35f; UpCap = 340.f; LitBias = 0.05f; OpK = 1.10f; FlowTau = 0.30f; RimK = 0.80f;
 		}
 		else
 		{
@@ -828,8 +837,8 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			StartSz = FMath::FRandRange(12.f, 26.f) * SizeM;
 			EndSz = StartSz * FMath::FRandRange(1.60f, 2.00f);
 			Life = FMath::FRandRange(0.65f, 1.10f) * (0.85f + 0.30f * SpeedF);
-			Lift = StartSz * 0.42f + 2.f;
-			UpLo = 560.f; UpHi = 1120.f;
+			Lift = StartSz * 0.50f + 10.f;   // P47：顶层云冠抬高出尘口，更快进入受光层
+			UpLo = 700.f; UpHi = 1250.f;
 			OutLo = 170.f; OutHi = 400.f;  // P39 顶层受光絮团向外上方飞散
 			SideFanAmp = 85.f + 130.f * SlipF;
 			SideOff = FMath::FRandRange(-55.f, 55.f);
@@ -838,7 +847,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			BackMulA = 0.28f; BackMulB = 0.60f; BackAddA = 90.f; BackAddB = 300.f;
 			DriftSide = 90.f + 130.f * SlipF; DriftBack = 60.f;
 			// ── P42 顶层受光云冠加强：LitBias 0.05→0.12、RimK 1.25→1.38、OpK 0.80→0.78 → 亮金云顶 + 更强逆光絮边 ──
-			Buoy = 1.0f; UpCap = 600.f; LitBias = 0.12f; OpK = 0.78f; FlowTau = 0.52f; RimK = 1.38f;
+			Buoy = 1.0f; UpCap = 680.f; LitBias = 0.14f; OpK = 0.85f; FlowTau = 0.52f; RimK = 1.30f;
 		}
 		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
 		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（尾流携带速度，0.22/s 衰减）；Drift 直接叠进初速度（贴地横向/后向铺展的甩出分量）──
@@ -900,6 +909,21 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
 		EmitWheelGrain(V, PickWheel(V, WheelGrainWheel, 0.30f), E.Inten, E.Size, SpeedF, SlipF); // P39 四轮（前轮 30%）
+	}
+
+	// ---- layer 4 (P47): vertical dust veils (bottom-dense / top-thin shader curtains, FuelWorldDustVeil.cpp) ----
+	// ── 第 4 层：贴地竖直尘幕（四轮向外溅射，后轮为主；底浓顶淡 + 底暗顶亮，由 M_DustVeil 完成自下而上渐弱）──
+	DustVeilAccum = FMath::Min(DustVeilAccum + TotalVeil * Dt * VehFx, 6.f * VehFx);
+	while (DustVeilAccum >= 1.f)
+	{
+		DustVeilAccum -= 1.f;
+		const FTrailVeh& E = PickTrail(4);
+		AFuelVehicle* V = E.V;
+		const float Spd = V->GetVelocityM().Size();
+		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);
+		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
+		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
+		EmitDustVeil(V, PickWheel(V, DustVeilWheel, 0.22f), E.Inten, E.Size, SpeedF, SlipF, PowF);
 	}
 }
 

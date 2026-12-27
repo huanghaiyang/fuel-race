@@ -468,4 +468,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	UpdateTreeKnocks(Dt);   // P26: uprooted scatter trees
 	UpdateFlyingRocks(Dt);  // P26: pebbles flicked sideways while cornering
 	UpdateScreenSand(Dt);   // P26: sandstorm grains stinging across the lens
+	// ── P47 10) 雨天视觉（雨丝/雨幕/水花/镜头雨滴/湿润度 MPC，见 FuelWorldRain.cpp）  11) 贴地竖直尘幕（见 FuelWorldDustVeil.cpp）──
+	UpdateRainFX(Dt);
+	UpdateDustVeils(Dt);
 }

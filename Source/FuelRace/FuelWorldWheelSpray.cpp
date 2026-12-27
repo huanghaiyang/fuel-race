@@ -190,6 +190,8 @@ void AFuelWorld::BuildWheelSprayPools()
 	GrainPool.SetNum(GrainCount);
 	GrainXfs.Init(Hidden, GrainCount);
 	WheelGritAccum = 0.f; WheelGrainAccum = 0.f; WheelGritWheel = 0; WheelGrainWheel = 0; GritDustCooldown = 0.f;
+	// P47：创建竖直尘幕池（贴地尘帘层，与尘团同配色，见 FuelWorldDustVeil.cpp）
+	BuildDustVeils();
 
 	UE_LOG(LogTemp, Display, TEXT("[FR-SPRAY] pools: gritISMs=%d gritSlots=%d grainISM=%d grainSlots=%d"),
 		GritISMs.Num(), GritCounts[0] + GritCounts[1] + GritCounts[2] + GritCounts[3], GrainISM ? 1 : 0, GrainPool.Num());
@@ -363,17 +365,20 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			FMath::Clamp(Gn.B + (Gn.B - 1.f) * 0.35f, 0.20f, 1.80f), 1.f);
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
-		const float L = Day * Storm;
-		const FLinearColor Base = FMath::Lerp(FLinearColor::White, GnS, 0.10f);
+		// P47b：雷雨时尘团/尘幕不是自发光体 → 随雨量压暗（否则阴雨天里一片亮金尘云很违和）
+		const float RainDim = FMath::Lerp(1.f, 0.46f, FMath::Clamp(RainAmount, 0.f, 1.f));
+		const float L = Day * Storm * RainDim;
+		// ── P47 色调微调：BaseColor 混白 0.10→0.16（去黄雾感）、SunColor 强度 0.47→0.52 且混白 0.10→0.18（受光云顶更亮更接近天然沙尘散射）──
+		const FLinearColor Base = FMath::Lerp(FLinearColor::White, GnS, 0.16f);
 		DustPuffMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Base.R * L, Base.G * L, Base.B * L, 1.f));
 		// 光照方向：SunDir 是“地面指向太阳”的单位向量；夜间/异常时回退左上方 45°
 		const FVector Ld = SunDir.IsNearlyZero() ? FVector(0.35f, 0.25f, 0.90f) : SunDir.GetSafeNormal();
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
-		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor);
+		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor) * FMath::Lerp(1.f, 0.55f, FMath::Clamp(RainAmount, 0.f, 1.f));
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
 		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.35f);
-		const FLinearColor SunC = FMath::Lerp(GnS, FLinearColor::White, 0.10f);
-		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.47f * SunL, SunC.G * SunTint.G * 0.47f * SunL, SunC.B * SunTint.B * 0.47f * SunL, 1.f));
+		const FLinearColor SunC = FMath::Lerp(GnS, FLinearColor::White, 0.18f);
+		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
 		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL, 1.f));
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
@@ -386,6 +391,14 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
 		// ── P42 云体高度梯度跨度 340→400cm：整片云从底到顶的明暗过渡更细腻（减少一大块均匀亮黄、顶部不过早饱和）──
 	DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 400.f);
+		// ── P47 竖直尘幕（M_DustVeil）共用同一套地面匹配配色：底暗顶亮 + 底浓顶淡在材质内完成 ──
+		if (DustVeilMID)
+		{
+			DustVeilMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Base.R * L, Base.G * L, Base.B * L, 1.f));
+			DustVeilMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.55f * SunL, SunC.G * SunTint.G * 0.55f * SunL, SunC.B * SunTint.B * 0.55f * SunL, 1.f));
+			DustVeilMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.13f * ShadeL, ShdC.G * 0.13f * ShadeL, ShdC.B * 0.13f * ShadeL, 1.f));
+			DustVeilMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.42f, 0.58f, CurDayFactor));
+		}
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);
 

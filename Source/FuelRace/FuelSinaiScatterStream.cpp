@@ -454,6 +454,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 	// ---- catalogue --------------------------------------------------------------------------------------------
 	TArray<FDefInfo> Defs;
 	TArray<int32> IdsGrass, IdsPlant, IdsClut, IdsRockSmall, IdsRockAll, IdsTree;
+	// P47：动物遗骸/白骨独立候选池（不混入 IdsClut，避免随机杂物把骨头撒得到处都是）
+	TArray<int32> IdsBone;
 	int32 IdGiantRock01 = -1, IdGiantRock02 = -1; // P28: huge single-mesh boulders placed as landmarks on the far layer
 
 	// ---- road segments of all four Sinai events, bucketed on a 500 m hash -------------------------------------
@@ -547,7 +549,7 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 {
 	using namespace FuelScatterDefs;
 	Defs.Reset();
-	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset();
+	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset(); IdsBone.Reset();
 	IdGiantRock01 = IdGiantRock02 = -1; // P31: let a tune file change rock sizes -> re-resolve the giant-rock ids
 	NumTuneMatched = 0;
 	// ── 局部 Add：登记一个定义；P31 默认按 P29 规则（5 倍线性上限 + 定义自身比例），若 ScatterPerAsset.ini 有同名段则覆盖 ──
@@ -615,6 +617,8 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		IdsPlant.Add(DefId);
 	}
 	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, false));
+	// P47：骸骨按可碾压杂物登记（不投影到常规杂物池，只进 IdsBone，由近层独立稀疏通道放置）
+	for (int32 I = 0; I < NumBones; ++I) IdsBone.Add(Add(GFH_Bones[I], KindClutter, 0.50f, 0.10f, false, true));
 	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, false));
 	for (int32 I = 0; I < NumTrees; ++I) IdsTree.Add(Add(GFH_Trees[I], KindTree, 0.f, 0.03f, false, true));
 }
@@ -1184,6 +1188,83 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (DefId < 0) continue; // P31: every FBX of this kind has Density = 0 in ScatterPerAsset.ini
 			Place(Defs[DefId], DefId, Xw, Yw, Clr, MinClr, ExtraSlope, SlopeCap, PG, X0, Y0, CellCm, Out, CR);
 		}
+
+		// ── P47：零星动物遗骸/白骨独立稀疏通道（用户：“零星加一些动物的尸骸白骨进游戏中，不要加太多”）──
+		// 与主候选流完全独立：每格 6 个候选、仅落在路肩可见带 5..55m 的平坦沙地（坡度<0.28、盐碱<0.35），
+		// 原始接受率 0.09 → 平均每 ~7 个 100m 格才出现 1 具，沿赛道偶尔掠过路旁可见；接受点先放主件
+		// （头骨/肋骨架/骨堆），55% 概率在 0.35..1.15m 外再散 1 件散件形成“残骸群”。
+		// 仅在非追加遍（!bAppend）生成：L1 首遍就写出全部骸骨，L1→L0 就地升级时不重复追加。
+		if (!bAppend && IdsBone.Num() > 0)
+		{
+			// 调试/实拍开关：环境变量 FR_BONE_MUL=N 放大骸骨出现率；FR_BONE_QA=1 用密集路肩带做近景实拍验证（正常游戏均不设置）
+			static float GBoneMul = -1.f;
+			static bool GBoneQa = false;
+			if (GBoneMul < 0.f)
+			{
+				GBoneMul = 1.f;
+				const FString EnvMul = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_BONE_MUL"));
+				if (!EnvMul.IsEmpty()) GBoneMul = FMath::Clamp(FCString::Atof(*EnvMul), 0.f, 100.f);
+				GBoneQa = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_BONE_QA")).IsEmpty();
+			}
+			const int32 BoneCands = GBoneQa ? 40 : 6;
+			const float BoneAccept = GBoneQa ? 0.97f : FMath::Clamp(0.14f * GBoneMul, 0.f, 0.98f);
+			const float BoneClrMax = GBoneQa ? 18.f : 55.f;
+			int32 BonePlaced = 0;
+			float FirstBoneX = 0.f, FirstBoneY = 0.f;
+			for (int32 C = 0; C < BoneCands; ++C)
+			{
+				FRandomStream CR((int32)(HashCellSeed(CX, CY, 0x3000u + (uint32)C) & 0x7fffffffu));
+				const float Xw = X0 + CR.FRand() * CellCm, Yw = Y0 + CR.FRand() * CellCm;
+				const float RAcc = CR.FRand();
+				if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
+				const float Clr = ClearanceM(Xw, Yw);
+				if (Clr < 5.f || Clr > BoneClrMax) continue; // 只在路肩带内零星出现
+				float Dp, Sp;
+				PG.Sample((Xw - X0) / CellCm, (Yw - Y0) / CellCm, Dp, Sp);
+				if (Sp > 0.28f) continue; // 坡上不放，避免半埋/悬空
+				const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm);
+				if (SaltW > 0.35f) continue; // 盐壳中心几乎不留遗骸
+				if (RAcc >= BoneAccept) continue;
+				const int32 MainId = PickFrom(IdsBone, CR);
+				if (MainId < 0) continue;
+				if (Place(Defs[MainId], MainId, Xw, Yw, Clr, 4.5f, 0.f, 0.30f, PG, X0, Y0, CellCm, Out, CR))
+				{
+					if (BonePlaced == 0) { FirstBoneX = Xw; FirstBoneY = Yw; }
+					++BonePlaced;
+					if (CR.FRand() < 0.55f)
+					{
+						const int32 SecId = PickFrom(IdsBone, CR);
+						if (SecId >= 0)
+						{
+							const float Ang = CR.FRandRange(0.f, 6.2831853f);
+							const float Rad = CR.FRandRange(35.f, 115.f);
+							const float X2 = Xw + FMath::Cos(Ang) * Rad, Y2 = Yw + FMath::Sin(Ang) * Rad;
+							const float Clr2 = ClearanceM(X2, Y2);
+							if (Place(Defs[SecId], SecId, X2, Y2, Clr2, 4.2f, 0.f, 0.34f, PG, X0, Y0, CellCm, Out, CR)) ++BonePlaced;
+						}
+					}
+				}
+			}
+			// QA 环：FR_BONE_QA=1 时在相机焦点所在格的焦点周围 14m 放一圈 12 件骸骨，验证网格/贴图/材质渲染
+			if (GBoneQa && IdsBone.Num() > 0 && LastFocus.X >= X0 && LastFocus.X < X0 + CellCm && LastFocus.Y >= Y0 && LastFocus.Y < Y0 + CellCm)
+			{
+				FRandomStream RR(0x47B0);
+				for (int32 K = 0; K < 12; ++K)
+				{
+					const float A = (float)K * (2.f * 3.14159265f / 12.f);
+					const float Xw = LastFocus.X + FMath::Cos(A) * 1400.f, Yw = LastFocus.Y + FMath::Sin(A) * 1400.f;
+					const int32 Did = IdsBone[K % IdsBone.Num()];
+					const float ClrR = ClearanceM(Xw, Yw);
+					if (Place(Defs[Did], Did, Xw, Yw, ClrR, 0.f, 0.f, 0.9f, PG, X0, Y0, CellCm, Out, RR)) ++BonePlaced;
+				}
+				UE_LOG(LogTemp, Display, TEXT("[FR-BONE] QA ring around focus (%.1f,%.1f)m in cell(%d,%d)"), LastFocus.X * 0.01f, LastFocus.Y * 0.01f, CX, CY);
+			}
+			// 仅在真的放下骸骨时打印（正常密度约每 7~8 格一条），便于 QA 统计稀疏度
+			if (BonePlaced > 0)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FR-BONE] cell(%d,%d) tier=%d placed=%d first=(%.1f,%.1f)m focus=(%.1f,%.1f)m mul=%.1f qa=%d"), CX, CY, (int32)Tier, BonePlaced, FirstBoneX * 0.01f, FirstBoneY * 0.01f, LastFocus.X * 0.01f, LastFocus.Y * 0.01f, GBoneMul, GBoneQa ? 1 : 0);
+			}
+		}
 	}
 	// =================================================================================================
 	// FAR layer: sparse scanned rocks / plants / boulders for the mid + far silhouettes, valley tree groves
@@ -1383,6 +1464,11 @@ int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 D
 	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, CullCm, DI.bCastShadow, DI.D->TexBase);
 	AccumSlotSec += FPlatformTime::Seconds() - TSlot0;
 	++NumNewSlots;
+	// P47 骸骨槽诊断日志：确认 HISM 建立成功、网格/材质槽/绘制距离正常
+	if (FCString::Strstr(DI.D->Mesh, TEXT("Bone")))
+	{
+		UE_LOG(LogTemp, Display, TEXT("[FR-BONE] slot def=%d mesh=%s ok=%d sm=%d mats=%d cull=%.0f"), DefId, DI.D->Mesh, H ? 1 : 0, (H && H->GetStaticMesh()) ? 1 : 0, H ? H->GetNumMaterials() : -1, CullCm);
+	}
 	if (!H) return -1;
 	FSlot Sl;
 	Sl.HISM = H; Sl.DefId = DefId; Sl.CullCm = CullCm; Sl.PoolKey = PoolKey; Sl.bInUse = true;
@@ -1426,6 +1512,15 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		const double TAdd0 = FPlatformTime::Seconds();
 		// ── 写入实例（记录耗时），新槽登记到格子；累加格子与全局活实例数 ──
 		H->AddInstances(Xf, false, true, false);
+		if (FCString::Strstr(Defs[DefId].D->Mesh, TEXT("Bone")))
+		{
+			const FTransform& T0 = Xf[0];
+			UMaterialInterface* M0 = H->GetMaterial(0);
+			UE_LOG(LogTemp, Display, TEXT("[FR-BONE] commit def=%d mesh=%s n=%d instCnt=%d loc=(%.0f,%.0f,%.0f) sc=%.2f reg=%d hid=%d vis=%d mat=%s base=%s comp=%d"),
+				DefId, Defs[DefId].D->Mesh, Xf.Num(), H->GetInstanceCount(), T0.GetLocation().X, T0.GetLocation().Y, T0.GetLocation().Z, T0.GetScale3D().X,
+				H->IsRegistered() ? 1 : 0, H->bHiddenInGame ? 1 : 0, H->IsVisible() ? 1 : 0, M0 ? *M0->GetName() : TEXT("null"),
+				M0 ? *M0->GetBaseMaterial()->GetName() : TEXT("-"), H->GetInstanceCount());
+		}
 		AccumAddSec += FPlatformTime::Seconds() - TAdd0;
 		if (bNewSlot) Cell.SlotIdx.Add(SlotIdx);
 		Cell.Instances += Xf.Num();

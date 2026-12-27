@@ -204,6 +204,40 @@ public:
 		FVector Carry = FVector::ZeroVector;   // 涡核随尾流/风漂移的速度 cm/s（指数衰减）
 		uint8 bActive = 0;                     // 1 = 槽位占用
 	};
+	// ── P47 雨天视觉：雨丝（相机朝向拉长条带）/ 溅水花 / 竖直尘幕（DustVeil）粒子结构 ──
+	struct FRainStreak
+	{
+		FVector Pos = FVector::ZeroVector;
+		float Seed = 0.f;
+		float Speed = 1800.f;      // 下落速度 cm/s
+		float LenK = 1.f;          // 长度倍率
+		float Wid = 2.4f;          // 条带宽度 cm
+		float Drift = 0.f;         // 风向斜率附加扰动
+	};
+	struct FRainSplash
+	{
+		FVector Pos = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 0.34f;
+		float Seed = 0.f;
+		float Size = 24.f;
+		bool bActive = false;
+	};
+	// P47 尘幕（贴地竖直尘帘）：底部固定贴地、底宽顶窄；速度含尾流携带/后抛/外溅，指数曳力衰减
+	struct FDustVeil
+	{
+		FVector Pos = FVector::ZeroVector;     // 底边中心（世界 cm，贴地）
+		FVector Vel = FVector::ZeroVector;     // cm/s
+		FVector Carry = FVector::ZeroVector;   // 尾流携带分量（指数衰减）
+		float Age = 0.f;
+		float Life = 1.1f;
+		float Seed = 0.f;
+		float W0 = 90.f, H0 = 70.f;            // 出生尺寸 cm
+		float W1 = 220.f, H1 = 160.f;          // 死亡尺寸 cm
+		float OpK = 1.f;                       // 不透明度倍率
+		float DriftK = 1.f;                    // 漂移/外扩强度
+		bool bActive = false;
+	};
 	// 粒子池接口：生成一团尘土烟（DustPool，返回该烟团指针供调用方写入分层/卷动参数，P35）、一团信号弹烟雾（FlarePool，带发光）、一次尘土爆发（SpawnBurst 多个尘烟）
 	FPuff* SpawnDustPuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm, const FVector& Carry = FVector::ZeroVector);
 	void SpawnFlarePuff(const FVector& Pos, const FVector& Vel, float Life, float StartSizeCm, float EndSizeCm);
@@ -404,6 +438,20 @@ protected:
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustPuffISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> FlarePuffISM;
 	UPROPERTY() TObjectPtr<UFuelSandstormComponent> Sandstorm;
+
+	// ──【P47 雨天系统组件】雨丝/雨幕/溅水花 ISM 及其 MID、镜头雨滴后处理 MID、湿润度 MPC（MPC_FuelWet）、尘幕 ISM/MID ──
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainStreakISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainStreakMID;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainCurtainISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainCurtainMID;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainSplashISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainSplashMID;
+	UPROPERTY() TObjectPtr<UMaterialInterface> RainScreenMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainScreenMID;
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> WetMPC;
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> WetMPCInst;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustVeilISM;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DustVeilMID;
 
 	// Every standalone prop component spawned through SpawnPropAt (both maps' props end up here for collision / QA).
 	// 经 SpawnPropAt 生成的全部独立道具组件（两个地图的道具都在这里，供碰撞注册与 QA 使用）
@@ -667,6 +715,12 @@ private:
 	// ──【构建阶段】构建光照/天空/雾/后处理（BuildLighting）、天气粒子组件（BuildWeatherFX）、尘烟/信号弹池（BuildPuffPools）、车轮抛射池（BuildWheelSprayPools）──
 	void BuildLighting();
 	void BuildWeatherFX();
+	// P47：构建/更新雨天视觉系统（雨丝 ISM、雨幕卡、溅水花、镜头雨滴后处理、湿润 MPC 写入）与车辆尘幕层
+	void BuildRainFX();
+	void UpdateRainFX(float Dt);
+	void BuildDustVeils();
+	void UpdateDustVeils(float Dt);
+	void EmitDustVeil(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF, float PowF);
 	void BuildPuffPools();
 	// P19 wheel roostertail (FuelWorldWheelSpray.cpp): gravel-chunk pools + sand-grain streak pool
 	void BuildWheelSprayPools();
@@ -810,6 +864,24 @@ private:
 	TArray<FTransform> RainTransforms;
 	TArray<FTransform> SnowTransforms;
 	TArray<FTransform> SandTransforms;
+
+	// ──【P47 雨天系统状态】雨丝/水花池与变换缓存、雨量 RainAmount（0..1 当前降雨强度）、
+	//   Wetness（0..1 全模型湿润度：湿透快、风干慢，写入 MPC_FuelWet）、雨幕卡慢转相位 RainCurtainSpin ──
+	TArray<FRainStreak> RainStreaks;
+	TArray<FTransform> RainStreakXfs;
+	TArray<FRainSplash> RainSplashPool;
+	TArray<FTransform> RainSplashXfs;
+	int32 RainSplashCursor = 0;
+	float RainSplashAccum = 0.f;
+	float RainAmount = 0.f;
+	float Wetness = 0.f;
+	float RainCurtainSpin = 0.f;
+	// ──【P47 尘幕层状态】尘幕池/变换缓存/游标/发射累加器（FuelWorldDustVeil.cpp）──
+	TArray<FDustVeil> DustVeilPool;
+	TArray<FTransform> DustVeilXfs;
+	int32 DustVeilCursor = 0;
+	float DustVeilAccum = 0.f;
+	int32 DustVeilWheel = 0;
 
 	// 尘烟池/信号弹池及其变换缓存与循环游标（DustCursor/FlareCursor） ──
 	TArray<FPuff> DustPool;

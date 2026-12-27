@@ -316,6 +316,16 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_WoodenBucket01"),       0.37f, 0.55f, 0.34f, 0.60f, 0.80f, 1.30f, 0.03f, 25000.f, 1, false },
 	};
 
+	// P47（用户：“零星加一些动物的尸骸白骨进游戏中，不要加太多”）：动物遗骸/白骨，独立稀疏通道（IdsBone）按 ~1/8 平方公里
+	// 的概率撒在路肩 5..55m 的平坦沙地上；程序化网格（ArtSource/Blender/build_bone_meshes.py）原始尺寸仅 0.2~0.36m，
+	// 经 FHScaleRange ×2.6..5.0 后在世界中约 0.55~1.8m；贴图 T_FH_Bone*_diff/_N/_arm 走 M_SinaiGround 常规 PBR 通道。
+	// ── 动物遗骸/白骨表（角兽头骨 / 肋骨架 / 长骨+椎骨堆）──
+	inline const FFHScatterDef GFH_Bones[] = {
+		{ TEXT("SM_FH_BoneSkull"),   0.215f, 0.148f, 0.240f, 1.00f, 1.00f, 1.90f, 0.12f, 18000.f, 1, false },
+		{ TEXT("SM_FH_BoneRibcage"), 0.360f, 0.174f, 0.205f, 0.85f, 1.00f, 1.90f, 0.12f, 18000.f, 1, false },
+		{ TEXT("SM_FH_BonePile"),    0.283f, 0.054f, 0.300f, 1.25f, 1.00f, 1.90f, 0.12f, 16000.f, 1, false },
+	};
+
 	// 各资产表的条目数量（编译期常量，供散布流式系统循环使用）
 	inline constexpr int32 NumRocks = UE_ARRAY_COUNT(GFH_Rocks);
 	inline constexpr int32 NumPlants = UE_ARRAY_COUNT(GFH_Plants);
@@ -323,4 +333,5 @@ namespace FuelScatterDefs
 	inline constexpr int32 NumGrass = UE_ARRAY_COUNT(GFH_Grass);
 	inline constexpr int32 NumClutter = UE_ARRAY_COUNT(GFH_Clutter);
 	inline constexpr int32 NumItems = UE_ARRAY_COUNT(GFH_Items);
+	inline constexpr int32 NumBones = UE_ARRAY_COUNT(GFH_Bones);
 }

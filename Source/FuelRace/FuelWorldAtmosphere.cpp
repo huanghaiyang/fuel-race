@@ -247,22 +247,17 @@ void AFuelWorld::BuildWeatherFX()
 		return ISM;
 	};
 
-	UMaterialInstanceDynamic* RainMID = MakePartMID(FLinearColor(0.55f, 0.70f, 0.92f), 0.52f);
 	UMaterialInstanceDynamic* SnowMID = MakePartMID(FLinearColor(0.90f, 0.95f, 1.0f), 0.92f);
 	UMaterialInstanceDynamic* SandMID = MakePartMID(FLinearColor(0.64f, 0.41f, 0.22f), 0.22f);
-	RainISM = MakeISM(TEXT("RainISM"), Cube, RainMID, 650);
+	// P47：旧版“650 个立方体雨滴”已废弃，雨丝/雨幕/溅水花改由 BuildRainFX() 用拉长柔边条带 + 专用材质重建
+	RainISM = nullptr;
 	SnowISM = MakeISM(TEXT("SnowISM"), Sphere, SnowMID, 520);
 	DustISM = MakeISM(TEXT("DustISM"), Sphere, SandMID, 420);
 	// Avoid stretched shadows/normals from cube default material: we only need unlit particle master.
 
-	// ── 用固定种子初始化雨/雪/沙三组粒子的初始位置、种子、相位与尺寸 ──
+	// ── 用固定种子初始化雪/沙两组粒子的初始位置、种子、相位与尺寸（雨滴改走 RainStreaks）──
 	FRandomStream R(9127);
-	RainParts.SetNum(650);
-	for (FParticle& P : RainParts)
-	{
-		P.Pos = FVector(R.FRandRange(-3800.f, 3800.f), R.FRandRange(-3800.f, 3800.f), R.FRandRange(-1800.f, 1800.f));
-		P.Seed = R.FRandRange(0.f, 1.f); P.Phase = R.FRandRange(0.f, 6.28f); P.Size = R.FRandRange(0.8f, 1.5f); P.Vel = FVector::ZeroVector;
-	}
+	RainParts.Reset();
 	SnowParts.SetNum(520);
 	for (FParticle& P : SnowParts)
 	{
@@ -275,10 +270,11 @@ void AFuelWorld::BuildWeatherFX()
 		P.Pos = FVector(R.FRandRange(-3800.f, 3800.f), R.FRandRange(-3800.f, 3800.f), R.FRandRange(-900.f, 900.f));
 		P.Seed = R.FRandRange(0.f, 1.f); P.Phase = R.FRandRange(0.f, 6.28f); P.Size = R.FRandRange(0.5f, 1.4f); P.Vel = FVector::ZeroVector;
 	}
-	RainTransforms.SetNum(650); SnowTransforms.SetNum(520); SandTransforms.SetNum(420);
-	for (int32 I = 0; I < 650; ++I) RainTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+	SnowTransforms.SetNum(520); SandTransforms.SetNum(420);
 	for (int32 I = 0; I < 520; ++I) SnowTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
 	for (int32 I = 0; I < 420; ++I) SandTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+	// P47：构建雨丝/雨幕/溅水花 ISM、镜头雨滴后处理混合材质、湿润度 MPC 实例
+	BuildRainFX();
 }
 
 // ----------------------------------------------------------------------------
