@@ -874,3 +874,10 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **C++**：`DustPuffISM` 自定义数据 3→4（`FuelWorldParticles.cpp`：`MakePoolISM(..., 4)`，`CD[3]=clamp(floor(frac(Seed·13.37)·16),0,15)` 每团固定形态）；`FuelWorldWheelSpray.cpp` 背光色 `ShadeColor` (0.085,0.034,0.011)→(0.14,0.060,0.022)，暗部由黑泥改为深赭。
 - **实拍**：`Screenshots/QA_p38/`（首版：纤维撕裂但云体偏黑）、`Screenshots/QA_p38b/`（定稿：暖金絮状尘墙、透光飘散边缘），`.tmp/ref/p38b_sheet.jpg`、`p38b_dust1.jpg`、`p38b_compare.jpg`；`.tmp/ref/dust_atlas_tiles.jpg`（16 tile 预览）、`dust_atlas_packed.jpg`（合成图集）。
 - 验证：材质重建 `Success - 0 error(s)`；`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。
+
+## P39 四轮向外溅射沙尘 + 沙尘量随车速变化
+
+- **四轮参与**：`UpdateWheelDustTrails` 的 `PickWheel(V, Counter, FrontChance)` 重写——车号 0=前左 1=前右 2=后左 3=后右，左右交替（`Counter++ & 1`）保证两侧都甩，后轮为主、前轮按概率参与（尘烟 30%、沙粒 30%、砾石 20%、涡街 0% 仍只后轮）；某轮离地按“同轴另一侧→另一轴→另一侧”顺序回退；发车门槛从“后轴离地不发射”改为“四轮全离地才不发射”。
+- **向外溅射**：尘团新增 `OutDir = Right2D × Side`（右轮 +、左轮 −），前轮外溅强度系数 `OutK=0.62`；初速增加 `OutDir × OutSpd`（底层 70..180 / 中层 120..280 / 顶层 170..400 cm/s，再乘 `(0.55 + 0.75·SpeedF)` 与 `OutK`），前轮上抛 ×0.78；出生点沿外法线外移 `8 + 16·OutK` cm，形成贴地向外甩出的沙帘。
+- **沙尘量 ∝ 车速**：`SpeedQ = (Spd/40m/s)^1.5`（11km/h≈0.02、60km/h≈0.27、100km/h≈0.58、≥144km/h=1），油门项再乘 `ThrK = clamp(Spd/14m/s)`（原地轰油门几乎不起尘）。新发射率：尘烟 `90 + 2900·SpeedQ + 520·Slip + 300·Pow·ThrK`、砾石 `4 + 105·SpeedQ + 34·Slip + 26·Pow·ThrK`、沙粒 `30 + 860·SpeedQ + 210·Slip + 120·Pow·ThrK`、涡街 `1.5 + 15·SpeedQ + 3·Pow`（均 ×CarK）；旧公式常数项 800 使 11km/h 就达 1/3 满额，现已取消。
+- **实拍**：`Screenshots/QA_p39/`（chase1/2：两侧车轮外溅、车体清晰；rear1/2：110km/h 双轮拖尾适中），`.tmp/ref/p39_sheet.jpg`。验证：`build.ps1` Result: Succeeded；QA `-StartHour=11 -StartWeather=0` 10 张 1920×1080。

@@ -651,12 +651,12 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float Spd = V->GetVelocityM().Size(); // m/s
 		// ── 车速低于约 11km/h 或后轴双轮离地：不发射尾流 ──
 		if (Spd < 3.f) continue;                    // < ~11 km/h: no rooster tail
-		if (!V->IsWheelGrounded(2) && !V->IsWheelGrounded(3)) continue; // rear axle airborne
+		if (!V->IsWheelGrounded(0) && !V->IsWheelGrounded(1) && !V->IsWheelGrounded(2) && !V->IsWheelGrounded(3)) continue; // P39：四轮全离地才不发射
 		// keep the pool for cars near the camera (far AI cars must not eat the 384 slots)
 		// ── 只让距相机 650m 内的车辆参与（远处 AI 车不能抢光粒子池）──
 		if (FVector::DistSquared(V->GetActorLocation(), LastCamPos) > FMath::Square(65000.f)) continue;
 		int32 Sg = 0; float Dcm = 0.f;
-		const FVector C0 = V->GetWheelContactWorld(V->IsWheelGrounded(2) ? 2 : 3);
+		const FVector C0 = V->GetWheelContactWorld(V->IsWheelGrounded(2) ? 2 : (V->IsWheelGrounded(3) ? 3 : (V->IsWheelGrounded(0) ? 0 : 1)));
 		// ── 用后轮接地点查询所属西奈赛段（0..9），取该赛段的地表强度/尺寸系数（非西奈地图用 0.80/0.95）──
 		FFuelTerrain::SinaiNearest(C0.X, C0.Y, Sg, Dcm);
 		const bool bSinai = FFuelTerrain::IsSinaiX(C0.X);
@@ -671,13 +671,15 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float CarK = (V->IsAIDriven() ? 0.7f : 1.f) * Inten;
 		// open-source style particle emission budget: f(speed, drift, throttle, surface); AI cars kick up a little less
 		// P19 pass 2: plume / gravel / grain budgets raised so the roostertail reads at chase-cam distance
-		// ── P35e 三层贴地翻滚尘云：发射速率再抬到 800+1200S+720Slip+640Pow（满速≈2700团/秒）把云墙堆密；单团基础倍率 1.45 ──
-		const float Rate = (800.f + 1200.f * SpeedF + 720.f * SlipF + 640.f * PowF) * CarK;
-		// ── P35 粒子效果增强：砾石与沙粒发射速率各抬约 35%（云内飞石/沙粒条带更密），由 FuelWorldWheelSpray.cpp 发射 ──
-		const float GritRate = (22.f + 76.f * SpeedF + 40.f * SlipF + 54.f * PowF) * CarK;
-		const float GrainRate = (150.f + 560.f * SpeedF + 240.f * SlipF + 230.f * PowF) * CarK;
-		// ── P36d 涡街发射率：每秒脱落 6..19 根涡管（随速度/油门增强，p36 的 4..13 太稀 → 涡街连不成片），寿命 1.5..2.3s → 满速同时活跃 ~30 根 ──
-		const float EddyRate = (6.f + 9.f * SpeedF + 4.f * PowF) * CarK;
+		// ── P39 沙尘量 ∝ 车速：SpeedQ = (Spd/40m/s)^1.5（11km/h≈0.02 几乎无尘 → 60km/h≈0.27 轻度扬尘 → 100km/h≈0.58 → 144km/h+ = 1 满额）
+		//    旧公式常数项 800 让 11km/h 就有 1/3 满额尘量（低速也糊一团），现在发射率几乎完全由车速主导 ──
+		const float SpeedQ = FMath::Pow(FMath::Clamp(Spd / 40.f, 0.f, 1.f), 1.5f);
+		const float ThrK = FMath::Clamp(Spd / 14.f, 0.f, 1.f);            // 原地轰油门（车不动）刨起的尘土很少
+		const float Rate = (90.f + 2900.f * SpeedQ + 520.f * SlipF + 300.f * PowF * ThrK) * CarK;
+		// ── P39 砾石 / 沙粒 / 涡街发射率同样改为车速主导 ──
+		const float GritRate = (4.f + 105.f * SpeedQ + 34.f * SlipF + 26.f * PowF * ThrK) * CarK;
+		const float GrainRate = (30.f + 860.f * SpeedQ + 210.f * SlipF + 120.f * PowF * ThrK) * CarK;
+		const float EddyRate = (1.5f + 15.f * SpeedQ + 3.f * PowF) * CarK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, Inten, SizeK });
 		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate;
 	}
@@ -722,14 +724,21 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		}
 		return Trail.Last();
 	};
-	// alternate rear wheels; fall back to the other side / last contact if one wheel is light
-	// ── 后轮（2 左 / 3 右）交替选择；选中的轮子离地则回退到另一侧或最后接地点 ──
-	auto PickWheel = [](AFuelVehicle* V, int32& Counter) -> int32
+	// P39：四个车轮都参与溅尘（0=前左 1=前右 2=后左 3=后右）；左右交替保证两侧都向外甩，
+	//   后轮为主、前轮按 FrontChance 概率参与（前轮扬尘量本就比后轮小）
+	auto PickWheel = [](AFuelVehicle* V, int32& Counter, float FrontChance = 0.f) -> int32
 	{
-		int32 Wheel = 2 + (Counter++ & 1);
-		if (!V->IsWheelGrounded(Wheel)) Wheel = (Wheel == 2) ? 3 : 2;
-		if (!V->IsWheelGrounded(Wheel)) Wheel = V->IsWheelGrounded(2) ? 2 : 3;
-		return Wheel;
+		const int32 Side = (Counter++ & 1);                       // 0=左侧 1=右侧
+		const bool bFront = (FMath::FRand() < FrontChance);
+		const int32 RearBase = bFront ? 0 : 2;
+		const int32 Order[4] = {
+			RearBase + Side,               // 首选：抽中的轴 × 交替侧
+			(bFront ? 2 : 0) + Side,       // 同侧另一轴
+			RearBase + (1 - Side),         // 另一侧
+			(bFront ? 2 : 0) + (1 - Side)
+		};
+		for (int32 K = 0; K < 4; ++K) if (V->IsWheelGrounded(Order[K])) return Order[K];
+		return Order[0];
 	};
 
 	// ---- layer 1: soft dust plume ----
@@ -747,12 +756,16 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float Spd = V->GetVelocityM().Size();
 		const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
-		const int32 Wheel = PickWheel(V, WheelDustWheel);
+		const int32 Wheel = PickWheel(V, WheelDustWheel, 0.30f);
 		const FVector C = V->GetWheelContactWorld(Wheel);
 		const FVector Vcm = V->GetVelocityM() * 100.f;
 		const FVector FwdCm = V->GetForward2D() * 100.f;
 		const FVector Right2D = V->GetRight2D();
 		const float LatV = FVector::DotProduct(Vcm, Right2D); // cm/s sideways -> rooster-tail side spray
+		// ── P39 四轮向外溅射：右轮（1/3）向外 = +Right2D，左轮（0/2）向外 = -Right2D；前轮外溅强度取后轮的 0.62 ──
+		const float Side = (Wheel == 1 || Wheel == 3) ? 1.f : -1.f;
+		const float OutK = (Wheel >= 2) ? 1.0f : 0.62f;
+		const FVector OutDir = Right2D * Side;
 		// ── P35c 三层贴地翻滚尘云：单团基础倍率 1.30→1.45（贴地后云层变矮，体积需要更大单团补回来）──
 		const float SizeM = E.Size * (0.88f + 0.36f * SpeedF + 0.28f * SlipF) * 1.45f;
 		// ── P35 层配比：0..0.30 底层尘墙（贴地浓密暗核）/ 0.30..0.70 中层翻卷（轨道卷动）/ 0.70..1.0 顶层受光絮团（亮金云顶）──
@@ -764,7 +777,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── 后抛主方向：绕车正后方 ±(10°+12°·侧滑) 扇散 ──
 		const float FanYaw = FMath::DegreesToRadians(FMath::FRandRange(-1.f, 1.f) * (10.f + 12.f * SlipF));
 		const FVector BackDir = (-FwdCm * FMath::Cos(FanYaw) + Right2D * FMath::Sin(FanYaw)).GetSafeNormal();
-		float StartSz, EndSz, Life, Lift, SideFanAmp, SideOff, JitR, UpLo, UpHi;
+		float StartSz, EndSz, Life, Lift, SideFanAmp, SideOff, JitR, UpLo, UpHi, OutLo, OutHi;
 		float Buoy = 1.f, LitBias = 0.f, OpK = 1.f, UpCap = 320.f, CarryK = 0.40f;
 		float BackMulA = 0.30f, BackMulB = 0.62f, BackAddA = 90.f, BackAddB = 300.f;
 		float DriftSide = 0.f, DriftBack = 0.f;
@@ -780,6 +793,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			// Lift 加 0..60cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
 			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 60.f);
 			UpLo = 10.f; UpHi = 70.f;
+			OutLo = 70.f; OutHi = 180.f;   // P39 底层尘墙向外铺出的侧向速度（贴地沙帘）
 			SideFanAmp = 90.f + 140.f * SlipF;
 			SideOff = FMath::FRandRange(-70.f, 70.f);
 			JitR = 34.f;
@@ -797,6 +811,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			Life = FMath::FRandRange(1.00f, 1.50f) * (0.85f + 0.30f * SpeedF);
 			Lift = StartSz * 0.45f + FMath::FRandRange(6.f, 52.f);
 			UpLo = 240.f; UpHi = 500.f;
+			OutLo = 120.f; OutHi = 280.f;  // P39 中层翻卷向外甩出
 			SideFanAmp = 65.f + 95.f * SlipF;
 			SideOff = FMath::FRandRange(-40.f, 40.f);
 			JitR = 30.f;
@@ -813,6 +828,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			Life = FMath::FRandRange(0.65f, 1.10f) * (0.85f + 0.30f * SpeedF);
 			Lift = StartSz * 0.42f + 2.f;
 			UpLo = 500.f; UpHi = 1020.f;
+			OutLo = 170.f; OutHi = 400.f;  // P39 顶层受光絮团向外上方飞散
 			SideFanAmp = 85.f + 130.f * SlipF;
 			SideOff = FMath::FRandRange(-55.f, 55.f);
 			JitR = 30.f;
@@ -828,12 +844,14 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── 后抛/上抛初速分量：BackSpd 沿 BackDir 向后甩出；SideFan 侧向扇散；UpSpd 竖向抛起（随速度/侧滑放大）──
 		const float BackSpd = CarSpeed * FMath::FRandRange(BackMulA, BackMulB) + FMath::FRandRange(BackAddA, BackAddB);
 		const float SideFan = FMath::FRandRange(-1.f, 1.f) * SideFanAmp;
-		const float UpSpd = FMath::FRandRange(UpLo, UpHi) * (0.75f + 0.40f * SpeedF + 0.30f * SlipF);
-		// ── 统一初速：世界系初速 = Carry（尾流携带的前向分量）+ 车轮向后甩出 BackDir×BackSpd + 侧滑/扇散 + Drift + 上抛；
+		const float UpSpd = FMath::FRandRange(UpLo, UpHi) * (0.75f + 0.40f * SpeedF + 0.30f * SlipF) * ((Wheel >= 2) ? 1.f : 0.78f);
+		// ── P39 向外溅射速度：沿本侧轮外侧方向（随车速增大），前轮 ×OutK 0.62 ──
+		const float OutSpd = FMath::FRandRange(OutLo, OutHi) * (0.55f + 0.75f * SpeedF) * OutK;
+		// ── 统一初速：世界系初速 = Carry（尾流携带的前向分量）+ 车轮向后甩出 BackDir×BackSpd + 侧滑/扇散 + Drift + 上抛 + 向外溅射；
 		//   之后交给惯性颗粒模型（曳力弛豫到流场 + 涡街 + 无散度湍流）。若不含 Carry，尘团出生瞬间相对流场落后 ~10m/s 会被甩得过快过散
-		const FVector PuffVel = Carry + BackDir * BackSpd + Right2D * (LatV * 0.30f + SideFan) + Drift
+		const FVector PuffVel = Carry + BackDir * BackSpd + Right2D * (LatV * 0.30f + SideFan) + OutDir * OutSpd + Drift
 			+ FVector(FMath::FRandRange(-50.f, 50.f), FMath::FRandRange(-50.f, 50.f), UpSpd);
-		FPuff* NewP = SpawnDustPuff(C + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
+		FPuff* NewP = SpawnDustPuff(C + OutDir * (8.f + 16.f * OutK) + Jit + FVector(0.f, 0.f, Lift), PuffVel, Life, StartSz, EndSz, Carry);
 		if (NewP)
 		{
 			// ── 分层着色/厚薄参数 + P36 惯性弛豫时间 + P37 逆光絮边强度：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）；
@@ -852,7 +870,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		AFuelVehicle* V = E.V;
 		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
 		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
-		EmitDustEddy(V, PickWheel(V, WheelEddyWheel), SpeedF, PowF);
+		EmitDustEddy(V, PickWheel(V, WheelEddyWheel, 0.0f), SpeedF, PowF); // P39 涡街仍只由后轮脱落（前轮不产生尾流涡管）
 	}
 
 	// ---- layer 2: ballistic gravel chunks (FuelWorldWheelSpray.cpp) ----
@@ -865,7 +883,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		AFuelVehicle* V = E.V;
 		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
-		EmitWheelGrit(V, PickWheel(V, WheelGritWheel), E.Inten, E.Size, SpeedF, SlipF);
+		EmitWheelGrit(V, PickWheel(V, WheelGritWheel, 0.20f), E.Inten, E.Size, SpeedF, SlipF); // P39 四轮（前轮 20%）
 	}
 
 	// ---- layer 3: motion-blurred sand grain streaks (FuelWorldWheelSpray.cpp) ----
@@ -878,7 +896,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		AFuelVehicle* V = E.V;
 		const float SpeedF = FMath::Clamp(V->GetVelocityM().Size() / 26.f, 0.f, 1.f);
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
-		EmitWheelGrain(V, PickWheel(V, WheelGrainWheel), E.Inten, E.Size, SpeedF, SlipF);
+		EmitWheelGrain(V, PickWheel(V, WheelGrainWheel, 0.30f), E.Inten, E.Size, SpeedF, SlipF); // P39 四轮（前轮 30%）
 	}
 }
 
