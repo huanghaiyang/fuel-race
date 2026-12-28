@@ -35,5 +35,11 @@ public class FuelRace : ModuleRules
 			"RenderCore",
 			"RHI"
 		});
+		// ── P65 NVIDIA RTX Reflex：引擎自带插件（Engine/Plugins/Runtime/Nvidia/Reflex，.uproject 内已启用）提供
+		//    UReflexBlueprintLibrary（睡眠限帧低延迟 / 延迟标记 / 延迟读数），仅 Win64 客户端模块 ──
+		if (Target.Platform == UnrealTargetPlatform.Win64)
+		{
+			PublicDependencyModuleNames.Add("Reflex");
+		}
 	}
 }

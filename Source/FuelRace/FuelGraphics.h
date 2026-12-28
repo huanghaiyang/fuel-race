@@ -72,6 +72,8 @@ namespace FFuelGraphics
 		// ── P62 音频音量行：主音量 / 音效音量（0..100%，步进 10%，实时生效并写入存档）──
 		RowMasterVolume,
 		RowSfxVolume,
+		// ── P65 NVIDIA Reflex 低延迟行（OFF / ON / ON + BOOST，经引擎 Reflex 插件 SetReflexMode 实时生效）──
+		RowReflex,
 		RowReset,
 		// ── 枚举结束标记（行总数）──
 		RowCount

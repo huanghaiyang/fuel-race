@@ -26,6 +26,9 @@
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
 #include "FuelAudio.h"
+#if PLATFORM_WINDOWS
+#include "ReflexBlueprint.h" // P65：NVIDIA Reflex（引擎插件 Reflex 的 UReflexBlueprintLibrary）
+#endif
 
 // P27: live vehicle-only quality tier (set by Apply, read by the vehicle + wheel-FX systems every tick).
 // ── P27：全局生效中的“仅车辆”画质档缓存（默认 2=HIGH）；Apply() 写入，车辆与车轮特效系统每帧读取 ──
@@ -90,10 +93,11 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->MotionBlur = 0;
 	S->WindowMode = 1; // borderless at desktop resolution
 	S->VSync = 1;
+	S->ReflexMode = 1; // P65: RTX Reflex low latency ON by default (OFF / ON / ON+BOOST)
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
 	// Language and P1 driving options are preferences, not graphics: a defaults reset leaves them untouched.
-	S->GraphicsVersion = 6;
+	S->GraphicsVersion = 7;
 }
 
 // ----------------------------------------------------------------------------
@@ -159,6 +163,14 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->GraphicsVersion = 6;
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 7)
+	{
+		// ── P65：旧档升级到 v7 —— 补 NVIDIA Reflex 字段并默认开启（ON）；不支持 Reflex 的硬件/驱动下 Apply 会自动跳过 ──
+		S->ReflexMode = 1;
+		S->GraphicsVersion = 7;
+		bUpgraded = true;
+	}
+	S->ReflexMode = FMath::Clamp(S->ReflexMode, 0, 2);
 	S->FOV = FMath::Clamp(S->FOV, 70.f, 100.f);
 	S->SteerSensitivity = FMath::Clamp(S->SteerSensitivity, 0.6f, 1.4f);
 	S->GamepadDeadzone = FMath::Clamp(S->GamepadDeadzone, 0.08f, 0.28f);
@@ -226,6 +238,40 @@ namespace
 		const float ScalePct = (float)FMath::Clamp(GClarityScalePct, 50, 100);
 		return FMath::Clamp(FMath::RoundToFloat(ScalePct * BudgetPct * 10.f / 100.f) / 10.f, 25.f, 100.f);
 	}
+
+	// ── P65 NVIDIA Reflex：把存档里的 ReflexMode（0 OFF / 1 ON / 2 ON+BOOST）推给引擎自带 Reflex 插件 ──
+	//    · GetReflexAvailable() 要求“限帧处理器 + 延迟标记”两个模块都可用（NVIDIA 显卡 + D3D11/D3D12 + 驱动 ≥ 455）；
+	//      本机不支持时写日志并跳过，绝不报错；
+	//    · t.EnableReflexInEditor=1：开发期用 UnrealEditor.exe -game 运行时 GIsEditor 仍为真，不打这个开关限帧/睡眠逻辑在编辑器
+	//      二进制里不生效；打包版 GIsEditor=false，不受影响；
+	//    · 重复 Apply 且模式未变时不重复下发（SetReflexMode 会遍历模块并改睡眠标志）。
+	bool PushReflexMode(int32 Mode, FString& OutInfo)
+	{
+		Mode = FMath::Clamp(Mode, 0, 2);
+#if PLATFORM_WINDOWS
+		const bool bAvail = UReflexBlueprintLibrary::GetReflexAvailable();
+		OutInfo = FString::Printf(TEXT("available=%d desired=%d"), bAvail ? 1 : 0, Mode);
+		if (!bAvail) return false;
+		if (IConsoleVariable* EnableInEditor = IConsoleManager::Get().FindConsoleVariable(TEXT("t.EnableReflexInEditor")))
+		{
+			EnableInEditor->Set(1, ECVF_SetByGameSetting);
+		}
+		const int32 WantFlags = (Mode == 0) ? 0 : (Mode == 1 ? 1 : 3); // EReflexMode: Disabled=0 / Enabled=1 / EnabledPlusBoost=3
+		static int32 GLastPushedFlags = -1;
+		if (WantFlags != GLastPushedFlags || (int32)UReflexBlueprintLibrary::GetReflexMode() != WantFlags)
+		{
+			const EReflexMode EM = (Mode == 0) ? EReflexMode::Disabled : (Mode == 1 ? EReflexMode::Enabled : EReflexMode::EnabledPlusBoost);
+			UReflexBlueprintLibrary::SetReflexMode(EM);
+			UReflexBlueprintLibrary::SetFlashIndicatorEnabled(false);
+			GLastPushedFlags = WantFlags;
+		}
+		OutInfo += FString::Printf(TEXT(" applied=%d"), (int32)UReflexBlueprintLibrary::GetReflexMode());
+		return true;
+#else
+		OutInfo = TEXT("not-win64");
+		return false;
+#endif
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -274,6 +320,14 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	GVehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: publish the vehicle-only tier to the vehicle / wheel-FX systems
 	// ── P62：同步主音量 / 音效音量到 FuelAudio 全局混音（所有音效/循环组件实时按新增益输出）──
 	FuelAudio::SetMix(S->MasterVolume, S->SfxVolume);
+	// ── P65：NVIDIA Reflex 低延迟（OFF / ON / ON+BOOST）下发到引擎 Reflex 插件并记录可用性日志 ──
+	{
+		FString ReflexInfo;
+		const bool bReflexOk = PushReflexMode(S->ReflexMode, ReflexInfo);
+		UFuelSaveGame* MutableS = S;
+		MutableS->bReflexAvailable = bReflexOk ? 1 : 0;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] P65 Reflex: %s ok=%d"), *ReflexInfo, bReflexOk ? 1 : 0);
+	}
 
 	const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : S->BaseQuality;
 	const int32 Shadow = ClampLevel(S->ShadowQuality);
@@ -760,6 +814,13 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		S->SfxVolume = FMath::Clamp(FMath::RoundToFloat((S->SfxVolume + (DX > 0 ? 0.10f : -0.10f)) * 10.f) / 10.f, 0.f, 1.f);
 		return !FMath::IsNearlyEqual(S->SfxVolume, Old);
 	}
+	case RowReflex:
+	{
+		// P65：NVIDIA Reflex 三态循环 OFF → ON → ON + BOOST（0/1/2）
+		const int32 Old = FMath::Clamp(S->ReflexMode, 0, 2);
+		S->ReflexMode = (Old + (DX > 0 ? 1 : 2)) % 3;
+		return S->ReflexMode != Old;
+	}
 	default:
 		return false;
 	}
@@ -771,12 +832,12 @@ bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS || Row == RowReset;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
 	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex;
 }

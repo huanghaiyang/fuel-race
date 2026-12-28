@@ -79,6 +79,10 @@ public:
 	UPROPERTY() int32 WindowMode = 1;             // 0 FULLSCREEN, 1 BORDERLESS, 2 WINDOWED
 	// ── 垂直同步开关、帧率上限（0 = 不限） ──
 	UPROPERTY() int32 VSync = 1;
+	// ── P65 NVIDIA Reflex 低延迟：0 OFF / 1 ON / 2 ON + BOOST（Apply 时经 UReflexBlueprintLibrary::SetReflexMode 推送）──
+	UPROPERTY() int32 ReflexMode = 1;
+	// ── P65：Reflex 插件在本机是否可用（Apply() 每次刷新，不随存档序列化，仅用于选项界面显示 OFF / 不可用）──
+	int32 bReflexAvailable = 0;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
 	// ── 画面配置版本号：< 4 表示该档位早于高级渲染项（GI/反射/VSM/AA）出现，读档时需按预设迁移 ──
 	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)

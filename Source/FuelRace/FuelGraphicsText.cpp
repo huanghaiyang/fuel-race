@@ -125,6 +125,7 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowDifficulty: return FFuelLoc::T(TEXT("AI DIFFICULTY"));
 	case RowMasterVolume: return FFuelLoc::T(TEXT("MASTER VOLUME"));
 	case RowSfxVolume: return FFuelLoc::T(TEXT("SFX VOLUME"));
+	case RowReflex: return FFuelLoc::T(TEXT("NVIDIA REFLEX"));
 	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
 	default: return FFuelLoc::T(TEXT(""));
 	}
@@ -163,6 +164,7 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowDifficulty: return FFuelLoc::T(TEXT("AI OPPONENT PACE AND RUBBER-BAND FACTOR  //  EASY · NORMAL · HARD"));
 	case RowMasterVolume: return FFuelLoc::T(TEXT("OVERALL LOUDNESS OF EVERY ENGINE, TYRE, WEATHER AND UI SOUND  //  0 - 100%"));
 	case RowSfxVolume: return FFuelLoc::T(TEXT("GAMEPLAY + UI SOUND EFFECTS LEVEL  //  APPLIES INSTANTLY WHILE YOU DRIVE"));
+	case RowReflex: return FFuelLoc::T(TEXT("NVIDIA REFLEX LOW-LATENCY MODE  //  OFF · ON · ON + BOOST (MAX CLOCK BOOST WHILE QUEUE IS SHORT)"));
 	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 4K TEXTURE CLARITY, 100% SCALE, NATIVE BORDERLESS, VSYNC ON, FULL GI + REFLECTIONS + VSM + TSR"));
 	}
 }
@@ -212,6 +214,17 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	}
 	case RowMasterVolume: return FString::Printf(TEXT("%.0f%%"), S->MasterVolume * 100.f);
 	case RowSfxVolume: return FString::Printf(TEXT("%.0f%%"), S->SfxVolume * 100.f);
+	case RowReflex:
+	{
+		// P65：Reflex 三态文本；本机不支持（非 NVIDIA / 驱动过旧 / 非 D3D12）时直接显示 UNAVAILABLE
+		if (!S->bReflexAvailable) return FFuelLoc::T(TEXT("UNAVAILABLE"));
+		switch (FMath::Clamp(S->ReflexMode, 0, 2))
+		{
+		case 0: return FFuelLoc::T(TEXT("OFF"));
+		case 1: return FFuelLoc::T(TEXT("ON"));
+		default: return FFuelLoc::T(TEXT("ON + BOOST"));
+		}
+	}
 	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
@@ -255,6 +268,7 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowDifficulty: return (FMath::Clamp(S->Difficulty, 0, 2) + 1) / 3.f;
 	case RowMasterVolume: return FMath::Clamp(S->MasterVolume * 0.875f + 0.125f, 0.125f, 1.f);
 	case RowSfxVolume: return FMath::Clamp(S->SfxVolume * 0.875f + 0.125f, 0.125f, 1.f);
+	case RowReflex: return (FMath::Clamp(S->ReflexMode, 0, 2) + 1) / 3.f;
 	default: return -1.f;
 	}
 }
@@ -306,6 +320,11 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	case RowDifficulty: return FString::Printf(TEXT("AI speed x%.2f"), S->Difficulty == 0 ? 0.94f : (S->Difficulty == 1 ? 1.0f : 1.045f));
 	case RowMasterVolume: return FString::Printf(TEXT("FuelAudio::Master x%.2f"), S->MasterVolume);
 	case RowSfxVolume: return FString::Printf(TEXT("FuelAudio::Sfx x%.2f"), S->SfxVolume);
+	case RowReflex:
+	{
+		if (!S->bReflexAvailable) return TEXT("UReflexBlueprintLibrary::GetReflexAvailable() = false");
+		return FString::Printf(TEXT("UReflexBlueprintLibrary::SetReflexMode(%s)"), S->ReflexMode == 0 ? TEXT("Disabled") : (S->ReflexMode == 1 ? TEXT("Enabled") : TEXT("EnabledPlusBoost")));
+	}
 	default: return TEXT("");
 	}
 }

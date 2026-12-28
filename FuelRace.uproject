@@ -24,6 +24,10 @@
 			"Name": "EditorScriptingUtilities",
 			"Enabled": true,
 			"TargetAllowList": ["Editor"]
+		},
+		{
+			"Name": "Reflex",
+			"Enabled": true
 		}
 	]
 }

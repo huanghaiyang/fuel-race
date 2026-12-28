@@ -55,6 +55,20 @@ def mul(mat, a, b, x, y):
     return e
 
 
+def add(mat, a, b, x, y):
+    e = expr(mat, unreal.MaterialExpressionAdd, x, y)
+    MEL.connect_material_expressions(a, '', e, 'A')
+    MEL.connect_material_expressions(b, '', e, 'B')
+    return e
+
+
+def minimum(mat, a, b, x, y):
+    e = expr(mat, unreal.MaterialExpressionMin, x, y)
+    MEL.connect_material_expressions(a, '', e, 'A')
+    MEL.connect_material_expressions(b, '', e, 'B')
+    return e
+
+
 def lerp(mat, a, b, alpha, x, y):
     e = expr(mat, unreal.MaterialExpressionLinearInterpolate, x, y)
     MEL.connect_material_expressions(a, '', e, 'A')
@@ -145,7 +159,6 @@ def main():
     r_mul = mul(mat, r_ch, rough_mul, -420, 720)
     r_sat = expr(mat, unreal.MaterialExpressionSaturate, -260, 720)
     MEL.connect_material_expressions(r_mul, '', r_sat, '')
-    MEL.connect_material_property(r_sat, '', unreal.MaterialProperty.MP_ROUGHNESS)
 
     # AO -> Ambient Occlusion (indirect light) + soft cavity on base colour (visible in direct sun)
     ao_str = scalar_param(mat, 'AOStrength', 0.60, -420, 860)
@@ -160,10 +173,22 @@ def main():
     bc = mul(mat, alb_cav, alb_gain, -100, -110)
     MEL.connect_material_property(bc, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
-    # Metallic = RoughTex.b * MetalMul (0 for all rock/sand maps, ~0.95 for the brass pot arm map)
+    # P65 金属质感：Metallic = saturate(B * MetalMul + MetalAdd)；MetalPolish 按金属度把粗糙度压到 MetalRoughMax 以内，
+    # 让黄铜壶 / 铁皮油桶 / 木桶铁箍等道具呈现可见的金属高光。默认 MetalAdd=0 / MetalPolish=0 → 既有地表/岩石/植被外观完全不变。
     met_mul = scalar_param(mat, 'MetalMul', 1.0, -420, 1140)
-    met = mul(mat, b_ch, met_mul, -220, 1140)
+    met_add = scalar_param(mat, 'MetalAdd', 0.0, -420, 1180)
+    met_raw = mul(mat, b_ch, met_mul, -320, 1100)
+    met_sum = add(mat, met_raw, met_add, -220, 1140)
+    met = expr(mat, unreal.MaterialExpressionSaturate, -100, 1140)
+    MEL.connect_material_expressions(met_sum, '', met, '')
     MEL.connect_material_property(met, '', unreal.MaterialProperty.MP_METALLIC)
+
+    met_polish = scalar_param(mat, 'MetalPolish', 0.0, -420, 1300)
+    met_rmax = scalar_param(mat, 'MetalRoughMax', 0.22, -420, 1340)
+    r_min = minimum(mat, r_sat, met_rmax, -220, 860)
+    pol_alpha = mul(mat, met, met_polish, -220, 1300)
+    r_out = lerp(mat, r_sat, r_min, pol_alpha, -80, 720)
+    MEL.connect_material_property(r_out, '', unreal.MaterialProperty.MP_ROUGHNESS)
 
     spec = scalar_param(mat, 'Specular', 0.30, -420, 1240)
     MEL.connect_material_property(spec, '', unreal.MaterialProperty.MP_SPECULAR)

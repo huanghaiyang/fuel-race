@@ -403,6 +403,27 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 				MID->SetScalarParameterValue(TEXT("AlbedoGain"), FuelFHCalib::GainFor(TexName));
 				MID->SetScalarParameterValue(TEXT("AOStrength"), 0.45f);
 				MID->SetScalarParameterValue(TEXT("AOCavity"), 0.06f);
+				// ── P65 道具金属质感：M_SinaiGround 新增 MetalAdd（叠加金属度，RoughKeep 自动豁免高粗糙的橡胶/木头）/ MetalPolish（按金属度压粗糙度）──
+				//    黄铜壶：ARM 已 95% 金属但贴图粗糙度近 0.94，把金属区抛光到镜面黄铜；铁皮油桶 Barrel03：补金属度并压粗糙度；
+				//    木桶/木箱/木水桶：只抛光贴图里已有的铁箍/包角/钉头，木头本体（ARM 金属度 0）不受影响。
+				if (TexName.Contains(TEXT("BrassPot01")))
+				{
+					MID->SetScalarParameterValue(TEXT("MetalPolish"), 1.0f);
+					MID->SetScalarParameterValue(TEXT("MetalRoughMax"), 0.20f);
+					MID->SetScalarParameterValue(TEXT("Specular"), 0.5f);
+				}
+				else if (TexName.Contains(TEXT("Barrel03")))
+				{
+					MID->SetScalarParameterValue(TEXT("MetalAdd"), 0.58f);
+					MID->SetScalarParameterValue(TEXT("MetalPolish"), 0.85f);
+					MID->SetScalarParameterValue(TEXT("MetalRoughMax"), 0.30f);
+					MID->SetScalarParameterValue(TEXT("RoughMul"), 0.82f);
+				}
+				else if (TexName.Contains(TEXT("WoodenBarrels")) || TexName.Contains(TEXT("WoodenCrate")) || TexName.Contains(TEXT("OldMilitaryCrate")) || TexName.Contains(TEXT("WoodenBucket")))
+				{
+					MID->SetScalarParameterValue(TEXT("MetalPolish"), 1.0f);
+					MID->SetScalarParameterValue(TEXT("MetalRoughMax"), 0.24f);
+				}
 			}
 		}
 		if (MID) HISM->SetMaterial(Slot, MID);

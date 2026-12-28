@@ -310,8 +310,11 @@ void AFuelVehicle::ApplyAppearance()
 	// ── PBR 贴图路径母材质 M_FuelVehiclePBR；TexPath 拼 /Game/FuelRace/Textures/<名>；BuildPBR 加载 BC/N/ORM（必需）与 E（可选）并创建 MID（有自发光贴图时 EmissiveStrength=6，否则 0）──
 	UMaterialInterface* PBRMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelVehiclePBR.M_FuelVehiclePBR"));
 	auto TexPath = [](const FString& TexName) { return FString::Printf(TEXT("/Game/FuelRace/Textures/%s.%s"), *TexName, *TexName); };
-	// ── BuildPBR：BaseColor/Normal/ORM 贴图任一缺失即返回 nullptr（回退参数化材质路径）；自发光贴图可选 ──
-	auto BuildPBR = [&](const FString& BCPath, const FString& NPath, const FString& ORMPath, const FString& EPath) -> UMaterialInstanceDynamic*
+	// ── BuildPBR：BaseColor/Normal/ORM 贴图任一缺失即返回 nullptr（回退参数化材质路径）；自发光贴图可选。
+	//    P65 金属质感：后 4 个参数写入 M_FuelVehiclePBR 新增的金属/粗糙度调制（MetallicScale/MetallicAdd/RoughnessScale/RoughnessMin），
+	//    车漆走“金属漆”（B*Scale+Add），橡胶/高粗糙区由材质内 RoughKeep 自动豁免不被加金属；旧材质没有这些参数时 Set 调用无副作用 ──
+	auto BuildPBR = [&](const FString& BCPath, const FString& NPath, const FString& ORMPath, const FString& EPath,
+		float MetallicScale, float MetallicAdd, float RoughnessScale, float RoughnessMin) -> UMaterialInstanceDynamic*
 	{
 		if (!PBRMaster) return nullptr;
 		UTexture2D* TBC = LoadObject<UTexture2D>(nullptr, *BCPath);
@@ -325,6 +328,11 @@ void AFuelVehicle::ApplyAppearance()
 		UTexture2D* TE = EPath.IsEmpty() ? nullptr : LoadObject<UTexture2D>(nullptr, *EPath);
 		if (TE) MID->SetTextureParameterValue(TEXT("EmissiveTex"), TE);
 		MID->SetScalarParameterValue(TEXT("EmissiveStrength"), TE ? 6.0f : 0.0f);
+		// P65：金属漆 / 轮毂金属度与抛光（M_FuelVehiclePBR 由 Tools/upgrade_vehicle_metal.py 升级出这四个标量参数）
+		MID->SetScalarParameterValue(TEXT("MetallicScale"), MetallicScale);
+		MID->SetScalarParameterValue(TEXT("MetallicAdd"), MetallicAdd);
+		MID->SetScalarParameterValue(TEXT("RoughnessScale"), RoughnessScale);
+		MID->SetScalarParameterValue(TEXT("RoughnessMin"), RoughnessMin);
 		return MID;
 	};
 	// ── 由 BodyAsset 名识别车型键 DuneReaper / RidgeBreaker / SandViper；同理由 WheelAsset 识别车轮键 Dune / Ridge / Viper ──
@@ -347,7 +355,8 @@ void AFuelVehicle::ApplyAppearance()
 		BodyPBR = BuildPBR(TexPath(BCName),
 			TexPath(FString::Printf(TEXT("T_Car%s_N"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_ORM"), *CarKey)),
-			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)));
+			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)),
+			/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.45f, /*RoughnessScale*/ 0.42f, /*RoughnessMin*/ 0.06f);
 	}
 
 	// ── 材质槽分配：有 BodyPBR 则所有槽统一用它；无槽（引擎立方体）用单个参数化车漆；否则逐槽按部件名匹配材质 ──
@@ -509,7 +518,8 @@ void AFuelVehicle::ApplyAppearance()
 	{
 		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
-			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString());
+			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
+			/*MetallicScale*/ 1.35f, /*MetallicAdd*/ 0.62f, /*RoughnessScale*/ 0.42f, /*RoughnessMin*/ 0.05f);
 	}
 	for (int32 W = 0; W < 4; ++W)
 	{
