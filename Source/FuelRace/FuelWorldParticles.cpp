@@ -647,6 +647,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	// ── 西奈 SS1..SS10 地表响应系数：海岸/沙丘/峡谷/珊瑚海岸/干谷/盐碱地/山地/迷宫/碎石/城市 ──
 	static const float SurfInten[10] = { 0.85f, 1.00f, 0.75f, 0.85f, 0.55f, 0.60f, 0.80f, 1.00f, 0.85f, 0.25f };
 	static const float SurfSize[10] = { 0.95f, 1.15f, 0.85f, 0.95f, 0.70f, 0.80f, 0.85f, 1.15f, 0.90f, 0.60f };
+	// ── P61（用户：“降低车辆尾部沙尘的透明度”）：尾尘不透明度倍率 —— 在发射时乘到每团 OpK 上（配合 UpdateWheelSpray 的
+	//    DustPuffMID Opacity×0.78，整团约 -44%），只影响车轮尾尘三层，不影响撞击尘/落地尘等其他 SpawnDustPuff 调用 ──
+	constexpr float TailDustOpacityK = 0.72f;
 	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
 	// P36：每车再加一个涡街发射率 EddyRate（Lamb-Oseen 横向涡管，颗/秒）
 	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float VeilRate; float Inten; float Size; };
@@ -871,7 +874,7 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		{
 			// ── 分层着色/厚薄参数 + P36 惯性弛豫时间 + P37 逆光絮边强度：写入每实例自定义数据（见 UpdatePuffPool 广告牌写回处）；
 			//    LitBias 附带 ±0.05 的每团随机抖动（按 Seed）→ 同一层内也有受光/背光错落的斑驳感 ──
-			NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->OpK = OpK; NewP->FlowTau = FlowTau; NewP->RimK = RimK;
+			NewP->Buoy = Buoy; NewP->UpCap = UpCap; NewP->OpK = OpK * TailDustOpacityK; NewP->FlowTau = FlowTau; NewP->RimK = RimK;
 			NewP->LitBias = LitBias + (NewP->Seed * 2.f - 1.f) * 0.05f;
 		}
 	}

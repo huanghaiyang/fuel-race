@@ -381,7 +381,9 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
 		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL, 1.f));
-		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor));
+		// ── P61（用户：“降低车辆尾部沙尘的透明度”）：尘团材质全局 Opacity ×0.78（与粒子端 TailDustOpacityK=0.72 叠加，约 -44%），
+		//    尾部尘云更通透，透过尘幕仍能看清车尾和路面 ──
+		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor) * 0.78f);
 		// P37 逆光透光絮边亮度倍率（材质内改为 sprite 薄边×细节撕裂×迎日窗口×RimK）：p36 的 0.10 是按旧“死代码”调的，
 		// 现在乘满后约 1.0×SunColor 形成暖金亮边；夜间压到 0.10 不自发光
 		DustPuffMID->SetScalarParameterValue(TEXT("BackGlow"), FMath::Lerp(0.08f, 0.50f, CurDayFactor));
@@ -397,7 +399,8 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			DustVeilMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Base.R * L, Base.G * L, Base.B * L, 1.f));
 			DustVeilMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.55f * SunL, SunC.G * SunTint.G * 0.55f * SunL, SunC.B * SunTint.B * 0.55f * SunL, 1.f));
 			DustVeilMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.13f * ShadeL, ShdC.G * 0.13f * ShadeL, ShdC.B * 0.13f * ShadeL, 1.f));
-			DustVeilMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.42f, 0.58f, CurDayFactor));
+			// P61：尘幕 Opacity 再 ×0.72（与尘团同步降低尾部沙尘不透明度）
+			DustVeilMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.42f, 0.58f, CurDayFactor) * 0.72f);
 		}
 	}
 	GritDustCooldown = FMath::Max(0.f, GritDustCooldown - Dt);

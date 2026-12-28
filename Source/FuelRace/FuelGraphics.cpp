@@ -281,18 +281,19 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		VSMVar->Set(VSM, ECVF_SetByGameSetting);
 	}
-	// ── P48 模型 LOD 减免改为 Nanite 虚拟几何：FH 散布/道具模型全部恢复原始全精度网格（不再保留 P22 的永久低模），
-	//    运行时按屏幕像素误差自动挑选簇层级——远处塌成粗簇省三角形，近处保持全精度细节，不依赖任何低模/LOD 网格资源。
-	//    r.Nanite=1 打开 Nanite 光栅（VSM 阴影同步走 Nanite）；r.Nanite.MaxPixelsPerEdge 是簇 LOD 的目标像素边长：
-	//    HIGH/EPIC=1.0（逐像素全精度）、MEDIUM=1.25、LOW=1.5（更低档位更快收敛到粗簇）。母材质 M_SinaiGround /
-	//    M_SinaiFoliage 的 MATUSAGE_Nanite 由 Tools/fix_nanite_material_usage.py 标记。──
+	// ── P61（用户：“物体渲染体积越小，面数应该越低，车辆除外；不改模型，直接通过引擎降低面数”）：
+	//    不往网格资产里烘 LOD / 不换低模 —— 纯运行时用 Nanite 的屏幕像素 LOD 控制台变量：Nanite 按物体在屏幕上的投影尺寸
+	//    连续挑选簇层级，屏幕上越小（越远 / 模型本身越小）保留的三角形越少，贴近占满屏幕才回到全精度；r.Nanite.MaxPixelsPerEdge
+	//    是目标三角形边长（单位像素，越大越粗）：EPIC 1.25 / HIGH 1.5 / MEDIUM 2.0 / LOW 2.6（原 P48：1.0 / 1.0 / 1.25 / 1.5）。
+	//    该变量只作用于开了 Nanite 的网格（SM_FH_ 散布大树/巨石/灌木等）；车辆（SM_DuneReaper/SM_RidgeBreaker/SM_SandViper/车轮）
+	//    导入时 build_nanite=False、走经典路径，天然不受影响 → “车辆除外”。（其余未开 Nanite 的经典网格没有簇层级，此变量管不到。）──
 	if (IConsoleVariable* NaniteVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite")))
 	{
 		NaniteVar->Set(1, ECVF_SetByGameSetting);
 	}
 	if (IConsoleVariable* NaniteEdge = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.MaxPixelsPerEdge")))
 	{
-		NaniteEdge->Set(Base >= 2 ? 1.0f : (Base == 1 ? 1.25f : 1.5f), ECVF_SetByGameSetting);
+		NaniteEdge->Set(Base >= 3 ? 1.25f : (Base == 2 ? 1.5f : (Base == 1 ? 2.0f : 2.6f)), ECVF_SetByGameSetting);
 	}
 	// Anti-aliasing: OFF selects no AA at all (method 0); LOW / HIGH / EPIC use TSR with increasing quality.
 	if (IConsoleVariable* AAMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
@@ -451,8 +452,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetFloat() : -1.f;
 	};
-	// ── P48 Nanite 生效值日志（r.Nanite 开关 + MaxPixelsPerEdge，确认运行时 LOD 减免路径）──
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P48 nanite LOD: r.Nanite=%d maxPixelsPerEdge=%.2f"), CVal(TEXT("r.Nanite")), CValF(TEXT("r.Nanite.MaxPixelsPerEdge")));
+	// ── P48/P61 Nanite 生效值日志（r.Nanite 开关 + MaxPixelsPerEdge + 档位，确认运行时 LOD 减免路径；车辆为经典非 Nanite 路径不受影响）──
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P48/P61 nanite LOD: r.Nanite=%d maxPixelsPerEdge=%.2f base=%d (screen-size cluster LOD; vehicles classic non-nanite)"), CVal(TEXT("r.Nanite")), CValF(TEXT("r.Nanite.MaxPixelsPerEdge")), Base);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] 3A pass (%s): lumenProbeRes=%d lumenDownsample=%d smrtRays=%d fogGrid=%d fogZ=%d fastSkyLUT=%d tonemapQ=%d bloomQ=%d"), bHi3A ? TEXT("HIGH") : TEXT("LOW"),
 		CVal(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution")), CVal(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor")),
 		CVal(TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional")), CVal(TEXT("r.VolumetricFog.GridPixelSize")), CVal(TEXT("r.VolumetricFog.GridSizeZ")),

@@ -234,11 +234,13 @@ struct FFuelHudPainter
 	}
 
 	// ----------------------------------------------------------------------------
-	// 函数：Text —— 绘制文本（带可选偏移阴影）：Align=0 左对齐、1 居中、2 右对齐；Weight 为字重；Px 为设计像素字号。
+	// 函数：Text —— 绘制文本（无阴影）：Align=0 左对齐、1 居中、2 右对齐；Weight 为字重；Px 为设计像素字号。
 	//   注：FCanvasTextItem 需要非空 UFont 才能通过 HasValidText()，实际字形来自 SlateFontInfo。
+	//   P61（用户：“去掉文字阴影”）：不再调用 EnableShadow —— ShadowPx/ShadowAlpha 仅为兼容既有调用点保留，全部忽略。
 	// ----------------------------------------------------------------------------
-	void Text(const FString& Str, float x, float y, float Px, const FLinearColor& C, int32 Weight = 1, int32 Align = 0, float ShadowPx = 1.5f, float ShadowAlpha = 0.70f) const
+	void Text(const FString& Str, float x, float y, float Px, const FLinearColor& C, int32 Weight = 1, int32 Align = 0, float ShadowPx = 0.f, float ShadowAlpha = 0.f) const
 	{
+		(void)ShadowPx; (void)ShadowAlpha;
 		if (Str.IsEmpty()) return;
 		float PX = x * S;
 		const float PY = y * S;
@@ -252,7 +254,7 @@ struct FFuelHudPainter
 		FCanvasTextItem Item(FVector2D(PX, PY), FText::FromString(Str), GEngine->GetMediumFont(), C);
 		Item.SlateFontInfo = F;
 		if (Align == 1) Item.bCentreX = true;
-		if (ShadowPx > 0.f) Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, ShadowAlpha), FVector2D(ShadowPx * S, ShadowPx * S * 1.4f));
+		// P61: no Item.EnableShadow(...) here — all HUD / menu text is drawn flat per user request.
 		Canvas->DrawItem(Item);
 	}
 

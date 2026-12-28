@@ -1390,3 +1390,20 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **验证**：`build.ps1` → `Result: Succeeded`（`.tmp\pf\p60\build_p60.log`）；`photo` 模式 QA（`QA_p60a`，7 张实拍）日志 `P60 pool density: rock=0.010 plant=0.019 bould=0.010 clut=0.011 grass=0.010 tree=0.010 bone=1.000`，同视角散布统计 `liveInst 12637 → 183`、`crush 5378 → 101`、`dynCol 15244 → 992`，与用户当前 INI（几乎全 0.01，植物略高约 0.019）预期约 1% 相符；实拍世界明显稀疏、无报错（用户 INI 未改动、未纳入本次提交）。
 - **说明**：打包版读取的是 exe 同级 `Build\Windows\FuelRace\ScatterPerAsset.ini`（仍为 12/26 旧模板副本），工程根目录这份只对编辑器/工程目录下运行生效；`Place` 数字写法（如 `Place=1`）不识别，请写 `toppled`/`mixed`。
 - **涉及文件**：`Source\FuelRace\FuelSinaiScatterStream.cpp`、`Docs\DesertMap_40km_ChangeSummary.md`。
+## P61 UI 去阴影 / 转向优化 / 引擎侧面数分档 / 尾尘降透明
+
+- **P61-1 去掉文字阴影**：`FuelHudInternal.h` 的 `FFuelHudPainter::Text()` 删除唯一的 `Item.EnableShadow(...)` 调用，`ShadowPx/ShadowAlpha` 保留参数但默认 0 且 `(void)` 忽略（兼容全部调用点）；全源码已无其他 `EnableShadow` / 阴影文字路径，HUD/菜单所有文字统一为无阴影平涂。
+- **P61-2 车辆转向困难**（`FuelVehiclePhysics.cpp`）：低速转向锁角加大 `Lerp(46,19,pow(x,0.50))` → `Lerp(50,28,pow(x,0.58))`（原地/低速满舵更大）；`Mu` 1.70→1.82、前轮 `MuWheel *= 1.06→1.14`；驱动偏置 0.24/0.26 → 0.20/0.28（总驱动力不变，给前轮留摩擦圆侧向余量）；横摆闭环 `YawCap` 0.95→1.00、`YawGain` 5→7、`YawCapAcc` 3.2→4.2（制动 6→6.5）；`SteerRate` 22→28（AI 14→18）；辅助油门减锁 0.90→0.96。
+- **P61-3 物体渲染越小面数越低（车辆除外）——按用户要求不改模型资产，纯引擎侧**：
+  - 排查：332 个网格资产中 107 个 `SM_FH_*` 已开 Nanite，225 个经典网格无 LOD 且多数 Nanite=False；车辆 `SM_DuneReaper/SM_RidgeBreaker/SM_SandViper` 及零件/车轮均为经典非 Nanite 大网格（16~22 万三角），天然不在 Nanite 方案影响范围（“车辆除外”成立）。
+  - 曾用编辑器 Python 给经典网格烘 4 级 LOD 链（`Tools/build_lod_chains.py`），用户明确否决“改模型资产”，已终止并 `git checkout` 还原全部被改 uasset（`Content/FuelRace/Meshes` 无改动），脚本删除。
+  - 最终实现（`FuelGraphics.cpp`，标记 P48/P61）：`r.Nanite.MaxPixelsPerEdge` 分档 1.0/1.0/1.25/1.5 → **1.25 / 1.5 / 2.0 / 2.6**（`Base=QualityPreset`，值越大 Nanite 簇层级越粗、屏幕投影越小自动降面），日志 `[FuelRace] P48/P61 nanite LOD: r.Nanite=%d maxPixelsPerEdge=%.2f base=%d (screen-size cluster LOD; vehicles classic non-nanite)`。
+  - 局限（如实说明）：该 cvar 只对已开 Nanite 的 107 个 `SM_FH_*` 网格生效；225 个经典网格（PH 悬崖/巨石 6~19 万三角、西奈悬崖/建筑 2~4 万等）既无 Nanite 数据也无 LOD，不改资产无法在运行时降面（给它们仅“开启 Nanite 并烘 Nanite 数据”算动资产，未做）。
+- **P61-4 降低车辆尾部沙尘透明度**：`FuelWorldWheelSpray.cpp` 的 `DustPuffMID` `Opacity×0.78`、`DustVeilMID` `Opacity×0.72`；`FuelWorldParticles.cpp` 的 `UpdateWheelDustTrails` 加 `TailDustOpacityK=0.72`，发射时 `OpK *= 0.72`（与材质 0.78 叠加约 -44%），只作用车轮尾尘三层，不影响撞击尘/落地尘。
+- **编译**：首次失败 `FuelWorldParticles.cpp(877): C2065 'TailDustOpacityK'`（常量插在循环体内），移到函数作用域后 `build.ps1` → `Result: Succeeded`（`.tmp\pf\p61\build_p61.log`）。
+- **QA 实拍**：
+  - `hud`（`QA_p61_hud` 6 张）：倒计时/出发/赛时/检查点/暂停/结算文字均无阴影，无排版回归。
+  - `vdyn`（`QA_p61_vdyn`）：`turn v0=76 peakLatG=1.79 avgLatG=1.25 minV=59 slipDeg=2.2 peakSlip=1.00 spin=0`、`drift=0.1`、`pen=0.0cm`；横向 G 较 P58 基线 `avgLatG=1.13` 提升约 +11%，slip 低、不甩尾不穿透。
+  - `spray`（`QA_p61_spray` 10 张）：追尾视角可见车尾仍透出车体，尾尘密度比 P59 基线更薄。
+  - `photo`（`QA_p61_photo` 8 张）：日志 `r.Nanite=1 maxPixelsPerEdge=1.25 base=3`（photo 模式默认 Ultra 档），各赛段渲染正常无破面。
+- **涉及文件**：`Source\FuelRace\FuelHudInternal.h`、`FuelVehiclePhysics.cpp`、`FuelGraphics.cpp`、`FuelWorldParticles.cpp`、`FuelWorldWheelSpray.cpp`、`Docs\DesertMap_40km_ChangeSummary.md`。
