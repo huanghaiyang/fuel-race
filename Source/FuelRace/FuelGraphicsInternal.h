@@ -43,18 +43,20 @@ inline 	const TCHAR* ClarityName(int32 C)
 		default: return TEXT("4K");
 		}
 	}
-	/** P1 clarity: 4K tier keeps bias 0 (full 4096 px set); 2K / 1K tiers drop 1 / 2 mip levels. A negative bias was tried
-	 *  and reverted: on the 6 GB card it pushed the streaming pool over budget and textures fell back to blurry low mips. */
+	/** P63 clarity: 4K tier keeps bias 0 (full 4096 px set); 2K / 1K tiers use half-step biases 0.5 / 1.5 (about 2.8K / 1.4K
+	 *  effective texels) instead of whole mip drops, which looked mushy on a 4K display. A negative bias was tried and
+	 *  reverted: on the 6 GB card it pushed the streaming pool over budget and textures fell back to blurry low mips. */
 // ----------------------------------------------------------------------------
-// 函数：ClarityMipBias —— 贴图清晰度档 → mip 偏置：1K=2.0、2K=1.0、4K=0.0（4K 用完整 mip 链；负偏置会把 6GB 显存流送池顶爆导致掉到
-//   模糊低 mip，已放弃）
+// 函数：ClarityMipBias —— 贴图清晰度档 → mip 偏置：1K=1.5、2K=0.5、4K=0.0（P63 清晰度：2K/1K 档原来整档 +1.0/+2.0 直接掉到
+//   一半分辨率，在 4K 屏上明显发糊；现在改为半档偏置，2K 档约 2.8K、1K 档约 1.4K 有效采样，保留省显存的意义同时更锐。
+//   4K 档仍用完整 mip 链；负偏置会把 6GB 显存流送池顶爆导致掉到模糊低 mip，已放弃）
 // ----------------------------------------------------------------------------
 inline 	float ClarityMipBias(int32 C)
 	{
 		switch (FMath::Clamp(C, 0, 2))
 		{
-		case 0: return 2.0f;
-		case 1: return 1.0f;
+		case 0: return 1.5f;
+		case 1: return 0.5f;
 		default: return 0.0f;   // 4K: full mip chain (a negative bias over-commits the 6 GB VRAM budget and the streamer drops mips instead)
 		}
 	}

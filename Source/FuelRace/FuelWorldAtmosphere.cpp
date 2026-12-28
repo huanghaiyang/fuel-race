@@ -62,19 +62,20 @@ void AFuelWorld::BuildLighting()
 	FPostProcessSettings& S = PostProcess->Settings;
 	// ── 1) 后处理基础参数（P1 清晰度：强锐化、无颗粒、极低色散；关闭运动模糊只保留少量上限）──
 	S.bOverride_AutoExposureBias = true; S.AutoExposureBias = 0.2f;
-	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.48f;
+	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.46f; // P63：0.48→0.46（最终值在下方 3A 段再次确认）
 	S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.26f;
 	S.bOverride_FilmSlope = true; S.FilmSlope = 0.9f;
 	S.bOverride_FilmToe = true; S.FilmToe = 0.55f;
-	// ── P46 画面质感：对比度/饱和度略提（沙色更通透）、锐化 1.18→1.24；AO 强度 0.68→0.80、半径 120→150cm（P46-5 动态阴影生效后接触阴影更实）──
-	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(1.08, 1.08, 1.08, 1.0);
-	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.09, 1.09, 1.09, 1.0);
+	// ── P63 清晰度：去色散 0.02→0（边缘不再出现彩边）、锐化 1.24→1.50（补偿 TSR 时间累积的轻微软化）、
+	//    对比度 1.09→1.12 / 饱和度 1.08→1.10（沙色更通透不发灰）；泛光 0.58→0.46、尺寸 1.6→1.35（少一层雾蒙蒙的光晕）──
+	S.bOverride_ColorSaturation = true; S.ColorSaturation = FVector4(1.10, 1.10, 1.10, 1.0);
+	S.bOverride_ColorContrast = true; S.ColorContrast = FVector4(1.12, 1.12, 1.12, 1.0);
 	S.bOverride_MotionBlurAmount = true; S.MotionBlurAmount = 0.0f;
 	S.bOverride_MotionBlurMax = true; S.MotionBlurMax = 0.4f;
-	// P1 clarity pass: stronger tonemapper sharpen, no film grain (grain read as mush over the sand at 1440p) and very low
-	// chromatic fringe. FFuelGraphics::Apply() now runs TSR at its top history-update permutation + -0.4 mip bias at 4K.
-	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.02f;
-	S.bOverride_Sharpen = true; S.Sharpen = 1.24f; // P46 质感：1.18 → 1.24
+	// P1 clarity pass: stronger tonemapper sharpen, no film grain (grain read as mush over the sand at 1440p) and no
+	// chromatic fringe. FFuelGraphics::Apply() runs TSR at its top history-update permutation at every TSR tier.
+	S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.0f;
+	S.bOverride_Sharpen = true; S.Sharpen = 1.50f; // P63 清晰度：1.24 → 1.50
 	S.bOverride_FilmGrainIntensity = true; S.FilmGrainIntensity = 0.0f;
 	S.bOverride_WhiteTemp = true; S.WhiteTemp = 6250.f;
 	S.bOverride_LensFlareIntensity = true; S.LensFlareIntensity = 0.12f;
@@ -84,8 +85,8 @@ void AFuelWorld::BuildLighting()
 	// SSAO 接触阴影（强度 0.68、半径 120cm），色调映射加宽色域 ──
 	S.bOverride_LensFlareBokehSize = true; S.LensFlareBokehSize = 4.5f;
 	S.bOverride_LensFlareThreshold = true; S.LensFlareThreshold = 8.0f;
-	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.58f;
-	S.bOverride_BloomSizeScale = true; S.BloomSizeScale = 1.6f;
+	S.bOverride_BloomIntensity = true; S.BloomIntensity = 0.46f;
+	S.bOverride_BloomSizeScale = true; S.BloomSizeScale = 1.35f;
 	S.bOverride_ToneCurveAmount = true; S.ToneCurveAmount = 1.0f;
 	S.bOverride_ExpandGamut = true; S.ExpandGamut = 0.85f;
 	S.bOverride_BlueCorrection = true; S.BlueCorrection = 0.7f;
@@ -294,7 +295,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		// P0 canyon lighting: brighter sky fill + slightly lifted exposure so shadowed slot walls (SS3) stop crushing to black.
 		P.SunIntensity = 8.0f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
 		P.SkyIntensity = 1.42f; P.SkyColor = FLinearColor(0.82f, 0.89f, 1.f);
-		P.FogDensity = 0.0022f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f;
+		P.FogDensity = 0.0017f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f; // P63 清晰度：0.0022→0.0017（近中景少一层灰雾）
 		P.MieScale = 0.5f; P.RayleighScale = 1.35f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
 		P.WindX = 80.f; P.WindY = 40.f;
 		// P10 fair-weather deck: scattered high cumulus, bright warm-white
@@ -555,7 +556,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// (<= 0.10 luminance) that reads as golden-hour warmth without touching the sky.
 	// ── 4) P4 大气纵深分层：近沙暖而清晰 / 地面尘雾层遮罩中景山谷 / 远距离悬浮霾+空气透视把 5-30km 山脊融进冷色天空；
 	// 同时计算第二层雾浓度、面向太阳的霾辉光颜色（正午淡金、金色时刻深琥珀、风暴/阴天减弱）与热浪强度 ──
-	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.06f + GoldF * 0.08f));
+	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.03f + GoldF * 0.06f)); // P63 清晰度：1.06+0.08→1.03+0.06（远山少一点奶白）
 	CurAerialFinal = FMath::Lerp(0.95f, AerialDay, DayF);
 	// long-range suspended haze: fraction of the weather fog density; almost height-independent (SecondFogHeightFalloff)
 	CurSecondFogFinal = CurFogDensityFinal * (bStormyW ? 0.06f : (bOvercastW ? 0.07f : 0.010f));
@@ -571,8 +572,9 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	const float NoonHot = FMath::SmoothStep(10.f, 38.f, ElevDeg);
 	// P10: gentler shimmer (the P4 noon strength + 0.24 % screen-space UV offset refracted the whole mid-ground into a
 	// wobbling blur; the material amplitude was halved as well, so the noon peak is ~28 % of what it was).
-	if (TargetWeather == EFuelWeather::Clear) CurHeatHazeStrength = DayF * FMath::Lerp(0.42f, 0.62f, NoonHot) * HeatBoost;
-	else if (TargetWeather == EFuelWeather::Sandstorm) CurHeatHazeStrength = DayF * 0.10f * HeatBoost;
+	// P63 清晰度：晴午热浪再收敛一档（0.42..0.62 → 0.30..0.44），保留空气蒸腾感但不再把中景烤出明显波纹模糊；沙暴 0.10→0.08 ──
+	if (TargetWeather == EFuelWeather::Clear) CurHeatHazeStrength = DayF * FMath::Lerp(0.30f, 0.44f, NoonHot) * HeatBoost;
+	else if (TargetWeather == EFuelWeather::Sandstorm) CurHeatHazeStrength = DayF * 0.08f * HeatBoost;
 	else CurHeatHazeStrength = 0.f;
 
 	CurFogDensity = CurFogDensityFinal;

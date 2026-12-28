@@ -770,6 +770,8 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 void AFuelGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// P63 清晰度：输出视口像素落定/变化后按内部 3D 像素预算重算 r.ScreenPercentage（视口像素未变时直接返回，开销可忽略）
+	FFuelGraphics::RefreshScreenBudget();
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	HudBlink += Dt;
 	if (BannerTime > 0.f) BannerTime = FMath::Max(0.f, BannerTime - Dt);

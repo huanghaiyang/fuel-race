@@ -97,6 +97,10 @@ namespace FFuelGraphics
 	// 函数：Apply —— 把存档中的图形设置推送到引擎（UGameUserSettings/Scalability/r.ScreenPercentage/垂直同步/帧限/动态模糊/分辨率/窗口模式），bApplyDisplay 时一并应用显示分辨率与窗口模式，全部即时生效 ──
 	void Apply(UFuelSaveGame* S, bool bApplyDisplay);
 
+	/** P63: per-frame budget correction - recompute r.ScreenPercentage once the real output viewport size is known / changes. */
+	// 函数：RefreshScreenBudget —— P63 每帧轻量校正：等输出视口真实像素落定 / 窗口缩放后按内部 3D 像素预算重算 r.ScreenPercentage ──
+	void RefreshScreenBudget();
+
 	/** Step the quality preset by Dir (-1 / +1). PRESET and individual rows (incl. GI / reflections / VSM / AA) are kept in sync. */
 	// 函数：CyclePreset —— 按方向 Dir(-1/+1) 切换画质预设，并让 PRESET 与各行（阴影/视距/特效/后处理/GI/反射/VSM/AA）保持同步 ──
 	void CyclePreset(UFuelSaveGame* S, int32 Dir);

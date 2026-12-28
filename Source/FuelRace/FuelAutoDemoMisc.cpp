@@ -39,6 +39,8 @@
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Misc/CommandLine.h"
@@ -398,8 +400,12 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	{
 		const float AvgMs = AutoStatA / FMath::Max(1.f, AutoStatB);
 		const float GpuMs = AutoPhaseTime / FMath::Max(1.f, AutoStatB);
-		UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF avg=%.2f ms (%.1f fps) gpu=%.2f ms cpu=%.2f ms frames=%.0f window=%.1fs mode=perf raw=1"),
-			AvgMs, 1000.f / FMath::Max(0.001f, AvgMs), GpuMs, AvgMs - GpuMs, AutoStatB, AutoStageTime);
+		// P63 清晰度：把统计窗口内的真实渲染目标像素尺寸与生效的 r.ScreenPercentage 打进 PERF 行，确认内部渲染分辨率与输出分辨率
+		FIntPoint VpOutPx(0, 0);
+		if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport) VpOutPx = GEngine->GameViewport->Viewport->GetSizeXY();
+		const IConsoleVariable* SpCv = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] PERF avg=%.2f ms (%.1f fps) gpu=%.2f ms cpu=%.2f ms frames=%.0f window=%.1fs mode=perf raw=1 out=%dx%d sp=%.1f"),
+			AvgMs, 1000.f / FMath::Max(0.001f, AvgMs), GpuMs, AvgMs - GpuMs, AutoStatB, AutoStageTime, VpOutPx.X, VpOutPx.Y, SpCv ? SpCv->GetFloat() : -1.f);
 		ExitAutoDemo();
 	}
 	return;

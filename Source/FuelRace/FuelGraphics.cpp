@@ -17,6 +17,8 @@
 #include "FuelLoc.h"
 #include "FuelSaveGame.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
@@ -205,13 +207,55 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	return bUpgraded;
 }
 
+// ── P63 清晰度：内部 3D 像素预算状态 —— 内部渲染像素封顶 2560×1440；4K 输出时 r.ScreenPercentage≈66.7%，由 TSR 放大回输出分辨率并锐化。
+//    GClarityScalePct 记最近一次 Apply() 的“分辨率缩放”百分比，GLastBudgetRes 记上次据此写过 r.ScreenPercentage 的输出像素基准，
+//    RefreshScreenBudget() 比较当前视口像素与它，只在视口真正落定 / 尺寸变化时重算一次。──
+namespace
+{
+	const int64 GMaxInternalPixels = 2560LL * 1440LL;
+	int32 GClarityScalePct = 100;
+	FIntPoint GLastBudgetRes(0, 0);
+	float ClarityBudgetPct(const FIntPoint& OutPx)
+	{
+		float BudgetPct = 100.f;
+		const int64 OutputPixels = (int64)OutPx.X * (int64)OutPx.Y;
+		if (OutputPixels > GMaxInternalPixels && OutputPixels > 0)
+		{
+			BudgetPct = FMath::Clamp(100.f * FMath::Sqrt((float)GMaxInternalPixels / (float)OutputPixels), 50.f, 100.f);
+		}
+		const float ScalePct = (float)FMath::Clamp(GClarityScalePct, 50, 100);
+		return FMath::Clamp(FMath::RoundToFloat(ScalePct * BudgetPct * 10.f / 100.f) / 10.f, 25.f, 100.f);
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：RefreshScreenBudget —— P63 每帧轻量校正（由 AFuelGameMode::Tick 调用）：
+//   Apply() 可能在窗口/视口尺寸尚未落定时执行（例如 -game -windowed 启动早期视口仍报桌面尺寸），等真实输出像素稳定后按
+//   实际输出分辨率重算内部 3D 像素预算并写入 r.ScreenPercentage。同时覆盖运行时窗口缩放。
+//   仅当视口像素与上次基准不同才动作；FR_PROBE_CVARS 显式指定 r.ScreenPercentage 时跳过，保留 QA A/B 覆盖能力。
+// ----------------------------------------------------------------------------
+void FFuelGraphics::RefreshScreenBudget()
+{
+	if (!GEngine || !GEngine->GameViewport || !GEngine->GameViewport->Viewport) return;
+	const FIntPoint VpPx = GEngine->GameViewport->Viewport->GetSizeXY();
+	if (VpPx.X < 320 || VpPx.Y < 180 || VpPx == GLastBudgetRes) return;
+	if (FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROBE_CVARS")).Contains(TEXT("ScreenPercentage"))) return;
+	GLastBudgetRes = VpPx;
+	const float EffectiveScreenPct = ClarityBudgetPct(VpPx);
+	if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+	{
+		ScreenPct->Set(EffectiveScreenPct, ECVF_SetByGameSetting);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P63 screen budget refreshed: output=%dx%d scale=%d%% -> r.ScreenPercentage=%.1f"), VpPx.X, VpPx.Y, GClarityScalePct, EffectiveScreenPct);
+}
+
 // ----------------------------------------------------------------------------
 // 函数：Apply —— 把存档图形设置推送到引擎，是整个图形配置的落点：
 //   1) EnsureValid 后，除非为 CUSTOM(4) 否则用 QualityPreset 作为 Base，读取各单项级别；
 //   2) 写入 GUS 的视距/阴影/GI/反射/AA/纹理/特效/后处理/植被/着色/地形质量、分辨率缩放、垂直同步、帧率上限并 ApplyNonResolutionSettings；
 //   3) 覆盖动态模糊开关；按 GI/反射/VSM/AA 显式设置 Lumen GI、Lumen Ref 反射、SSR 质量、虚拟阴影、抗锯齿方法与 TSR 历史更新/拒绝质量；
-//      HIGH 及以上收紧 TSR 速度钳制采样数、开高倍各向异性过滤（最大 16）、提高 TSR 历史分辨率百分比，保 4K 地面细节；
-//   4) 贴图清晰度：r.MipMapLODBias = ClarityMipBias（0/1/2 → 4K/2K/1K），r.Streaming.PoolSize 按清晰度档与平台给预算，
+//      P63 起所有 TSR 档位都用最高历史更新质量/拒绝质量/速度钳制采样，全档 16x 各向异性过滤，按 AA 档提高 TSR 历史分辨率百分比（100/150/200）；
+//   4) 贴图清晰度：r.MipMapLODBias = ClarityMipBias（4K=0、2K=0.5、1K=1.5 半档偏置），r.Streaming.PoolSize 按清晰度档与平台给预算，
 //      r.Streaming.MipBias 固定 0（编辑器忽略且避免双倍模糊）；
 //   5) 3A 画质 CVar 表（P10 重新平衡）：Lumen 采样/降采样/辐射度缓存/八面体分辨率、反射降采样、VSM SMRT 光线数、体积雾网格、
 //      FastSkyLUT、Tonemapper/Bloom/景深/色散/接触阴影，按 Base>=2 取 Hi 或 Lo；
@@ -310,27 +354,31 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// r.TSR.History.UpdateQuality / r.TSR.RejectionAntiAliasingQuality pair (0 = off ... 3 = max).
 	// P1 clarity: the engine default for UpdateQuality is 3; the old ladder mapped HIGH (AA=2) to 2, i.e. below the
 	// default, which visibly softened the 4K ground / gravel through TSR. HIGH and EPIC now run the top permutation.
+	// ── P63 清晰度：引擎默认 UpdateQuality=3；LOW(AA=1) 过去只给 2/拒绝抗锯齿 1/速度钳制采样 4，行驶时发糊——
+	//    现在所有开启 TSR 的档位（LOW 及以上）都跑最高历史更新置换 3 + 拒绝抗锯齿 2 + 速度钳制采样 2.0，
+	//    LOW 与 HIGH 的差别只剩 TSR 历史分辨率（100% / 150% / 200%），降档不再牺牲锐度。──
 	if (IConsoleVariable* TSRQ = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.History.UpdateQuality")))
 	{
-		TSRQ->Set(AA == 0 ? 0 : (AA == 1 ? 2 : 3), ECVF_SetByGameSetting);
+		TSRQ->Set(AA == 0 ? 0 : 3, ECVF_SetByGameSetting);
 	}
 	if (IConsoleVariable* TSRRej = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.RejectionAntiAliasingQuality")))
 	{
-		TSRRej->Set(AA == 0 ? 0 : (AA == 1 ? 1 : 2), ECVF_SetByGameSetting);
+		TSRRej->Set(AA == 0 ? 0 : 2, ECVF_SetByGameSetting);
 	}
 	// Sharpness guard against TSR temporal softening: clamp velocity weight so fast strafing / camera whip leaves a
 	// crisper current-frame contribution instead of smearing history (engine default weight clamp count is 4).
 	if (IConsoleVariable* TSRClamp = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.Velocity.WeightClampingSampleCount")))
 	{
-		TSRClamp->Set(AA >= 2 ? 2.0f : 4.0f, ECVF_SetByGameSetting);
+		TSRClamp->Set(AA > 0 ? 2.0f : 4.0f, ECVF_SetByGameSetting);
 	}
 	// v6 sharpness pass (4K textures): full anisotropic filtering on the ground / road / rock photo textures (the
 	// road ribbon and desert floor are viewed at very grazing angles, where trilinear filtering smeared them), and a
 	// higher TSR history resolution at HIGH/ULTRA so the temporal upscaler never softens the 4K detail.
-	// ── v6 清晰度强化：4K 贴图下 HIGH/ULTRA 开 16x、MEDIUM 8x、LOW 4x 各向异性过滤；同时按 AA 档提高 TSR 历史分辨率 ──
+	// ── P63 清晰度：各向异性过滤在全部档位都开满 16x（贴地沙地/赛道/岩石多为掠射角，8x/4x 会把远处地面抹成一条糊带；
+	//    16x 在现代 GPU 上开销可以忽略），TSR 历史分辨率仍按 AA 档 100% / 150% / 200% 提升 ──
 	if (IConsoleVariable* AF = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MaxAnisotropy")))
 	{
-		AF->Set(Base >= 2 ? 16 : (Base == 1 ? 8 : 4), ECVF_SetByGameSetting);
+		AF->Set(16, ECVF_SetByGameSetting);
 	}
 	if (IConsoleVariable* TSR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.TSR.History.ScreenPercentage")))
 	{
@@ -405,7 +453,42 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	}
 
 	const TArray<FIntPoint>& R = Resolutions();
-	const FIntPoint Res = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
+	const FIntPoint SavedRes = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
+	// ── P63 清晰度：独占全屏(0) / 无边框全屏(1) 一律按当前显示器原生分辨率输出（1:1 像素映射，不再被旧存档里
+	//    选过的 1920×1080 / 2560×1440 拖去非原生分辨率或让桌面合成器拉伸）；只有窗口模式(2)才用存档里选的 Resolutions 项。
+	//    存档的 ResolutionIndex 本身不改，切回窗口模式仍按玩家之前选的分辨率。──
+	FIntPoint DesktopRes = GUS->GetDesktopResolution();
+	if (DesktopRes.X < 640 || DesktopRes.Y < 360) DesktopRes = SavedRes;
+	const FIntPoint Res = (S->WindowMode == 2) ? SavedRes : DesktopRes;
+
+	// ── P63 清晰度：高 DPI 物理像素输出 + 内部 3D 像素预算 ──
+	// 背景（实测）：-game 进程默认 DPI 未感知（bAllowHighDPIInGameMode 缺省 False），在 4K@150% 显示器上 Windows 只给它
+	// 2560×1440 的逻辑桌面，整个窗口（3D + UI 文字）渲染完再由 DWM 1.5× 双线性拉伸到物理 3840×2160 → 全屏发糊。
+	// DefaultEngine.ini 打开 bAllowHighDPIInGameMode=True 后进程按物理分辨率输出：UI/Slate 以 2.0× 物理像素重绘，
+	// 文字和面板原生锐利；但 3060 Laptop 6GB 跑不动 4K 原生 3D（1080p HIGH 已 ~38 ms GPU），所以把内部 3D 渲染像素
+	// 封顶在 2560×1440（≈3.69 MP，与修复前 4K 桌面下的逻辑渲染像素数相同，场景/Lumen/阴影开销不涨）：4K 输出时
+	// r.ScreenPercentage = 66.7%，由 TSR 放大回 4K 并锐化；窗口/1080p 输出时预算不生效（100%）。玩家在设置里选的
+	// “分辨率缩放”百分比在此基础上按比例相乘（4K 下 90% → 60%、80% → 53.3% …），仍可进一步降内部分辨率换帧数。
+	// 预算基准分辨率：bApplyDisplay=true 时按即将切换到的输出分辨率 Res（无边框/独占 = 桌面原生，窗口 = 存档分辨率）；
+	// 其他 Apply（选项调整 / 交互中改设置）取当前渲染目标 FViewport 的真实像素尺寸（物理像素，不受 Slate DPI 缩放影响）。
+	// 注意：-game -windowed 启动早期的 InitGame Apply 里视口还没落定（仍报桌面尺寸），所以真正的校正交给每帧的
+	// FFuelGraphics::RefreshScreenBudget()（首帧 / 窗口尺寸变化时按实际输出像素重算预算）。
+	FIntPoint BudgetRes = Res;
+	if (!bApplyDisplay && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+	{
+		const FIntPoint VpPx = GEngine->GameViewport->Viewport->GetSizeXY();
+		if (VpPx.X >= 320 && VpPx.Y >= 180) BudgetRes = VpPx;
+	}
+	GClarityScalePct = S->ResolutionScale;
+	GLastBudgetRes = BudgetRes;
+	const float EffectiveScreenPct = ClarityBudgetPct(BudgetRes);
+	// 应用内部 3D 像素预算后的 r.ScreenPercentage（ECVF_SetByGameSetting 高于可缩放组 sg.ResolutionQuality 推的
+	// ECVF_SetByScalability，所以即使 ApplyNonResolutionSettings 刚把 100% 写进去，这里也能稳定覆盖）；
+	// 放在 FR_PROBE_CVARS 探针之前，QA 仍可用探针强制别的 r.ScreenPercentage 做 A/B。
+	if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+	{
+		ScreenPct->Set(EffectiveScreenPct, ECVF_SetByGameSetting);
+	}
 
 	// P10 QA-only probe hook (never set in normal play): FR_PROBE_CVARS="name=value;name=value" forces console variables
 	// AFTER the preset / scalability pass, so perf QA runs can A/B individual GPU cost buckets (clouds, Lumen, VSM, fog...).
@@ -444,20 +527,20 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetInt() : -1;
 	};
-	// ── 调试日志：打印所有已配置项以及从控制台变量读回的实际生效值，便于排查图形设置未生效问题 ──
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% mb=%d fullscreenmode=%d res=%dx%d vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d"),
-		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, S->MotionBlur,
-		(int32)S->WindowMode, Res.X, Res.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
-		TSRHistoryPercent(AA),
-		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.SSR.Quality")),
-		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.TSR.History.UpdateQuality")),
-		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MaxAnisotropy")), CVal(TEXT("r.Streaming.PoolSize")),
-		CVal(TEXT("r.MotionBlurQuality")));
 	auto CValF = [](const TCHAR* Name) -> float
 	{
 		const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
 		return V ? V->GetFloat() : -1.f;
 	};
+	// ── 调试日志：打印所有已配置项以及从控制台变量读回的实际生效值，便于排查图形设置未生效问题 ──
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% screenPct=%.1f(out=%dx%d) mb=%d fullscreenmode=%d res=%dx%d (saved=%dx%d) vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d spCVar=%.1f"),
+		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, EffectiveScreenPct, BudgetRes.X, BudgetRes.Y, S->MotionBlur,
+		(int32)S->WindowMode, Res.X, Res.Y, SavedRes.X, SavedRes.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
+		TSRHistoryPercent(AA),
+		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.SSR.Quality")),
+		CVal(TEXT("r.Shadow.Virtual.Enable")), CVal(TEXT("r.AntiAliasingMethod")), CVal(TEXT("r.TSR.History.UpdateQuality")),
+		CVal(TEXT("r.TSR.History.ScreenPercentage")), CVal(TEXT("r.MaxAnisotropy")), CVal(TEXT("r.Streaming.PoolSize")),
+		CVal(TEXT("r.MotionBlurQuality")), CValF(TEXT("r.ScreenPercentage")));
 	// ── P48/P61 Nanite 生效值日志（r.Nanite 开关 + MaxPixelsPerEdge + 档位，确认运行时 LOD 减免路径；车辆为经典非 Nanite 路径不受影响）──
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P48/P61 nanite LOD: r.Nanite=%d maxPixelsPerEdge=%.2f base=%d (screen-size cluster LOD; vehicles classic non-nanite)"), CVal(TEXT("r.Nanite")), CValF(TEXT("r.Nanite.MaxPixelsPerEdge")), Base);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] 3A pass (%s): lumenProbeRes=%d lumenDownsample=%d smrtRays=%d fogGrid=%d fogZ=%d fastSkyLUT=%d tonemapQ=%d bloomQ=%d"), bHi3A ? TEXT("HIGH") : TEXT("LOW"),

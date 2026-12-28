@@ -1425,3 +1425,28 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **验证**：`build.ps1` 首轮 2 处编译错误（`FuelWorld.cpp` 缺 `FuelSandbox.h`、`FuelVehiclePresentation.cpp` 局部 `Layers` 遮挡成员）修复后 `Result: Succeeded`；`unreal-editor -ExecutePythonScript=Tools/import_audio.py` 导入 46/46 且循环标记正确；`qa_zen -Mode 5`（`QA_p62_ui` 7 张）与 `-Mode 6 -StartWeather=2`（`QA_p62_drive` 7 张，含真实车对车碰撞/PlayerHit 9.0m/s 路径）日志无任何音频资产缺失/循环告警/异常，`LogAudioMixer` 48kHz 正常初始化。
 - **说明**：AI 车仍静音（沿用原设计，仅玩家车发声）；无背景音乐（`MusicVolume` 字段保留未用）；旧 10 个素材名全部被新素材覆盖、旧文件未删除；未改任何模型资产。
 - **涉及文件**：`Source/FuelRace/FuelAudio.h/.cpp`（新）、`FuelVehicle.h/.cpp`、`FuelVehiclePresentation.cpp`、`FuelVehiclePhysics.cpp`、`FuelWorld.h/.cpp`、`FuelWorldAtmosphere.cpp`、`FuelSandstorm.h`、`FuelGameMode.h/.cpp`、`FuelGameModeRace.cpp`、`FuelGameModeMenu.cpp`、`FuelGameModeGarage.cpp`、`FuelGraphics.h/.cpp`、`FuelGraphicsText.cpp`、`FuelSaveGame.h`、`ArtSource/Audio/build_audio_p62.py`（新）、`Tools/import_audio.py`（新）、`Tools/import_assets.py`、`RawAssets/Audio/*.wav`、`Content/FuelRace/Audio/*.uasset`、`Docs/Audio_Credits_P62.md`（新）、`Docs/DesertMap_40km_ChangeSummary.md`。
+
+## P63 画面清晰度优化（渲染管线锐化 + 高 DPI 原生 4K 输出 + 内部 3D 像素预算）
+
+- **根因诊断**（两条叠加）：
+  1. 画质参数偏“软”：TSR 历史更新质量在 LOW/MEDIUM 档只有 2（引擎默认 3）、拒绝抗锯齿 1、速度钳制采样 4、各向异性 8x/4x 档递减，叠加 Sharpen 强度低、SceneFringe 色散、晴天雾密度/空气透视/热浪偏高把远景洗白。
+  2. **DPI 未感知**：`-game` 进程默认 `bAllowHighDPIInGameMode=False` → 在 4K@150% 桌面上只拿到 2560×1440 逻辑桌面，整窗（3D+UI 文字）按 1440p 渲染后被 Windows DWM 1.5× 双线性拉伸到 3840×2160，全屏发糊（引擎源码 `SlateApplication.cpp FSlateApplication::InitHighDPI` + `WindowsPlatformApplicationMisc.cpp SetHighDPIMode`；实测进程 `dpiAwareness=0`，日志 `resolution: 2560x1440`）。
+- **改动**：
+  - `Config\DefaultEngine.ini`：`[/Script/Engine.UserInterfaceSettings] bAllowHighDPIInGameMode=True`（进程按物理像素输出：实测 `dpiAwareness=2`、窗口/视口 3840×2160、Slate 2.0×、Canvas HUD S=2.0，文字和面板原生锐利）。
+  - `Source\FuelRace\FuelGraphics.cpp`：
+    - TSR 阶梯：`r.TSR.History.UpdateQuality` 所有 AA>0 档 = 3；`r.TSR.RejectionAntiAliasingQuality` = 2；`r.TSR.Velocity.WeightClampingSampleCount` = 2.0（AA 关时 0/0/4.0）；`r.MaxAnisotropy` 全档 16。
+    - 分辨率：独占全屏/无边框一律按 `GUS->GetDesktopResolution()` 原生输出；仅窗口模式用存档分辨率；日志加 `(saved=%dx%d)`。
+    - **内部 3D 像素预算**：输出像素超过 2560×1440（≈3.69MP）时 `r.ScreenPercentage = clamp(round(ResolutionScale × 100·sqrt(2560·1440/OutPx)))`（4K 输出 → 66.7%，由 TSR 放大回 4K 并锐化；1080p 输出 → 100%）；ECVF_SetByGameSetting 写入，放在 `FR_PROBE_CVARS` 探针之前保留 QA A/B 覆盖能力。
+    - `RefreshScreenBudget()`：`AFuelGameMode::Tick` 每帧调用，等真实 `FViewport::GetSizeXY()` 落定/变化后按实际输出像素重算预算并写日志（修复 `-game -windowed` 启动早期 InitGame 时视口仍报桌面尺寸、QA 1080p 窗口被误套 66.7% 的问题；`FR_PROBE_CVARS` 含 ScreenPercentage 时跳过）。日志加 `screenPct=…(out=WxH) … spCVar=…`。
+  - `Source\FuelRace\FuelGraphicsInternal.h`：`ClarityMipBias` 1K=1.5 / 2K=0.5 / 4K=0.0（2K 档更贴近全 4K 贴图一半像素，降低远处地面糊感）。
+  - `Source\FuelRace\FuelWorldAtmosphere.cpp`：`Sharpen` 1.50、`SceneFringeIntensity` 0、`ColorContrast` 1.12、`ColorSaturation` 1.10、`BloomIntensity` 0.46、`BloomSizeScale` 1.35；晴天 `FogDensity` 0.0017、`AerialDay` 1.03+GoldF×0.06、热浪 0.30..0.44、沙暴热浪 0.08。
+  - `Source\FuelRace\FuelAutoDemoMisc.cpp`：PERF 日志追加 `out=WxH sp=…`（真实渲染目标像素 + 生效 r.ScreenPercentage）。
+  - `Source\FuelRace\FuelGraphics.h`、`FuelGameModeRace.cpp`：声明并在 `AFuelGameMode::Tick` 首行调用 `FFuelGraphics::RefreshScreenBudget()`。
+- **验证**：
+  - 照片 QA（`Screenshots\QA_p63_photo` vs `QA_p61_photo`，1920×1080）：SS01–SS08 锐度指标 Laplacian 绝对值 +16.8%～+27.8%、Tenengrad/HF +9.6%～+16.9%，均值亮度基本不变；并排 1:1 局部图（`.tmp\pf\p63\cmp_*_side.png`）目视更锐、雾感减少、无白边光晕过冲（SS01 lapAbs 84.88→102.04、SS03 83.22→106.36、SS08 72.82→88.57）。
+  - 高 DPI 交互启动实测：`dpiAwareness=2`，窗口/客户端物理 3840×2160；标题 4K 抓图 `.tmp\pf\p63\title_4k*.png` 文字明显锐利。
+  - UI 巡检（`Screenshots\QA_p63ui_4k`，`Apply(Save,true)` 切到无边框 4K）：截图实际像素 3840×2160（5 张），菜单文字为原生 4K 像素渲染（`.tmp\pf\p63\ui01_crop.png` 1:1 裁剪无 DWM 拉伸糊感）。
+  - 性能 QA（`qa_zen.ps1 -Mode perf`，1920×1080 窗口，HIGH 预设 + 4K 贴图池 3200 + VSM）：`P63 screen budget refreshed: output=1920x1080 scale=100% -> r.ScreenPercentage=100.0`，`PERF avg=40.23 ms (24.9 fps) gpu=36.85 ms cpu=3.38 ms frames=852 … out=1920x1080 sp=100.0`，与历史 1080p HIGH 基线（≈41 ms）一致；另一轮 4K 输出（out=3840×2160，sp=66.7）同预设 `PERF avg=34.05 ms (29.4 fps) gpu=26.66 ms`（内部分辨率 1440p）。用户自定义档（LOW/MEDIUM 行 + 2K 贴图池 2200 + VSM 关 + 30fps 上限）更轻。
+  - 编译：`build.ps1` 多次 `Result: Succeeded`（`.tmp\pf\p63\build_p63b..f.log`）。
+- **说明**：用户存档 `FuelProfile.sav` 未改动（WindowMode=1 无边框 → 原生 4K 输出 + 内部 1440p 预算 66.7%；选项里“分辨率缩放”百分比在预算基础上相乘，可再降内部分辨率换帧数）；`ScatterPerAsset.ini` 未动；未改任何模型/贴图资产。
+- **涉及文件**：`Config\DefaultEngine.ini`、`Source\FuelRace\FuelGraphics.cpp`、`FuelGraphics.h`、`FuelGraphicsInternal.h`、`FuelWorldAtmosphere.cpp`、`FuelAutoDemoMisc.cpp`、`FuelGameModeRace.cpp`、`Docs\DesertMap_40km_ChangeSummary.md`。
