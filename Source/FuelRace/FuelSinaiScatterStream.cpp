@@ -25,6 +25,8 @@
 //     按格包围盒 + 边距提前收集附近路段供净空查询。
 //   * BuildProbe()：在格子上布 5×5 探测网格（高度、HollowDepthCm、SinaiSaltWeight）并差分求坡度。
 //   * PickFrom()：按 Weight×Density 加权随机选一个 DefId（Density=0 的 FBX 永不被选）。
+//   * PoolDensity()（P60）：池平均密度 D=Σ(w·d)/Σw；近层类型权重/远层类型带宽度/骸骨接受率/树林门控都乘 D，使逐 FBX
+//     Density 成为真正的数量倍率（单个 FBX 期望数量 = 基线×Density，不再因 PickFrom 归一化而被抵消）。
 //   * Place()：校验可玩边界 → 计算缩放（Pow(rand,0.75) 偏向中上）→ 放置模式决定是否翻倒（侧滚 ±90°）→ 净空校验
 //     （基础 MinClr + 0.58×半占地×缩放；实心岩石额外 +10.5m 让出弯缓冲；翻倒实例再加 H×缩放 的躺倒长度）→ 坡度上限 →
 //     以 0.40×占地半径做 9 点地面采样（最低点 <30cm 视为海/岸线丢弃；高差过大判太陡）→ 直立：偏航随机 + 倾斜 4°/11° + 下沉
@@ -168,7 +170,7 @@ namespace
 	// P31 (user: "支持每个外部fbx单独调整尺寸、密度、放置方式（垂直放置还是翻倒水平放置）"):
 	// per-FBX tuning file "ScatterPerAsset.ini" — one [SM_FH_<Name>] section per external FBX:
 	//   ScaleMin / ScaleMax : linear size of the instance relative to the authored FBX (1 = authored size)
-	//   Density             : spawn-probability multiplier for this FBX (0 = never placed, 1 = default)
+	//   Density             : quantity multiplier for this FBX (0 = never placed, 1 = default, 0.5 = half as many; P60: applied through PoolDensity so other species are not refilled)
 	//   Place               : upright (default) | toppled (lying horizontally on its side) | mixed
 	//   ToppleChance        : 0..1, only used with Place=mixed — fraction of the instances that lie toppled
 	// The file is looked up in <ProjectDir>/ScatterPerAsset.ini first, then <ProjectSavedDir>/ScatterPerAsset.ini
@@ -393,7 +395,7 @@ struct AFuelSinaiMap::FFuelScatterStream
 		bool bWoody = false;
 		// P31: resolved per-FBX tuning (ScatterPerAsset.ini) — defaults come from the P29 rule
 		float ScaleMin = 1.f, ScaleMax = 1.f; // linear scale bounds relative to the authored FBX (uniform XYZ)
-		float Density = 1.f;                  // spawn-probability multiplier (0 = never placed)
+		float Density = 1.f;                  // P60: quantity multiplier (0 = never placed, 1 = default); scaled into spawn probability via PoolDensity
 		uint8 PlaceMode = 0;                  // 0 upright, 1 toppled (lying horizontally), 2 mixed
 		float ToppleChance = 0.5f;            // fraction toppled when PlaceMode == 2
 	};
@@ -533,6 +535,10 @@ struct AFuelSinaiMap::FFuelScatterStream
 	void BuildProbe(float X0, float Y0, float CellCm, FProbeGrid& G) const;
 	// 函数：PickFrom —— 在候选池中按 Weight×Density 加权随机选一个定义 ──
 	int32 PickFrom(const TArray<int32>& Sel, FRandomStream& Rng) const;
+	// 函数：PoolDensity —— P60：候选池的平均密度 D = Σ(Weight×Density)/ΣWeight。PickFrom 归一化会把逐 FBX Density 抵消掉，
+	//   所以另用它把各类型的 biome 权重 / 远层类型带宽度 / 骸骨接受率 / 树林门控按池平均密度缩放，使单个 FBX 的
+	//   期望数量 = 基线 × 该 FBX 的 Density（全池 0.01 → 数量 1%；某一种 0.5 → 只把该种减半，其余数量不变）──
+	float PoolDensity(const TArray<int32>& Sel) const;
 	// 函数：Place —— 对单个候选点执行全部校验（边界/净空/坡度/地面采样）并生成一个实例变换写入 Out[DefId]；成功返回 true（P55：带耗时分项计时的包装，实际逻辑在 PlaceImpl）
 	bool Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
 		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng)
@@ -682,7 +688,8 @@ bool AFuelSinaiMap::FFuelScatterStream::WriteTuneTemplate(const FString& Path) c
 	T += TEXT("; 去掉行首的 ';' 即生效；保存后游戏运行中约 0.5 秒内自动重载并重建镜头周围的散布（无需重启游戏）。\r\n");
 	T += TEXT(";\r\n");
 	T += TEXT(";   ScaleMin / ScaleMax : 线性尺寸倍率（1 = FBX 原始尺寸），均匀作用于宽/高/深；默认值写在每段下方\r\n");
-	T += TEXT(";   Density             : 该 FBX 的出现概率倍率（0 = 完全不放置，1 = 默认，2 = 加倍）\r\n");
+	T += TEXT(";   Density             : 该 FBX 的数量倍率（0 = 完全不放置，1 = 默认，0.5 = 该 FBX 数量减半，2 = 加倍）；\r\n");
+	T += TEXT(";                          只影响该 FBX 自己的数量，其他物种不会被顶上来补位；可按类型整池调低（如草全设 0.3）\r\n");
 	T += TEXT(";   Place               : upright = 垂直直立（默认） | toppled = 翻倒水平放置 | mixed = 随机混合\r\n");
 	T += TEXT(";   ToppleChance        : 仅 Place=mixed 时生效，0..1，翻倒的比例（默认 0.5）\r\n");
 	T += TEXT("; =============================================================================================\r\n\r\n");
@@ -775,6 +782,9 @@ void AFuelSinaiMap::FFuelScatterStream::RefreshTunesIfChanged(bool bForceReload)
 	for (const auto& KV : Tunes) if (!DefKeys.Contains(KV.Key)) ++Unknown;
 	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P31 per-FBX tune loaded (%s): %d/%d sections matched, %d unknown%s%s"),
 		*TuneFile, NumTuneMatched, Defs.Num(), Unknown, Shown > 0 ? TEXT(" |") : TEXT(""), *Summary);
+	// ── P60：打印各候选池按 Weight 加权的平均密度 D=Σ(w·d)/Σw —— 正常全 1.0，若该池全部改了 Density 则显示对应倍率 ──
+	UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P60 pool density: rock=%.3f plant=%.3f bould=%.3f clut=%.3f grass=%.3f tree=%.3f bone=%.3f"),
+		PoolDensity(IdsRockSmall), PoolDensity(IdsPlant), PoolDensity(IdsRockAll), PoolDensity(IdsClut), PoolDensity(IdsGrass), PoolDensity(IdsTree), PoolDensity(IdsBone));
 	// ── 标记强制同步：下一帧 UpdateScatterStream 会释放并重建镜头周围的全部活格子 ──
 	if (bHadDefs)
 	{
@@ -911,6 +921,24 @@ int32 AFuelSinaiMap::FFuelScatterStream::PickFrom(const TArray<int32>& Sel, FRan
 	}
 	for (int32 I = Sel.Num() - 1; I >= 0; --I) if (Defs[Sel[I]].Density > 0.f) return Sel[I];
 	return -1;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：FFuelScatterStream::PoolDensity
+// 作用：P60——计算候选池的平均密度 D = Σ(Weight×Density)/ΣWeight（按 Weight 加权；池为空或权重和为 0 返回 0）。
+//   PickFrom 的 w×d 抽取除以 Σ(w×d) 后会被归一化抵消，单靠它改 Density 只改占比、不改数量；调用方再用本函数把
+//   各类型的接受概率缩放 D 倍，于是某物种的期望数量 = 基线 × d_i（其余物种数量不受影响）。
+// ----------------------------------------------------------------------------
+float AFuelSinaiMap::FFuelScatterStream::PoolDensity(const TArray<int32>& Sel) const
+{
+	float Sw = 0.f, Swd = 0.f;
+	for (const int32 Id : Sel)
+	{
+		const float W = Defs[Id].D->Weight;
+		Sw += W;
+		Swd += W * Defs[Id].Density;
+	}
+	return Sw > 0.f ? Swd / Sw : 0.f;
 }
 
 // ----------------------------------------------------------------------------
@@ -1117,6 +1145,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	if (bNear)
 	{
 		const int32 NCand = GNearCandidates;
+		// P60: 本格各候选池（Sel* 子集）的加权平均密度 Σ(w·d)/Σw —— 乘进类型权重后，单个 FBX 的期望数量 = 基线 × Density
+		const float DGrass = PoolDensity(SelGrass), DPlant = PoolDensity(SelPlant), DRock = PoolDensity(SelRock), DClut = PoolDensity(SelClut), DBould = PoolDensity(SelBould);
 		// P28/P55 append mode (L1 -> L0 upgrade in place): only the thinned SMALL kinds (grass, clutter) are accepted in
 		// L1 with R1 < PBase * GTierScaleL1, so the append pass generates the complement band [PBase * GTierScaleL1, PBase)
 		// for them; the prominent kinds (plants, rock pools, boulders) were already emitted at 100 % in L1 -> nothing to add.
@@ -1208,6 +1238,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				Wg *= VegK; Wp *= VegK; Wc *= VegK;
 				Mod *= (1.f - 0.80f * SaltW);
 			}
+			// P60（用户：“让 ScatterPerAsset.ini 的 Density 真正按数量生效”）：逐 FBX Density 现在同时进入各类型的池平均密度 D_k ——
+			// 先按 D_k 缩放各类型 biome 权重，再做类型抽取与 PBase 接受判定；配合 PickFrom 的 w×d 抽取，单个物种的期望数量
+			// = 基线 × d_i（精确线性、互不挤占）：全池设 0.01 → 该类型数量降到 1%；某一种设 0.5 → 只把该种减半，其余数量不变。
+			Wg *= DGrass; Wp *= DPlant; Wr *= DRock; Wc *= DClut; Wb *= DBould;
 			const float WSum = Wg + Wp + Wr + Wc + Wb;
 			// ── 候选接受概率 PBase = min(0.94, 权重和 × 密度修正 × 类型缩放 × 全局密度倍率) ──
 			const float PBase = FMath::Min(0.94f, WSum * Mod * KindScale * DensityMul);
@@ -1279,7 +1313,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				GBoneQa = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_BONE_QA")).IsEmpty();
 			}
 			const int32 BoneCands = GBoneQa ? 40 : 6;
-			const float BoneAccept = GBoneQa ? 0.97f : FMath::Clamp(0.14f * GBoneMul, 0.f, 0.98f);
+			// P60: 骸骨池的平均密度同样乘进接受率（PickFrom 的 w×d 归一化会抵消 Density，乘在这里才是真正的数量倍率）
+			const float BoneAccept = GBoneQa ? 0.97f : FMath::Clamp(0.14f * GBoneMul * PoolDensity(IdsBone), 0.f, 0.98f);
 			const float BoneClrMax = GBoneQa ? 18.f : 55.f;
 			int32 BonePlaced = 0;
 			float FirstBoneX = 0.f, FirstBoneY = 0.f;
@@ -1343,6 +1378,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	// =================================================================================================
 	else
 	{
+		// P60: 远层各候选池的加权平均密度 —— 类型带宽度与树林门控按它缩放，逐 FBX Density 才按数量生效
+		const float DPoolRock = PoolDensity(SelRock), DPoolPlant = PoolDensity(SelPlant), DPoolBould = PoolDensity(SelBould), DPoolTree = PoolDensity(SelTree);
+		const float BandRock = 0.55f * DPoolRock, BandPlant = 0.27f * DPoolPlant, BandBould = 0.18f * DPoolBould;
 		// ── 远层：每格 2600 个候选，基础概率 0.045（岩石 0.025 + 植物 0.012 + 巨石 0.008）──
 		const int32 NCand = 2600;
 		const float BaseP = 0.045f; // 0.025 rock + 0.012 plant + 0.008 boulder (P24 density push)
@@ -1371,21 +1409,23 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			int32 DefId = -1;
 			float MinClr = 3.2f, SlopeCap = 0.60f;
 			// ── 远层类型：小石 55%；植物 27%（盐度>0.30 禁止）；巨石 18%；随后 Place 提交（无额外坡容差）──
-			if (K < 0.55f)
+			// P60: 三条类型带宽度再分别乘对应池的平均密度（0.55×Dr / 0.27×Dp / 0.18×Db）；落在带外直接跳过 = 减量而不是被别的物种顶替
+			if (K < BandRock)
 			{
 				if (SelRock.Num() == 0) continue;
 				DefId = PickFrom(SelRock, CR); MinClr = 3.2f; SlopeCap = 0.60f;
 			}
-			else if (K < 0.82f)
+			else if (K < BandRock + BandPlant)
 			{
 				if (SelPlant.Num() == 0 || SaltW > 0.30f) continue; // P28: no plants on the salt pan (fades in over the edge)
 				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; SlopeCap = 0.55f;
 			}
-			else
+			else if (K < BandRock + BandPlant + BandBould)
 			{
 				if (SelBould.Num() == 0) continue;
 				DefId = PickFrom(SelBould, CR); MinClr = 3.8f; SlopeCap = 0.50f;
 			}
+			else continue; // P60: 密度带之外（低密度池按倍率减量）
 			if (DefId < 0) continue; // P31: every FBX of this kind has Density = 0 in ScatterPerAsset.ini
 			Place(Defs[DefId], DefId, Xw, Yw, Clr, MinClr, 0.f, SlopeCap, PG, X0, Y0, CellCm, Out, CR);
 		}
@@ -1433,6 +1473,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					const float Rd = FMath::Sqrt(GR.FRand()) * GroveR;
 					const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+					// P60: 棕榈树池平均密度门控（D<1 时按倍率少种树）× PickFrom(w×d) → 每棵树的期望数量 = 基线 × Density；
+					// D=1（默认）时不抽随机数，保持原随机流不变。D>1 受每片林固定颗数上限约束不再增加。
+					if (DPoolTree < 1.f && GR.FRand() >= DPoolTree) continue;
 					const int32 DefId = PickFrom(SelTree, GR);
 					if (DefId < 0) continue; // P31: every palm FBX has Density = 0 in ScatterPerAsset.ini
 					const FDefInfo& DI = Defs[DefId];
@@ -1486,8 +1529,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			if (R1 < 0.55f)
 			{
 				const int32 DefId = (IdGiantRock02 >= 0 && (IdGiantRock01 < 0 || R2 < 0.50f)) ? IdGiantRock02 : IdGiantRock01;
-				// P31: per-FBX Density gates the landmark probability (0 = no giant rocks, 0.5 = half as many, ...).
-				if (DefId >= 0 && R1 < 0.55f * FMath::Clamp(Defs[DefId].Density, 0.f, 1.f))
+				// P31/P60: per-FBX Density gates the landmark probability (0 = no giant rocks, 0.5 = half as many, 1 = default 55 %,
+				// 2 = every far cell that passes the terrain test, capped at 1 landmark per cell).
+				if (DefId >= 0 && R1 < 0.55f * FMath::Clamp(Defs[DefId].Density, 0.f, 2.f))
 				{
 					const int32 NI = FMath::Clamp((int32)(R3 * PG.N), 0, PG.N - 1);
 					const int32 NJ = FMath::Clamp((int32)(R4 * PG.N), 0, PG.N - 1);

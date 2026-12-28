@@ -1376,3 +1376,17 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **说明/限制**：未改任何玩法/物理/赛程/存档/UI 流程与状态机逻辑，仅重绘与布局（领航牌位置与签名变化）；旧 UI 模式 `ui` 的 `UI09/UI10/UI11` 因 P26 菜单流程变化实际停在环境设置页（旧脚本时序已错位），暂停页改由 `hud` 模式补拍；加载页未实拍；未测英文界面（本机 QA 均 `-Lang=0`）。
 - **涉及文件**：`Source/FuelRace/FuelHudInternal.h`、`FuelHudRace.cpp`、`FuelHudScreens.cpp`、`FuelHudGarage.cpp`、`FuelPlayerController.h`、`FuelPlayerController.cpp`、`FuelAutoDemoMenu.cpp`；工具脚本（未入库）：`.tmp\pf\p59\replace_fn.py`、`fn_*.txt`、`sheet.py`、`jpg.py`、`crop*.py`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p59e.log`、`build_p59g.log`）；QA 9 轮：`p59hud`、`p59hud2`、`p59hud3`、`p59menu`、`p59gar`、`p59ui2`、`p59ui3`、`p59ui4`、`p59boot`（共 48 张实拍）。
+
+## P60 逐 FBX Density 改为真正的数量倍率（ScatterPerAsset.ini）
+
+- **问题**：用户把 `ScatterPerAsset.ini` 里几乎全部 FBX 的 `Density` 改成 `0.01` 后无明显效果。排查确认文件已被读取并热重载（日志 `P31 per-FBX tune loaded ... 177/180 sections matched`），根因是 `Density` 只作为 `PickFrom()` 的 `Weight×Density` 相对权重，被 `Σ(Weight×Density)` 归一化后抵消；各类型生成总量由近层 biome 权重 `Wg..Wb` 与 `PBase`、远层 `BaseP` 决定，完全不读逐 FBX `Density`。全池统一改 0.01 等于没改（占比不变）；仅个别未同比例缩的条目会改变构成（如 `FlowerGazaniaV1=0.95` 占植物池升至 36.8%）。唯一按绝对概率生效的是 `RockFace01/02` 巨型地标门控。
+- **修复**（`FuelSinaiScatterStream.cpp`，标记 P60）：
+  - 新增 `FFuelScatterStream::PoolDensity(Sel)`：池的加权平均密度 `D = Σ(Weight×Density)/ΣWeight`（按 Weight 加权；空池/零权重返回 0）。
+  - 近层：每格算出 `SelGrass/SelPlant/SelRock/SelClut/SelBould` 的池平均密度，在类型抽取前把 `Wg..Wb` 分别乘 `D_k`，再算 `WSum`、`PBase` 与 `KindSel`。配合 `PickFrom` 的 `w×d` 抽取，概率链为 `PBase/WSum' × Mod × KindScale × w_i·d_i`，即单个 FBX 的期望数量 = 基线 × `Density`（精确线性，互不挤占）。
+  - 远层：三条类型带宽度改为 `0.55×D_rock / 0.27×D_plant / 0.18×D_bould`，带外直接 `continue`（低密度池按倍率减量，不再被别的物种补位）；谷地棕榈林加 `D_tree<1` 门控（`D≥1` 不抽额外随机数，保持原随机流），受每片林固定颗数上限约束 `D>1` 不再增加。
+  - 骸骨：`BoneAccept` 乘 `PoolDensity(IdsBone)`。
+  - 巨型地标岩石：门控 `Clamp(Density,0,2)`（0=不出现、0.5=减半、1=默认 55%/远格、≥2=封顶每格 1 块）。
+  - `ScatterPerAsset.ini` 模板说明文字更新为“数量倍率（0=不放置，1=默认，0.5=该 FBX 数量减半，2=加倍），只影响该 FBX 自己，其他物种不会被顶上补位”；`RefreshTunesIfChanged` 新增日志 `[FR-SCATTER] P60 pool density: rock=.. plant=.. bould=.. clut=.. grass=.. tree=.. bone=..` 便于核对各池平均密度。默认全 1.0 时所有公式与旧版逐项等价（池密度=1、带=0.55/0.82/1.0、不额外抽随机数）。
+- **验证**：`build.ps1` → `Result: Succeeded`（`.tmp\pf\p60\build_p60.log`）；`photo` 模式 QA（`QA_p60a`，7 张实拍）日志 `P60 pool density: rock=0.010 plant=0.019 bould=0.010 clut=0.011 grass=0.010 tree=0.010 bone=1.000`，同视角散布统计 `liveInst 12637 → 183`、`crush 5378 → 101`、`dynCol 15244 → 992`，与用户当前 INI（几乎全 0.01，植物略高约 0.019）预期约 1% 相符；实拍世界明显稀疏、无报错（用户 INI 未改动、未纳入本次提交）。
+- **说明**：打包版读取的是 exe 同级 `Build\Windows\FuelRace\ScatterPerAsset.ini`（仍为 12/26 旧模板副本），工程根目录这份只对编辑器/工程目录下运行生效；`Place` 数字写法（如 `Place=1`）不识别，请写 `toppled`/`mixed`。
+- **涉及文件**：`Source\FuelRace\FuelSinaiScatterStream.cpp`、`Docs\DesertMap_40km_ChangeSummary.md`。
