@@ -542,8 +542,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 // 流程：清空列表 → 局部 Add(定义, Kind, 碾压半径系数, 压扁, 实心, 投影, 片状)：先 FHScaleRange 给默认缩放，再查 Tunes 覆盖
 //   ScaleMin/ScaleMax（交换保证有序，夹 0.05..20）/Density/PlaceMode/ToppleChance → 岩石：DefScMax 取调参或 5.0，
 //   缩放高 = H×DefScMax，实心 = 高≥0.85m 且 max(W,D)≤2.6×缩放高；SandRocksSmall01 为片状岩石；RockFace01/02 记录为巨型岩石；
-//   生成 IdsRockSmall（下标 0,3,4,8,9）与 IdsRockAll（0..5,8,9）→ 植物（碾压 0.55/0.20、投影）、杂物（0.60/0.14、不投影）、
-//   草（0.45/0.10、不投影）、树（0、0.03、投影）。
+//   生成 IdsRockSmall（下标 0,3,4,8,9）与 IdsRockAll（0..5,8,9）→ 植物（碾压 0.55/0.20、投影）、杂物（0.60/0.14、P53 起投影）、
+//   草（0.45/0.10、P53 起投影）、树（0、0.03、投影）。
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 {
@@ -616,10 +616,16 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		}
 		IdsPlant.Add(DefId);
 	}
-	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, false));
+	// P53（用户：“实现物件包括花草树木岩石的灯照阴影”）：地被杂物（小石子/多肉/小花/落叶/矮灌木）改为投影 —— 此前 bCastShadow=false，
+	// 所以地面上的散石、花和灌木在阳光/月光下都没有影子，只剩贴地 AO。
+	// P53: ground clutter (pebbles / succulents / small flowers / leaf litter / low shrubs) now casts light shadows as well.
+	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, true));
 	// P47：骸骨按可碾压杂物登记（不投影到常规杂物池，只进 IdsBone，由近层独立稀疏通道放置）
 	for (int32 I = 0; I < NumBones; ++I) IdsBone.Add(Add(GFH_Bones[I], KindClutter, 0.50f, 0.10f, false, true));
-	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, false));
+	// P53（用户：“实现物件包括花草树木岩石的灯照阴影”）：草（GrassMedium / GrassBermuda / Dandelion / WeedPlant / Shrub04）改为投影；
+	// 这些网格走 M_SinaiFoliage 镂空双面母材质，组件侧在 CreateFHScatterComponent 里同时打开 CastShadowAsTwoSided。
+	// P53: all grass species now cast light shadows (two-sided masked shadow depth handled in CreateFHScatterComponent).
+	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, true));
 	for (int32 I = 0; I < NumTrees; ++I) IdsTree.Add(Add(GFH_Trees[I], KindTree, 0.f, 0.03f, false, true));
 }
 

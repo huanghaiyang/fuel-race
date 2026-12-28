@@ -1149,3 +1149,24 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 | 性能 | `tornado final` 沙盒 21.3fps（`avgFrameMs=46.9`，twister ema≈6.5ms、总≈33ms），与 P52 首版持平（480 实例 ISM 批量上传无额外卡顿） |
 - **涉及文件**：`Source/FuelRace/FuelSandbox.h`、`FuelSandbox.cpp`、`FuelSandboxTornado.cpp`、`FuelSandboxFunnel.cpp`、`FuelSandboxWind.cpp`、`FuelSandboxDebris.cpp`（新）、`FuelAutoDemoTornado.cpp`（新）、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p52a.log` / `build_p52b.log`，0 error / 0 warning C）；QA 2 轮：`p52a`（首版，暴露去白不足）、`p52b`（调参后，11 张实拍 + 日志复核通过）。
+## P53 散布物件（草 / 花 / 灌木 / 树 / 岩石 / 杂物）光照阴影
+
+- **用户需求**：「实现物件包括花草树木岩石的灯照阴影」。
+- **诊断（P53-1）**：
+  - `FuelSinaiScatterStream.cpp::BuildDefs()` 中岩石（`GFH_Rocks`）、植物（`GFH_Plants`）、树（`GFH_Trees`）、骸骨（`GFH_Bones`）登记时 `bCastShadow=true`，**而地被杂物 `GFH_Clutter`（小石子 / 多肉 / 小花 / 落叶 / 矮灌木）与 `GFH_Grass`（GrassMedium01/02、GrassBermuda、Dandelion、WeedPlant02、Shrub04）显式传 `false`** → 草、花、小块地被石在太阳/月光下全部不投影，只剩贴地 AO。实拍取证：11 点 `QA_p53base11\SS09_Gravel.png` 中沙坡枯树、木桩有长影，而前景草丛、小石无影。
+  - UE commandlet 资产巡检（`.tmp/pf/p53_inspect.py` / `p53_inspect2.py`）：`M_SinaiGround` OPAQUE/双面/Nanite、`M_SinaiFoliage` MASKED/双面/Nanite；说明问题只在散布投影开关，不在材质/阴影管线。另用 `FR_PROBE_CVARS='r.Shadow.Virtual.Enable=0'`（CSM 回退，`QA_p53vsm0`）与 VSM 行为一致，排除 VSM 专项 bug。
+- **实现（P53-2，3 个源文件）**：
+  - `Source/FuelRace/FuelSinaiScatterStream.cpp::BuildDefs()`：`GFH_Clutter`（小石子/多肉/花/落叶/矮灌木）与 `GFH_Grass`（全部草种）的 `Add(..., bCastShadow=true)`；更新 `BuildDefs` 头注释。
+  - `Source/FuelRace/FuelSinaiScatter.cpp::CreateFHScatterComponent()`：新增 `bAnyFoliageSlot` 跟踪该 HISM 是否有槽位走 `M_SinaiFoliage` 镂空母材质，循环后 `if (bCastShadow && bAnyFoliageSlot) HISM->bCastShadowAsTwoSided = true;` —— 草叶/叶片卡是单面薄片，不开双面投影时背向光源的一半在阴影深度通道被背面剔除，投影只剩半边。注意：HISM 上无 `SetCastShadowAsTwoSided()` 成员函数（首编译 C2039），须直接写 `bCastShadowAsTwoSided` 位字段。
+  - `Source/FuelRace/FuelWorld.cpp`：`MoonLight` 补 `SetDynamicShadowDistanceMovableLight(32000.f)`（与太阳 320m 对齐，原先夜间动态阴影只覆盖默认 30m，夜色中稍远的树/石/草无月影）。
+- **实拍复核**：
+
+| 项 | 数据/观察 |
+|---|---|
+| 改前/改后像素差（11:00 `photo`，`QA_p53base11` vs `QA_p53a11`，站位确定性一致） | SS01 meanDiff=7.45 / pix>40=83537，SS03 3.10/22373，SS05 3.17/20175，SS07 3.12/14511，SS09 2.98/11472，SS08 2.11/5952；差异集中在植被带与散石（`p53diff_SS09_Gravel.jpg`），天空仅 mean 4.7 且 >40 几乎为 0（仅云层微变） |
+| 近景阴影（11:00 `spray` chase，`QA_p53spray_a\Spray_chase1.png` 裁剪 `p53sp_chase1_left/right.jpg`） | 草丛/枯草、小块散石、矮灌木在沙地上均出现清晰的向左投影（太阳在右），灌木/巨石投影与其阴影连成片；无草叶自阴影噪点/条纹 |
+| 夜间月光（22:00 `photo`，`QA_p53night`，`SS04_Coast` / `SS05_Wadi`） | 月光下树木、灌木、岩石投出长而柔的阴影并横过赛道；草簇有细影；画面无异常黑块/漏光 |
+| 性能（`perf`，11:00，`QA_p53perf_a` vs 基线 `p53perf_base`） | avg 40.89 → 41.25 ms（24.5 → 24.2 fps），gpu 37.92 → 38.28 ms，cpu 2.97 → 2.97 ms，834 → 825 frames：开草/杂物投影后开销约 +0.36 ms（<1%），可接受 |
+
+- **涉及文件**：`Source/FuelRace/FuelSinaiScatterStream.cpp`、`Source/FuelRace/FuelSinaiScatter.cpp`、`Source/FuelRace/FuelWorld.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p53a.log`，0 error / 0 warning C）；QA 4 轮：`p53base` / `p53base11` / `p53vsm0`（基线诊断）、`p53a11`（改后 11:00 photo）、`p53spray_a`（改后 11:00 spray 10 张）、`p53night`（改后 22:00 photo 12 张）、`p53perf_a`（改后 perf）。

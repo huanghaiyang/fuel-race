@@ -348,6 +348,9 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		? FString(TexBaseOverride)
 		: FString::Printf(TEXT("T_FH_%s_diff"), *ShortName.RightChop(6));
 	const int32 NumSlots = FMath::Max(1, HISM->GetNumMaterials());
+	// P53：跟踪该组件是否有任何槽位走了植被镂空母材质（草叶/叶片卡），循环结束后据此打开双面投影。
+	// P53: remember whether any slot is routed through the masked foliage master so the component can cast two-sided shadows.
+	bool bAnyFoliageSlot = false;
 	for (int32 Slot = 0; Slot < NumSlots; ++Slot)
 	{
 		const int32 TI = FMath::Clamp(Slot, 0, FMath::Max(0, TexCount - 1));
@@ -361,6 +364,7 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		// ── 植被通道：MIDCache 键 fhf|<TexName>，缓存命中直接复用，否则新建 MID 并绑定 Tex/NormalTex/AlphaTex/RoughTex(ARM) ──
 		if (FoliageMaster && (bFoliage || bLeafSlot))
 		{
+			bAnyFoliageSlot = true;
 			const FString Key = FString::Printf(TEXT("fhf|%s"), *TexName);
 			if (TObjectPtr<UMaterialInstanceDynamic>* Found = MIDCache.Find(Key)) MID = Found->Get();
 			if (!MID)
@@ -403,6 +407,12 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		}
 		if (MID) HISM->SetMaterial(Slot, MID);
 	}
+
+	// P53（用户：“实现物件包括花草树木岩石的灯照阴影”）：镂空叶片/草叶都是单层薄片，单面投影时背向太阳的那一半会在阴影深度通道被背面剔除，
+	// 投影只剩一半；对走植被母材质的投影组件打开 CastShadowAsTwoSided，让每片叶/草的剪影从正反两面都进入阴影图（草、灌木、树叶均生效）。
+	// P53: masked leaf cards / grass blades are single-sided sheets — without two-sided shadow casting the half facing away from
+	// the sun is back-face culled in the shadow-depth pass and the cast silhouette loses ~half of each clump.
+	if (bCastShadow && bAnyFoliageSlot) HISM->bCastShadowAsTwoSided = true;
 
 	// ── 视锥簇裁剪 + 组件最大绘制距离（cm），登记到 SinaiISMs ──
 	HISM->SetCullDistances(0, FMath::RoundToInt(CullCm)); // view-frustum cluster culling + max draw distance

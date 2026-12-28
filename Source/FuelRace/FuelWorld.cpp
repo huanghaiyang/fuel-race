@@ -90,6 +90,9 @@ AFuelWorld::AFuelWorld()
 	MoonLight->SetLightColor(FLinearColor(0.52f, 0.67f, 1.f));
 	MoonLight->SetAtmosphereSunLight(false);
 	MoonLight->SetCastShadows(true);
+	// P53：月光动态阴影距离与太阳对齐到 320m，夜间散布的花草树木岩石在月光下同样投影（默认仅 200m）。
+	// P53: match the sun's 320 m dynamic shadow range so scatter objects also cast moon shadows at night.
+	MoonLight->SetDynamicShadowDistanceMovableLight(32000.f);
 	MoonLight->SetVisibility(false);
 
 	SkyAtmosphere = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("SkyAtmosphere"));
