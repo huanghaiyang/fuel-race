@@ -1170,3 +1170,25 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 
 - **涉及文件**：`Source/FuelRace/FuelSinaiScatterStream.cpp`、`Source/FuelRace/FuelSinaiScatter.cpp`、`Source/FuelRace/FuelWorld.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p53a.log`，0 error / 0 warning C）；QA 4 轮：`p53base` / `p53base11` / `p53vsm0`（基线诊断）、`p53a11`（改后 11:00 photo）、`p53spray_a`（改后 11:00 spray 10 张）、`p53night`（改后 22:00 photo 12 张）、`p53perf_a`（改后 perf）。
+## P54 修复车辆行驶痕迹遮住尾部沙尘（贴地半透明层排序优先级）
+
+- **用户需求**：「修复车辆行驶痕迹遮住了尾部沙尘效果的问题」。
+- **根因（半透明排序，不是深度/材质）**：
+  - UE 半透明绘制顺序：先按 `TranslucencySortPriority`（小者先画、大者后画叠在上面），同优先级再按“包围盒中心 → 相机距离”从远到近（`BasePassRendering.cpp::CalculateTranslucentMeshStaticSortKey` + `MeshDrawCommands.cpp` L185-220）。
+  - 尘烟池 `DustPuffISM`（`FuelWorldParticles.cpp::BuildPuffPools`，4200 个实例）里大部分休眠实例固定停在 `(0,0,-50000)`（世界原点正下方），整个 ISM 的包围盒中心因此被拉到世界原点附近、距相机常达几公里 → 尘烟被当成“最远处”的半透明体**最先**绘制。
+  - 实时车辙 `TireTrackMesh`（`M_TireTrack`：`BLEND_Modulate + Unlit`，`Out = SceneColor × Emissive` 乘性变暗）与路线印痕 `RutsMesh`（`M_RouteRuts`：`BLEND_Translucent` 带 alpha 沟唇）包围盒只在车后几百米内、离相机近 → 排在尘烟**之后**绘制：乘性变暗把已画好的尾部尘烟再乘暗一遍，半透明印痕再盖一层 alpha → 车后新压出的深色车辙“浮在尘烟上”把尾部沙尘切成暗条/盖掉。`OverlayMesh`（`M_SinaiGroundBlend` 地表羽化半透明）同样存在该顺序不确定问题。
+- **修法**（`Source/FuelRace/FuelSinaiMap.cpp::AFuelSinaiMap()` 构造函数末尾，3 行 + 说明注释）：
+  - `OverlayMesh->SetTranslucentSortPriority(-100);`（地表羽化最底）
+  - `RutsMesh->SetTranslucentSortPriority(-90);`（路线印痕）
+  - `TireTrackMesh->SetTranslucentSortPriority(-80);`（实时车辙）
+  - 尘烟/烟团/雨雪/尘幕/屏幕沙尘等其余半透明保持 0：现在贴地三层永远先于尘烟绘制，尘烟再以 alpha 正常叠在车辙之上（透过尘烟可隐约看到下方车辙）；同时顺带固定了“地表羽化 → 印痕 → 车辙”三者的相对顺序。
+- **实拍/回归复核**：
+
+| 项 | 数据/观察 |
+|---|---|
+| 11:00 `spray` 改前(`QA_p53spray_a`) vs 改后(`QA_p54a`) | 后视 chase3 底部：改前车后尘团缝隙里车辙压痕呈清晰深色放射条、像压在尘烟上；改后尘团连续地罩在车辙与沙面之上，透过半透尘团隐约见车辙（`p54_base_chase3_bottom.jpg` vs `p54_chase3_bottom.jpg`）。10 帧下半区平均亮度基本持平（rear2 170,134,77 → 172,136,79；chase3 171,137,88 → 168,136,88），无明暗回退（逐像素差主要来自粒子随机与喷帧时刻差 0.03s） |
+| 11:00 `photo` 回归（`QA_p54photo` vs `QA_p53a11`，12 站确定性站位） | 地面/天空无回归：meanDiff 0.73–2.41（SS01 9.85 为云层变化，与 P53 时同量级），pix>40 202–107738 |
+| 性能（`perf`，11:00，`QA_p54perf` vs `QA_p53perf_a`） | avg 41.25 → 41.23 ms（24.2 → 24.3 fps），gpu 38.28 → 38.27 ms，cpu 2.97 → 2.95 ms，825 frames：无变化 |
+
+- **涉及文件**：`Source/FuelRace/FuelSinaiMap.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p54a.log`，0 error / 0 warning C）；QA 3 轮：`p54a`（改后 11:00 spray 10 张）、`p54photo`（改后 11:00 photo 12 站回归）、`p54perf`（改后 perf）。

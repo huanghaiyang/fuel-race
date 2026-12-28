@@ -187,6 +187,21 @@ AFuelSinaiMap::AFuelSinaiMap()
 	RibbonMesh->SetCastShadow(false);
 	RibbonMesh->bUseAsyncCooking = false;
 	RibbonMesh->SetBoundsScale(50.f);
+
+	// ============================================================================
+	// P54（用户：“修复车辆行驶痕迹遮住了尾部沙尘效果的问题”）：贴地半透明叠加层（地表羽化 / 路线印痕 / 实时车辙）必须排在尘烟之前绘制。
+	//   UE 半透明排序键：先比 TranslucencySortPriority（大者后画、盖在上面），同优先级再按“包围盒中心到相机距离”从远到近画
+	//   （BasePassRendering.cpp / MeshDrawCommands.cpp）。尘烟池 DustPuffISM 的 4200 个实例大部分休眠在 (0,0,-50000)（世界原点下方），
+	//   整个 ISM 的包围盒中心因此被拉到世界原点附近、离相机常有好几公里 → 尘烟被当成“最远”的半透明体最先画；而实时车辙
+	//   TireTrackMesh（M_TireTrack = BLEND_Modulate 乘性变暗）与路线印痕 RutsMesh（M_RouteRuts 半透明）的包围盒只在车后几百米内、
+	//   离相机更近 → 被排在尘烟之后画：乘性变暗把已画好的尾部尘烟再乘暗一遍、半透明印痕再盖一层 → 车后新压出的深色车辙
+	//   看起来“浮在尘烟上”把尾部沙尘切成暗条、盖住尘烟。
+	//   修法：给这三个贴地层显式负优先级，保证它们永远先于尘烟（优先级 0）绘制，尘烟随后以 alpha 正常叠在车辙之上：
+	//     地表羽化 OverlayMesh -100 → 路线印痕 RutsMesh -90 → 实时车辙 TireTrackMesh -80 → （尘烟 / 烟团 / 雨雪 / 尘幕等其余半透明 0）
+	// ============================================================================
+	OverlayMesh->SetTranslucentSortPriority(-100);
+	RutsMesh->SetTranslucentSortPriority(-90);
+	TireTrackMesh->SetTranslucentSortPriority(-80);
 }
 
 // ----------------------------------------------------------------------------
