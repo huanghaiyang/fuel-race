@@ -1258,3 +1258,48 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **说明/限制**：E3/E5/E0 部分门在 ±120m 窗内 DEM 无严格平地（离线试算把窗口放到 200/300m 也只多改善 1–2 个门，却会让赛段 split 偏差变大），这些门采用"横梁随横坡贴合、两腿落地"的折中；E0/E4 的起点发车格位置由 `StartEvent` 固定，未移动。
 - **涉及文件**：`Source/FuelRace/FuelTypes.h`、`FuelTypesData.cpp`、`FuelSinaiMap.h`、`FuelSinaiProps.cpp`、`FuelSinaiScatter.cpp`、`FuelGameModeRace.cpp`、`FuelWorldParticles.cpp`、`FuelWorld.h`、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`、新增 `FuelAutoDemoGates.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p56a..e.log`）；QA 5 轮：`p56g0`（改前基线，11 张，仅用于对照）、`p56g0b`（终点窗口放宽后 Event 0）、`p56g3`、`p56g4`、`p56g5`、`p56race`（sinai 回归 170s）。
+
+## P57 赛道路线重设计：平坦起点 + 蛇形高弯折 + 地形丰富
+
+- **用户需求**：「赛道起始点需要在平坦地带，赛道要尽可能地形丰富弯折」。
+- **诊断（P57-1）**：
+  - 实际渲染/物理地形是 2048×2048 粗三角网格（`SinaiCoarseGridCmImpl`，格距 19.53125 m），在 `.tmp\pf\mh.py` 里精确复刻为 `mesh_h(x,y)`（顶点取细 H 的偶数下标，三角形按 U+V≤1 取 ZA/ZB/ZC，否则 ZD/ZC/ZB），并配 `pad_metrics/best_yaw` 按发车格实际范围（沿路 −16..+16 m、横向 ±8.5 m，后 8.4 m 为第 2 排发车格）量起点垫。
+  - 旧起点在精确粗网格上的起点垫指标：Event0 (-1484,16959) 已平（rng 0.21 m）；**Event3 (17584,-18220) rng 9.38 m / 横坡 19.4% / 腿高差 2.09 m（陡）**；**Event4 (17467,15982) rng 8.28 m / 横坡 22.4% / 腿高差 1.94 m（陡）**；**Event5 (-1959,16797) rng 2.38 m / 纵坡 16.1%（不平）**——这正是 P56 实测“起点地基很陡、起点门 Roll 11~14°”的根因。
+  - 全图 50 m 网格筛选（88 m 范围高差 ≤1.2 m 且坡度 ≤5%、205 m 范围高差 ≤4 m）只有约 9300 个点，集中在 NW 平原、NE 角、南海岸与东高地几块；Sharm 附近 11 km 内没有可用平地。
+  - 旧路线弯折度（总转角/里程）：Event0 68、Event3 75、Event4 43、Event5 63 deg/km，直道偏多。
+  - 路线依赖：`BuildProps()` 里只剩 `BuildCheckpointGates()` 是活的路线相关摆件（门址由 `GateAnchor` 沿路线选）；其余运行时按路线派生：`FFuelSinaiRouteSampler`、`SinaiNearestStageM`（BuildTerrain 每顶点对全部赛段折线逐段扫）、`FuelSinaiRoad/Ruts/Overlay/ScatterStream`、`FuelCopilot`。
+- **实现（P57-2）**：
+  - 新起点（均在 2048² 粗网格起点垫上实测平坦；Event0 保持原起点）：
+    - Event 0 RALLY RAID：(-1484,16959) 不变，rng 0.21 m（引擎日志 glon 0.1% / gcross 0.7% / Roll −0.4°）；
+    - Event 3 ENDURANCE：**(7250,-9350)** 南海岸 COASTAL SAND 平地 h=4.3 m，rng 0.26 m（glon 0.6% / gcross 0.6% / Roll +0.3°）；
+    - Event 4 SPRINT：**(13800,18750)** NE 角平地 h=153.3 m，rng 0.10 m（glon 0.2% / gcross 0.4% / Roll −0.2°）；
+    - Event 5 KHAMSIN：**(-2350,16050)** NW 平原西南部 h=14.9 m，rng 0.32 m（glon 0.6% / gcross 0.6% / Roll −0.4°，距 Event0 起点约 1.3 km）。
+  - 生成器 `.tmp\pf\p57_routes.py`：每赛段先用带主题的 A*（`rutil.astar`）求基线 → `smooth_path(win=5)` → **蛇形 via 链** `serp_vias`：沿基线按弧长等距（默认 340 m）交替取法向 ±振幅（85 / 60 / 35 m 逐级回退），要求 via 非 FORBID、坡 ≤0.30、gmax ≤0.46、|Δh|/振幅 ≤0.22、离起终点 ≥180 m、via 间距 ≥130 m、**粗网格高程 ≥3.2 m**、且不在事件间禁入圆盘 `AVOID` 内 → 再以 `[起点]+vias+[终点]` 链逐段 A* → `stage_to_ctrl`（RDP eps 26 m、长段按 240 m 插点、丢弃 <80 m 短跳）→ 全局 `prune_ctrl(70 m)` → `relax_ctrl(6 轮, 0.42)` → 起点钉回选定平地坐标。
+  - 水面保护：每赛段路径按 13 m 加密采粗网格高程，若 <2.2 m 则删掉离最低点最近的 via 重试（最多 6 次）并打警告；4 场全程最低高程 E0 1.43 m / E1 2.46 m / E2 80 m / E3 14.9 m（全部在海平面以上，无负高程）。
+  - 检查点调整（降低事件间同走廊并行、兼顾地形）：E0 G5 (8482,-9849)→(8900,-8200)（内移，让出南海岸给 Event3 新起点）；Event3 换全新 10 个门（南海岸 → 东高地 → 北走廊 → NW 平原终点 (3237,15391)）；Event4 G1 →(12700,14800)、终点 (1049,3549)→(1700,2500)（离开 Event0 南北干道走廊，落在一处平坦盆地）；Event5 G2 (8951,16032)→(9200,17150)、G3 (13951,14989)→(14500,15150)（北移，与 Event3/Event4 的北走廊错开）。
+  - 同步：`.tmp\pf\sync_events.py` 重写 `Tools/sinai_events.py` 的 `EVENTS`（ctrl/gates/themes/name）与 `Source/FuelRace/FuelTypesInternal.h` 4 场的 `ControlMeters` / `GateControls`（并同步门注释里的段数）；C++ 与 Python 使用同一份 `routes_new.json`。
+  - 指标对比（旧 → 新）：
+
+| 赛事 | 控制点 | 里程 km | 弯折 deg/km | 起点垫 rng m | 高程范围 m | 新地形分类占比（≥10%） |
+|---|---|---|---|---|---|---|
+| Event 0 RALLY RAID | 122 → 326 | 52.1 → 58.8 | 68 → 209 | 0.21 → 0.21 | 2..351 → 1..454 | sand 34 / hill 40 / wadi 15 |
+| Event 3 ENDURANCE | 141 → 337 | 55.6 → 59.9 | 75 → 219 | 9.38 → 0.26 | 2..647 → 2..1055 | mtn 38 / hill 29 / wadi 21 / sand 11 |
+| Event 4 SPRINT | 51 → 132 | 22.1 → 24.4 | 43 → 205 | 8.28 → 0.10 | 76..294 → 80..258 | hill 68 / sand 30 |
+| Event 5 KHAMSIN | 119 → 307 | 49.5 → 54.3 | 63 → 217 | 2.38 → 0.32 | 2..1192 → 15..1192 | mtn 47 / hill 29 / sand 12 / wadi 11 |
+
+  - 事件间接近度（采样点落在另一场 200 m 内的占比，旧 → 新）：E0-E1 12.6% → 2.5%；E1-E3 3.0% → 1.5%；E2-E3 6.2% → 1.9%；E0-E3 0.7% → 1.0%；E1-E2 0.7% → 0.7%；E0-E2 0.1% → 0%。
+- **实拍/复核（P57-3）**：
+
+| 项 | 数据/观察 |
+|---|---|
+| 编译 | `build.ps1` Result: Succeeded（`build_p57a.log`，0 error；仅数据表变动） |
+| `gates` Event 0（`QA_p57a`，11 张） | 起点龙门 tier0 平地（glon 0.1% / gcross 0.7% / Roll −0.4°）；门 tier0=3、tier1=3、tier2=5，全部落地无烟；终点门 −124 m（gcross 25.6% / Roll −14.3°，路线的最后 450 m 落在山坡上，属 DEM 折中） |
+| `gates` Event 3（`QA_p57b`，11 张） | 起点 tier0 平地（glon 0.6% / gcross 0.6% / Roll +0.3°，两腿高差 10 cm）；门 tier0=2 / tier1=2 / tier2=7；起点巡游镜头（车放到锚点前 46 m，落在起点西侧岩坡里）与第 8 门被灌木遮挡属机位问题，门架本身落地正常 |
+| `gates` Event 4（`QA_p57c`，5 张） | 起点 tier0 平地（glon 0.2% / gcross 0.4% / Roll −0.2°），全部 5 个拱门 tier0=4 / tier1=1 / tier2=0（改前起点横坡 24.5%） |
+| `gates` Event 5（`QA_p57d`，9 张） | 起点 tier0 平地（glon 0.6% / gcross 0.6% / Roll −0.4°），门 tier0=3 / tier1=1 / tier2=5，全部落地；`flareActive=0` 无烟 |
+| 自驾回归（`QA_p57race`，Event 0，`-AutoRaceTime=170`） | 新发车格起步正常过起点门（`seq=0 → 1`），沿蛇形路线行驶到 SS2 sample 510/5201，0 flip / 0 stuck / 0 resets |
+| 净空审计（`QA_p57col`，col 模式） | `RouteClear summary: checked=870 blocked=0 edge=8`（8 条 EDGE 均为起点/门架立柱，距路心 7.1 m，正常）；`FR-RUTS event=0 ruts=10 routeLen=58753m`；`PERF Sinai terrain total 4.28s`、`LoadMap 23.5s` |
+
+- **说明/限制**：Event3 起点巡游镜头被岩坡遮挡、Event3 第 8 门镜头被灌木遮挡都是 `gates` 巡游把车放到锚点前 46 m 造成的机位问题（实际发车格在起点门后 1.2~8.4 m 的平地内）；Event0 终点门与 Event0 第 9 门、Event5 第 7 门因新路线经过山地，`GateAnchor` 在 ±120 m（终点 −450 m）窗内只能 tier2 折中，门架按横坡贴合、两腿落地；HUD 的“SSx · 名称”取自 Event0 的 `StageNames`（既有设计，未改）。
+- **涉及文件**：`Tools/sinai_events.py`、`Source/FuelRace/FuelTypesInternal.h`；工具脚本（未入库）：`.tmp\pf\p57_routes.py`、`mh.py`、`p57_eval.py`、`p57_check.py`、`p57_near.py`、`p57_crop.py`、`sync_events.py`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p57a.log`）；QA 6 轮：`p57a`、`p57b`、`p57c`、`p57d`（gates 四场）、`p57race`（sinai 自驾回归 170 s）、`p57col`（净空审计）。
