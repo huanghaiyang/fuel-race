@@ -415,6 +415,7 @@ void AutoDemoTree(float Dt);
 	//   支持环境变量 FR_QA_TW_DIST=<米> / FR_QA_TW_AZ=<度> / FR_QA_TW_BIRTH=<秒>
 	void AutoDemoTornado(float Dt);
 	void AutoDemoGates(float Dt); // P56: 检查点拱门巡检（AutoMode 31）
+	void AutoDemoBump(float Dt);  // P58: 地形突起弹飞巡检（AutoMode 32 bump）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

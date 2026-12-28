@@ -133,6 +133,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("vdyn")) AutoMode = 29; // P50: vehicle physics validation (accel / brake / skidpad metrics)
 		else if (ModeStr == TEXT("tornado")) AutoMode = 30; // P52: close-up tornado QA (grow-in from tiny to full + base debris/color)
 		else if (ModeStr == TEXT("gates")) AutoMode = 31; // P56: checkpoint gate arch tour (anchor placement / grounded legs / no smoke)
+		else if (ModeStr == TEXT("bump")) AutoMode = 32; // P58: terrain-pimple launch probe (teleport along route, floor the throttle, report air/maxVz/upG/probe telemetry)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

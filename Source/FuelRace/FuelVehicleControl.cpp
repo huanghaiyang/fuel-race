@@ -287,6 +287,12 @@ void AFuelVehicle::ResetQaStats()
 	QaMaxImpactMps = 0.f;
 	QaTopSpeedMps = 0.f;
 	QaMaxBodyPenCm = 0.f;
+	// ── P58 弹飞诊断遥测清零 ──
+	QaMaxUpAccelG = 0.f;
+	QaMaxVelZMps = 0.f;
+	QaProbeMaxPenCm = 0.f;
+	QaProbeMaxForceG = 0.f;
+	QaProbeSteps = 0;
 }
 
 // 函数：GetForward2D —— 返回车身前向在水平面的投影单位向量（长度退化时回退世界 X 轴）──

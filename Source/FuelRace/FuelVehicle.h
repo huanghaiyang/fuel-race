@@ -141,6 +141,12 @@ public:
 	float QaMaxImpactMps = 0.f;
 	float QaTopSpeedMps = 0.f;
 	float QaMaxBodyPenCm = 0.f;      // deepest underbody (skid-plate) ground penetration seen during the run
+	// P58 弹飞诊断遥测（bump 巡检读取）：地面接触产生的最大净向上加速度（g）、最大向上垂直速度（m/s）、护板探针最大穿透（cm）与力峰值（g）、有探针穿透的子步数 ──
+	float QaMaxUpAccelG = 0.f;
+	float QaMaxVelZMps = 0.f;
+	float QaProbeMaxPenCm = 0.f;
+	float QaProbeMaxForceG = 0.f;
+	int32 QaProbeSteps = 0;
 
 	// 查询接口：二维前向/右向、速度、速度 km/h、前向速度、氮气比例、车轮接触点/世界坐标、是否接地/氮气中/AI、车手名/车型/颜色/镜头模式、规格 GetSpec ──
 	FVector GetForward2D() const;

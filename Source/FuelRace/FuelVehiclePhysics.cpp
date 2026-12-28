@@ -527,11 +527,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 	}
 
-	// Underbody ground guards ("skid plates"): 8 probes on the chassis underside act as very stiff, well-damped
-	// bump stops so the body can never sink through the terrain when creasing a sharp dune crest (break-over),
-	// landing nose-first after a jump, or sliding sideways into a bank. They sit just above the wheel-bottom plane
-	// (local Z = -WheelRadius + 6 cm), so normal suspension travel is untouched and they only engage when the
-	// skid plates really reach the surface.
+	// Underbody ground guards ("skid plates"): 8 probes on the chassis underside.
+	// ── P58 护板探针（8 个：前后端中点、前后轴两侧、车侧中段两侧；位于轮底面之上 6cm，正常悬挂行程不触发）：由“刚性罚弹簧”改为“无弹性软土接触” ──
+	// 旧版 F = clamp(5200·M·Pen − 150·M·VN, 0, 10g·M)：穿透 1~2cm 即打满 10g/探针，多探针叠加 20~30g，且沿坡面法线把水平车速放大成向上速度，
+	// 在粗糙地形的山脊/小突起上给整车注入 8~25 m/s 的向上速度，直接把车弹飞（P58 bump QA 修复前实测 worstVz=8.1 m/s、upG=11.4g、probePen=18cm）。
+	// 现在每个穿透探针只做两件事（不产生任何罚弹簧式的主动推力、不回弹）：
+	//   1) 竖直方向无弹性支撑冲量：抵消探针点（含俯仰/侧倾角速度贡献）的向下速度——含有效质量 1/m + n·((I⁻¹(r×n))×r)，冲量沿世界 +Z；
+	//   2) 刮擦阻力：护板压地时按探针点水平滑移速度施加拖拽力（单探针上限 0.4g，模拟护板刮进沙土/砾石，只减速不抬升）。
+	// 残余穿透仍由积分后的位置钳制（PosM.Z += WorstPen，不注入垂直速度）兜底：车体不会沉入地面，也不会被弹飞。
 	{
 		const float BottomZ = -Spec.WheelRadius + 0.06f;
 		const float SideHalf = Spec.TrackHalf + 0.03f;
@@ -544,11 +547,22 @@ void AFuelVehicle::SimulateStep(float Dt)
 			FVector(Fx2, -SideHalf, BottomZ), FVector(Fx2, SideHalf, BottomZ),
 			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
 			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
-		// ── 车底护板探针（8 个：前后端中点、前后轴两侧、车侧中段两侧；位于轮底面之上 6cm，正常悬挂行程不触发）：K=5200×M、C=150×M、最大 10g；穿透时加法向力并绕质心产生力矩，接触时再叠加 7×M 的地面刮擦摩擦 ──
-		const float ProbeK = TuneMass * 5200.f;
-		const float ProbeC = TuneMass * 150.f;
-		const float MaxProbeForce = TuneMass * 9.81f * 10.f;
+		// ── 机身系逆惯量：I⁻¹·τ = Rotate(Unrotate(τ) / (Roll, Pitch, Yaw) 惯量) ──
+		const FVector InvInertiaLocal(1.f / FMath::Max(Spec.RollInertia, 1.f), 1.f / FMath::Max(Spec.PitchInertia, 1.f), 1.f / FMath::Max(Spec.YawInertia, 1.f));
+		auto ApplyInvInertia = [&](const FVector& T) -> FVector
+		{
+			return RotQ.RotateVector(RotQ.UnrotateVector(T) * InvInertiaLocal);
+		};
+		// ── 探针点 r 沿方向 N 的广义逆质量 k = 1/m + N·((I⁻¹(r×N)) × r) ──
+		auto EffMassInv = [&](const FVector& R, const FVector& N) -> float
+		{
+			const FVector RN = FVector::CrossProduct(R, N);
+			return 1.f / FMath::Max(TuneMass, 1.f) + FVector::DotProduct(N, FVector::CrossProduct(ApplyInvInertia(RN), R));
+		};
+		const float ScrapeRate = TuneMass * 2.5f;            // 刮擦阻力：2.5/s × 水平滑移速度
+		const float ScrapeCap = TuneMass * 9.81f * 0.40f;    // 单探针刮擦力上限 0.4g（多探针合计 ≤ ~1g 量级）
 		float WorstPen = 0.f;
+		float StepProbeForce = 0.f; // P58 QA: 本子步 8 个护板探针等效法向力（冲量/Dt）总和
 		for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx)
 		{
 			const FVector OffW = RotQ.RotateVector(LocalProbes[ProbeIdx]);
@@ -557,20 +571,37 @@ void AFuelVehicle::SimulateStep(float Dt)
 			const float Pen = GZ - WPos.Z;
 			WorstPen = FMath::Max(WorstPen, Pen);
 			if (Pen <= 0.f) continue;
-			const FVector GN = FFuelTerrain::NormalAt(WPos.X * 100.f, WPos.Y * 100.f);
 			const FVector PV = VelM + FVector::CrossProduct(OmegaW, OffW);
-			const float VN = FVector::DotProduct(PV, GN);
-			const float F = FMath::Clamp(ProbeK * Pen - ProbeC * VN, 0.f, MaxProbeForce);
-			if (F <= 0.f) continue;
-			const FVector PF = GN * F;
-			ForceSum += PF;
-			TorqueSum += FVector::CrossProduct(OffW, PF);
-			// Scrape friction: a grounded belly drags, keeping the car planted instead of skating over ledges.
-			const FVector VT = FVector::VectorPlaneProject(PV, GN);
-			const FVector FF = VT * (TuneMass * 7.f);
-			ForceSum -= FF;
-			TorqueSum -= FVector::CrossProduct(OffW, FF);
+			// 1) 竖直无弹性支撑：只抵消向下速度（PV.Z<0），冲量沿世界 +Z，同步更新线速度与角速度（不把水平速度经坡面法线放大成向上速度）
+			if (PV.Z < 0.f)
+			{
+				const float Kz = FMath::Max(EffMassInv(OffW, FVector::UpVector), 1e-6f);
+				const float Jz = -PV.Z / Kz;
+				const FVector Imp(0.f, 0.f, Jz);
+				VelM += Imp / FMath::Max(TuneMass, 1.f);
+				OmegaW += ApplyInvInertia(FVector::CrossProduct(OffW, Imp));
+				StepProbeForce += Jz / FMath::Max(Dt, 1e-4f);
+			}
+			// 2) 刮擦阻力：探针点水平滑移 → 反向拖拽（有上限，不会把车猛拽停，也不会产生垂直冲量）
+			const FVector VH(PV.X, PV.Y, 0.f);
+			const float VHLen = VH.Size();
+			if (VHLen > 1e-3f)
+			{
+				const float DragMag = FMath::Min(VHLen * ScrapeRate, ScrapeCap);
+				const FVector DragF = -(VH / VHLen) * DragMag;
+				ForceSum += DragF;
+				TorqueSum += FVector::CrossProduct(OffW, DragF);
+			}
 		}
+		// ── P58 QA：记录护板探针穿透深度/等效法向力峰值与子步数（用于 bump 巡检测试“地形小突起弹飞”修复前后对比）──
+		if (WorstPen > 0.004f)
+		{
+			++QaProbeSteps;
+			QaProbeMaxPenCm = FMath::Max(QaProbeMaxPenCm, WorstPen * 100.f);
+		}
+		QaProbeMaxForceG = FMath::Max(QaProbeMaxForceG, StepProbeForce / (TuneMass * 9.81f));
+		// P58 QA：积分前的净向上加速度峰值（g，已扣掉重力 1g）= (轮/重力/阻力合力 + 护板冲量等效法向力) / (m·g) + 1；修复后应回落到悬挂上限附近
+		QaMaxUpAccelG = FMath::Max(QaMaxUpAccelG, (ForceSum.Z + StepProbeForce) / (TuneMass * 9.81f) + 1.f);
 		(void)WorstPen; // force stage; the durable "no sink" metric is recorded by the post-step clamp below
 	}
 
@@ -778,6 +809,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 		}
 	}
+	// P58 QA：本子步结束时的向上垂直速度峰值（m/s）——正常过坎 < 3，被突起弹飞时可达 10~25
+	QaMaxVelZMps = FMath::Max(QaMaxVelZMps, VelM.Z);
 }
 
 // ----------------------------------------------------------------------------

@@ -1303,3 +1303,36 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **说明/限制**：Event3 起点巡游镜头被岩坡遮挡、Event3 第 8 门镜头被灌木遮挡都是 `gates` 巡游把车放到锚点前 46 m 造成的机位问题（实际发车格在起点门后 1.2~8.4 m 的平地内）；Event0 终点门与 Event0 第 9 门、Event5 第 7 门因新路线经过山地，`GateAnchor` 在 ±120 m（终点 −450 m）窗内只能 tier2 折中，门架按横坡贴合、两腿落地；HUD 的“SSx · 名称”取自 Event0 的 `StageNames`（既有设计，未改）。
 - **涉及文件**：`Tools/sinai_events.py`、`Source/FuelRace/FuelTypesInternal.h`；工具脚本（未入库）：`.tmp\pf\p57_routes.py`、`mh.py`、`p57_eval.py`、`p57_check.py`、`p57_near.py`、`p57_crop.py`、`sync_events.py`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p57a.log`）；QA 6 轮：`p57a`、`p57b`、`p57c`、`p57d`（gates 四场）、`p57race`（sinai 自驾回归 170 s）、`p57col`（净空审计）。
+
+## P58 修复地形小突起弹飞车辆（“透明碰撞体”根因：车底护板探针罚弹簧）
+
+- **用户需求**：「有些地形会有透明碰撞体，需要查找修复，可能是地形小突起导致的，会直接弹飞正在行驶的车辆」。
+- **诊断（P58-1）**：
+  - **不是渲染/物理地形错位**：`FFuelTerrain::HeightCm/NormalAt` 与地形网格渲染同源，均走 `SinaiCoarseGridCmImpl`（4097² 细网格取偶数节点成 2049² 粗网格，格距 19.53125 m，三角面插值）。粗网格上存在孤立小峰（如 Event0 段 18 命中处顶点比 8 邻域中位高约 3.5 m、周围坡面 17~24°），但形状可见、不是“隐形”的。
+  - **不是静态碰撞体挡路**：4 场 bump 巡检 96 段 `static=0`（`QaStaticHits` 无 SceneCollision 命中）；此前 `col` 净空审计只有 8 条 EDGE（拱门立柱距路心 7.1 m，正常）。
+  - **真正的“透明碰撞体”**：车底 8 个护板探针（位于轮底面之上 6 cm、正常悬挂行程与平路完全不触发，肉眼不可见）旧实现是刚性罚弹簧 `F = clamp(5200·M·Pen − 150·M·VN, 0, 10g·M)`：穿透 1~2 cm 就顶到 10 g/探针，多个探针同时穿透叠加到 20 g 以上；冲量沿地形法线施加，在坡面/山脊上会把水平车速经坡面法线放大成向上速度，在粗网格山脊或孤立小峰（break-over）处直接把车弹飞。
+  - 修复前基线（4 场 96 段）：**15 段**出现 9.8~20 g 的护板冲量。典型：Event5 段 18 `probePen=23cm probeG=20.0g upG=20.8g`；Event3 段 19 `probeG=20.0g upG=21.1g`；Event0 段 27/28 `probeG=10.0g upG=11.4/10.9g`。各场 `worstUpG` = 11.4 / 21.1 / 3.8 / 21.1 g（E0/E3/E4/E5）。
+- **实现（P58-2，`FuelVehiclePhysics.cpp` 护板探针块整体重写）**：
+  - 删除罚弹簧（`ProbeK/ProbeC/MaxProbeForce`）与无上限的 `7×M` 法向摩擦；每个穿透探针只做「无弹性软土接触」两件事：
+    1. **竖直无弹性支撑冲量**：探针点速度（含俯仰/侧倾角速度贡献）向下（`PV.Z < 0`）时沿世界 +Z 施加 `Jz = −PV.Z / k`，`k = 1/m + n·((I⁻¹(r×n))×r)`（机体系逆惯量 `ApplyInvInertia(Roll/Pitch/Yaw 惯量)`），同步更新 `VelM` 与 `OmegaW`。只抵消向下速度，不主动外抛，也不再把水平速度经坡面法线转成上冲。
+    2. **有上限的刮擦阻力**：护板压地时按探针点水平滑移速度施加反向拖拽 `min(|VH|·2.5·M, 0.40g·M)`（作用于探针点产生力矩），只减速、不抬升；`StepProbeForce += Jz/Dt` 仅用于 QA 统计。
+  - 残余穿透继续由积分后的位置钳制（`PosM.Z += WorstPen`，不注入 VelZ）兜底 —— 车体不会沉入地面，也不会被弹飞。
+  - 新增 P58 QA 遥测（`FuelVehicle.h`：`QaMaxUpAccelG / QaMaxVelZMps / QaProbeMaxPenCm / QaMaxProbeForceG / QaProbeSteps`，`ResetQaStats()` 清零）：积分前净向上加速度峰值 `(ForceSum.Z + StepProbeForce)/(m·g) + 1`、子步末 `VelM.Z` 峰值、护板最大穿透（>0.4 cm 计步）与等效法向力峰值。
+  - 新增 QA 模式 32 `bump`（`FuelAutoDemoBump.cpp`；`-BumpEvent=0|3|4|5`、`-BumpFracs=0.30,0.60,0.85`、`-BumpDrive=4.6`）：按「赛段 × 分数」传送到路线中心线 → 自动驾驶 + 全油门 4.6 s（翻转 >1.2 s 或卡住 >2.6 s 判该段 reset）→ 逐段打印 `[P58QA] bump seg=...` 与 `bump summary`（air/maxVz/upG/probePen/probeG/probeSteps/bodyPen/pitch/static/reset）；接入 `FuelGameMode.cpp`（`bump→32`）、`FuelGameMode.h`、`FuelGameModeAutoDemo.cpp`、`Tools/run_qa.ps1`（done 摘要过滤 `[P58QA]`）。`vdyn` 追加一行 `VDYN probe steps=.. pen=..cm upG=.. bodyPen=..`（在 Stage1 选点后 `ResetQaStats()`，汇总加速/刹车/绕桩三次测试的护板接触）。
+- **修复前后 bump 巡检对比**（4 场 96 段，`.tmp\pf\p58_p58b{0,3,4,5}.txt` → `.tmp\pf\p58_p58a{0,3,4,5b}.txt`）：
+
+| 赛事 | 段数 | worstUpG g（前→后） | worstProbeG g（前→后） | worstAir s（前→后） | worstPitch°（前→后） | resets | 护板仍轻擦段（后，probeSteps>0） |
+|---|---|---|---|---|---|---|---|
+| Event 0 | 30 | 11.4 → 4.3 | 10.0 → 0.0 | 0.41 → 0.45 | 9.8 → 9.8 | 0 → 0 | 18, 27, 28 |
+| Event 3 | 30 | 21.1 → 5.2 | 20.0 → 0.4 | 0.83 → 1.07 | 11.8 → 14.6 | 0 → 0 | 12, 14, 19, 23, 25 |
+| Event 4 | 12 | 3.8 → 3.9 | 0.0 → 0.0 | 0.05 → 0.05 | 12.2 → 11.9 | 0 → 0 | — |
+| Event 5 | 24 | 21.1 → 4.6 | 20.0 → 0.0 | 0.50 → 0.41 | 12.0 → 15.3 | 0 → 0 | 15, 18, 21, 22 |
+
+  - 修复前 15/96 段存在 9.8~20 g 护板冲量；修复后 96 段最大护板等效法向力仅 0.4 g（Event3 段 22，pen≤0.4 cm），其余全部 0.0 g。净向上加速度峰值从 21 g 回落到悬挂/轮胎载荷上限量级（≤5.2 g）。残余车身穿地 bodyPen ≤0.4 cm；static 命中 0；玩家车 resets 0（日志里的 `RecoverFlip/RecoverStuck ai=1` 来自 AI 对手车）。
+  - 修复前护板命中段逐段 upG（前→后）：E0 18 (11.0→2.5)、27 (11.4→4.3)、28 (10.9→2.3)；E3 12 (11.1→2.1)、14 (11.3→4.0)、18 (12.5→5.2)、19 (21.1→2.2)、23 (11.1→2.0)、25 (11.0→2.0)；E5 03 (11.1→3.9)、15 (11.0→2.1)、16 (8.9→4.6)、18 (20.8→2.0)、21 (11.2→2.7)、22 (21.1→2.1)。
+  - 指标解读：`maxVz` 是车速沿坡面的爬升分量（如 E5 段 15 修复后 10.6 m/s 但 upG 仅 2.1 g、probeG=0.0、air=0），**不能**当“弹飞”指标；看 `upG`（净向上加速度，含护板等效法向力）与 `probeG`。`worstAir` 的 Event3 增加是段 23 以更高车速越过坡顶的正常腾空（0.74→0.98 s，upG 11.1→2.0 g），不是被弹飞。
+- **驾驶回归**：
+  - `vdyn`（`QA_p58vdyn2`，Dune）：`spot SS1 48% dev=9cm grip=1.08`（P57 改线后最平坦点由旧 SS1 12% 变为 48%）；`accel t100=3.81 d100=55 v6=141 dist=123 peakSlip=1.00 slipT=0.57`；`brake from=100 dist=21.7 t=1.72 drift=0.1 lat=0.05`；`turn v0=76 peakLatG=1.35 avgLatG=1.13 minV=0 slipDeg=51.2 peakSlip=1.00 spin=0`；**`probe steps=0 pen=0.0cm upG=1.5 bodyPen=0.0`** —— 平路加速/刹车/绕桩护板探针 0 次触发，P58 不改常规驾驶动力学（与 P50 的数值差异来自 P57 改线后点位不同 + 5 fps QA 机下 Dt 被 clamp 的帧率抖动；两轮 vdyn t100 3.94/3.81、slipDeg 155.7/51.2）。
+  - `pitch`（`QA_p58pitch`，`-PitchStage=1`）：`peakDeg=7.82 meanDeg=1.40 peakRate=0.54 airPeak=0.59 topMps=58.0 bodyPen=0.0 resets=0`（新线 SS1 起伏更大，俯仰/腾空高于 P50 旧线；无翻车、无复位、无穿地）。
+- **涉及文件**：`Source/FuelRace/FuelVehiclePhysics.cpp`、`FuelVehicle.h`、`FuelVehicleControl.cpp`、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`、`FuelAutoDemoMisc.cpp`（vdyn 护板遥测）、新增 `FuelAutoDemoBump.cpp`、`Tools/run_qa.ps1`；工具脚本（未入库）：`.tmp\pf\p58_bump.ps1`、`p58_queue.ps1`、`p58_rest.ps1`、`p58_cmp.py`、`p58_scan.py`、`p58_scan2.py`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p58b.log`、`build_p58c.log`）；QA 10 轮：bump 修复前 4 场（`p58b0/3/4/5`）、修复后 4 场（`p58a0/3/4/5b`，E5 首轮 400 s 超时截断后以 640 s 重跑）、`p58vdyn`/`p58vdyn2`（vdyn）、`p58pitch`（pitch）。

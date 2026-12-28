@@ -1203,6 +1203,7 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN spot SS1 %.0f%% dev=%.0fcm grip=%.2f veh=%d pos=(%.0f,%.0f)"),
 			BestFr * 100.f, Best, FFuelTerrain::GripAt(SpotP.X, SpotP.Y), GarageVehicle, SpotP.X, SpotP.Y);
 		ResetAtSpot();
+		Player->ResetQaStats(); // P58：清零 QA 遥测，结束时打印护板探针触发次数（验证平路驾驶不触发护板接触）
 		Sub = 0; SubT = 0.f;
 		AutoStage = 2; AutoStageTime = 0.f;
 		return;
@@ -1342,6 +1343,8 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		{
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn v0=%.0f peakLatG=%.2f avgLatG=%.2f minV=%.0f slipDeg=%.1f peakSlip=%.2f spin=%d"),
 				TnV0, TnPeakG, TnSumT > 0.01f ? TnSumG / TnSumT : 0.f, TnMinV * 3.6f, TnSlip, TnPeakSlip, TnSlip > 55.f ? 1 : 0);
+			// P58：三次测试合计的护板探针遥测（平路正常驾驶应为 0 次穿透 / 0 g 护板力）
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN probe steps=%d pen=%.1fcm upG=%.1f bodyPen=%.1f"), Player->QaProbeSteps, Player->QaProbeMaxPenCm, Player->QaMaxUpAccelG, Player->QaMaxBodyPenCm);
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN done"));
 			Sub = 3;
 			ExitAutoDemo();
