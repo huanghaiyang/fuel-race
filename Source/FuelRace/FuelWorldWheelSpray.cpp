@@ -240,10 +240,12 @@ void AFuelWorld::EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float 
 	// Launch: a tyre rolling over a stone squeezes it backwards and lifts it. It keeps a share of the car's velocity
 	// (inertia), gets kicked up + rearwards inside a ±(24°+14°) fan, with a sideways scatter that grows in a slide.
 	// ── P34 发射方向：绕正后方 ±(24°+14°×侧滑) 扇形；后抛 340..880、上抛 420..1050（抛物线更高，土块沿烟云上缘划弧飞溅）──
+	// ── P64（用户：“压低车位沙尘，现在飞的漫天都是”）……砾石上抛 420..1050 → 240..560、后抛 340..880 → 300..760：
+	//    石子从“飞过车顶”回到贴着尘浪上缘 1..2m 的小抛物线，仍保留翻滚弹跳 ──
 	const float Yaw = FMath::FRandRange(-1.f, 1.f) * FMath::DegreesToRadians(24.f + 14.f * SlipF);
 	const FVector Back = (-Fwd * FMath::Cos(Yaw) + Right * FMath::Sin(Yaw)).GetSafeNormal();
-	const float BackSpd = FMath::FRandRange(340.f, 880.f) * (0.75f + 0.45f * SpeedF + 0.36f * PowF);
-	const float UpSpd = FMath::FRandRange(420.f, 1050.f) * (0.72f + 0.42f * SpeedF + 0.25f * SlipF);
+	const float BackSpd = FMath::FRandRange(300.f, 760.f) * (0.75f + 0.45f * SpeedF + 0.36f * PowF);
+	const float UpSpd = FMath::FRandRange(240.f, 560.f) * (0.72f + 0.42f * SpeedF + 0.25f * SlipF);
 
 	G.Pos = C - Fwd * FMath::FRandRange(8.f, 38.f) + Right * FMath::FRandRange(-15.f, 15.f) + FVector(0.f, 0.f, Radius + 2.f);
 	G.Vel = Vcm * FMath::FRandRange(0.12f, 0.42f) + Back * BackSpd + Right * FMath::FRandRange(-150.f, 150.f);
@@ -287,10 +289,11 @@ void AFuelWorld::EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float
 	// Slower + lighter than gravel -> wider fan, higher share of the car's velocity, short life (0.16..0.42 s).
 	// Pass 2: narrower fan + longer life so the grains trail backwards like a spray sheet instead of a dandelion burst.
 	// ── 发射扇形比砾石更窄、寿命更长，让沙粒像一片水雾般拖在车后（而不是蒲公英式炸开）──
+	// ── P64：沙粒上抛 230..820 → 120..400、后抛 360..1150 → 320..900，沙帘压回贴地尘浪高度以内 ──
 	const float Yaw = FMath::FRandRange(-1.f, 1.f) * FMath::DegreesToRadians(15.f + 11.f * SlipF);
 	const FVector Back = (-Fwd * FMath::Cos(Yaw) + Right * FMath::Sin(Yaw)).GetSafeNormal();
-	const float BackSpd = FMath::FRandRange(360.f, 1150.f) * (0.68f + 0.50f * SpeedF + 0.35f * PowF) * (0.85f + 0.30f * SizeK);
-	const float UpSpd = FMath::FRandRange(230.f, 820.f) * (0.70f + 0.45f * SpeedF);
+	const float BackSpd = FMath::FRandRange(320.f, 900.f) * (0.68f + 0.50f * SpeedF + 0.35f * PowF) * (0.85f + 0.30f * SizeK);
+	const float UpSpd = FMath::FRandRange(120.f, 400.f) * (0.70f + 0.45f * SpeedF);
 
 	G.Pos = C - Fwd * FMath::FRandRange(8.f, 32.f) + FVector(FMath::FRandRange(-16.f, 16.f), FMath::FRandRange(-16.f, 16.f), FMath::FRandRange(4.f, 24.f));
 	G.Vel = Vcm * FMath::FRandRange(0.15f, 0.50f) + Back * BackSpd + Right * FMath::FRandRange(-120.f, 120.f);
@@ -329,13 +332,31 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	if (Dt <= 0.f) return;
 	const FVector Cam = LastCamPos;
 
+	// ── P64（用户：“尘色如果是实时计算的，可以优化下，减少 probe 频率，提升性能”）：
+	//    尘色确实是每帧实时算的（FFuelTerrain::ColorAt = SinaiColorM 的 10 段折线投影 + 3×Fbm，SS3 附近还有 16 细分曲线投影）。
+	//    原来 GrainMID 与 DustPuffMID 各调一次 ColorAt、DustPuffMID 再调一次 HeightCm → 每帧 3 次。
+	//    现在共用一份缓存：距上次采样 ≥0.25s 或相机水平位移 >600cm（约 10m/s 车速下 1 次/0.6s）才重采样 ──
+	DustProbeAge += Dt;
+	{
+		const float DX = Cam.X - DustProbeXY.X;
+		const float DY = Cam.Y - DustProbeXY.Y;
+		if (DustProbeAge >= 0.25f || DX * DX + DY * DY > 600.f * 600.f)
+		{
+			DustProbeAge = 0.f;
+			DustProbeXY = FVector2D(Cam.X, Cam.Y);
+			DustProbeColor = FFuelTerrain::ColorAt(Cam.X, Cam.Y);
+			DustProbeGroundZ = FFuelTerrain::HeightCm(Cam.X, Cam.Y);
+		}
+	}
+	const FLinearColor GroundCol = DustProbeColor;
+
 	// ---- sun / clock driven tint so the spray obeys the 24h cycle (no self-glowing grains or dust at night) ----
 	// ── P34 沙粒条带调色：改为跟随地面主色（不再用亮金白），压低不透明度，避免读成白色羽毛状划痕 ──
 	if (GrainMID)
 	{
 		const float DayL = FMath::Lerp(0.10f, 1.0f, CurDayFactor);
 		const float StormL = FMath::Clamp(1.08f - 0.30f * CurCloudStorm, 0.60f, 1.08f);
-		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
+		const FLinearColor G = GroundCol;
 		const float Lum = FMath::Max(0.06f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const float Lift = FMath::Clamp(1.02f / FMath::Max(Lum, 0.22f), 0.62f, 1.75f);
 		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.88f, 0.70f), 0.12f) * Lift;
@@ -356,7 +377,8 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 	//              砾石 G(0.42,0.40,0.36)→≈(0.55,0.46,0.37) 灰褐尘；红岩 G(0.50,0.31,0.20)→≈(0.88,0.44,0.19) 赭红尘。
 	if (DustPuffMID)
 	{
-		const FLinearColor G = FFuelTerrain::ColorAt(LastCamPos.X, LastCamPos.Y);
+		// ── P64：地面主色取上面节流缓存的 GroundCol（原每帧一次 FFuelTerrain::ColorAt），与 GrainMID / DustVeilMID 共用 ──
+		const FLinearColor G = GroundCol;
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const FLinearColor Gn(FMath::Clamp(G.R / Lum, 0.f, 2.2f), FMath::Clamp(G.G / Lum, 0.f, 2.2f), FMath::Clamp(G.B / Lum, 0.f, 2.2f), 1.f);
 		const FLinearColor GnS(
@@ -390,7 +412,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetScalarParameterValue(TEXT("RimPower"), 0.38f);
 		// 云内高度梯度：云底 Z = 相机脚下地形高；p36 的 1/220 让中段直接跳到受光色（只剩黑/白两档）→ p36b 放缓到 1/340，
 		//   贴地尘墙深赭、1..2m 的中层翻卷处在暖金橙过渡带、2.5m+ 云顶暖金
-		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), FFuelTerrain::HeightCm(LastCamPos.X, LastCamPos.Y));
+		DustPuffMID->SetScalarParameterValue(TEXT("CloudBaseZ"), DustProbeGroundZ); // P64：复用缓存的相机脚下地形高
 		// ── P42 云体高度梯度跨度 340→400cm：整片云从底到顶的明暗过渡更细腻（减少一大块均匀亮黄、顶部不过早饱和）──
 	DustPuffMID->SetScalarParameterValue(TEXT("CloudInvTop"), 1.f / 400.f);
 		// ── P47 竖直尘幕（M_DustVeil）共用同一套地面匹配配色：底暗顶亮 + 底浓顶淡在材质内完成 ──

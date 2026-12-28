@@ -104,13 +104,36 @@ void AFuelVehicle::SimulateStep(float Dt)
 	const float SpeedAlong = FVector::DotProduct(VelM, Fwd2D);
 
 	const float SpeedAbs = FMath::Abs(SpeedAlong);
+
+	// ── P50：抓地总倍率（调校 × 玩家轮胎升级 × 辅助 × 天气）与车心处 μ（横摆闭环上限用）；四轮各自按接地点地表采样 ──
+	// ── P64：μ 的计算提前到这里——下面的“贴抓地上限锁角”要先用它反推本速度下可用的最大前轮转角 ──
+	float WeatherGrip = 1.f;
+	if (AFuelGameMode* GM = GetWorld()->GetAuthGameMode<AFuelGameMode>())
+	{
+		WeatherGrip = GM->GetWeatherGrip();
+	}
+	const float GripMul = TuneGrip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f)) * WeatherGrip;
+	// ── 轮胎摩擦系数 μ = 1.70 × 地表抓地（P26 1.17→1.32；P28 1.32→1.46；P33 1.46→1.70 让入弯更跟脚、弯中侧向极限更高）──
+	// P33: lateral budget up again (1.46 -> 1.70) so the car carries more speed through bends and rotates without scrubbing.
+	// ── P61（用户：“车辆转向困难”）：基础 μ 1.70 → 1.82（+7%），横摆上限与四轮侧向预算同步抬升，沙地全油门也不再推头 ──
+	const float Mu = 1.82f * FFuelTerrain::GripAt(PosM.X * 100.f, PosM.Y * 100.f) * GripMul;
+
 	// P33 ("优化转弯，更灵活些"): more lock at both ends (36/11.5 -> 40/15.5 deg) and a gentler fall-off exponent (0.62 -> 0.55),
 	// so the steering rack keeps a useful angle deeper into the speed range.
 	// ── P26 更易转弯：最大锁角 34°→36°、高速保留 11.5°、指数 0.7→0.62；P33 再放宽到 40°/15.5°、指数 0.55，乘转向调校 ──
 	// ── P46 强化转弯：锁角 40°/15.5° → 46°/19°、指数 0.55 → 0.50（中高速保留更多转角），配合转向齿条加快与偏航辅助 ──
-	// ── P61（用户：“车辆转向困难”）：锁角 46°/19° 指数 0.50 → 50°/28° 指数 0.58 —— 中高速（150~300km/h）多留 7~9° 转角，
-	//    低速原地掉头 50°，方向盘打满即能进弯 ──
-	const float SteerMaxRad = FMath::DegreesToRadians(FMath::Lerp(50.f, 28.f, FMath::Pow(FMath::Clamp(SpeedAbs / (TuneTopSpeed * 0.9f), 0.f, 1.f), 0.58f))) * TuneHandling;
+	// ── P61：锁角 46°/19° 指数 0.50 → 50°/28° 指数 0.58 —— 低速原地掉头 50°，但高速仍留 28° 以上 ──
+	// ── P64（用户第 3 次反馈“行驶时转向困难”）：固定速度曲线 → **按抓地上限反推的速度敏感锁角** ──
+	//   旧曲线在 100 / 150 / 200 km/h 仍留 35° / 33° / 31.5° 锁角，而 LatStiff=M×10.2 的线性侧向刚度在 <1° 滑移角就饱和：
+	//   多出来的舵角既不会带来更多转向（横摆闭环目标 YawDes 早被 YawCap=μg/v 截断），只会在车身系里留下 BD·sinδ 的刮擦阻力
+	//   （75 km/h 满舵 ≈0.57g 减速、vdyn 76→59 km/h/3s），体感就是“打了方向只减速、车不往弯里走”。
+	//   现在由抓地上限反推最大前轮转角：tanδ_max = 1.15 × YawCap × L / v = 1.15 × μgL / v²，夹在 2°..50°——
+	//   低于 ~26 km/h 仍是 50° 掉头角；40 / 60 / 100 / 150 km/h 分别 ≈27° / 12.7° / 4.6° / 2.1°，满舵的横摆需求正好落在 YawCap 附近，
+	//   前轮不再被拧死刮地，整个速度区间内转向输入都保持线性、跟手（Ridge Handling 0.88 时 1.15×0.88≈1.01 仍能吃满横摆上限）。
+	const float SteerWheelBase = FMath::Max(Spec.FrontAxle - Spec.RearAxle, 0.5f);
+	const float SteerYawCap = (Mu * 9.81f * 1.00f) / FMath::Max(SpeedAbs, 6.f);
+	const float SteerLockTan = FMath::Clamp(SteerYawCap * SteerWheelBase / FMath::Max(SpeedAbs, 3.f) * 1.15f, 0.0349f, 1.1918f); // tan(2°)..tan(50°)
+	const float SteerMaxRad = FMath::Atan(SteerLockTan) * TuneHandling;
 	// ── 实际前轮转角：平滑输入×最大锁角，四轮腾空时效力降为 45%（不能凭空转向）──
 	SteerAngleRad = SteerSmoothed * SteerMaxRad * (NumGrounded > 0 ? 1.f : 0.45f);
 
@@ -206,17 +229,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// ── 车辆当前世界坐标（米→厘米，地形查询接口用 cm）──
 	const float PosXcm = PosM.X * 100.f;
 	const float PosYcm = PosM.Y * 100.f;
-	// ── P50：抓地总倍率（调校 × 玩家轮胎升级 × 辅助 × 天气）与车心处 μ（横摆闭环上限用）；四轮各自按接地点地表采样 ──
-	float WeatherGrip = 1.f;
-	if (AFuelGameMode* GM = GetWorld()->GetAuthGameMode<AFuelGameMode>())
-	{
-		WeatherGrip = GM->GetWeatherGrip();
-	}
-	const float GripMul = TuneGrip * (bAIControlled ? 1.f : (1.f + 0.05f * UpgTires) * (bAssist ? 1.05f : 1.f)) * WeatherGrip;
-	// ── 轮胎摩擦系数 μ = 1.70 × 地表抓地（P26 1.17→1.32；P28 1.32→1.46；P33 1.46→1.70 让入弯更跟脚、弯中侧向极限更高）──
-	// P33: lateral budget up again (1.46 -> 1.70) so the car carries more speed through bends and rotates without scrubbing.
-	// ── P61（用户：“车辆转向困难”）：基础 μ 1.70 → 1.82（+7%），横摆上限与四轮侧向预算同步抬升，沙地全油门也不再推头 ──
-	const float Mu = 1.82f * FFuelTerrain::GripAt(PosXcm, PosYcm) * GripMul;
+	// ── P64：GripMul / Mu 已提到 SimulateStep 头部（贴抓地上限的锁角要先用到 μ），这里不再重复计算 ──
 
 	// ── 四轮循环（0=左前 1=右前 2=左后 3=右后）：逐轮计算悬挂接地、弹簧阻尼载荷与轮胎纵向/侧向力，并累计合力与力矩 ──
 	int32 Grounded = 0;
@@ -440,6 +453,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float YawNow = FVector::DotProduct(OmegaW, FVector::UpVector);
 		// ── P61：横摆闭环上限系数 0.95 → 1.00，比例增益 5 → 7，非制动角加速度上限 3.2 → 4.2 rad/s²（制动 10/6 → 10/6.5）——
 		//    打方向后车头到位更快，高速并线/切弯不再“打了方向车不走弯” ──
+		// ── P64 备注：曾试过把上限系数 1.00 降到 0.86 看高速甩尾是否来自后轴顶死摩擦圆，vdyn 轨迹证明不是
+		//    （150→173 km/h 满舵 1.7s 内 pathG 1.2~1.4g、滑移角 0.2°，第 1.9s 才因冲向散布岩石/树木被撞停）→ 保持 1.00 ──
 		const float YawCap = (Mu * 9.81f * 1.00f) / FMath::Max(SpeedAbs, 6.f);
 		const float YawDes = FMath::Clamp((SpeedAlong / WheelBase) * FMath::Tan(SteerAngleRad), -YawCap, YawCap);
 		const bool bBrakingNow = BrakeCmd > 0.15f;
@@ -905,12 +920,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		// speed under throttle (was up to 22 % and, being applied inside the physics substeps, never reached SteerSmoothed).
 		// ── P33：转向灵敏度与驾驶辅助在平滑前作用于目标值（每帧一次）；辅助仅在全油门高速时最多收 10% 锁角，保持低速与收油时转向完全跟手 ──
 		float SteerTarget = FMath::Clamp(InSteer * TunedSens, -1.f, 1.f);
-		if (bAssist && InThrottle > 0.1f)
-		{
-			const float Sp = FMath::Clamp(VelM.Size() / 50.f, 0.f, 1.f);
-			// P61：辅助在全油门高速时只收 4% 锁角（原 10%），不再抵消转向
-			SteerTarget *= FMath::Lerp(1.f, 0.96f, Sp);
-		}
+		// ── P64：删除驾驶辅助在全油门高速时削 4% 锁角（P33 10% → P61 4%）——锁角现在已按抓地上限反推，这一刀只是净损失；
+		//    辅助对抓地的 +5%（见 SimulateStep 的 GripMul）保留 ──
 		SteerSmoothed = FMath::FInterpTo(SteerSmoothed, SteerTarget, Dt, SteerRate);
 		ThrottleSmoothed = FMath::FInterpTo(ThrottleSmoothed, InThrottle, Dt, 9.f);
 		BrakeSmoothed = FMath::FInterpTo(BrakeSmoothed, InBrake, Dt, 12.f);

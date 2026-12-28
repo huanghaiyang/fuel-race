@@ -436,8 +436,9 @@ void AFuelWorld::EmitDustEddy(AFuelVehicle* V, int32 Wheel, float SpeedF, float 
 	const FVector Fwd = V->GetForward2D();
 	const FVector Vcm = V->GetVelocityM() * 100.f;
 	const float CarSpd = Vcm.Size();
-	const float R0 = FMath::FRandRange(50.f, 105.f) * (0.85f + 0.30f * SpeedF);
-	const float Vt = FMath::Clamp(CarSpd * FMath::FRandRange(0.12f, 0.22f) + 140.f, 200.f, 680.f) * (0.85f + 0.35f * PowF);
+	// ── P64（压低尾部沙尘）：涡核半径 50..105 → 42..86cm、切向速度上限 200..680 → 170..420，涡街只贴地翻卷不把尘团卷到车顶 ──
+	const float R0 = FMath::FRandRange(42.f, 86.f) * (0.85f + 0.30f * SpeedF);
+	const float Vt = FMath::Clamp(CarSpd * FMath::FRandRange(0.12f, 0.22f) + 140.f, 170.f, 420.f) * (0.85f + 0.35f * PowF);
 	const float Sign = (FMath::FRand() < 0.12f) ? -1.f : 1.f;
 	E.C = C + FVector(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f), R0 * 0.85f) - Fwd * FMath::FRandRange(0.f, 40.f);
 	{
@@ -521,10 +522,16 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		P.Vel.Z += (8.f + 62.f * WindK) * P.Buoy * Dt;
 		// ── P35b/P35c 上升速度上限：尘烟按层各自 UpCap（底层 55、中层 0、顶层 560），无风时随风力略放宽 ≤1.3×；
 		//   信号弹烟雾保持原上限 320..470 ──
-		if (WindK < 0.30f)
+		// ── P64（用户：“压低车位沙尘，现在飞的漫天都是”）：尘烟池的 UpCap **无条件生效** —— 旧版只在 WindK<0.30（无风）时夹，
+		//    有风/沙暴天浮力 (8+62·WindK)·Buoy 持续给尘团加速却没人管上限 → 尘云被顶到车顶和镜头上方；
+		//    现在任何风力下都夹在 UpCap×(1..1.15)，信号弹烟雾保留原条件分支 ──
+		if (bDustPool)
 		{
-			if (bDustPool) P.Vel.Z = FMath::Min(P.Vel.Z, P.UpCap * FMath::Lerp(1.f, 1.3f, WindK / 0.30f));
-			else P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(320.f, 470.f, WindK / 0.30f));
+			P.Vel.Z = FMath::Min(P.Vel.Z, P.UpCap * FMath::Lerp(1.f, 1.15f, FMath::Clamp(WindK / 0.30f, 0.f, 1.f)));
+		}
+		else if (WindK < 0.30f)
+		{
+			P.Vel.Z = FMath::Min(P.Vel.Z, FMath::Lerp(320.f, 470.f, WindK / 0.30f));
 		}
 		const float T = P.Age / P.Life;
 		// ── P34 尺寸曲线：1-(1-T)^1.9，出生后迅速膨大再趋缓（云团主体快速成形，尾段缓慢摊开）──
@@ -546,6 +553,13 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			{
 				P.Pos.Z = FloorZ;
 				if (P.Vel.Z < 0.f) P.Vel.Z *= -0.15f;
+			}
+			// ── P64 离地软天花板：尘团中心离地高度上限 = 180 + 0.30×当前尺寸（≈2.0–2.4m，正好在追尾相机视线/车顶附近以下）；
+			//    超过上限时只允许“向下回压”的竖直速度（(CeilZ−Z)×2.5，指数回落，不硬切位置），尘云就在车后 2m 内贴着地面翻滚 ──
+			const float CeilZ = P.GZ + 180.f + Size * 0.30f;
+			if (P.Pos.Z > CeilZ)
+			{
+				P.Vel.Z = FMath::Min(P.Vel.Z, (CeilZ - P.Pos.Z) * 2.5f);
 			}
 		}
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
@@ -687,11 +701,13 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SpeedQ = FMath::Pow(FMath::Clamp(Spd / 40.f, 0.f, 1.f), 1.5f);
 		const float ThrK = FMath::Clamp(Spd / 14.f, 0.f, 1.f);            // 原地轰油门（车不动）刨起的尘土很少
 		// ── P47 加厚：尘团 Rate 上调 ~1.24×；新增第 4 类扬尘“竖直尘幕” VeilRate（贴地尘帘，见 FuelWorldDustVeil.cpp）──
-		const float Rate = (90.f + 3600.f * SpeedQ + 620.f * SlipF + 360.f * PowF * ThrK) * CarK;
+		// ── P64（用户：“压低车位沙尘，现在飞的漫天都是，影响视野”）：尘团 / 砾石 / 沙粒 / 涡街发射率统一下调（尘团 3600→3000、砾石 105→85、
+		//    沙粒 860→760、涡街 15→10），配合下面三层压低后的高度，尘云变矮变短但保持“贴地尘墙 + 中层翻卷 + 云顶絮团”的层次 ──
+		const float Rate = (80.f + 3000.f * SpeedQ + 520.f * SlipF + 320.f * PowF * ThrK) * CarK;
 		// ── P39 砾石 / 沙粒 / 涡街发射率同样改为车速主导 ──
-		const float GritRate = (4.f + 105.f * SpeedQ + 34.f * SlipF + 26.f * PowF * ThrK) * CarK;
-		const float GrainRate = (30.f + 860.f * SpeedQ + 210.f * SlipF + 120.f * PowF * ThrK) * CarK;
-		const float EddyRate = (1.5f + 15.f * SpeedQ + 3.f * PowF) * CarK;
+		const float GritRate = (4.f + 85.f * SpeedQ + 30.f * SlipF + 22.f * PowF * ThrK) * CarK;
+		const float GrainRate = (28.f + 760.f * SpeedQ + 190.f * SlipF + 110.f * PowF * ThrK) * CarK;
+		const float EddyRate = (1.0f + 10.f * SpeedQ + 2.f * PowF) * CarK;
 		// P47c：竖直尘幕降为贴地低矮薄帘（p47b 实拍：大幕卡在低速起步时糊满镜头两侧 → 只当车后低处的一层薄尘帘）
 		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, VeilRate, Inten, SizeK });
@@ -785,8 +801,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── P35 层配比：0..0.30 底层尘墙（贴地浓密暗核）/ 0.30..0.70 中层翻卷（轨道卷动）/ 0.70..1.0 顶层受光絮团（亮金云顶）──
 		//    （p35 首拍底层占比 42% 且过暗 → 整团读成一块深褐色平地；改为 30% 并把中层翻卷提到 40%、顶层 30%）
 		// ── P47 层配比：底层尘墙 28% / 中层翻卷 48% / 顶层受光絮团 24%（P47b 回调顶层占比：p47a 实拍顶层太薄 → 车后只见贴地暗雾、没有向上翻卷云冠）──
+		// ── P64：配比 28/48/24 → 40/44/16（重心压回贴地暗墙；顶层高絮团只留少量做云冠）──
 		const float TierR = FMath::FRand();
-		const int32 Tier = (TierR < 0.28f) ? 0 : (TierR < 0.76f) ? 1 : 2;
+		const int32 Tier = (TierR < 0.40f) ? 0 : (TierR < 0.84f) ? 1 : 2;
 		const float CarSpeed = Vcm.Size();
 		const FVector WindV(CurWindX, CurWindY, 0.f);
 		// ── 后抛主方向：绕车正后方 ±(10°+12°·侧滑) 扇散 ──
@@ -802,58 +819,64 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		if (Tier == 0)
 		{
 			// ── 底层尘墙：大团、长命、低浮力 → 一出生就被涡街贴地气流（向后 200..500cm/s）沿地面拖走，形成浓密暗色尘墙 ──
+			// ── P64 压低：EndSz 2.0..2.6 → 1.7..2.2、Life 1.30..2.05 → 1.05..1.65、Lift 基准 0.40→0.32 且随机 +0..60→+0..34、
+			//    Up 30..130 → 16..66、Out 70..180 → 46..120、SideFan 90+140 → 70+110、UpCap 75 → 48 ──
 			StartSz = FMath::FRandRange(22.f, 40.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(2.0f, 2.6f);
-			Life = FMath::FRandRange(1.30f, 2.05f) * (0.85f + 0.30f * SpeedF);
-			// Lift 加 0..60cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
-			Lift = StartSz * 0.40f + 3.f + FMath::FRandRange(0.f, 60.f);
-			UpLo = 30.f; UpHi = 130.f;     // P47：贴地尘墙也带一点上抛（旧 10..70 太贴地 → 追尾视角只见贴地暗雾）
-			OutLo = 70.f; OutHi = 180.f;   // P39 底层尘墙向外铺出的侧向速度（贴地沙帘）
-			SideFanAmp = 90.f + 140.f * SlipF;
-			SideOff = FMath::FRandRange(-70.f, 70.f);
-			JitR = 34.f;
-			CarryK = FMath::FRandRange(0.30f, 0.48f);
-			BackMulA = 0.22f; BackMulB = 0.48f; BackAddA = 50.f; BackAddB = 180.f;
-			DriftSide = 70.f + 120.f * SlipF; DriftBack = 50.f;
+			EndSz = StartSz * FMath::FRandRange(1.70f, 2.20f);
+			Life = FMath::FRandRange(1.05f, 1.65f) * (0.85f + 0.30f * SpeedF);
+			// Lift 加 0..34cm 随机抬高：底层尘墙不是同高的一张薄饼，而是厚薄起伏的低尘堆
+			Lift = StartSz * 0.32f + 3.f + FMath::FRandRange(0.f, 34.f);
+			UpLo = 16.f; UpHi = 66.f;      // P47：贴地尘墙也带一点上抛（旧 10..70 太贴地 → 追尾视角只见贴地暗雾）
+			OutLo = 46.f; OutHi = 120.f;   // P39 底层尘墙向外铺出的侧向速度（贴地沙帘）
+			SideFanAmp = 70.f + 110.f * SlipF;
+			SideOff = FMath::FRandRange(-60.f, 60.f);
+			JitR = 30.f;
+			CarryK = FMath::FRandRange(0.28f, 0.44f);
+			BackMulA = 0.20f; BackMulB = 0.42f; BackAddA = 40.f; BackAddB = 140.f;
+			DriftSide = 60.f + 90.f * SlipF; DriftBack = 40.f;
 			// ── P42 底层压暗加厚：LitBias -0.02→-0.09、OpK 1.15→1.28、RimK 0.35→0.40 → 深赭色浓密尘墙基座（参考图暗部占比大）──
-			Buoy = 0.10f; UpCap = 75.f; LitBias = -0.06f; OpK = 1.18f; FlowTau = 0.42f; RimK = 0.40f;
+			Buoy = 0.08f; UpCap = 48.f; LitBias = -0.06f; OpK = 1.18f; FlowTau = 0.42f; RimK = 0.40f;
 		}
 		else if (Tier == 1)
 		{
 			// ── 中层翻卷：中等团、τ 最小（最跟流）→ 被车轮后方脱落的涡管（涡核在 0.6..1.5m 高）带着公转翻卷；
 			//    涡街贴地向后→后缘上升→顶部向前，尘团自然绕涡核滚成浪头，配合 Swirl 驱动的 sprite 翻滚 ──
-			StartSz = FMath::FRandRange(16.f, 34.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(2.0f, 2.5f);
-			Life = FMath::FRandRange(1.00f, 1.50f) * (0.85f + 0.30f * SpeedF);
-			Lift = StartSz * 0.55f + FMath::FRandRange(18.f, 88.f);   // P47：中层抬升高度上调，追尾视角 0.2~0.5s 内就翻到 1.5~3m
-			UpLo = 320.f; UpHi = 640.f;
-			OutLo = 120.f; OutHi = 280.f;  // P39 中层翻卷向外甩出
-			SideFanAmp = 65.f + 95.f * SlipF;
-			SideOff = FMath::FRandRange(-40.f, 40.f);
-			JitR = 30.f;
-			CarryK = FMath::FRandRange(0.30f, 0.50f);
-			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 60.f; BackAddB = 220.f;
-			DriftSide = 70.f + 110.f * SlipF; DriftBack = 80.f;
+			// ── P64 压低：StartSz 16..34 → 14..28、EndSz 2.0..2.5 → 1.55..1.95、Life 1.0..1.5 → 0.82..1.20、
+			//    Lift 0.55·Sz+18..88 → 0.40·Sz+8..38、Up 320..640 → 120..280、Out 120..280 → 76..180、Buoy 0.35→0.16、UpCap 340→150 ──
+			StartSz = FMath::FRandRange(14.f, 28.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.55f, 1.95f);
+			Life = FMath::FRandRange(0.82f, 1.20f) * (0.85f + 0.30f * SpeedF);
+			Lift = StartSz * 0.40f + FMath::FRandRange(8.f, 38.f);   // P47：中层抬升高度上调，追尾视角 0.2~0.5s 内就翻到 1.5~3m
+			UpLo = 120.f; UpHi = 280.f;
+			OutLo = 76.f; OutHi = 180.f;   // P39 中层翻卷向外甩出
+			SideFanAmp = 52.f + 72.f * SlipF;
+			SideOff = FMath::FRandRange(-36.f, 36.f);
+			JitR = 26.f;
+			CarryK = FMath::FRandRange(0.28f, 0.46f);
+			BackMulA = 0.22f; BackMulB = 0.46f; BackAddA = 50.f; BackAddB = 170.f;
+			DriftSide = 60.f + 86.f * SlipF; DriftBack = 60.f;
 			// ── P42 中层不透明度略提（1.00→1.05），LitBias 回到中性 0.00，与底层暗核/顶层亮冠拉开层次 ──
-			Buoy = 0.35f; UpCap = 340.f; LitBias = 0.05f; OpK = 1.10f; FlowTau = 0.30f; RimK = 0.80f;
+			Buoy = 0.16f; UpCap = 150.f; LitBias = 0.05f; OpK = 1.10f; FlowTau = 0.30f; RimK = 0.80f;
 		}
 		else
 		{
 			// ── 顶层受光絮团：小团、轻（τ 0.52，初速高）→ 弹道冲到 3..5m 高处被阳光照亮成暖金云顶，再被风剪切成絮状飞散 ──
-			StartSz = FMath::FRandRange(12.f, 26.f) * SizeM;
-			EndSz = StartSz * FMath::FRandRange(1.60f, 2.00f);
-			Life = FMath::FRandRange(0.65f, 1.10f) * (0.85f + 0.30f * SpeedF);
-			Lift = StartSz * 0.50f + 10.f;   // P47：顶层云冠抬高出尘口，更快进入受光层
-			UpLo = 700.f; UpHi = 1250.f;
-			OutLo = 170.f; OutHi = 400.f;  // P39 顶层受光絮团向外上方飞散
-			SideFanAmp = 85.f + 130.f * SlipF;
-			SideOff = FMath::FRandRange(-55.f, 55.f);
-			JitR = 30.f;
-			CarryK = FMath::FRandRange(0.32f, 0.52f);
-			BackMulA = 0.28f; BackMulB = 0.60f; BackAddA = 90.f; BackAddB = 300.f;
-			DriftSide = 90.f + 130.f * SlipF; DriftBack = 60.f;
+			// ── P64 压低：StartSz 12..26 → 10..19、EndSz 1.60..2.00 → 1.35..1.65、Life 0.65..1.10 → 0.50..0.85、
+			//    Lift 0.50·Sz+10 → 0.34·Sz+6、Up 700..1250 → 190..400、Out 170..400 → 80..200、Buoy 1.0→0.36、UpCap 680→260 ──
+			StartSz = FMath::FRandRange(10.f, 19.f) * SizeM;
+			EndSz = StartSz * FMath::FRandRange(1.35f, 1.65f);
+			Life = FMath::FRandRange(0.50f, 0.85f) * (0.85f + 0.30f * SpeedF);
+			Lift = StartSz * 0.34f + 6.f;   // P47：顶层云冠抬高出尘口，更快进入受光层
+			UpLo = 190.f; UpHi = 400.f;
+			OutLo = 80.f; OutHi = 200.f;   // P39 顶层受光絮团向外上方飞散
+			SideFanAmp = 55.f + 85.f * SlipF;
+			SideOff = FMath::FRandRange(-45.f, 45.f);
+			JitR = 26.f;
+			CarryK = FMath::FRandRange(0.30f, 0.48f);
+			BackMulA = 0.24f; BackMulB = 0.52f; BackAddA = 70.f; BackAddB = 230.f;
+			DriftSide = 70.f + 100.f * SlipF; DriftBack = 50.f;
 			// ── P42 顶层受光云冠加强：LitBias 0.05→0.12、RimK 1.25→1.38、OpK 0.80→0.78 → 亮金云顶 + 更强逆光絮边 ──
-			Buoy = 1.0f; UpCap = 680.f; LitBias = 0.14f; OpK = 0.85f; FlowTau = 0.52f; RimK = 1.30f;
+			Buoy = 0.36f; UpCap = 260.f; LitBias = 0.14f; OpK = 0.85f; FlowTau = 0.48f; RimK = 1.30f;
 		}
 		const FVector Jit(FMath::FRandRange(-JitR, JitR), FMath::FRandRange(-JitR, JitR), 0.f);
 		// ── 动量携带：Carry = 30..52% 车速 + 风 24%（尾流携带速度，0.22/s 衰减）；Drift 直接叠进初速度（贴地横向/后向铺展的甩出分量）──

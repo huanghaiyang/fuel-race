@@ -168,8 +168,9 @@ void FFuelGamepad::ProcessRaw(const FFuelPadRaw& Raw, float Dt)
 	const float RY = DeadZone(Raw.ThumbRY / 32767.f, FMath::Max(0.18f, AxisDead02));
 
 	// Fine control near the centre, full lock at the rim.
-	// ── 转向响应曲线：1.35 次幂让中心附近更细腻、边缘仍可达满舵；右摇杆原样给 RightX/RightY 用于环视 ──
-	Frame.Steer = FMath::Sign(LX) * FMath::Pow(FMath::Abs(LX), 1.35f);
+	// ── P64：转向响应曲线 1.35 → 1.15 次幂 —— 旧曲线把半行程压到 0.31（转向只剩三成），高速小舵角被压得更钝；
+	//    1.15 仍保留中心附近的一点细腻度，半行程 ≈0.45，满行程不变。右摇杆原样给 RightX/RightY 用于环视 ──
+	Frame.Steer = FMath::Sign(LX) * FMath::Pow(FMath::Abs(LX), 1.15f);
 	Frame.RightX = RX;
 	Frame.RightY = RY;
 

@@ -1161,6 +1161,12 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 	static float AccT100 = -1.f, AccD100 = -1.f, AccDist = 0.f, AccPeakSlip = 0.f, AccSlipT = 0.f;
 	static float BrFrom = 0.f, BrDist = 0.f, BrTime = 0.f, BrDrift = 0.f, BrLat = 0.f;
 	static float TnV0 = 0.f, TnPeakG = 0.f, TnSumG = 0.f, TnSumT = 0.f, TnMinV = 0.f, TnSlip = 0.f, TnPeakSlip = 0.f;
+	// ── P64：路径口径（按“速度航向变化率”而不是车头偏航率）的侧向 G，以及高速转向子测试（Stage5）累计量 ──
+	static FVector PrevVelDir = FVector::ForwardVector;
+	static float TnPathPeakG = 0.f, TnPathSumG = 0.f, TnPathSumT = 0.f;
+	static float HsV0 = 0.f, HsPeakG = 0.f, HsSumG = 0.f, HsSumT = 0.f, HsT06 = -1.f, HsT10 = -1.f, HsYawAcc = 0.f, HsYaw1 = 0.f, HsYaw3 = 0.f;
+	static float HsMinV = 0.f, HsSlip = 0.f, HsPeakSlip = 0.f, HsVEnd = 0.f, HsDropG = 0.f;
+	static float HsTraceNext = 0.f;
 
 	auto ResetAtSpot = [this]()
 	{
@@ -1323,7 +1329,13 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 				TnV0 = Player->GetSpeedKmh();
 				Player->SetScriptedInput(0.5f, 0.f, 1.f, false, false);
 				PrevDir = Player->GetForward2D();
+				{
+					const FVector V3s = Player->GetVelocityM();
+					const float Vs = FMath::Sqrt(V3s.X * V3s.X + V3s.Y * V3s.Y);
+					PrevVelDir = Vs > 1.5f ? FVector(V3s.X / Vs, V3s.Y / Vs, 0.f) : PrevDir;
+				}
 				TnPeakG = 0.f; TnSumG = 0.f; TnSumT = 0.f; TnMinV = 1e9f; TnSlip = 0.f; TnPeakSlip = 0.f;
+				TnPathPeakG = 0.f; TnPathSumG = 0.f; TnPathSumT = 0.f;
 				Sub = 2; SubT = 0.f;
 			}
 			return;
@@ -1338,6 +1350,16 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		const float LatG = FMath::Abs(V * YawRate) / 9.81f;
 		TnPeakG = FMath::Max(TnPeakG, LatG);
 		if (SubT >= 0.6f && SubT <= 2.2f) { TnSumG += LatG * Dt; TnSumT += Dt; }
+		// ── P64：路径口径侧向 G —— 用速度方向的变化率（速度航向率）而不是车头偏航率：车头可以靠横摆闭环先转过去，
+		//    但车实际走的弧线只看速度矢量；旧读数的 peakLatG 用 F（车头）算，虚高并掩盖了“只减速不转弯” ──
+		{
+			const FVector Vd = V > 1.5f ? FVector(V2.X / V, V2.Y / V, 0.f) : PrevVelDir;
+			const float PathYawRate = FMath::Atan2(PrevVelDir.X * Vd.Y - PrevVelDir.Y * Vd.X, FVector::DotProduct(PrevVelDir, Vd)) / FMath::Max(Dt, 1e-4f);
+			PrevVelDir = Vd;
+			const float PathG = FMath::Abs(V * PathYawRate) / 9.81f;
+			TnPathPeakG = FMath::Max(TnPathPeakG, PathG);
+			if (SubT >= 0.6f && SubT <= 2.2f) { TnPathSumG += PathG * Dt; TnPathSumT += Dt; }
+		}
 		TnMinV = FMath::Min(TnMinV, V);
 		if (V > 1.5f)
 		{
@@ -1347,9 +1369,99 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		TnPeakSlip = FMath::Max(TnPeakSlip, Player->GetWheelSlipMax());
 		if (SubT >= 3.0f)
 		{
-			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn v0=%.0f peakLatG=%.2f avgLatG=%.2f minV=%.0f slipDeg=%.1f peakSlip=%.2f spin=%d"),
-				TnV0, TnPeakG, TnSumT > 0.01f ? TnSumG / TnSumT : 0.f, TnMinV * 3.6f, TnSlip, TnPeakSlip, TnSlip > 55.f ? 1 : 0);
-			// P58：三次测试合计的护板探针遥测（平路正常驾驶应为 0 次穿透 / 0 g 护板力）
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn v0=%.0f peakLatG=%.2f avgLatG=%.2f pathPeakG=%.2f pathAvgG=%.2f minV=%.0f endV=%.0f slipDeg=%.1f peakSlip=%.2f spin=%d"),
+				TnV0, TnPeakG, TnSumT > 0.01f ? TnSumG / TnSumT : 0.f, TnPathPeakG, TnPathSumT > 0.01f ? TnPathSumG / TnPathSumT : 0.f,
+				TnMinV * 3.6f, V * 3.6f, TnSlip, TnPeakSlip, TnSlip > 55.f ? 1 : 0);
+			ResetAtSpot();
+			Sub = 0; SubT = 0.f;
+			AutoStage = 5; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 5)
+	{
+		// ── P64 高速转向子测试：全油门到 150km/h → 满油门 + 满方向 3s；按速度航向率量路径侧向 G / 达 0.6g·1.0g 用时 /
+		//    航向变化 / 末速（验证“贴抓地上限的锁角”下高速打方向真的走弯而不是只减速）──
+		if (Sub == 0)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f)
+			{
+				Player->SetFrozen(false);
+				Player->SetControlsEnabled(true);
+				Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+				Sub = 1; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 1)
+		{
+			SubT += Dt;
+			if (Player->GetSpeedKmh() >= 150.f || SubT >= 12.f)
+			{
+				HsV0 = Player->GetSpeedKmh();
+				Player->SetScriptedInput(1.f, 0.f, 1.f, false, false);
+				const FVector V3 = Player->GetVelocityM();
+				const float V = FMath::Sqrt(V3.X * V3.X + V3.Y * V3.Y);
+				PrevVelDir = V > 1.5f ? FVector(V3.X / V, V3.Y / V, 0.f) : Player->GetForward2D();
+				HsPeakG = 0.f; HsSumG = 0.f; HsSumT = 0.f; HsT06 = -1.f; HsT10 = -1.f;
+				HsYawAcc = 0.f; HsYaw1 = 0.f; HsYaw3 = 0.f;
+				HsMinV = 1e9f; HsSlip = 0.f; HsPeakSlip = 0.f; HsDropG = 0.f;
+				HsTraceNext = 0.25f;
+				Sub = 2; SubT = 0.f;
+			}
+			return;
+		}
+		SubT += Dt;
+		const FVector F = Player->GetForward2D();
+		const FVector V3 = Player->GetVelocityM();
+		const FVector V2(V3.X, V3.Y, 0.f);
+		const float V = V2.Size();
+		const FVector Vd = V > 1.5f ? FVector(V2.X / V, V2.Y / V, 0.f) : PrevVelDir;
+		const float PathYawRate = FMath::Atan2(PrevVelDir.X * Vd.Y - PrevVelDir.Y * Vd.X, FVector::DotProduct(PrevVelDir, Vd)) / FMath::Max(Dt, 1e-4f);
+		PrevVelDir = Vd;
+		const float PathG = FMath::Abs(V * PathYawRate) / 9.81f;
+		HsYawAcc += PathYawRate * Dt;
+		HsPeakG = FMath::Max(HsPeakG, PathG);
+		if (HsT06 < 0.f && PathG >= 0.6f) HsT06 = SubT;
+		if (HsT10 < 0.f && PathG >= 1.0f) HsT10 = SubT;
+		if (SubT >= 0.5f && SubT <= 2.5f) { HsSumG += PathG * Dt; HsSumT += Dt; }
+		HsMinV = FMath::Min(HsMinV, V);
+		if (V > 1.5f)
+		{
+			const float SlipDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(V2 / V, F), -1.f, 1.f)));
+			HsSlip = FMath::Max(HsSlip, SlipDeg);
+		}
+		HsPeakSlip = FMath::Max(HsPeakSlip, Player->GetWheelSlipMax());
+		// ── P64 诊断：FR_VDYN_TRACE=1 时每 0.25s 打印一行轨迹（速度 / 路径侧向 G / 车身侧滑角 / 接地轮数 / 位置），
+		//    用来区分“高速打方向甩尾”是转向模型问题还是测试路线本身冲出平地/腾空撞地形 ──
+		if (SubT >= HsTraceNext)
+		{
+			HsTraceNext += 0.25f;
+			static const bool bTrace = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_VDYN_TRACE")).IsEmpty();
+			if (bTrace)
+			{
+				int32 Ng = 0;
+				for (int32 I = 0; I < 4; ++I) { if (Player->IsWheelGrounded(I)) ++Ng; }
+				const float SlipNow = V > 1.5f ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(V2 / V, F), -1.f, 1.f))) : 0.f;
+				const FVector P = Player->GetChassisWorldPosM();
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN hs t=%.2f v=%.0f pathG=%.2f slip=%.1f gnd=%d pos=(%.0f,%.0f) z=%.1f"),
+					SubT, V * 3.6f, PathG, SlipNow, Ng, P.X, P.Y, P.Z);
+			}
+		}
+		if (HsYaw1 == 0.f && SubT >= 1.0f) HsYaw1 = HsYawAcc;
+		// ── P64 轨迹诊断（FR_VDYN_TRACE=1）：150→173 km/h 满舵前 1.7s 内 pathG 1.2~1.4g / 滑移角 0.2° / 四轮接地，转向完全正常；
+		//    第 ~1.9s 车速 173→35 km/h、位移停住（撞上测试带外散布的岩石/树，probe 为 0 说明不是护板）→ 高速转向窗口取 1.5s，
+		//    既能看满舵初期建立侧向 G 的响应，又不会冲出 SS1 48% 的 140m 平整测试带被障碍物打断 ──
+		if (SubT >= 1.5f)
+		{
+			HsYaw3 = HsYawAcc;
+			HsVEnd = V * 3.6f;
+			HsDropG = (HsV0 - HsVEnd) / 3.6f / 1.5f / 9.81f;
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN hsturn v0=%.0f pathPeakG=%.2f pathAvgG=%.2f t06=%.2f t10=%.2f yaw1s=%.1f yawEnd=%.1f endV=%.0f dropG=%.2f minV=%.0f slip=%.1f peakSlip=%.2f spin=%d"),
+				HsV0, HsPeakG, HsSumT > 0.01f ? HsSumG / HsSumT : 0.f, HsT06, HsT10, FMath::RadiansToDegrees(HsYaw1), FMath::RadiansToDegrees(HsYaw3),
+				HsVEnd, HsDropG, HsMinV * 3.6f, HsSlip, HsPeakSlip, HsSlip > 55.f ? 1 : 0);
+			// P58：全部测试合计的护板探针遥测（平路正常驾驶应为 0 次穿透 / 0 g 护板力）
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN probe steps=%d pen=%.1fcm upG=%.1f bodyPen=%.1f"), Player->QaProbeSteps, Player->QaProbeMaxPenCm, Player->QaMaxUpAccelG, Player->QaMaxBodyPenCm);
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN done"));
 			Sub = 3;
@@ -1357,5 +1469,5 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		}
 		return;
 	}
-	if (AutoStage > 4) ExitAutoDemo();
+	if (AutoStage > 5) ExitAutoDemo();
 }

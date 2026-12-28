@@ -794,6 +794,13 @@ private:
 	int32 WheelGrainWheel = 0;
 	int32 WheelEddyWheel = 0; // P36 涡街发射的左右轮交替计数
 	float GritDustCooldown = 0.f;
+	// ── P64：车轮尘色 / 尘底高度 probe 缓存 —— UpdateWheelSpray 原来每帧调 2 次 FFuelTerrain::ColorAt + 1 次 HeightCm
+	//   （ColorAt → SinaiColorM → 10 段 DistToStageM + 3×Fbm，SS3 附近还做 16 细分 Catmull-Rom 投影；60fps ≈ 120 次/秒）。
+	//   现在 GrainMID / DustPuffMID / DustVeilMID / CloudBaseZ 共用这一份缓存：≥0.25s 或相机水平位移 >600cm 才重采样 ──
+	FLinearColor DustProbeColor = FLinearColor(0.55f, 0.45f, 0.33f, 1.f);
+	float DustProbeGroundZ = 0.f;
+	FVector2D DustProbeXY = FVector2D(1e9f, 1e9f);
+	float DustProbeAge = 1e9f;
 	// P26 sandstorm "sand stinging the lens": camera-space streak quads (FuelWorldScreenSand.cpp)
 	// P26 沙暴“沙粒吹打镜头”：相机空间条带四边形的状态（相对右/前/上坐标 RelR/RelF/RelU 及其速度，条带长 Len、半宽 Wid、bActive）
 	struct FScreenGrain { float RelR = 0.f, RelF = 0.f, RelU = 0.f; float VelF = 0.f, VelR = 0.f, VelU = 0.f; float Len = 24.f, Wid = 2.6f; bool bActive = false; };

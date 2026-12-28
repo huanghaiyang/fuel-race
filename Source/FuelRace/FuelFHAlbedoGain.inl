@@ -31,7 +31,7 @@ static const FFHAlbedoGainRow GFHAlbedoGain[] = {
 	{ TEXT("T_FH_DryBranchesMedium01_diff"), 3.369f },
 	{ TEXT("T_FH_DryQuiverLeaf_diff"), 1.000f },
 	{ TEXT("T_FH_FlowerEmpodium_diff"), 1.739f },
-	{ TEXT("T_FH_FlowerGazania_diff"), 1.435f },
+	{ TEXT("T_FH_FlowerGazania_diff"), 2.338f },   // P64：不透明蒙版修正（原亮度抠图剔除了深色叶/茎）后按整图重算 1.435→2.338
 	{ TEXT("T_FH_FlowerHeliophila_diff"), 1.205f },
 	{ TEXT("T_FH_FlowerStinkkruid_diff"), 2.720f },
 	{ TEXT("T_FH_FlowerUrsinia_diff"), 1.985f },
@@ -62,7 +62,7 @@ static const FFHAlbedoGainRow GFHAlbedoGain[] = {
 	{ TEXT("T_FH_OthonnaCerarioides_diff"), 1.678f },
 	{ TEXT("T_FH_QuiverTree01_diff"), 2.061f },
 	{ TEXT("T_FH_QuiverTree01_diff1"), 1.250f },
-	{ TEXT("T_FH_QuiverTree02_diff"), 2.896f },
+	{ TEXT("T_FH_QuiverTree02_diff"), 2.467f },   // P64：含树干整图重算 2.896→2.467（原蒙版把树干 UV 岛挖掉，只按叶冠标定偏亮）
 	{ TEXT("T_FH_Rock07_diff"), 2.270f },
 	{ TEXT("T_FH_Rock09_diff"), 4.000f },
 	{ TEXT("T_FH_RockFace01_diff"), 2.271f },
