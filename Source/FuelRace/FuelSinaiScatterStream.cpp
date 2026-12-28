@@ -104,21 +104,36 @@ namespace
 	// ── 流式网格与半径（cm）。P28：所有半径翻倍 + 基础密度减半（DensityMul=0.5），近层格由 50m 放大到 100m 且候选数 ×4（每 m² 不变）──
 	constexpr float GCellNear = 10000.f;       // 100 m fine cells around the camera (dense near field)
 	constexpr float GCellFar = 30000.f;        // 300 m coarse cells (mid / far silhouette layer)
-	constexpr float GNearL0 = 15000.f;         // cell nearest distance: fully dense core (was 75 m)
+	constexpr float GNearL0 = 18000.f;         // cell nearest distance: fully dense core (was 150 m; P55: 180 m so the L1→L0 fill-in happens far beyond readable range)
 	constexpr float GNearL0Keep = 22000.f;     // hysteresis: unused (L0 cells are no longer downgraded, see pop-in)
 	constexpr float GNearLoad = 36000.f;       // near layer load radius (outer edge of L1, was 180 m)
 	constexpr float GNearKeep = 46000.f;       // near layer unload radius (hysteresis, was 230 m)
 	constexpr float GFarLoad = 140000.f;       // far layer load radius (was 700 m)
 	constexpr float GFarKeep = 154000.f;       // far layer unload radius (was 770 m)
 	constexpr float GTeleportCm = 14000.f;     // per-frame focus jump treated as a teleport -> flush + re-sync
-	// P28 (user: "修复渲染物件突然出现的问题，优化渲染功能"): an HISM component's MaxDrawDistance used to be the old
-	// per-def value (CullCm*2 = 32..184 m) while cells stream out to 360 m (near) / 1400 m (far).  Every instance
-	// therefore popped into existence ~100 m ahead of the camera.  Slots are now pooled per (def, tier) and the
-	// draw distance always covers the streaming radius of its tier + a safety margin.
-	// ── P28 pop-in 修复：HISM 槽的 MaxDrawDistance = 所在层的流式加载半径 + 8m 余量（近层约 440m，远层约 1480m），保证实例不会在已加载区域内被提前裁掉──
+	// P28 (user: "修复渲染物件突然出现的问题，优化渲染功能"): an HISM component's MaxDrawDistance must never cut a
+	// cell that the streamer has already loaded — otherwise the whole cell pops into existence at the cut line.
+	// P55: the P26 speed-aware radii pushed the loaded reach past the old fixed draw distances (near 440 m < load
+	// 418 m + look-ahead; far 1480 m < 1850 m load + 225 m look-ahead), which re-opened exactly that pop at the far
+	// silhouette ring (big rocks / palms appearing at 1.48 km while driving fast).  Draw distances now cover the
+	// WORST-CASE effective reach: near = GNearLoad + 0.65×GMaxSpeed + margin, far = GFarLoad + 5×GMaxSpeed +
+	// 2.5×GMaxSpeed (FarFocus look-ahead) + margin.
+	// ── P28/P55 绘制距离：实例槽 MaxDrawDistance 必须覆盖该层的最大有效流式半径（近层 ≈ 500m，远层 ≈ 2.2km，
+	//    含 90m/s 速度加成与远层 2.5s 前瞻），否则高速行驶时已加载的格子会在裁切线（旧值 1.48km）处整格突然出现 ──
 	constexpr float GDrawMarginCm = 8000.f;
-	constexpr float GSyncRadiusCm = 15000.f;   // teleport: near cells this close are generated in the same frame
-	constexpr float GTierScaleL1 = 0.27f;      // L1 keeps exactly this fraction of the L0 candidate stream
+	constexpr float GMaxSpeedCm = 9000.f;      // clamp of FocusVel in UpdateScatterStream (90 m/s)
+	constexpr float GNearDrawCm = GNearLoad + 0.65f * GMaxSpeedCm + GDrawMarginCm;                              // 49850 cm
+	constexpr float GFarDrawCm = GFarLoad + 5.0f * GMaxSpeedCm + 2.5f * GMaxSpeedCm + GDrawMarginCm;            // 215500 cm
+	// P55 (user: "继续修复视野内物件突然出现的问题"): on a teleport / the very first sync the whole visible bubble is
+	// built in the SAME frame (near cells first, then far cells), under a wall-clock cap so the one-off hitch stays
+	// bounded; the first sync of a session may take longer (slot pool is still cold).  After a teleport the per-frame
+	// budget doubles for a few frames to finish any remainder.
+	// ── P55 传送同步：传送/首次同步帧一次性生成整个可见气泡（近层在前、其次远层），墙钟上限 0.25s（本局首次 0.60s，
+	//    此时 HISM 槽池还是空的）；之后 24 帧内每帧预算 ×2 追赶剩余外圈 ──
+	constexpr float GTeleportSyncSec = 0.25f;
+	constexpr float GFirstSyncSec = 0.60f;
+	constexpr int32 GCatchUpFrames = 24;
+	constexpr float GTierScaleL1 = 0.27f;      // L1 keeps exactly this fraction of the L0 candidate stream for the SMALL kinds only (grass / clutter)
 	constexpr int32 GNearCandidates = 8000;    // per 100 m near cell (same candidates / m^2 as 2000 per 50 m)
 	constexpr float GDefaultDensity = 0.5f;    // P28: halved base density
 
@@ -128,11 +143,11 @@ namespace
 	enum EScatterKind : uint8 { KindRock = 0, KindPlant = 1, KindClutter = 2, KindGrass = 3, KindTree = 4 };
 	enum EScatterTier : uint8 { TierNearL0 = 0, TierNearL1 = 1, TierFar = 2 };
 
-	// P28: draw distance of an instance slot = its tier's streaming radius + margin (near ~440 m, far ~1480 m)
-	// 函数：TierDrawCm —— 返回实例槽绘制距离：max(定义 CullCm×2, (远层? GFarLoad : GNearLoad) + GDrawMarginCm) ──
+	// P28/P55: draw distance of an instance slot = worst-case streaming reach of its tier (near ~500 m, far ~2.2 km)
+	// 函数：TierDrawCm —— 返回实例槽绘制距离：max(定义 CullCm×2, 近层 GNearDrawCm / 远层 GFarDrawCm) ──
 	inline float TierDrawCm(uint8 Tier, float DefCullCm)
 	{
-		return FMath::Max(DefCullCm * 2.f, (Tier == TierFar ? GFarLoad : GNearLoad) + GDrawMarginCm);
+		return FMath::Max(DefCullCm * 2.f, Tier == TierFar ? GFarDrawCm : GNearDrawCm);
 	}
 
 	// P29 (user: "把所有fbx物件的体积最大调大5倍" -> corrected: "是尺寸，宽高都调整为5倍"): the linear size (W/H/D)
@@ -489,6 +504,9 @@ struct AFuelSinaiMap::FFuelScatterStream
 	float EffNearL0 = GNearL0, EffNearL0Keep = GNearL0Keep, EffNearLoad = GNearLoad, EffNearKeep = GNearKeep;
 	float EffFarLoad = GFarLoad, EffFarKeep = GFarKeep;
 	FVector FarFocus = FVector::ZeroVector;
+	// P55: after a teleport the per-frame generation budget is doubled for this many frames to finish any remainder of the bubble
+	// ── P55：传送同步后剩余外圈的追赶帧计数（这些帧每帧预算 ×2）──
+	int32 CatchUpFrames = 0;
 
 	// ---- stats --------------------------------------------------------------------------------------------------
 	int32 LiveInstances = 0;
@@ -498,6 +516,12 @@ struct AFuelSinaiMap::FFuelScatterStream
 	double AccumAddSec = 0.0;  // time spent in HISM AddInstances
 	int32 NumNewSlots = 0;
 	double LastLogTime = -1e9;
+	// ---- P55 profiling: per-cell time breakdown + upgrade diagnostics (reset every stats log) -----------------
+	// ── P55 诊断埋点：单格生成耗时分项（探测/候选循环/Place/提交）、每个 Place 调用与成功数、本段 L1→L0 升级次数与距离、新增实例数 ──
+	double ProfProbeSec = 0.0, ProfCandSec = 0.0, ProfPlaceSec = 0.0, ProfCommitSec = 0.0;
+	int64 ProfCells = 0, ProfSegs = 0, ProfPlaceCalls = 0, ProfPlaceOk = 0, ProfAddedInst = 0;
+	int32 UpgradesSinceLog = 0;
+	float UpMinDistCm = 1e9f, UpMaxDistCm = 0.f;
 
 	// 函数：BuildDefs —— 根据 FuelScatterDefs 目录 + 当前 Tunes 重建 Defs 与各类型索引池（P31 调参重载时会再次调用）──
 	void BuildDefs();
@@ -509,8 +533,19 @@ struct AFuelSinaiMap::FFuelScatterStream
 	void BuildProbe(float X0, float Y0, float CellCm, FProbeGrid& G) const;
 	// 函数：PickFrom —— 在候选池中按 Weight×Density 加权随机选一个定义 ──
 	int32 PickFrom(const TArray<int32>& Sel, FRandomStream& Rng) const;
-	// 函数：Place —— 对单个候选点执行全部校验（边界/净空/坡度/地面采样）并生成一个实例变换写入 Out[DefId]；成功返回 true ──
+	// 函数：Place —— 对单个候选点执行全部校验（边界/净空/坡度/地面采样）并生成一个实例变换写入 Out[DefId]；成功返回 true（P55：带耗时分项计时的包装，实际逻辑在 PlaceImpl）
 	bool Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
+		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng)
+	{
+		const double TP0 = FPlatformTime::Seconds();
+		++ProfPlaceCalls;
+		const bool bOk = PlaceImpl(DI, DefId, Xw, Yw, Clr, MinClearM, ExtraSlopeTolCm, SlopeCap, PG, CellX0, CellY0, CellCm, Out, Rng);
+		ProfPlaceSec += FPlatformTime::Seconds() - TP0;
+		if (bOk) ++ProfPlaceOk;
+		return bOk;
+	}
+	// 函数：PlaceImpl —— Place 的实际实现（全 const，可在 const 环境调用）
+	bool PlaceImpl(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
 		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
 	// 函数：AcquireSlot —— 从池中取一个 (DefId, CullCm) 的 HISM 槽，无空闲则新建 ──
 	int32 AcquireSlot(AFuelSinaiMap* Map, int32 DefId, float CullCm);
@@ -888,7 +923,7 @@ int32 AFuelSinaiMap::FFuelScatterStream::PickFrom(const TArray<int32>& Sel, FRan
 //   7) 直立：随机偏航、倾斜 ±4°（硬质沉入型为 ±11°），Z = 最低点 − Sink×H×Sc；翻倒：Roll≈±90°±5°、Pitch ±5°，按旋转后
 //      包围盒最低点落地 Z = ZLo − Sink×ExtZ×Sc − MinZ×Sc。
 // ----------------------------------------------------------------------------
-bool AFuelSinaiMap::FFuelScatterStream::Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
+bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
 	const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const
 {
 	const FFHScatterDef& Df = *DI.D;
@@ -1030,6 +1065,11 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	// ── 构建 5×5 探测网格（洼地深度/坡度/高度/盐碱权重）──
 	FProbeGrid PG;
 	BuildProbe(X0, Y0, CellCm, PG);
+	// P55 profiling: probe + road gather done
+	const double TProbe = FPlatformTime::Seconds();
+	ProfProbeSec += TProbe - T0;
+	ProfSegs += Segs.Num();
+	const double ProfPlaceStart = ProfPlaceSec;
 
 	// ---- per-cell def subset (same for L0 and L1 so the L1 items stay a strict subset of the L0 stream) --------
 	FRandomStream SubRng((int32)(HashCellSeed(CX, CY, 0x9E37u) & 0x7fffffffu));
@@ -1076,12 +1116,12 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	// =================================================================================================
 	if (bNear)
 	{
-		const float TierScale = (Tier == TierNearL0) ? 1.f : GTierScaleL1;
 		const int32 NCand = GNearCandidates;
-		// P28 append mode (L1 -> L0 upgrade in place): the L1 stream accepted R1 < PBase * GTierScaleL1, so only the
-		// complement band [PBase*GTierScaleL1, PBase) is generated and appended - existing instances are untouched.
-		// ── P28 追加模式（L1→L0 就地升级）：L1 流只接受 R1 < PBase×0.27 的候选，所以这里只生成补集带 [PBase×0.27, PBase) 并追加，已有实例原封不动 ──
-		const float R1Lo = bAppend ? GTierScaleL1 : 0.f;
+		// P28/P55 append mode (L1 -> L0 upgrade in place): only the thinned SMALL kinds (grass, clutter) are accepted in
+		// L1 with R1 < PBase * GTierScaleL1, so the append pass generates the complement band [PBase * GTierScaleL1, PBase)
+		// for them; the prominent kinds (plants, rock pools, boulders) were already emitted at 100 % in L1 -> nothing to add.
+		// ── P28/P55 追加模式（L1→L0 就地升级）：只有被抽稀的小件（草、杂物）在 L1 按 R1 < PBase×0.27 接受，
+		//    所以追加遍只对它们生成补集带 [PBase×0.27, PBase)；显眼物件（植物 / 岩石池 / 巨石）在 L1 已 100% 发出，不再追加 ──
 		for (int32 C = 0; C < NCand; ++C)
 		{
 			// ── 近层逐候选独立 RNG（盐 0x1000+C）：位置 Xw/Yw、接受抽样 R1、类型抽样 R2 与后续放置抽样都在同一序列中，保证 L0 与 L1 对同一候选得到相同结果（嵌套子集）──
@@ -1098,11 +1138,21 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			// ── P28：双线性采样本点盐碱权重（0..1）──
 			const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm); // P28: sabkha weight 0..1
 
-			// natural clumping: 220 m patches + 55 m detail (same seeds as the P22 shoulder dressing)
-			// ── 自然成簇噪声：220m 斑块(65%) + 55m 细节(35%) → 门控 Gate∈[0,1]；PatchS 为另一组 150m/40m 噪声（沙坡稀疏用）──
-			const float Patch = ValueNoise(Xw / 22000.f, Yw / 22000.f, 7101) * 0.65f + ValueNoise(Xw / 5500.f, Yw / 5500.f, 7102) * 0.35f;
-			const float Gate = FMath::Clamp((Patch - 0.30f) / 0.70f, 0.f, 1.f);
-			const float PatchS = ValueNoise(Xw / 15000.f, Yw / 15000.f, 7201) * 0.6f + ValueNoise(Xw / 4000.f, Yw / 4000.f, 7202) * 0.4f;
+			// P55 perf: the ValueNoise clump terms are evaluated lazily per biome (was 4 noise calls for every one of the
+			// 8000 candidates: the open plain needs none, shoulder / hollow only Gate, the dune only PatchS).  Same values,
+			// same placement stream as before — just ~2x cheaper candidate rejection.
+			// ── P55 提速：成簇噪声按地形分支懒计算（平原 0 次、路肩/洼地只算 Gate 2 次、沙坡只算 PatchS 2 次），数值与逐候选全算完全一致 ──
+			auto GetGate = [&Xw, &Yw]() -> float
+			{
+				// natural clumping: 220 m patches + 55 m detail (same seeds as the P22 shoulder dressing)
+				const float Patch = ValueNoise(Xw / 22000.f, Yw / 22000.f, 7101) * 0.65f + ValueNoise(Xw / 5500.f, Yw / 5500.f, 7102) * 0.35f;
+				return FMath::Clamp((Patch - 0.30f) / 0.70f, 0.f, 1.f);
+			};
+			auto GetPatchS = [&Xw, &Yw]() -> float
+			{
+				// another noise pair (150 m / 40 m) for the sparse dune-slope grass
+				return ValueNoise(Xw / 15000.f, Yw / 15000.f, 7201) * 0.6f + ValueNoise(Xw / 4000.f, Yw / 4000.f, 7202) * 0.4f;
+			};
 
 			// hollow intensity 0..1.15 (P22 hollow depth; the carved road corridor itself also reads as a shallow swale)
 			// ── 洼地强度 0..1.15：洼地深度 200cm 起算、到 580cm 达到 1.0（刻蚀的道路走廊本身也表现为浅洼地）──
@@ -1120,28 +1170,33 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				const float Blend = FMath::Clamp(Hf, 0.f, 1.f);
 				Wg = FMath::Lerp(0.42f, 0.26f, Blend); Wp = FMath::Lerp(0.045f, 0.17f, Blend); Wr = FMath::Lerp(0.065f, 0.100f, Blend);
 				Wc = FMath::Lerp(0.29f, 0.12f, Blend); Wb = FMath::Lerp(0.0020f, 0.0030f, Blend);
-				Mod = (1.f - 0.55f * SS(5.f, 45.f, Clr)) * (0.48f + 0.92f * Gate) * (1.f + 1.10f * Hf);
+				Mod = (1.f - 0.55f * SS(5.f, 45.f, Clr)) * (0.48f + 0.92f * GetGate()) * (1.f + 1.10f * Hf);
 			}
 			// ── 洼地底生物群（远离路带，D≥200cm）：密集植物 + 碎石沿凹陷地形形状分布，Mod = Hf × (0.45+0.80×Gate) ──
 			else if (D >= 200.f)
 			{
 				// hollow-floor biome away from the ribbon: dense plants + gravel following the concave ground shape
 				Wg = 0.30f; Wp = 0.20f; Wr = 0.115f; Wc = 0.14f; Wb = 0.0035f;
-				Mod = Hf * (0.45f + 0.80f * Gate);
-			}
-			// ── P26 沙坡（坡度 0.035..0.40 且噪声达标）：物件极少——只留稀疏草簇和少量碎石（Mod 仅 0.085），沙丘保持开阔 ──
-			else if (S >= 0.035f && S <= 0.40f && PatchS >= 0.42f)
-			{
-				// P26: sand slopes carry far fewer objects (only sparse grass tufts + a few pebbles; dunes stay open sand)
-				KindScale = 1.0f;
-				Wg = 0.24f; Wp = 0.012f; Wr = 0.045f;
-				Mod = FMath::Clamp((PatchS - 0.42f) / 0.58f, 0.f, 1.f) * 0.085f;
+				Mod = Hf * (0.45f + 0.80f * GetGate());
 			}
 			else
 			{
-				// open desert plain: scattered small rocks / dry scrub / gravel, still far sparser than the corridor
-				// ── 开阔沙漠平原：零散小石 / 干灌木 / 碎石，仍远稀于路廊 ──
-				Wg = 0.10f; Wp = 0.035f; Wr = 0.09f; Wc = 0.06f; Wb = 0.002f; Mod = 0.22f;
+				// P26 sand slope (needs PatchS >= 0.42) vs open desert plain (no clump noise at all)
+				// ── P26 沙坡（需 PatchS≥0.42）与开阔沙漠平原（不需要成簇噪声）──
+				const float PatchS = (S >= 0.035f && S <= 0.40f) ? GetPatchS() : 0.f;
+				if (PatchS >= 0.42f)
+				{
+					// P26: sand slopes carry far fewer objects (only sparse grass tufts + a few pebbles; dunes stay open sand)
+					KindScale = 1.0f;
+					Wg = 0.24f; Wp = 0.012f; Wr = 0.045f;
+					Mod = FMath::Clamp((PatchS - 0.42f) / 0.58f, 0.f, 1.f) * 0.085f;
+				}
+				else
+				{
+					// open desert plain: scattered small rocks / dry scrub / gravel, still far sparser than the corridor
+					// ── 开阔沙漠平原：零散小石 / 干灌木 / 碎石，仍远稀于路廊 ──
+					Wg = 0.10f; Wp = 0.035f; Wr = 0.09f; Wc = 0.06f; Wb = 0.002f; Mod = 0.22f;
+				}
 			}
 			// P28 (user: "盐碱地带禁止出现植物，物件稀疏摆放，盐碱地带边缘逐渐过渡"): inside the sabkha crust grass / plants
 // / plant clutter are banned (faded out over the first 10-45 % of the salt weight = the 125..195 m edge band of the
@@ -1156,32 +1211,43 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			const float WSum = Wg + Wp + Wr + Wc + Wb;
 			// ── 候选接受概率 PBase = min(0.94, 权重和 × 密度修正 × 类型缩放 × 全局密度倍率) ──
 			const float PBase = FMath::Min(0.94f, WSum * Mod * KindScale * DensityMul);
-			// ── 接受判定：追加模式只收 [PBase×0.27, PBase) 补集带；普通模式收 R1 < PBase×TierScale（L0=1.0，L1=0.27）──
-			if (bAppend) { if (R1 < PBase * R1Lo || R1 >= PBase) continue; }
-			else if (R1 >= PBase * TierScale) continue;
-
+			// P55 (pop-in): decide the KIND before the acceptance gate (draw-free — only compares R2 × WSum against the
+			// weights).  L1 keeps 100 % of the individually readable objects (0 grass? no: 1 = plant, 2 = rock pool,
+			// 4 = boulders) and thins only the ground-level smalls (0 = grass, 3 = clutter) to 27 %.  An L1 -> L0
+			// upgrade therefore appends grass + clutter only: no shrub, rock or boulder ever materialises mid-view at
+			// the L0 radius; the append is just extra ground cover 180 m+ ahead.
+			// ── P55（pop-in）：先用 R2 判定类型（不消耗随机数，只做比较）再接受判定。L1 对“显眼物件”（1 植物 / 2 岩石池 / 4 巨石）
+			//    保留 100%，只对小件（0 草 / 3 杂物）抽稀到 27%；于是 L1→L0 升级只追加贴地小草与杂物，灌木/岩石/巨石不会在
+			//    L0 半径（视野中段）突然冒出来 ──
 			const float K = R2 * WSum;
+			const int32 KindSel = (K < Wg) ? 0 : (K < Wg + Wp) ? 1 : (K < Wg + Wp + Wr) ? 2 : (K < Wg + Wp + Wr + Wc) ? 3 : 4;
+			const bool bProminent = (KindSel == 1 || KindSel == 2 || KindSel == 4);
+			const float Thr = (Tier == TierNearL0 && !bAppend) ? 1.f : (bProminent ? 1.f : GTierScaleL1);
+			// ── 接受判定：追加模式只收小件的补集带 [PBase×0.27, PBase)；L1 收 R1 < PBase×Thr（显眼物件 1.0、小件 0.27）；L0 收 R1 < PBase ──
+			if (bAppend) { if (R1 < PBase * Thr || R1 >= PBase) continue; }
+			else if (R1 >= PBase * Thr) continue;
+
 			int32 DefId = -1;
 			float MinClr = 3.0f, ExtraSlope = 0.f, SlopeCap = 0.66f;
-			if (K < Wg)
+			if (KindSel == 0)
 			{
 				if (SelGrass.Num() == 0) continue;
-				// ── 类型判定：按 K=R2×权重和 落入草/植物/岩石/杂物/巨石（草再 50% 概率丢弃=密度减半，L0/L1 流一致仍保持嵌套）；各类型给最小净空 MinClr、额外坡容差 ExtraSlope、坡度上限 SlopeCap ──
+				// ── 类型判定（同上，按预判的 KindSel 分支）：草再 50% 概率丢弃=密度减半（L0/L1 流一致仍保持嵌套）；各类型给最小净空 MinClr、额外坡容差 ExtraSlope、坡度上限 SlopeCap ──
 				if (CR.FRand() >= 0.5f) continue; // P26: grass density halved (identical stream for L0 / L1 -> still nested)
 				DefId = PickFrom(SelGrass, CR); MinClr = 3.0f; ExtraSlope = 46.f; SlopeCap = 0.62f;
 			}
-			else if (K < Wg + Wp)
+			else if (KindSel == 1)
 			{
 				if (SelPlant.Num() == 0) continue;
 				// ── 植物：净空 3.6m、坡度上限 0.55；岩石 3.0m/0.66；杂物 2.8m/0.70；巨石 3.8m/0.50 ──
 				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; ExtraSlope = 0.f; SlopeCap = 0.55f;
 			}
-			else if (K < Wg + Wp + Wr)
+			else if (KindSel == 2)
 			{
 				if (SelRock.Num() == 0) continue;
 				DefId = PickFrom(SelRock, CR); MinClr = 3.0f; ExtraSlope = 0.f; SlopeCap = 0.66f;
 			}
-			else if (K < Wg + Wp + Wr + Wc)
+			else if (KindSel == 3)
 			{
 				if (SelClut.Num() == 0) continue;
 				DefId = PickFrom(SelClut, CR); MinClr = 2.8f; ExtraSlope = 0.f; SlopeCap = 0.70f;
@@ -1439,9 +1505,14 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 
 	// ---- commit to pooled HISM slots + collision registries -----------------------------------------------------
 	// ── 提交到池化 HISM 槽与碰撞/碾压注册表，并累计生成耗时与格子计数 ──
+	const double TPreCommit = FPlatformTime::Seconds();
+	ProfCandSec += (TPreCommit - TProbe) - (ProfPlaceSec - ProfPlaceStart);
 	CommitCell(Map, Cell, Out, bAppend);
-	AccumGenSec += FPlatformTime::Seconds() - T0;
+	const double TEnd = FPlatformTime::Seconds();
+	ProfCommitSec += TEnd - TPreCommit;
+	AccumGenSec += TEnd - T0;
 	++CellsGen;
+	++ProfCells;
 }
 
 // ----------------------------------------------------------------------------
@@ -1600,6 +1671,7 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		}
 	}
 	LiveInstances += AddedTotal;
+	ProfAddedInst += AddedTotal;
 }
 
 // ----------------------------------------------------------------------------
@@ -1704,14 +1776,17 @@ void AFuelSinaiMap::InitScatterStream()
 // 函数：AFuelSinaiMap::UpdateScatterStream
 // 作用：动态散布的每帧驱动（由 AFuelSinaiMap::Tick 调用）。完整步骤见文件头“核心流程”最后一段；要点：
 //   1) 实时重载 ScatterPerAsset.ini；仅当相机在（外扩 200m 的）西奈方块内才流式，否则释放全部并复位 bEverUpdated；
-//   2) 首次/大跳变（>140m）/调参热重载 → bTeleport：清空全部格子、下一帧同步生成；
+//   2) 首次/大跳变（>140m）/调参热重载 → bTeleport：清空全部格子，并在同一帧同步重建整个可见气泡（P55）；
 //   3) 速度感知：平滑焦点速度（上限 90m/s）→ 放大 EffNearL0/EffNearLoad(+0..180m)/EffFarLoad(+0..900m) 等有效半径，
 //      远层用 FarFocus = 焦点 + 速度×2.5s 作为前瞻焦点（300km/h 时约 208m 前）；
 //   4) 按保留半径（带滞后）卸载过期的近层/远层格；传送时全部释放；
 //   5) 收集需生成/升级的格子（近层：缺失→按最近距离定 L0/L1；已有 L1 且距离≤EffNearL0 → 升级 L0；远层：缺失）
 //      按距离升序排序；
-//   6) 生成：ForceR 同帧保证半径内（传送：max(15m 同步半径, EffNearL0)；否则 clamp(5.5m+0.5×速度, ≤140m)）的格子立即生成，
-//      每帧最多 3 个同步格防卡顿；其余在 BudgetMs 时间预算内逐格生成（GenOne：L1→L0 走就地追加，其余重建/新建）；
+//   6) 生成（P55）：传送/首次同步帧内把整个可见气泡生成完（先近层 EffNearLoad 内全部格、再远层 EffFarLoad 内全部格，
+//      各按距离由近到远；墙钟上限：本局首次 0.60s、其余传送 0.25s），之后 GCatchUpFrames 帧预算 ×2 追赶外圈；
+//      非传送帧：ForceR = clamp(5.5m+0.5×速度, ≤140m) 内同帧生成（每帧最多 3 个同步格防卡顿），其余在 BudgetMs 预算内
+//      逐格生成（GenOne：L1→L0 走就地追加，其余重建/新建）；P55 起 L1 保留 100% 显眼物件（植物/岩石池/巨石），
+//      L1→L0 升级只追加草与杂物；
 //   7) 统计日志：传送或每 2s 打印一次 [FR-SCATTER] P24 stream 统计（格数、L0/L1、活实例、HISM 槽、碾压/碰撞数、生成/释放、
 //      平均单格耗时、跳变距离、预算、密度、槽创建与 AddInstances 累计耗时）。
 // ----------------------------------------------------------------------------
@@ -1751,7 +1826,7 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		{
 			const FVector Inst((Focus.X - S.LastFocus.X) / Dt, (Focus.Y - S.LastFocus.Y) / Dt, 0.f);
 			// ── P26 速度感知：相机速度指数平滑（上限 90m/s），传送时清零 ──
-			S.FocusVel = FMath::Lerp(S.FocusVel, Inst.GetClampedToMaxSize(9000.f), FMath::Clamp(Dt * 6.f, 0.f, 1.f));
+			S.FocusVel = FMath::Lerp(S.FocusVel, Inst.GetClampedToMaxSize(GMaxSpeedCm), FMath::Clamp(Dt * 6.f, 0.f, 1.f));
 		}
 	}
 	const float Spd = S.FocusVel.Size2D();
@@ -1845,7 +1920,7 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		Need.Sort([](const FNeed& A, const FNeed& B) { return A.Dist < B.Dist; });
 	}
 
-	// ---- 3) generate: after a teleport the near sync ring is generated immediately, the rest runs on budget ---
+	// ---- 3) generate ------------------------------------------------------------------------------------------
 	// ── GenOne：生成一个需求格——已有 L1 近格升级 L0 → GenerateCell(bAppend=true)；其他已有格先 ReleaseCell 再重建；缺失格新建条目后生成；累计 Generated ──
 	auto GenOne = [&](const FNeed& N)
 	{
@@ -1858,6 +1933,10 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 			// ── P28：L1→L0 就地追加缺失候选（旧逻辑会先清空槽再重建，正是物件在车前突然出现的原因）──
 			if (N.bNear && Old->Tier == TierNearL1 && N.Tier == TierNearL0)
 			{
+				// P55 diagnostics: remember where L1 -> L0 upgrades happen (distance to camera when the fill-in is appended)
+				S.UpgradesSinceLog++;
+				S.UpMinDistCm = FMath::Min(S.UpMinDistCm, N.Dist);
+				S.UpMaxDistCm = FMath::Max(S.UpMaxDistCm, N.Dist);
 				S.GenerateCell(this, *Old, N.CX, N.CY, true, TierNearL0, true);
 			}
 			else
@@ -1873,23 +1952,57 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		}
 		++Generated;
 	};
-	// P26: view guarantee — every cell inside the guaranteed view radius (5.5 m + 0.5 x speed, up to 140 m; near
-	// cells up to 120 m on a teleport) is generated in the same frame, so nothing pops in ahead of the camera.
-	// The outer ring (preload) then runs on the per-frame budget.
-	// ── P26 视野保证半径 ForceR：传送时 max(15m, EffNearL0)；平时 5.5m + 0.5×速度（夹 ≤140m）──
-	const float ForceR = bTeleport ? FMath::Max(GSyncRadiusCm, S.EffNearL0) : FMath::Clamp(5500.f + Spd * 0.50f, 5500.f, 14000.f);
+	// P55 (user: "继续修复视野内物件突然出现的问题"): teleport / first sync rebuilds the WHOLE visible bubble in this
+	// single frame.  The old code only force-generated a 150 m ring (at most 3 cells per frame) and left everything
+	// else to the 4 ms budget (0.5-1 cell per frame at 4-8 ms per cell) — after a race start / teleport the near
+	// layer took 5-10 s to appear, cluster after cluster popping in inside the view.  Now every missing near cell
+	// inside EffNearLoad and every missing far cell inside EffFarLoad is generated here (near first, then far,
+	// nearest first), bounded by a wall-clock cap; the first sync of a session gets a longer cap because the HISM
+	// slot pool is still cold.  Any remainder is caught up over the next GCatchUpFrames frames with a doubled budget.
+	// ── P55 传送/首次同步：在这一帧把整个可见气泡生成完（先近层全部、再远层全部，均按距离由近到远），用墙钟上限兜底；
+	//    本局首次同步（HISM 槽池还是空的）上限放宽到 0.60s，其余传送 0.25s；没同步完的由后续 GCatchUpFrames 帧以 ×2 预算追赶 ──
 	int32 FirstBudget = 0;
-	int32 SyncGen = 0;
-	for (; FirstBudget < Need.Num(); ++FirstBudget)
+	if (bTeleport)
 	{
-		if (Need[FirstBudget].Dist > ForceR) break;
-		// ── 每帧最多 3 个同帧同步格（防卡顿），其余在下面的时间预算内完成 ──
-		if (SyncGen >= 3) break; // at most 3 synchronous cells per frame (hitch guard); the rest finishes on budget below
-		GenOne(Need[FirstBudget]);
-		++SyncGen;
+		const double SyncT0 = FPlatformTime::Seconds();
+		const double SyncCap = (S.CellsGen == 0) ? (double)GFirstSyncSec : (double)GTeleportSyncSec;
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const bool bNearPass = (Pass == 0);
+			for (int32 I = 0; I < Need.Num(); ++I)
+			{
+				if (Need[I].bNear != bNearPass) continue;
+				GenOne(Need[I]);
+				if (FPlatformTime::Seconds() - SyncT0 >= SyncCap) break;
+			}
+			if (FPlatformTime::Seconds() - SyncT0 >= SyncCap) break;
+		}
+		S.CatchUpFrames = GCatchUpFrames;
+		FirstBudget = Need.Num();
 	}
-	// ── 时间预算：从帧起点累计到 BudgetMs 后停止生成，余下留到后续帧 ──
-	const double BudgetSec = (double)S.BudgetMs * 0.001;
+	else
+	{
+		// P26: view guarantee — every cell inside the guaranteed view radius (5.5 m + 0.5 x speed, up to 140 m) is
+		// generated in the same frame (max 3 cells — hitch guard), so nothing pops in right ahead of the camera.
+		// The outer ring (preload) then runs on the per-frame budget.
+		// ── P26 视野保证半径 ForceR：5.5m + 0.5×速度（夹 ≤140m）；每帧最多 3 个同步格（防卡顿），其余在时间预算内完成 ──
+		const float ForceR = FMath::Clamp(5500.f + Spd * 0.50f, 5500.f, 14000.f);
+		int32 SyncGen = 0;
+		for (; FirstBudget < Need.Num(); ++FirstBudget)
+		{
+			if (Need[FirstBudget].Dist > ForceR) break;
+			if (SyncGen >= 3) break; // at most 3 synchronous cells per frame (hitch guard); the rest finishes on budget below
+			GenOne(Need[FirstBudget]);
+			++SyncGen;
+		}
+	}
+	// ── 时间预算：从帧起点累计到 BudgetMs 后停止生成，余下留到后续帧（传送后的追赶帧预算 ×2）──
+	double BudgetSec = (double)S.BudgetMs * 0.001;
+	if (!bTeleport && S.CatchUpFrames > 0)
+	{
+		--S.CatchUpFrames;
+		BudgetSec *= 2.0;
+	}
 	for (int32 I = FirstBudget; I < Need.Num(); ++I)
 	{
 		if (FPlatformTime::Seconds() - TFrame0 >= BudgetSec) break;
@@ -1912,5 +2025,14 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P24 stream: near=%d (L0=%d L1=%d) far=%d liveInst=%d HISM=%d/%d crush=%d dynCol=%d gen=%d thisFrame=%d (incl. %d sync) released=%d avgCell=%.2fms | jump=%.0fm budget=%.1fms density=%.2f | slot=%.1fs/%d add=%.1fs"),
 			NL0 + NL1, NL0, NL1, NFar, S.LiveInstances, SlotsUsed, S.Slots.Num(), Host->GetCrushableCount(), Host->GetColliderCount(), S.CellsGen, Generated, bTeleport ? Generated : 0, Released, AvgMs, JumpCm * 0.01f, S.BudgetMs, S.DensityMul,
 			S.AccumSlotSec, S.NumNewSlots, S.AccumAddSec);
+		// ── P55 诊断行：单格生成耗时分项（探测/候选/Place/提交，ms 每格）、每格实例数、本段 L1→L0 升级次数与距相机距离 ──
+		const double PC = (double)FMath::Max<int64>(1, S.ProfCells);
+		UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P55 prof: cells=%d probe=%.2f segs=%.0f cand=%.2f place=%.2f (calls=%.0f ok=%.0f) commit=%.2f ms/cell | inst/cell=%.0f | upgrades=%d dist=%.0f..%.0fm"),
+			(int32)S.ProfCells, S.ProfProbeSec * 1000.0 / PC, (double)S.ProfSegs / PC, S.ProfCandSec * 1000.0 / PC, S.ProfPlaceSec * 1000.0 / PC,
+			(double)S.ProfPlaceCalls / PC, (double)S.ProfPlaceOk / PC, S.ProfCommitSec * 1000.0 / PC, (double)S.ProfAddedInst / PC,
+			S.UpgradesSinceLog, S.UpMinDistCm > 1e8f ? 0.f : S.UpMinDistCm * 0.01f, S.UpMaxDistCm * 0.01f);
+		S.ProfProbeSec = S.ProfCandSec = S.ProfPlaceSec = S.ProfCommitSec = 0.0;
+		S.ProfCells = S.ProfSegs = S.ProfPlaceCalls = S.ProfPlaceOk = S.ProfAddedInst = 0;
+		S.UpgradesSinceLog = 0; S.UpMinDistCm = 1e9f; S.UpMaxDistCm = 0.f;
 	}
 }

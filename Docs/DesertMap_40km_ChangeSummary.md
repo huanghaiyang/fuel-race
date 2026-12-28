@@ -1192,3 +1192,33 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 
 - **涉及文件**：`Source/FuelRace/FuelSinaiMap.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p54a.log`，0 error / 0 warning C）；QA 3 轮：`p54a`（改后 11:00 spray 10 张）、`p54photo`（改后 11:00 photo 12 站回归）、`p54perf`（改后 perf）。
+## P55 继续修复视野内物件突然出现（流式散布 pop-in：整气泡同帧同步 + 显眼物件不抽稀 + 绘制距离覆盖）
+
+- **用户需求**：「继续修复视野内物件突然出现的问题」。
+- **诊断（P55-1，带计时的基线 `p55probe` spray 11:00，日志 `[FR-SCATTER] P55 prof` + `P24 stream`）**：
+  - 单格耗时（稳态）：`avgCell≈3.8ms`，分项 probe 0.04 / cand 0.4–2.1 / place 0.02–0.33 / commit 0.2–1.3ms；冷启新建 HISM 槽时 `commit≈5–7.8ms/格`（`slot=1.2s/1385` 即 ≈0.87ms/新槽 × 每格约 6 个新槽）。
+  - ① **传送 / 首次同步后填充慢**：`jump=2597m` 传送后格子数按日志 2→21→39→50→59→60… 爬升，约 6–10 秒才填满近层——旧逻辑传送只强制同步 150m 半径、每帧最多 3 格（`SyncGen>=3`），其余走 4ms 预算（每格 4–8ms → 每帧 0.5–1 格）。
+  - ② **L1 把显眼物件一起抽稀**：L1 对所有类型统一乘 `GTierScaleL1=0.27`，73% 的灌木/岩石/巨石要等 L1→L0 升级才出现。
+  - ③ **L1→L0 升级距离实测 153–161m**（`upgrades=N dist=153..161m`），且升级追加的是整类候选（含显眼物件）→ 视野中段整簇冒出。
+  - ④ **远层裁切线回归**：远层槽 `TierDrawCm=GFarLoad+8000=1.48km`，而 `EffFarLoad` 最大 1400+450m、`FarFocus=Focus+FocusVel×2.5s`（再 +225m）→ 高速时已加载的远层剪影（巨石/棕榈）在 1.48km 裁切线整格弹出（P28 同类 bug）；近层槽 440m 也小于 `EffNearLoad` 最大 418.5m。
+- **实现（P55-2，2 个源文件）**：
+  - `Source/FuelRace/FuelSinaiScatterStream.cpp`：
+    - 常量：`GNearL0` 150→180m；新增 `GMaxSpeedCm=9000`、`GDrawMarginCm=8000`、`GNearDrawCm=GNearLoad+0.65×GMaxSpeed+8m=49850`、`GFarDrawCm=GFarLoad+5×GMaxSpeed+2.5×GMaxSpeed+8m=215500`、`GTeleportSyncSec=0.25`、`GFirstSyncSec=0.60`、`GCatchUpFrames=24`；`TierDrawCm=max(DefCullCm×2, 近 GNearDrawCm / 远 GFarDrawCm)`；删除旧 `GSyncRadiusCm`；`FocusVel` 夹值改用 `GMaxSpeedCm`。
+    - `UpdateScatterStream` 第 3 步：`bTeleport`（首次 / 大跳变 / 调参热重载）不再走 ForceR + 3-sync，而是两遍循环（Pass0 近层 `Need.bNear` 全部、Pass1 远层全部，`Need` 已按距离升序）同帧 `GenOne`，墙钟上限 0.25s（`CellsGen==0` 首次同步 0.60s，槽池尚冷）；同步后置 `S.CatchUpFrames=GCatchUpFrames`，非传送帧预算 ×2 追赶 24 帧；非传送帧保留 `ForceR=clamp(5.5m+0.5×Spd, ≤140m)` + 每帧最多 3 个同步格。
+    - 近层候选循环：`Gate`/`PatchS` 噪声改按需 lambda（路肩/洼地用 Gate、沙坡用 PatchS、平原 0 次，数值与随机流等价）；先用 `R2×WSum` 无抽取判定 `KindSel`（0 草 / 1 植物 / 2 岩石池 / 3 杂物 / 4 巨石）→ `bProminent=(1||2||4)`；`Thr=(L0&&!append)?1:(bProminent?1:GTierScaleL1)`；接受判定 `bAppend ? [PBase×Thr, PBase) : R1 < PBase×Thr`（保持 L1⊆L0 嵌套与随机抽取顺序）。效果：L1 100% 保留植物/岩石/巨石，L1→L0 升级只追加贴地草与杂物。
+    - 诊断保留：`ProfProbeSec/ProfCandSec/ProfPlaceSec/ProfCommitSec`、`ProfCells/ProfSegs/ProfPlaceCalls/ProfPlaceOk/ProfAddedInst`、`UpgradesSinceLog/UpMinDistCm/UpMaxDistCm`，`PlaceImpl(const)+Place(计时包装)`，日志追加 `[FR-SCATTER] P55 prof: ...`。
+  - `Source/FuelRace/FuelSinaiScatter.cpp`：`CreateFHScatterComponent` 把 `RegisterComponent()` 从创建后立即调用挪到所有 `SetXxx/SetMaterial/SetCullDistances/bCastShadowAsTwoSided` 设置完之后。
+- **验证/复核**：
+
+| 项 | 数据/观察 |
+|---|---|
+| 编译 | `build.ps1` Result: Succeeded（`build_p55a.log` 诊断版 / `build_p55b.log` 修复版，0 error / 0 warning C） |
+| 首次同步（spray 11:00 `QA_p55b`） | 首条日志 `near=55 (L0=18 L1=37) far=60 ... thisFrame=115 (incl. 115 sync) released=0`：115 格（近 55+远 60）在一帧内全部生成（`P55 prof cells=115 commit=4.43ms/cell`，受 `GFirstSyncSec=0.60` 兜底） |
+| 传送（`jump=2597m`，spray；photo 10 次传送 `jump=1391..9593m`） | 每次 `thisFrame=139~151` 且 `sync` 等于全部格数（如 `near=54 far=88 ... thisFrame=142 sync=142 rel=153`）：整个可见气泡（近层 EffNearLoad 内 + 远层 EffFarLoad 内）1 帧重建；改前同场景要 6–10s 逐格填充 |
+| L1→L0 升级 | `upgrades=N dist=182..195m`（改前 153–161m），且追加内容仅草/杂物（`GNearL0=180m` + 速度加成 0–27m） |
+| 稳态生成 | `avgCell` 3.8→2.7–3.6ms；实例密度上升：`liveInst` 16k→17–21k，`HISM` 槽 1385→1434，`dynCol` 8275→11955（L1 保留全部显眼物件所致，槽池复用后不再增长） |
+| 性能（11:00 `perf`，`QA_p55b_perf` vs P53/P54 基线） | avg 41.25 → 42.93 ms（24.2 → 23.3 fps），gpu 38.28 → 39.39 ms，cpu 2.95 → 3.54 ms，825 → 802 frames：+1.7ms（+4%），来自远层绘制距离 1.48→2.15km 与实例/碰撞体增多，换 pop-in 修复可接受 |
+| 实拍复核 | `QA_p55b` spray 10 张 vs `QA_p55probe` 并排（`.tmp/ref/p55_ab_sheet.jpg`）：材质/阴影/尘烟正常，中景岩石/灌木更密（L1 100%）；`QA_p55b_photo` 12 站全部正常（`.tmp/ref/p55_photo_sheet.jpg`） |
+
+- **涉及文件**：`Source/FuelRace/FuelSinaiScatterStream.cpp`、`Source/FuelRace/FuelSinaiScatter.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p55a.log` / `build_p55b.log`）；QA：`p55probe`（诊断基线 spray）、`p55b`（改后 spray 10 张）、`p55b_perf`（改后 perf）、`p55b_photo`（改后 photo 12 站）。

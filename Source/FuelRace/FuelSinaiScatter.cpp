@@ -326,14 +326,14 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	UMaterialInterface* FoliageMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!FoliageMaster && !GroundMaster) return nullptr;
 
-	// ── 创建 HISM：注册并挂到 SceneRoot；Movable 以便流式加载时增删实例，不参与物理碰撞（碰撞由流式碰撞槽另建）──
+	// ── 创建 HISM（P55：所有属性先设好、最后一次性 RegisterComponent——旧顺序是“先注册再逐个 SetXxx”，每次 Set 都会标记渲染状态脏，
+	//    实测新建一个槽 ≈0.87ms；流式传送后一次要建几十上百个槽，正是传送后气泡“一格一格冒出来”的主要耗时）──
 	UHierarchicalInstancedStaticMeshComponent* HISM = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None);
 	AddInstanceComponent(HISM);
 	HISM->SetupAttachment(SceneRoot);
-	HISM->RegisterComponent();
-	HISM->SetStaticMesh(SM);
-	// ── 设为可移动，便于动态散布运行时按需增删实例 ──
+	// ── 设为可移动，便于动态散布运行时按需增删实例（必须在注册前设定）──
 	HISM->SetMobility(EComponentMobility::Movable);
+	HISM->SetStaticMesh(SM);
 	// ── 网格本身不要碰撞/重叠事件（碰撞由动态碰撞体槽单独处理），是否投影由 bCastShadow 决定 ──
 	HISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HISM->SetGenerateOverlapEvents(false);
@@ -414,8 +414,9 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	// the sun is back-face culled in the shadow-depth pass and the cast silhouette loses ~half of each clump.
 	if (bCastShadow && bAnyFoliageSlot) HISM->bCastShadowAsTwoSided = true;
 
-	// ── 视锥簇裁剪 + 组件最大绘制距离（cm），登记到 SinaiISMs ──
+	// ── 视锥簇裁剪 + 组件最大绘制距离（cm），全部设完后一次性注册（见函数头 P55 说明）──
 	HISM->SetCullDistances(0, FMath::RoundToInt(CullCm)); // view-frustum cluster culling + max draw distance
+	HISM->RegisterComponent();
 	SinaiISMs.Add(HISM);
 	return HISM;
 }
