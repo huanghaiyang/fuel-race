@@ -1407,3 +1407,21 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `spray`（`QA_p61_spray` 10 张）：追尾视角可见车尾仍透出车体，尾尘密度比 P59 基线更薄。
   - `photo`（`QA_p61_photo` 8 张）：日志 `r.Nanite=1 maxPixelsPerEdge=1.25 base=3`（photo 模式默认 Ultra 档），各赛段渲染正常无破面。
 - **涉及文件**：`Source\FuelRace\FuelHudInternal.h`、`FuelVehiclePhysics.cpp`、`FuelGraphics.cpp`、`FuelWorldParticles.cpp`、`FuelWorldWheelSpray.cpp`、`Docs\DesertMap_40km_ChangeSummary.md`。
+
+## P62 全游戏音频重做（46 个新素材 + FuelAudio 全局混音 + 车辆/环境/赛事 UI 全套 + 音量选项）
+
+- **资产**（`ArtSource/Audio/build_audio_p62.py` → `RawAssets/Audio/*.wav` 48kHz/16-bit → `Tools/import_audio.py` 导入 `/Game/FuelRace/Audio`，来源/许可见 `Docs/Audio_Credits_P62.md`）：
+  - 28 个 `text_to_audio_plus` 生成素材（4 层引擎 + 起动机 + 氮气/换挡/排气回火 + 4 路面轮胎 + 侧滑 + 飞溅 + 落地/悬挂 + 重/轻撞/道具/碾压 + 风 + 沙漠风/沙暴/雨/龙卷风 + 近/远雷），循环素材裁首尾 + 等功率交叉淡化（引擎 0.8s、环境 1.5s），统一响度/软限幅；
+  - 1 个 OpenGameArt CC0 真实引擎录音（domasx2 "Racing car engine sound loops" loop_1_0.wav）做 `SFX_Engine_Grit` 燃烧颗粒层；
+  - 17 个 numpy 合成 UI/赛事提示音（倒计时蜂鸣/GO、检查点双音、完赛号角、逆行警报、奖励/新纪录/氮气拾取/燃料缓存、移动/滑杆/确认/返回/阻挡/开页/购买）。
+- **`Source/FuelRace/FuelAudio.h/.cpp`（新）**：弱引用缓存 `Get(Name)`；全局 `SetMix(Master, Sfx)` / `SfxGain()`；`Play2D`、`PlayAt`（临时线性衰减）、`DriveLoop`（循环组件按名称切换 Sound、自动乘全局增益与变调）。`AFuelGameMode::PlayUISound` 改为委托 `FuelAudio::Play2D`。
+- **车辆音频（`FuelVehicle.*`、`FuelVehiclePresentation.cpp`、`FuelVehiclePhysics.cpp`）**：
+  - 9 个循环组件（怠速/低/中/高引擎层 + Grit + 风 + 氮气 + 轮胎 + 侧滑），仅玩家车出声；引擎按 `EngineRPM` 在锚点 0.16/0.40/0.64/0.90 交叉淡化并各层变调，换挡期间压音包络 0.55；Grit 低转更重、随油门变化；风噪速度平方 + 腾空加量；氮气起爆 `SFX_BoostStart`；展厅只留怠速。
+  - 轮胎路面 0.22s 采样：西奈按 `IsSinaiEvent + SinaiNearest + 路面半宽` 分类（K0 柏油高速/5 盐盘→Road；1/4/7→Sand；3/8→Gravel；K2/6 路外→Rock），主世界按雪/赛道/岩石/沙，切换时 0.16s 音量凹口；侧滑循环由横向打滑+轮滑×硬路面权重驱动；飞溅一次性音按沙/砾石面油门打滑随机触发（0.16..0.42s 冷却）。
+  - 瞬态：升/降挡 `SFX_GearShift`（上升沿检测 `GearShiftT`）、升挡/松油 50–55% 概率 `SFX_Exhaust_Pop`；静态碰撞 >1.2m/s 轻/重撞（>5.5m/s 重撞，0.16s 冷却）、道具撞飞 `SFX_Prop_Hit`、碾压 `SFX_Crush`、片岩 `SFX_Suspension`、滞空>0.25s 落地 `SFX_Landing`、车对车碰撞（仅涉及玩家）轻/重撞。
+- **环境/天气音频（`FuelWorld.cpp`、`FuelWorld.h`、`FuelWorldAtmosphere.cpp`、`FuelSandstorm.h`）**：SceneRoot 上 4 个循环组件（`AMB_Desert_Wind / AMB_Sandstorm / AMB_Rain / AMB_Tornado`）+ `UpdateAmbientAudio(Dt)`（Tick 中 `UpdateRainFX` 之后调用）：风底噪随 `CurWindStrength`/玩家车速/天气调音量与音高；沙暴按 `Sandstorm->GetStormAlpha()`；雨按 `RainAmount`；龙卷风经新访问器 `GetEngineActor()` 取位置/生产模式/`GetTornadoGrow()`，12m..110m 距离平方衰减 × 生长系数；闪电改为 `QueueThunder()` 排队近雷（38%，延迟 0.15–0.45s）/远雷（62%，SFX_Thunder_Far，延迟 0.9–2.4s）随机音量。
+- **赛事/UI**：倒计时 `SFX_Countdown_Beep`、GO `SFX_Countdown_Go`、完赛 `SFX_Finish` + 新纪录 `SFX_NewBest`/奖牌 `SFX_Reward`、燃料缓存 `SFX_FuelPickup`、冲刺结算新纪录叠播、逆行 0.35s 后每 1.5s `SFX_WrongWay`（`WrongWaySfxTimer`）、升级购买 `SFX_UIPurchase`、打开选项页 `SFX_UIOpen`、选项滑杆 `SFX_UISlider`、调节越界 `SFX_UIBump`。
+- **音量选项**：`UFuelSaveGame` 新增 `MasterVolume/SfxVolume`（默认 0.85）；`FFuelGraphics` 新增 `RowMasterVolume`/`RowSfxVolume`（位于 AI DIFFICULTY 之后、RESET 之前，步进 10%，显示百分比 + 能量条，调整时只 `FuelAudio::SetMix` + 存档，不重建图形/不弹画质横幅）；`FFuelGraphics::EnsureValid` 夹取 0..1、`Apply` 同步混音；选项总数 18→20（12 行滚动窗口自动适配）。
+- **验证**：`build.ps1` 首轮 2 处编译错误（`FuelWorld.cpp` 缺 `FuelSandbox.h`、`FuelVehiclePresentation.cpp` 局部 `Layers` 遮挡成员）修复后 `Result: Succeeded`；`unreal-editor -ExecutePythonScript=Tools/import_audio.py` 导入 46/46 且循环标记正确；`qa_zen -Mode 5`（`QA_p62_ui` 7 张）与 `-Mode 6 -StartWeather=2`（`QA_p62_drive` 7 张，含真实车对车碰撞/PlayerHit 9.0m/s 路径）日志无任何音频资产缺失/循环告警/异常，`LogAudioMixer` 48kHz 正常初始化。
+- **说明**：AI 车仍静音（沿用原设计，仅玩家车发声）；无背景音乐（`MusicVolume` 字段保留未用）；旧 10 个素材名全部被新素材覆盖、旧文件未删除；未改任何模型资产。
+- **涉及文件**：`Source/FuelRace/FuelAudio.h/.cpp`（新）、`FuelVehicle.h/.cpp`、`FuelVehiclePresentation.cpp`、`FuelVehiclePhysics.cpp`、`FuelWorld.h/.cpp`、`FuelWorldAtmosphere.cpp`、`FuelSandstorm.h`、`FuelGameMode.h/.cpp`、`FuelGameModeRace.cpp`、`FuelGameModeMenu.cpp`、`FuelGameModeGarage.cpp`、`FuelGraphics.h/.cpp`、`FuelGraphicsText.cpp`、`FuelSaveGame.h`、`ArtSource/Audio/build_audio_p62.py`（新）、`Tools/import_audio.py`（新）、`Tools/import_assets.py`、`RawAssets/Audio/*.wav`、`Content/FuelRace/Audio/*.uasset`、`Docs/Audio_Credits_P62.md`（新）、`Docs/DesertMap_40km_ChangeSummary.md`。

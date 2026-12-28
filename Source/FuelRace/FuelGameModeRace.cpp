@@ -42,6 +42,7 @@
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
+#include "FuelAudio.h"
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -593,6 +594,9 @@ void AFuelGameMode::FinishRaceForPlayer()
 		Player->SetShowroomMode(true, false);
 	}
 	PlayUISound(TEXT("SFX_Finish"), 0.95f);
+	// P62：完赛叠加反馈——新纪录叠播 NewBest 提示音，否则有奖牌时叠播 Reward 奖励音
+	if (bLastNewBest) PlayUISound(TEXT("SFX_NewBest"), 0.55f);
+	else if (LastResultMedal > 0) PlayUISound(TEXT("SFX_Reward"), 0.5f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RESULT event=%d time=%.2f place=%d medal=%d reward=%.0f newBest=%d"), SelectedEvent, LastResultTime, LastResultPlace, LastResultMedal, LastResultReward, bLastNewBest ? 1 : 0);
 }
 
@@ -674,6 +678,12 @@ void AFuelGameMode::UpdateRace(float Dt)
 			CarContactCooldown = 0.35f;
 			if (World) World->SpawnBurst(FVector((PA.X + PB.X) * 0.5f, (PA.Y + PB.Y) * 0.5f, (PA.Z + PB.Z) * 0.5f + 55.f), 6, 0.7f);
 			if (Player && (A == Player || B == Player) && RelSpeed > 3.f) Player->AddDamage(FMath::Clamp(RelSpeed * 0.006f, 0.01f, 0.12f));
+			// P62：车对车碰撞音（仅涉及玩家时；>6m/s 重撞，其余轻撞）
+			if (Player && (A == Player || B == Player))
+			{
+				const TCHAR* Snd = RelSpeed > 6.f ? TEXT("SFX_Collision_Heavy") : TEXT("SFX_Collision_Light");
+				FuelAudio::Play2D(GetWorld(), Snd, FMath::Clamp(0.35f + RelSpeed * 0.06f, 0.35f, 0.9f), 1.0f, 0.08f);
+			}
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s overlap=%.0fcm -> %.0fcm"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed, MinD - Dist0, FMath::Max(0.f, MinD - (Dist0 + 2.f * Pen)));
 		}
 		}
@@ -684,6 +694,20 @@ void AFuelGameMode::UpdateRace(float Dt)
 	{
 		// ── 逆行计时：用于 HUD 警示闪烁强度 ──
 		WrongWayTime = Player->bWrongWay ? WrongWayTime + Dt : 0.f;
+		// ── P62 逆行语音警示：逆行持续 0.35s 后每 1.5s 播一次双低音警报，恢复正常立刻清计时 ──
+		if (Player->bWrongWay && WrongWayTime > 0.35f)
+		{
+			WrongWaySfxTimer -= Dt;
+			if (WrongWaySfxTimer <= 0.f)
+			{
+				WrongWaySfxTimer = 1.5f;
+				PlayUISound(TEXT("SFX_WrongWay"), 0.8f);
+			}
+		}
+		else
+		{
+			WrongWaySfxTimer = 0.f;
+		}
 	}
 }
 
@@ -709,6 +733,7 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 			SaveProfile();
 			ShowBanner(FFuelLoc::T(TEXT("SPRINT COMPLETE")), FFuelLoc::Tf(TEXT("%d CACHES  //  BEST %d%s"), Gained, Save->FreeRideSprintBest, bNewBest ? TEXT("  //  NEW BEST") : TEXT("")), 2.8f, FLinearColor(1.f, 0.45f, 0.08f));
 			PlayUISound(TEXT("SFX_Finish"), 0.85f);
+			if (bNewBest) PlayUISound(TEXT("SFX_NewBest"), 0.6f);
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPRINT finished: %d caches (best %d)"), Gained, Save->FreeRideSprintBest);
 		}
 	}
@@ -729,7 +754,7 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 			Save->Credits += 250;
 			SaveProfile();
 			World->SpawnBurst(Caches[i], 22, 1.4f);
-			PlayUISound(TEXT("SFX_Checkpoint"), 0.85f);
+			PlayUISound(TEXT("SFX_FuelPickup"), 0.9f);
 			FString Sub = FFuelLoc::Tf(TEXT("+250 CREDITS  //  CACHE %d / 12"), FreeRideCaches);
 			if (FreeRideCaches >= Caches.Num() && Caches.Num() > 0) Sub = FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE"));
 			ShowBanner(FFuelLoc::T(TEXT("FUEL CACHE SECURED")), Sub, 2.3f, FLinearColor(1.f, 0.38f, 0.04f));
@@ -783,7 +808,8 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 			if (NewInt != LastCountdownBeep && NewInt > 0)
 			{
 				LastCountdownBeep = NewInt;
-				PlayUISound(TEXT("SFX_UIBump"), 0.85f);
+				// P62：倒计时使用专用蜂鸣（现代赛车起跑节奏），与旧 UI 碰撞音分开
+				PlayUISound(TEXT("SFX_Countdown_Beep"), 0.9f);
 			}
 			CountdownInt = NewInt;
 			// ── 倒计时结束：进入比赛流程（Flow=Racing），开放所有车辆控制，弹 GO! 横幅 ──
@@ -797,7 +823,8 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				Player->SetControlsEnabled(true);
 				for (AFuelVehicle* AI : AIVehicles) { if (AI) AI->SetControlsEnabled(true); }
 				ShowBanner(FFuelLoc::T(TEXT("GO!")), FFuelLoc::T(Def.Subtitle), 1.05f, Def.Accent);
-				PlayUISound(TEXT("SFX_Finish"), 0.9f);
+				// P62：GO 使用高八度长音 + 上扫呼啸（不再复用完赛号角）
+				PlayUISound(TEXT("SFX_Countdown_Go"), 0.95f);
 			}
 		}
 	}

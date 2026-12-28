@@ -106,6 +106,9 @@ public:
 	UPROPERTY() TArray<int32> Upgrades;        // 3 vehicles x 3 parts (engine / tyres / nitro), level 0..3
 	UPROPERTY() int32 FreeRideSprintBest = 0;  // most caches secured in a single 90 s free-ride sprint
 	UPROPERTY() float MusicVolume = 0.8f;
+	// ── P62 音频选项：主音量 / 音效音量（0..1，默认 85%），由 FFuelGraphics::Apply 写入 FuelAudio::SetMix 实时生效 ──
+	UPROPERTY() float MasterVolume = 0.85f;
+	UPROPERTY() float SfxVolume = 0.85f;
 
 	// ----- P16: garage tuning, modular part packs and pre-event environment setup -----
 	// Normalised tuning sliders: 3 vehicles x FuelTune::NumSliders entries, 0.5 = stock centre.

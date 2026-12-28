@@ -136,6 +136,8 @@ public:
 	float RaceTime = 0.f;
 	float GoFlash = 0.f;
 	float WrongWayTime = 0.f;
+	// ── P62 逆行警报音冷却计时（秒）：<=0 时播一次 SFX_WrongWay 并重置为 1.5s ──
+	float WrongWaySfxTimer = 0.f;
 	int32 FreeRideCaches = 0;
 	int32 FreeRideWeatherIdx = 0;
 	// P44 领航系统运行时状态（玩家沿路线的进度/游标/横向偏移）：HUD 绘制领航面板时每帧推进（见 FuelCopilot.h）

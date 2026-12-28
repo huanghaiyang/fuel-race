@@ -53,6 +53,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
+#include "FuelAudio.h"
 #include "Misc/Paths.h"
 #include "Misc/Parse.h"
 #include "Misc/CommandLine.h"
@@ -129,21 +130,25 @@ AFuelVehicle::AFuelVehicle()
 	HeadlightR->SetCastShadows(false);
 
 	// ── 引擎/风噪/氮气音频组件：挂 RootScene、不自动激活、不做空间化（车内 2D 音效）──
-	EngineAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudio"));
-	EngineAudio->SetupAttachment(RootScene);
-	EngineAudio->bAutoActivate = false;
-	EngineAudio->bAllowSpatialization = false;
-	EngineAudio->bIsUISound = false;
-
-	WindAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("WindAudio"));
-	WindAudio->SetupAttachment(RootScene);
-	WindAudio->bAutoActivate = false;
-	WindAudio->bAllowSpatialization = false;
-
-	BoostAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("BoostAudio"));
-	BoostAudio->SetupAttachment(RootScene);
-	BoostAudio->bAutoActivate = false;
-	BoostAudio->bAllowSpatialization = false;
+	// P62：引擎怠速层沿用 EngineAudio，新增低/中/高转速层、真实燃烧颗粒层、轮胎路面层、侧滑层（共 9 个循环组件）
+	auto MakeAudioComp = [this](const TCHAR* CompName) -> UAudioComponent*
+	{
+		UAudioComponent* C = CreateDefaultSubobject<UAudioComponent>(CompName);
+		C->SetupAttachment(RootScene);
+		C->bAutoActivate = false;
+		C->bAllowSpatialization = false;
+		C->bIsUISound = false;
+		return C;
+	};
+	EngineAudio = MakeAudioComp(TEXT("EngineAudio"));
+	EngineLowAudio = MakeAudioComp(TEXT("EngineLowAudio"));
+	EngineMidAudio = MakeAudioComp(TEXT("EngineMidAudio"));
+	EngineHighAudio = MakeAudioComp(TEXT("EngineHighAudio"));
+	EngineGritAudio = MakeAudioComp(TEXT("EngineGritAudio"));
+	WindAudio = MakeAudioComp(TEXT("WindAudio"));
+	BoostAudio = MakeAudioComp(TEXT("BoostAudio"));
+	TireAudio = MakeAudioComp(TEXT("TireAudio"));
+	SkidAudio = MakeAudioComp(TEXT("SkidAudio"));
 }
 
 // 函数：GetSpec —— 按当前 VehicleType 返回 FFuelVehicles 规格表项（质量、引擎、极速、轴距/轮距、悬挂、轮胎、涂装颜色等）──
@@ -217,15 +222,29 @@ void AFuelVehicle::ApplyVehicleQuality()
 	if (HeadlightR) { HeadlightR->SetCastShadows(bLampShadow); }
 }
 
-// 函数：AFuelVehicle::SetupAudio —— 加载引擎/风噪/氮气三个音效资产并绑定到音频组件（资产缺失则留空但不报错），置 bAudioReady ──
+// 函数：AFuelVehicle::SetupAudio —— P62：通过 FuelAudio 弱缓存加载全部车辆循环音（4 层引擎 + 燃烧颗粒 + 风 + 氮气 + 初始沙地轮胎 + 侧滑）──
 void AFuelVehicle::SetupAudio()
 {
-	USoundBase* Eng = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Engine.SFX_Engine"));
-	USoundBase* Wnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Wind.SFX_Wind"));
-	USoundBase* Bst = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Boost.SFX_Boost"));
-	if (Eng) { EngineAudio->SetSound(Eng); }
-	if (Wnd) { WindAudio->SetSound(Wnd); }
-	if (Bst) { BoostAudio->SetSound(Bst); }
+	auto Bind = [this](UAudioComponent* C, const TCHAR* Name)
+	{
+		if (!C) return;
+		if (USoundBase* S = FuelAudio::Get(Name)) C->SetSound(S);
+	};
+	Bind(EngineAudio, TEXT("SFX_Engine_Idle"));
+	Bind(EngineLowAudio, TEXT("SFX_Engine_Low"));
+	Bind(EngineMidAudio, TEXT("SFX_Engine_Mid"));
+	Bind(EngineHighAudio, TEXT("SFX_Engine_High"));
+	Bind(EngineGritAudio, TEXT("SFX_Engine_Grit"));
+	Bind(WindAudio, TEXT("SFX_Wind"));
+	Bind(BoostAudio, TEXT("SFX_Boost"));
+	Bind(TireAudio, TEXT("SFX_Tire_Sand"));
+	Bind(SkidAudio, TEXT("SFX_Skid"));
+	// 重置 P62 音频瞬态/冷却状态（车辆重新出生或切换车辆时从干净状态开始）
+	PrevGearShiftT = 0.f; PrevGearShiftDir = 0.f; PrevThrottleForAudio = 0.f; bPrevBoostingForAudio = false;
+	AudioEngineCut = 1.f; TireSampleTimer = 0.f; TireSprayCooldown = 0.f; SkidGainSmoothed = 0.f;
+	ExhaustPopCooldown = 0.f; CollisionSfxCooldown = 0.f; PropSfxCooldown = 0.f; CrushSfxCooldown = 0.f; SlabSfxCooldown = 0.f; OpponentSfxCooldown = 0.f;
+	for (int32 I = 0; I < 4; ++I) { TireMix[I] = (I == 0) ? 1.f : 0.f; TireMixTarget[I] = TireMix[I]; }
+	TireSurfCurrent = 0; TireSwitchDip = 1.f;
 	// ── 音频初始化完成标记（UpdateAudio 据此开始设置音量/音高）──
 	bAudioReady = true;
 }

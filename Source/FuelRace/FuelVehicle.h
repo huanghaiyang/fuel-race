@@ -233,9 +233,16 @@ protected:
 	UPROPERTY() TObjectPtr<UCameraComponent> CameraComp;
 	UPROPERTY() TObjectPtr<USpotLightComponent> HeadlightL;
 	UPROPERTY() TObjectPtr<USpotLightComponent> HeadlightR;
-	UPROPERTY() TObjectPtr<UAudioComponent> EngineAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineAudio;      // P62：怠速层（SFX_Engine_Idle）
+	// ── P62 音频分层组件：引擎低/中/高档层（SFX_Engine_Low/Mid/High）+ 真实录音燃烧颗粒层（SFX_Engine_Grit）+ 轮胎路面层 + 侧滑层 ──
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineLowAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineMidAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineHighAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> EngineGritAudio;
 	UPROPERTY() TObjectPtr<UAudioComponent> WindAudio;
 	UPROPERTY() TObjectPtr<UAudioComponent> BoostAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> TireAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> SkidAudio;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMIDs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
@@ -298,6 +305,26 @@ private:
 	float GearRatio = 0.f;       // normalised in-gear rpm 0..1
 	float GearShiftT = 0.f;      // > 0 while a shift is cutting torque
 	float GearShiftDir = 0.f;    // +1 up, -1 down (for the HUD / audio blip)
+	// ── P62 音频运行状态：换挡/松油/氮气上升沿检测、引擎切音、四路面轮胎混合权重[沙/砾石/柏油盐/岩石]、轮胎采样计时、
+	//    飞溅/排气回火/碰撞/道具/碾压/片岩颠簸音效冷却、侧滑增益平滑 ──
+	float PrevGearShiftT = 0.f;
+	float PrevGearShiftDir = 0.f;
+	float PrevThrottleForAudio = 0.f;
+	bool bPrevBoostingForAudio = false;
+	float AudioEngineCut = 1.f;
+	float TireMix[4] = { 1.f, 0.f, 0.f, 0.f };
+	float TireMixTarget[4] = { 1.f, 0.f, 0.f, 0.f };
+	int32 TireSurfCurrent = 0;
+	float TireSwitchDip = 1.f;
+	float TireSampleTimer = 0.f;
+	float TireSprayCooldown = 0.f;
+	float SkidGainSmoothed = 0.f;
+	float ExhaustPopCooldown = 0.f;
+	float CollisionSfxCooldown = 0.f;
+	float PropSfxCooldown = 0.f;
+	float CrushSfxCooldown = 0.f;
+	float SlabSfxCooldown = 0.f;
+	float OpponentSfxCooldown = 0.f;
 
 	// Inputs
 	// ── 键盘输入状态（油门/刹车/转向/手刹/氮气）；手柄模拟通道 PadThrottle..bPadBoost 由玩家控制器写入 ──

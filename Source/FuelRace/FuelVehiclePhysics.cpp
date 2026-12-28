@@ -51,6 +51,7 @@
 #include "FuelWorld.h"
 #include "FuelLoc.h"
 #include "FuelGraphics.h"
+#include "FuelAudio.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -768,6 +769,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 				++QaStaticHits;
 				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
 				if (Hit.ImpactMps > 2.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.035f, 0.12f, 0.42f));
+				// P62：玩家碰撞音——>5.5m/s 播重撞（金属闷响+碎裂尾音），否则轻撞；0.16s 冷却防连环触发
+				if (!bAIControlled && !bShowroom && !bFrozen && Hit.ImpactMps > 1.2f && CollisionSfxCooldown <= 0.f)
+				{
+					CollisionSfxCooldown = 0.16f;
+					const TCHAR* Snd = Hit.ImpactMps > 5.5f ? TEXT("SFX_Collision_Heavy") : TEXT("SFX_Collision_Light");
+					FuelAudio::Play2D(GetWorld(), Snd, FMath::Clamp(0.32f + Hit.ImpactMps * 0.07f, 0.32f, 0.95f), 1.0f, 0.06f);
+				}
 				// P25 QA: player-only solid-hit telemetry (AI cars hit the same colliders but must not be logged here).
 				if (!bAIControlled && Hit.ImpactMps > 1.5f)
 				{
@@ -782,6 +790,12 @@ void AFuelVehicle::SimulateStep(float Dt)
 				++QaKnockHits;
 				QaMaxImpactMps = FMath::Max(QaMaxImpactMps, Hit.ImpactMps);
 				if (Hit.ImpactMps > 3.0f) CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(Hit.ImpactMps * 0.018f, 0.08f, 0.22f));
+				// P62：撞飞道具音（水马/路标/旗杆/轮胎堆等清脆撞击）
+				if (!bAIControlled && !bShowroom && !bFrozen && Hit.ImpactMps > 1.0f && PropSfxCooldown <= 0.f)
+				{
+					PropSfxCooldown = 0.14f;
+					FuelAudio::Play2D(GetWorld(), TEXT("SFX_Prop_Hit"), FMath::Clamp(0.35f + Hit.ImpactMps * 0.06f, 0.35f, 0.85f), 1.0f, 0.10f);
+				}
 			}
 			// P23: soft scatter (grass / gravel / low scrub / small rocks) gets flattened under the chassis.
 			// It never blocks the car — just a light scrub drag plus a faint chassis / camera rumble.
@@ -801,6 +815,12 @@ void AFuelVehicle::SimulateStep(float Dt)
 					const float Slow = 1.f - 0.0035f * FMath::Min(Crushed, 10);
 					VelM.X *= Slow; VelM.Y *= Slow;
 					CameraShakeTime = FMath::Max(CameraShakeTime, 0.045f);
+					// P62：压过草丛/碎石/小灌木的碎屑声（随碾压数量略增，0.30s 冷却防连响）
+					if (CrushSfxCooldown <= 0.f)
+					{
+						CrushSfxCooldown = 0.30f;
+						FuelAudio::Play2D(GetWorld(), TEXT("SFX_Crush"), FMath::Clamp(0.30f + 0.035f * FMath::Min(Crushed, 8), 0.30f, 0.60f), 1.0f, 0.12f);
+					}
 				}
 				// P28: slab rocks (never flung / flattened) kick the suspension at the wheel nearest the touch point.
 				// ── P28 片状岩石：永不飞、永不压平，按碰撞点相对车身的前后/左右方向选最近车轮，给该轮注入 0.035..0.09m 的 SlabBump（P33 由 0.06..0.15 下调，随车速增大，×0.8..1.2 随机）并设 0.05s 镜头抖动，模拟车轮被石板顶起的一下悬挂冲击 ──
@@ -813,6 +833,12 @@ void AFuelVehicle::SimulateStep(float Dt)
 					const float Hard = FMath::Clamp(VelM.Size() * 0.004f, 0.035f, 0.09f);
 					SlabBump[WI] = FMath::Max(SlabBump[WI], Hard * FMath::FRandRange(0.8f, 1.2f));
 					CameraShakeTime = FMath::Max(CameraShakeTime, 0.05f);
+					// P62：片状岩石顶起悬挂的闷响（0.11s 冷却，随机音高）
+					if (SlabSfxCooldown <= 0.f)
+					{
+						SlabSfxCooldown = 0.11f;
+						FuelAudio::Play2D(GetWorld(), TEXT("SFX_Suspension"), FMath::Clamp(0.40f + VelM.Size() * 0.012f, 0.40f, 0.72f), 1.0f, 0.12f);
+					}
 				}
 			}
 		}
@@ -969,7 +995,15 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		}
 		else
 		{
-			if (AirborneTimer > 0.25f) LastLanding = AirborneTimer;
+			if (AirborneTimer > 0.25f)
+			{
+				LastLanding = AirborneTimer;
+				// P62：重落地音（滞空越久越响，0.35..0.95），随机音高
+				if (!bAIControlled && !bShowroom)
+				{
+					FuelAudio::Play2D(GetWorld(), TEXT("SFX_Landing"), FMath::Clamp(0.35f + AirborneTimer * 0.26f, 0.35f, 0.95f), 1.0f, 0.05f);
+				}
+			}
 			// ── P34u 落地抓地稳定：滞空 >0.12s 后重新接地 → 开落地稳定窗口（侧向抓地兜底 + 收侧滑）──
 			// ── P46 落地侧滑加重修正：窗口 0.65s → 0.90s、滞空阈值 0.12 → 0.08s（小跳落地也保抓地）──
 			if (AirborneTimer > 0.08f) LandingTractionT = 0.90f;

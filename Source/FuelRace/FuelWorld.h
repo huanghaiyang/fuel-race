@@ -40,6 +40,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
 class USoundBase;
+class UAudioComponent;
 class UFuelSandstormComponent;
 class AFuelVehicle;
 
@@ -467,6 +468,12 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInterface> BuildingPBRMaster;
 	UPROPERTY() TMap<FString, TObjectPtr<UMaterialInstanceDynamic>> MIDCache;
 	UPROPERTY() TObjectPtr<USoundBase> ThunderSound;
+	// ── P62 环境/天气音频：4 个循环组件（沙漠风 / 沙暴 / 雨 / 龙卷风）+ 远雷变体（近雷沿用 ThunderSound）──
+	UPROPERTY() TObjectPtr<USoundBase> ThunderFarSound;
+	UPROPERTY() TObjectPtr<UAudioComponent> AmbWindAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> AmbSandstormAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> AmbRainAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> AmbTornadoAudio;
 
 private:
 	// ============================================================================
@@ -740,6 +747,10 @@ private:
 	// P11 拉力轮尘拖尾：由接地后轮按“车速 × 打滑/漂移 × 地表”的速率发射带透明度的柔边烟团 ──
 	void UpdateWheelDustTrails(float Dt);
 	void UpdateWeatherVisuals(float Dt);
+	// P62：环境/天气循环音频（风/沙暴/雨/龙卷风随天气·雨量·风速·相机到龙卷风距离实时混音）+ 延迟雷声播放
+	void UpdateAmbientAudio(float Dt);
+	// P62：闪电触发时调用——随机选近雷/远雷、随机 0.15..2.4s 延迟与音量，由 UpdateAmbientAudio 到点播放
+	void QueueThunder();
 	// 推进 24h 时钟（受 EnvTimeScale 缩放）与 4h 天气日程，更新太阳/月亮方向、月相与时相因子；UpdateWeatherVisuals 再把时钟外观与天气参数混合写入渲染组件；MakeWeatherParams 返回某天气的目标参数表
 	void UpdateDayCycle(float Dt);
 	FWeatherParams MakeWeatherParams(EFuelWeather W) const;
@@ -796,6 +807,11 @@ private:
 
 	// ──【天气状态】目标天气与 P16 赛前环境覆盖（云量偏移/风力倍率/龙卷风模式） ──
 	EFuelWeather TargetWeather = EFuelWeather::Clear;
+	// ── P62 延迟雷声状态：待播倒计时（<=0 且 bThunderPending 时播放一次）、是否远雷、音量 ──
+	float ThunderPendingTime = 0.f;
+	float ThunderPendingVol = 0.7f;
+	bool bThunderPending = false;
+	bool bThunderPendingFar = false;
 	// P16 pre-event environment override (see SetEnvOverride): cloud coverage bias, wind multiplier, tornado mode.
 	float EnvCloudBias = 0.f;
 	float EnvWindScale = 1.f;

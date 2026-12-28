@@ -23,6 +23,7 @@
 #include "Misc/Parse.h"
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
+#include "FuelAudio.h"
 
 // P27: live vehicle-only quality tier (set by Apply, read by the vehicle + wheel-FX systems every tick).
 // ── P27：全局生效中的“仅车辆”画质档缓存（默认 2=HIGH）；Apply() 写入，车辆与车轮特效系统每帧读取 ──
@@ -164,6 +165,9 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	S->ShowFPS = S->ShowFPS ? 1 : 0;
 	S->Difficulty = FMath::Clamp(S->Difficulty, 0, 2);
 	S->MusicVolume = FMath::Clamp(S->MusicVolume, 0.f, 1.f);
+	// P62：音量字段夹到 0..1（旧档缺字段时由 UFuelSaveGame 的 C++ 默认值 0.85 接住；0 表示静音，合法）
+	S->MasterVolume = FMath::Clamp(S->MasterVolume, 0.f, 1.f);
+	S->SfxVolume = FMath::Clamp(S->SfxVolume, 0.f, 1.f);
 	if (S->StageBests.Num() != 10)
 	{
 		const int32 OldN = S->StageBests.Num();
@@ -224,6 +228,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 
 	// ── P27：把仅车辆画质档发布给车辆与车轮特效系统读取 ──
 	GVehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: publish the vehicle-only tier to the vehicle / wheel-FX systems
+	// ── P62：同步主音量 / 音效音量到 FuelAudio 全局混音（所有音效/循环组件实时按新增益输出）──
+	FuelAudio::SetMix(S->MasterVolume, S->SfxVolume);
 
 	const int32 Base = (S->QualityPreset <= 3) ? S->QualityPreset : S->BaseQuality;
 	const int32 Shadow = ClampLevel(S->ShadowQuality);
@@ -656,6 +662,20 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		const int32 Old = S->Difficulty;
 		S->Difficulty = ((S->Difficulty + (DX > 0 ? 1 : -1)) % 3 + 3) % 3;
 		return S->Difficulty != Old;
+	}
+	case RowMasterVolume:
+	{
+		// P62：主音量步进 10%，夹 0..100%
+		const float Old = S->MasterVolume;
+		S->MasterVolume = FMath::Clamp(FMath::RoundToFloat((S->MasterVolume + (DX > 0 ? 0.10f : -0.10f)) * 10.f) / 10.f, 0.f, 1.f);
+		return !FMath::IsNearlyEqual(S->MasterVolume, Old);
+	}
+	case RowSfxVolume:
+	{
+		// P62：音效音量步进 10%，夹 0..100%
+		const float Old = S->SfxVolume;
+		S->SfxVolume = FMath::Clamp(FMath::RoundToFloat((S->SfxVolume + (DX > 0 ? 0.10f : -0.10f)) * 10.f) / 10.f, 0.f, 1.f);
+		return !FMath::IsNearlyEqual(S->SfxVolume, Old);
 	}
 	default:
 		return false;

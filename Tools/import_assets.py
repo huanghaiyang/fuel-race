@@ -489,6 +489,15 @@ def build_materials():
 
 
 # ------------------------------------------------------------------ audio
+# P62: 循环音频集合（导入后设置 looping=True；其余为一次性音效）
+AUDIO_LOOPS = {
+    'SFX_Engine', 'SFX_Engine_Idle', 'SFX_Engine_Low', 'SFX_Engine_Mid', 'SFX_Engine_High', 'SFX_Engine_Grit',
+    'SFX_Wind', 'SFX_Boost', 'SFX_Skid',
+    'SFX_Tire_Sand', 'SFX_Tire_Gravel', 'SFX_Tire_Road', 'SFX_Tire_Rock',
+    'AMB_Desert_Wind', 'AMB_Sandstorm', 'AMB_Rain', 'AMB_Tornado',
+}
+
+
 def import_audio():
     src_dir = os.path.join(RAW, 'Audio')
     files = sorted(f for f in os.listdir(src_dir) if f.lower().endswith('.wav'))
@@ -504,7 +513,7 @@ def import_audio():
         task.save = True
         tasks.append(task)
     AT.import_asset_tasks(tasks)
-    loops = {'SFX_Engine', 'SFX_Wind', 'SFX_Boost'}
+    loops = AUDIO_LOOPS
     for fn in files:
         name = os.path.splitext(fn)[0]
         snd = EAL.load_asset(BASE + '/Audio/' + name)
@@ -512,8 +521,7 @@ def import_audio():
             log('AUDIO MISSING: ' + name)
             continue
         try:
-            if name in loops:
-                snd.set_editor_property('looping', True)
+            snd.set_editor_property('looping', name in loops)
             snd.set_editor_property('volume', 1.0)
             EAL.save_loaded_asset(snd)
         except Exception as e:

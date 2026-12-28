@@ -36,6 +36,7 @@
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
+#include "FuelAudio.h"
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -344,6 +345,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		}
 		bool bChanged = false;
 		bool bDisplayRow = false;
+		bool bAudioRow = false;
 		if (DX != 0)
 		{
 			// ── 左右调节：调用 AdjustRow 修改存档值；仅当行值改变时标记 bChanged，若为分辨率或窗口模式行则同时应用显示设置（bDisplayRow）──
@@ -351,11 +353,21 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			{
 				bChanged = true;
 				bDisplayRow = (OptionsIndex == FFuelGraphics::RowResolution || OptionsIndex == FFuelGraphics::RowWindowMode);
-				PlayUISound(TEXT("SFX_UIMove"), 0.6f);
+				// P62：音量行（主音量/音效音量）只用专用滑杆 tick 与实时混音，不重建图形也不弹画质横幅
+				bAudioRow = (OptionsIndex == FFuelGraphics::RowMasterVolume || OptionsIndex == FFuelGraphics::RowSfxVolume);
+				if (bAudioRow)
+				{
+					FuelAudio::SetMix(Save->MasterVolume, Save->SfxVolume);
+					PlayUISound(TEXT("SFX_UISlider"), 0.8f);
+				}
+				else
+				{
+					PlayUISound(TEXT("SFX_UIMove"), 0.6f);
+				}
 			}
 			else
 			{
-				PlayUISound(TEXT("SFX_UIMove"), 0.42f);
+				PlayUISound(TEXT("SFX_UIBump"), 0.5f);
 			}
 		}
 		// ── 确认键：重置行调用 ResetDefaults（并应用显示）；预设行 CyclePreset；可翻转行（清晰度/动态模糊/垂直同步/语言/高级渲染/驾驶辅助/显示 FPS）调用 AdjustRow(+1) ──
@@ -384,7 +396,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		// ── 有变化：ApplyGraphicsFromOptions（必要时改窗口/分辨率）+ 立即保存存档 ──
 		if (bChanged)
 		{
-			ApplyGraphicsFromOptions(bDisplayRow);
+			if (!bAudioRow) ApplyGraphicsFromOptions(bDisplayRow);
 			SaveProfile();
 		}
 		if (bBack)
@@ -427,7 +439,8 @@ void AFuelGameMode::OpenOptions(bool bFromPause)
 	Page = EFuelPage::Options;
 	OptionsIndex = 0;
 	OptionsScroll = 0;
-	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
+	// P62：打开选项页用页面切换音（空气感展开声），不再是普通确认音
+	PlayUISound(TEXT("SFX_UIOpen"), 0.65f);
 }
 
 // ----------------------------------------------------------------------------

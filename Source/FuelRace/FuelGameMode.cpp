@@ -33,6 +33,7 @@
 #include "FuelPlayerController.h"
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
+#include "FuelAudio.h"
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -726,18 +727,16 @@ void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 	}
 }
 
-// 函数：PlayUISound —— 按名称查 SoundCache 缓存，未命中则 LoadObject 加载 /Game/FuelRace/Audio/<名> 并缓存，随后以 2D 播放并设音量 ──
+// 函数：PlayUISound —— P62：统一委托 FuelAudio::Play2D（弱引用缓存加载 /Game/FuelRace/Audio/<名>，音量自动乘全局主音量×音效音量）──
 void AFuelGameMode::PlayUISound(const TCHAR* SoundName, float Volume)
 {
+	// 保留 SoundCache 以维持原有接口语义（仍记录已加载音效），实际播放走 FuelAudio 的全局混音
 	const FString Key(SoundName);
-	USoundBase* S = nullptr;
-	if (TObjectPtr<USoundBase>* Found = SoundCache.Find(Key)) S = Found->Get();
-	if (!S)
+	if (!SoundCache.Contains(Key))
 	{
-		S = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Audio/%s.%s"), SoundName, SoundName));
-		if (S) SoundCache.Add(Key, S);
+		if (USoundBase* S = FuelAudio::Get(SoundName)) SoundCache.Add(Key, S);
 	}
-	if (S) UGameplayStatics::PlaySound2D(this, S, Volume);
+	FuelAudio::Play2D(GetWorld(), SoundName, Volume);
 }
 
 // 函数：ShowBanner / SaveProfile —— 设置横幅标题/副标题/时长（至少 0.1s）/颜色并把剩余时间重置为时长；SaveProfile 把存档写入当前槽 ──

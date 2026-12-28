@@ -122,7 +122,8 @@ bool AFuelGameMode::TryBuyUpgrade(int32 Slot)
 		Player->SetUpgrades(Save->Upgrades[V * 3 + 0], Save->Upgrades[V * 3 + 1], Save->Upgrades[V * 3 + 2]);
 	}
 	ShowBanner(FFuelLoc::Tf(TEXT("%s UPGRADED"), PartName), FFuelLoc::Tf(TEXT("LEVEL %d / 3  //  -%d CREDITS"), Lv + 1, Cost), 2.0f, Gold);
-	PlayUISound(TEXT("SFX_UIConfirm"), 0.85f);
+	// P62：升级购买成功改用专用收银/升级到位音（叮当琶音 + 低频落锤）
+	PlayUISound(TEXT("SFX_UIPurchase"), 0.9f);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] UPGRADE vehicle=%d slot=%s -> Lv%d cost=%d credits=%d"), V, PartName, Lv + 1, Cost, Save->Credits);
 	return true;
 }

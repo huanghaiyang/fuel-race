@@ -14,6 +14,8 @@
 // ============================================================================
 
 #include "FuelWorld.h"
+#include "FuelAudio.h"
+#include "FuelSandbox.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
 #include "FuelSandstorm.h"
@@ -29,6 +31,7 @@
 #include "Components/PostProcessComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Components/AudioComponent.h"
 #include "Engine/Font.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -151,6 +154,21 @@ AFuelWorld::AFuelWorld()
 	CloudLayer->SetReflectionViewSampleCountScale(0.25f);       // cloud reflections: low sample scale (sky/water only)
 	CloudLayer->SetShadowReflectionViewSampleCountScale(0.25f);
 	CloudLayer->StopTracingTransmittanceThreshold = 0.002f;
+
+	// ── P62 环境/天气循环音频组件（沙漠风 / 沙暴 / 雨 / 龙卷风）：挂 SceneRoot、不自动激活、2D 非空间化（由 UpdateAmbientAudio 按天气/距离混音）──
+	auto MakeAmbComp = [this](const TCHAR* CompName) -> UAudioComponent*
+	{
+		UAudioComponent* C = CreateDefaultSubobject<UAudioComponent>(CompName);
+		C->SetupAttachment(SceneRoot);
+		C->bAutoActivate = false;
+		C->bAllowSpatialization = false;
+		C->bIsUISound = false;
+		return C;
+	};
+	AmbWindAudio = MakeAmbComp(TEXT("AmbWindAudio"));
+	AmbSandstormAudio = MakeAmbComp(TEXT("AmbSandstormAudio"));
+	AmbRainAudio = MakeAmbComp(TEXT("AmbRainAudio"));
+	AmbTornadoAudio = MakeAmbComp(TEXT("AmbTornadoAudio"));
 }
 
 // BeginPlay：非手动构建模式（bManualBuild=false）时同步构建整个世界；手动模式等待加载界面逐帧调用 RunBuildStep
@@ -226,6 +244,12 @@ void AFuelWorld::RunBuildStep(int32 Step)
 		ParamMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParam.M_FuelParam"));
 		ParticleMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelParticle.M_FuelParticle"));
 		ThunderSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/FuelRace/Audio/SFX_Thunder.SFX_Thunder"));
+		// P62：预加载远雷变体与四条环境循环（FuelAudio 弱缓存，供 UpdateAmbientAudio 驱动）
+		ThunderFarSound = FuelAudio::Get(TEXT("SFX_Thunder_Far"));
+		if (AmbWindAudio) AmbWindAudio->SetSound(FuelAudio::Get(TEXT("AMB_Desert_Wind")));
+		if (AmbSandstormAudio) AmbSandstormAudio->SetSound(FuelAudio::Get(TEXT("AMB_Sandstorm")));
+		if (AmbRainAudio) AmbRainAudio->SetSound(FuelAudio::Get(TEXT("AMB_Rain")));
+		if (AmbTornadoAudio) AmbTornadoAudio->SetSound(FuelAudio::Get(TEXT("AMB_Tornado")));
 		// Each map lives in its own actor / file: AFuelPrimeMap = Prime Ridge hub + Storm / Whiteout circuits,
 		// AFuelSinaiMap = Sinai desert rally (Event 0). This actor only provides shared services (lighting, weather,
 		// particles, sandstorm engine, prop material factory, scene-collision registry).
@@ -473,5 +497,111 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	UpdateScreenSand(Dt);   // P26: sandstorm grains stinging across the lens
 	// ── P47 10) 雨天视觉（雨丝/雨幕/水花/镜头雨滴/湿润度 MPC，见 FuelWorldRain.cpp）  11) 贴地竖直尘幕（见 FuelWorldDustVeil.cpp）──
 	UpdateRainFX(Dt);
+	// ── P62 环境/天气音频混音（风 / 沙暴 / 雨 / 龙卷风 / 延迟雷声；依赖 UpdateRainFX 更新后的 RainAmount 与沙暴引擎当前状态）──
+	UpdateAmbientAudio(Dt);
 	UpdateDustVeils(Dt);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::QueueThunder
+// 作用：P62 闪电触发时调用——按 62% 远雷 / 38% 近雷随机选择变体，并给 0.15..2.4s 的随机延迟（远雷更晚更轻）与音量，
+//   置 bThunderPending 由 UpdateAmbientAudio 到点播放（不再与闪光同一帧硬播）。
+// ----------------------------------------------------------------------------
+void AFuelWorld::QueueThunder()
+{
+	const bool bFar = FMath::FRand() < 0.62f;
+	bThunderPending = true;
+	bThunderPendingFar = bFar;
+	ThunderPendingTime = bFar ? FMath::FRandRange(0.9f, 2.4f) : FMath::FRandRange(0.15f, 0.45f);
+	ThunderPendingVol = bFar ? FMath::FRandRange(0.55f, 0.72f) : FMath::FRandRange(0.80f, 1.0f);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateAmbientAudio
+// 作用：P62 世界环境/天气音频每帧混音（全部经 FuelAudio::DriveLoop 自动乘全局主音量×音效音量）：
+//   1) 延迟雷声到点播放（近雷 SFX_Thunder / 远雷 SFX_Thunder_Far，随机音高 ±3%）；
+//   2) 沙漠风底层循环：随 CurWindStrength 与玩家车速、天气（晴/雷/暴雪/沙暴）调整音量与音高；
+//   3) 沙暴循环：按 UFuelSandstormComponent::GetStormAlpha 淡入淡出；
+//   4) 雨循环：按 RainAmount（0..1）线性淡入；
+//   5) 龙卷风循环：仅沙暴 + 龙卷风模式>0 且生产模式引擎存在时，按 12m..110m 距离平方衰减 × 龙卷风生长系数驱动。
+// ----------------------------------------------------------------------------
+void AFuelWorld::UpdateAmbientAudio(float Dt)
+{
+	UWorld* W = GetWorld();
+	if (!W) return;
+	FVector CamPos = LastCamPos;
+	if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0)) CamPos = PCM->GetCameraLocation();
+
+	// 1) 延迟雷声
+	if (bThunderPending)
+	{
+		ThunderPendingTime -= Dt;
+		if (ThunderPendingTime <= 0.f)
+		{
+			bThunderPending = false;
+			FuelAudio::Play2D(W, bThunderPendingFar ? TEXT("SFX_Thunder_Far") : TEXT("SFX_Thunder"), ThunderPendingVol, 1.f, 0.03f);
+		}
+	}
+
+	// 玩家车速（自由驾驶/比赛时高速风噪叠加）
+	float SpeedFrac = 0.f;
+	for (TActorIterator<AFuelVehicle> It(W); It; ++It)
+	{
+		if (!It->IsAIDriven()) { SpeedFrac = FMath::Clamp(It->GetSpeedKmh() / 260.f, 0.f, 1.2f); break; }
+	}
+
+	// 2) 沙漠风底层
+	const float WindN = FMath::Clamp(CurWindStrength / 1.15f, 0.f, 1.4f);
+	float WindVol = 0.12f + 0.22f * WindN;
+	float WindPitch = 0.85f + 0.18f * WindN + 0.10f * SpeedFrac;
+	if (TargetWeather == EFuelWeather::Sandstorm)
+	{
+		WindVol = 0.10f + 0.12f * WindN + 0.14f * SpeedFrac;
+		WindPitch = 1.02f + 0.15f * WindN + 0.06f * SpeedFrac;
+	}
+	else if (TargetWeather == EFuelWeather::Blizzard)
+	{
+		WindVol = 0.34f + 0.18f * WindN + 0.12f * SpeedFrac;
+		WindPitch = 1.04f + 0.12f * WindN;
+	}
+	else if (TargetWeather == EFuelWeather::Thunder)
+	{
+		WindVol = 0.26f + 0.16f * WindN + 0.10f * SpeedFrac;
+		WindPitch = 0.92f + 0.14f * WindN + 0.08f * SpeedFrac;
+	}
+	else
+	{
+		WindVol += 0.10f * SpeedFrac + 0.04f * WindN * WindN;
+	}
+	FuelAudio::DriveLoop(AmbWindAudio, TEXT("AMB_Desert_Wind"), FMath::Clamp(WindVol, 0.f, 0.64f), FMath::Clamp(WindPitch, 0.70f, 1.38f));
+
+	// 3) 沙暴循环
+	const float StormAlpha = (Sandstorm && TargetWeather == EFuelWeather::Sandstorm) ? Sandstorm->GetStormAlpha() : 0.f;
+	FuelAudio::DriveLoop(AmbSandstormAudio, TEXT("AMB_Sandstorm"), FMath::Clamp(StormAlpha * 0.64f, 0.f, 0.70f), 0.94f + 0.08f * WindN);
+
+	// 4) 雨循环（更新于 UpdateRainFX 的 RainAmount；雷雨最强，雪/沙暴时由 RainAmount 自然为 0）
+	FuelAudio::DriveLoop(AmbRainAudio, TEXT("AMB_Rain"), FMath::Clamp(RainAmount, 0.f, 1.f) * 0.58f, 1.0f + 0.04f * RainAmount);
+
+	// 5) 龙卷风循环：距相机 12m..110m 衰减，生长系数与风暴 alpha 相乘
+	float TornVol = 0.f;
+	float TornPitch = 1.f;
+	if (StormAlpha > 0.02f && TargetWeather == EFuelWeather::Sandstorm && Sandstorm && Sandstorm->GetTornadoMode() > 0)
+	{
+		if (AFuelSandboxActor* Eng = Sandstorm->GetEngineActor())
+		{
+			if (Eng->IsProduction())
+			{
+				const float Grow = FMath::Clamp(Eng->GetTornadoGrow(), 0.f, 1.f);
+				const FVector2D T2 = Eng->GetTornadoXY();
+				const float DX = CamPos.X - T2.X;
+				const float DY = CamPos.Y - T2.Y;
+				const float Dist = FMath::Sqrt(DX * DX + DY * DY); // cm
+				const float Near = FMath::Clamp(1.f - (Dist - 1200.f) / 9800.f, 0.f, 1.f);
+				const float GrowVol = FMath::Clamp(Grow * 1.25f, 0.f, 1.f);
+				TornVol = 0.80f * StormAlpha * GrowVol * Near * Near;
+				TornPitch = FMath::Clamp(0.86f + 0.22f * Grow + 0.10f * (1.f - FMath::Clamp(Dist / 11000.f, 0.f, 1.f)), 0.72f, 1.25f);
+			}
+		}
+	}
+	FuelAudio::DriveLoop(AmbTornadoAudio, TEXT("AMB_Tornado"), TornVol, TornPitch);
 }

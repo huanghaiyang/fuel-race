@@ -123,6 +123,8 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowAssist: return FFuelLoc::T(TEXT("DRIVE ASSIST"));
 	case RowShowFPS: return FFuelLoc::T(TEXT("SHOW FPS COUNTER"));
 	case RowDifficulty: return FFuelLoc::T(TEXT("AI DIFFICULTY"));
+	case RowMasterVolume: return FFuelLoc::T(TEXT("MASTER VOLUME"));
+	case RowSfxVolume: return FFuelLoc::T(TEXT("SFX VOLUME"));
 	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
 	default: return FFuelLoc::T(TEXT(""));
 	}
@@ -159,6 +161,8 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowAssist: return FFuelLoc::T(TEXT("SPEED-SENSITIVE STEERING STABILISER + EXTRA GRIP TUCK  //  OFF = RAW"));
 	case RowShowFPS: return FFuelLoc::T(TEXT("DRAW A LIVE FRAME-RATE COUNTER IN THE HUD"));
 	case RowDifficulty: return FFuelLoc::T(TEXT("AI OPPONENT PACE AND RUBBER-BAND FACTOR  //  EASY · NORMAL · HARD"));
+	case RowMasterVolume: return FFuelLoc::T(TEXT("OVERALL LOUDNESS OF EVERY ENGINE, TYRE, WEATHER AND UI SOUND  //  0 - 100%"));
+	case RowSfxVolume: return FFuelLoc::T(TEXT("GAMEPLAY + UI SOUND EFFECTS LEVEL  //  APPLIES INSTANTLY WHILE YOU DRIVE"));
 	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 4K TEXTURE CLARITY, 100% SCALE, NATIVE BORDERLESS, VSYNC ON, FULL GI + REFLECTIONS + VSM + TSR"));
 	}
 }
@@ -206,6 +210,8 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 		default: return FFuelLoc::T(TEXT("HARD"));
 		}
 	}
+	case RowMasterVolume: return FString::Printf(TEXT("%.0f%%"), S->MasterVolume * 100.f);
+	case RowSfxVolume: return FString::Printf(TEXT("%.0f%%"), S->SfxVolume * 100.f);
 	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
@@ -247,6 +253,8 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowAssist: return S->DriveAssist ? 1.f : 0.25f;
 	case RowShowFPS: return S->ShowFPS ? 1.f : 0.25f;
 	case RowDifficulty: return (FMath::Clamp(S->Difficulty, 0, 2) + 1) / 3.f;
+	case RowMasterVolume: return FMath::Clamp(S->MasterVolume * 0.875f + 0.125f, 0.125f, 1.f);
+	case RowSfxVolume: return FMath::Clamp(S->SfxVolume * 0.875f + 0.125f, 0.125f, 1.f);
 	default: return -1.f;
 	}
 }
@@ -296,6 +304,8 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	case RowAssist: return S->DriveAssist ? TEXT("assist ON") : TEXT("assist OFF");
 	case RowShowFPS: return S->ShowFPS ? TEXT("HUD FPS ON") : TEXT("HUD FPS OFF");
 	case RowDifficulty: return FString::Printf(TEXT("AI speed x%.2f"), S->Difficulty == 0 ? 0.94f : (S->Difficulty == 1 ? 1.0f : 1.045f));
+	case RowMasterVolume: return FString::Printf(TEXT("FuelAudio::Master x%.2f"), S->MasterVolume);
+	case RowSfxVolume: return FString::Printf(TEXT("FuelAudio::Sfx x%.2f"), S->SfxVolume);
 	default: return TEXT("");
 	}
 }

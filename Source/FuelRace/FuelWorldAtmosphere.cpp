@@ -591,7 +591,8 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 			LightningTimer = FMath::FRandRange(3.0f, 7.5f);
 			FlashTimer = 0.24f;
 			FlashIntensity = FMath::FRandRange(9.f, 22.f);
-			if (ThunderSound) UGameplayStatics::PlaySound2D(this, ThunderSound, 0.6f);
+			// P62：不再与闪光同帧硬播旧雷声——改为排队近/远雷变体 + 随机延迟（见 AFuelWorld::QueueThunder / UpdateAmbientAudio）
+			QueueThunder();
 		}
 	}
 	if (FlashTimer > 0.f)

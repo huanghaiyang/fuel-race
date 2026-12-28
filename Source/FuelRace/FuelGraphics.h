@@ -69,6 +69,9 @@ namespace FFuelGraphics
 		RowAssist,
 		RowShowFPS,
 		RowDifficulty,
+		// ── P62 音频音量行：主音量 / 音效音量（0..100%，步进 10%，实时生效并写入存档）──
+		RowMasterVolume,
+		RowSfxVolume,
 		RowReset,
 		// ── 枚举结束标记（行总数）──
 		RowCount

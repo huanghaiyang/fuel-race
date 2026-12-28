@@ -64,6 +64,9 @@ public:
 
 	// 查询接口：当前风暴淡入 alpha（0..1）、活动中龙卷风数量、单行指标与日志、P16 龙卷风模式读写 ──
 	float GetStormAlpha() const { return StormAlpha; }
+	/** P62: underlying sandstorm engine actor (nullptr when no storm is active); used by AFuelWorld ambient audio to locate the tornado. */
+	// P62：底层沙暴引擎 Actor（仅沙暴激活期间非空）；供 AFuelWorld 环境音频读取龙卷风位置/生长系数
+	AFuelSandboxActor* GetEngineActor() const { return EngineActor; }
 	int32 GetActiveTornadoCount() const;
 	FString GetMetricsLine() const;
 	void LogMetrics(const TCHAR* Tag) const;

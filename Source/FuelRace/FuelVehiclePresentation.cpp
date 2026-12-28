@@ -24,6 +24,7 @@
 // ============================================================================
 
 #include "FuelVehicle.h"
+#include "FuelAudio.h"
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
 #include "FuelLoc.h"
@@ -237,57 +238,191 @@ float AFuelVehicle::SpecFrontSafe() const
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelVehicle::UpdateAudio
-// 作用：按帧刷新车辆三个 2D 音频组件（仅玩家车出声，AI 车静音）：引擎音量/音高随油门平滑与 EngineRPM；风噪随速度平方；
-//   氮气仅在激活时 0.48 音量；音量低于阈值时停止发声（只把音量设 0），首次需要时再 Play。
+// 作用：P62 重做的车辆音频（仅玩家车出声，AI 车静音）：全部循环组件由 FuelAudio::DriveLoop 驱动（自动乘全局 SfxGain）：
+//   - 引擎：4 层转速循环（Idle/Low/Mid/High，按 EngineRPM 在锚点 0.16/0.40/0.64/0.90 间线性交叉淡化，各层按转速偏离锚点小幅变调）
+//     + 真实录音燃烧颗粒层 Grit（低转更重、随油门变化）+ 换挡扭矩切断时的瞬时压音；
+//   - 瞬态音（2D 随机变调）：升/降挡齿轮声、升挡/松油排气回火、氮气启动声、轮胎飞溅（沙/砾石/碎石面按油门与打滑随机触发）；
+//   - 轮胎：按赛道路面/地表类型（沙/砾石/柏油盐壳/岩石）0.22s 采样并平滑混合权重驱动单循环组件，切换面时做 0.16s 音量凹口防爆音；
+//   - 侧滑：横向打滑 + 四轮纵向轮滑 × 硬质路面权重驱动侧滑循环；
+//   - 风噪随速度平方 + 腾空加量；氮气循环在激活时发声。
 // ----------------------------------------------------------------------------
 void AFuelVehicle::UpdateAudio(float Dt)
 {
 	if (!bAudioReady) return;
 	const bool bPlayer = !bAIControlled;
+	const float Gain = FuelAudio::SfxGain();
 	const float SpeedFrac = FMath::Clamp(SpeedKmh / FMath::Max(GetSpec().TopSpeed * 3.6f, 1.f), 0.f, 1.2f);
-	// ── 引擎音量：玩家车展厅 0.10、行驶 0.30+0.20×油门平滑；AI 车 0 ──
-	const float EngVol = bPlayer ? (bShowroom ? 0.10f : 0.30f + ThrottleSmoothed * 0.20f) : 0.f;
-	if (EngineAudio && EngineAudio->Sound)
+	const bool bDrive = bPlayer && !bShowroom;
+	UWorld* W = GetWorld();
+
+	// ── 冷却计时 ──
+	ExhaustPopCooldown = FMath::Max(0.f, ExhaustPopCooldown - Dt);
+	TireSprayCooldown = FMath::Max(0.f, TireSprayCooldown - Dt);
+	CollisionSfxCooldown = FMath::Max(0.f, CollisionSfxCooldown - Dt);
+	PropSfxCooldown = FMath::Max(0.f, PropSfxCooldown - Dt);
+	CrushSfxCooldown = FMath::Max(0.f, CrushSfxCooldown - Dt);
+	SlabSfxCooldown = FMath::Max(0.f, SlabSfxCooldown - Dt);
+	TireSwitchDip = FMath::Min(1.f, TireSwitchDip + Dt / 0.16f);
+
+	// ── 换挡 / 排气回火 / 氮气启动（上升沿检测）──
+	const bool bShiftNow = GearShiftT > 0.02f && PrevGearShiftT <= 0.02f;
+	if (bPlayer && bShiftNow)
 	{
-		if (EngVol > 0.005f)
+		FuelAudio::Play2D(W, TEXT("SFX_GearShift"), 0.62f, 1.0f, 0.07f);
+		if (GearShiftDir > 0.f && ExhaustPopCooldown <= 0.f && FMath::FRand() < 0.5f)
 		{
-			if (!EngineAudio->IsPlaying()) EngineAudio->Play();
-			EngineAudio->SetVolumeMultiplier(EngVol);
-			// P23: pitch follows the gearbox rpm (saw-tooth across each up-shift) plus a touch of road speed.
-			// ── P23 引擎音高：跟随档位转速（每次升档锯齿回落的换挡感）+ 路速占比 + 氮气微升，夹 0.45..1.85 ──
-			const float Pitch = 0.50f + EngineRPM * 0.52f + SpeedFrac * 0.22f + (bBoosting ? 0.09f : 0.f);
-			EngineAudio->SetPitchMultiplier(FMath::Clamp(Pitch, 0.45f, 1.85f));
-		}
-		else if (EngineAudio->IsPlaying())
-		{
-			EngineAudio->SetVolumeMultiplier(0.f);
+			ExhaustPopCooldown = 0.35f;
+			FuelAudio::Play2D(W, TEXT("SFX_Exhaust_Pop"), 0.52f, 1.0f, 0.12f);
 		}
 	}
-
-	// ── 风噪：速度占比平方×0.42 + 腾空>0.1s 加 0.10（上限 0.55），音高 0.8+0.4×速度占比 ──
-	const float WindVol = (bPlayer && !bShowroom) ? FMath::Clamp(SpeedFrac * SpeedFrac * 0.42f + (AirTime > 0.1f ? 0.10f : 0.f), 0.f, 0.55f) : 0.f;
-	if (WindAudio && WindAudio->Sound)
+	if (bDrive && ExhaustPopCooldown <= 0.f && PrevThrottleForAudio > 0.55f && ThrottleSmoothed < 0.12f && EngineRPM > 0.45f && FMath::FRand() < 0.55f)
 	{
-		if (WindVol > 0.01f)
+		ExhaustPopCooldown = 0.7f;
+		const float PopVol = 0.40f + 0.25f * FMath::Clamp((EngineRPM - 0.45f) / 0.5f, 0.f, 1.f);
+		FuelAudio::Play2D(W, TEXT("SFX_Exhaust_Pop"), PopVol, 1.0f, 0.10f);
+	}
+	if (bDrive && bBoosting && !bPrevBoostingForAudio)
+	{
+		FuelAudio::Play2D(W, TEXT("SFX_BoostStart"), 0.8f, 1.0f, 0.04f);
+	}
+	PrevGearShiftT = GearShiftT;
+	PrevGearShiftDir = GearShiftDir;
+	PrevThrottleForAudio = ThrottleSmoothed;
+	bPrevBoostingForAudio = bBoosting;
+
+	// ── 引擎：换挡期间扭矩切断的压音包络 ──
+	const float CutTarget = (GearShiftT > 0.02f) ? 0.55f : 1.f;
+	AudioEngineCut = FMath::FInterpTo(AudioEngineCut, CutTarget, Dt, 18.f);
+	const float Rpm = bShowroom ? 0.16f : FMath::Clamp(EngineRPM, 0.12f, 1.08f);
+	static const float Anchor[4] = { 0.16f, 0.40f, 0.64f, 0.90f };
+	float LW[4] = { 0.f, 0.f, 0.f, 0.f };
+	if (Rpm <= Anchor[0]) LW[0] = 1.f;
+	else if (Rpm >= Anchor[3]) LW[3] = 1.f;
+	else
+	{
+		for (int32 K = 0; K < 3; ++K)
 		{
-			if (!WindAudio->IsPlaying()) WindAudio->Play();
-			WindAudio->SetVolumeMultiplier(WindVol);
-			WindAudio->SetPitchMultiplier(0.8f + SpeedFrac * 0.4f);
+			if (Rpm <= Anchor[K + 1])
+			{
+				const float T = (Rpm - Anchor[K]) / (Anchor[K + 1] - Anchor[K]);
+				LW[K] = 1.f - T;
+				LW[K + 1] = T;
+				break;
+			}
 		}
-		else if (WindAudio->IsPlaying()) WindAudio->SetVolumeMultiplier(0.f);
+	}
+	const float ThrottleDrive = bShowroom ? 0.10f : FMath::Clamp(ThrottleSmoothed, 0.f, 1.f);
+	const float EngBase = bShowroom ? 0.34f : (0.46f + 0.27f * ThrottleDrive + (bBoosting ? 0.07f : 0.f)) * AudioEngineCut;
+	const bool bEngOn = bPlayer && Gain > 0.0005f;
+	UAudioComponent* EngComps[4] = { EngineAudio, EngineLowAudio, EngineMidAudio, EngineHighAudio };
+	static const TCHAR* LayerName[4] = { TEXT("SFX_Engine_Idle"), TEXT("SFX_Engine_Low"), TEXT("SFX_Engine_Mid"), TEXT("SFX_Engine_High") };
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const float Pitch = FMath::Clamp(1.0f + 0.26f * (Rpm - Anchor[I]) + SpeedFrac * 0.05f + (bBoosting ? 0.03f : 0.f), 0.72f, 1.42f);
+		FuelAudio::DriveLoop(EngComps[I], LayerName[I], bEngOn ? LW[I] * EngBase : 0.f, Pitch);
+	}
+	// 真实录音燃烧颗粒层（OpenGameArt CC0）：低转更厚，油门越大越明显
+	{
+		const float RpmN = FMath::Clamp((Rpm - 0.16f) / 0.78f, 0.f, 1.f);
+		const float GritVol = bEngOn ? EngBase * (0.36f + 0.22f * (1.f - RpmN)) * (0.55f + 0.45f * ThrottleDrive) * 0.60f : 0.f;
+		FuelAudio::DriveLoop(EngineGritAudio, TEXT("SFX_Engine_Grit"), GritVol, FMath::Clamp(0.72f + 0.62f * RpmN + SpeedFrac * 0.06f, 0.60f, 1.60f));
 	}
 
-	// ── 氮气音效：仅玩家车氮气激活且非展厅时 0.48，音高 0.95+0.25×速度占比 ──
-	const float BoostVol = (bPlayer && bBoosting && !bShowroom) ? 0.48f : 0.f;
-	if (BoostAudio && BoostAudio->Sound)
+	// ── 风噪：速度平方 + 腾空加量（上限 0.60），音高随速度/氮气微升 ──
+	const float WindVol = bDrive ? FMath::Clamp(SpeedFrac * SpeedFrac * 0.46f + (AirTime > 0.1f ? 0.10f : 0.f), 0.f, 0.60f) : 0.f;
+	FuelAudio::DriveLoop(WindAudio, TEXT("SFX_Wind"), WindVol, 0.80f + SpeedFrac * 0.42f + (bBoosting ? 0.05f : 0.f));
+
+	// ── 氮气循环：激活时 0.52，音高随速度微升 ──
+	const float BoostVol = (bPlayer && bBoosting && !bShowroom) ? 0.52f : 0.f;
+	FuelAudio::DriveLoop(BoostAudio, TEXT("SFX_Boost"), BoostVol, 0.95f + SpeedFrac * 0.25f);
+
+	// ── 轮胎：路面检测（0.22s 采样）+ 混合权重平滑 + 单循环组件按主路面切换 ──
+	static const TCHAR* TireNames[4] = { TEXT("SFX_Tire_Sand"), TEXT("SFX_Tire_Gravel"), TEXT("SFX_Tire_Road"), TEXT("SFX_Tire_Rock") };
+	if (bDrive)
 	{
-		if (BoostVol > 0.01f)
+		TireSampleTimer -= Dt;
+		if (TireSampleTimer <= 0.f)
 		{
-			if (!BoostAudio->IsPlaying()) BoostAudio->Play();
-			BoostAudio->SetVolumeMultiplier(BoostVol);
-			BoostAudio->SetPitchMultiplier(0.95f + SpeedFrac * 0.25f);
+			TireSampleTimer = 0.22f;
+			// 0 沙 / 1 砾石 / 2 柏油·盐壳 / 3 岩石：西奈赛事与领航系统同口径（SinaiNearest + 路面半宽），主世界按雪/赛道/岩石/沙
+			const float PX = PosM.X * 100.f, PY = PosM.Y * 100.f;
+			int32 Surf = 0;
+			if (FFuelTracks::IsSinaiEvent(EventIdx))
+			{
+				int32 K = 0;
+				float Dist = 0.f;
+				FFuelTerrain::SinaiNearest(PX, PY, K, Dist);
+				const bool bOn = Dist < FFuelTerrain::SinaiRoadHalfWidthCm(K);
+				switch (K)
+				{
+				case 0: Surf = bOn ? 2 : 0; break;
+				case 1: Surf = 0; break;
+				case 2: Surf = bOn ? 1 : 3; break;
+				case 3: Surf = 1; break;
+				case 4: Surf = 0; break;
+				case 5: Surf = 2; break;
+				case 6: Surf = bOn ? 1 : 3; break;
+				case 7: Surf = 0; break;
+				case 8: Surf = 1; break;
+				default: Surf = 2; break;
+				}
+			}
+			else
+			{
+				const float Snow = FFuelTerrain::SnowAmountAt(PX, PY);
+				const EFuelBiome Biome = FFuelTerrain::BiomeAt(PX, PY);
+				if (Snow > 0.35f) Surf = 1;
+				else if (FFuelTerrain::TrackMaskAt(PX, PY) > 0.55f) Surf = 2;
+				else if (Biome == EFuelBiome::Canyon || Biome == EFuelBiome::Basalt) Surf = 3;
+				else Surf = 0;
+			}
+			if (Surf != TireSurfCurrent)
+			{
+				TireSurfCurrent = Surf;
+				TireSwitchDip = 0.f; // 切换路面类型时短暂压低音量，避免循环跳变爆音
+			}
+			for (int32 I = 0; I < 4; ++I) TireMixTarget[I] = (I == Surf) ? 1.f : 0.f;
 		}
-		else if (BoostAudio->IsPlaying()) BoostAudio->SetVolumeMultiplier(0.f);
+	}
+	else
+	{
+		for (int32 I = 0; I < 4; ++I) TireMixTarget[I] = 0.f;
+	}
+	const float TireK = 1.f - FMath::Exp(-Dt * 5.f);
+	for (int32 I = 0; I < 4; ++I) TireMix[I] += (TireMixTarget[I] - TireMix[I]) * TireK;
+	float TireVol = 0.f;
+	float TirePitch = 1.f;
+	if (bDrive && NumGrounded > 0 && Gain > 0.0005f)
+	{
+		const float SlipBoost = 1.f + FMath::Clamp(FMath::Abs(SlipAmount) * 0.08f + GetWheelSlipMax() * 0.35f, 0.f, 0.55f);
+		const float LooseK = 0.74f + 0.26f * FMath::Clamp(SpeedKmh / 25.f, 0.f, 1.f);
+		TireVol = (0.17f + 0.42f * FMath::Clamp(SpeedFrac, 0.f, 1.f)) * LooseK * SlipBoost * TireSwitchDip * TireMix[TireSurfCurrent];
+		TirePitch = 0.78f + SpeedFrac * 0.52f + TireMix[1] * 0.04f + TireMix[3] * 0.02f;
+	}
+	FuelAudio::DriveLoop(TireAudio, TireNames[TireSurfCurrent], TireVol, TirePitch);
+
+	// ── 侧滑循环：横向打滑 + 纵向轮滑（驱动空转/抱死）× 硬质路面权重，平滑防抖 ──
+	float SkidTarget = 0.f;
+	if (bDrive && NumGrounded > 0 && SpeedKmh > 8.f)
+	{
+		const float Hard = TireMix[2] + 0.6f * TireMix[3] + 0.35f * TireMix[1] + 0.18f * TireMix[0];
+		const float LatSlip = FMath::Clamp((FMath::Abs(SlipAmount) - 2.2f) / 6.5f, 0.f, 1.f);
+		const float WheelSlipN = FMath::Clamp((GetWheelSlipMax() - 0.25f) / 0.6f, 0.f, 1.f);
+		SkidTarget = FMath::Clamp(FMath::Max(LatSlip * 0.95f, WheelSlipN * 0.85f) * Hard, 0.f, 1.f);
+	}
+	SkidGainSmoothed = FMath::FInterpTo(SkidGainSmoothed, SkidTarget, Dt, 8.f);
+	FuelAudio::DriveLoop(SkidAudio, TEXT("SFX_Skid"), SkidGainSmoothed * 0.46f, 0.88f + SpeedFrac * 0.28f);
+
+	// ── 轮胎飞溅一次性音（沙/砾石/碎石面高油门/打滑时随机触发，冷却 0.16..0.42s）──
+	if (bDrive && NumGrounded > 0 && SpeedKmh > 14.f && TireSprayCooldown <= 0.f)
+	{
+		const float Loose = TireMix[0] * 1.0f + TireMix[1] * 0.85f + TireMix[3] * 0.35f;
+		const float Demand = FMath::Clamp(ThrottleSmoothed * 0.65f + FMath::Abs(SlipAmount) * 0.07f + GetWheelSlipMax() * 0.55f, 0.f, 1.2f);
+		if (Loose * Demand > 0.38f && FMath::FRand() < FMath::Clamp(Loose * Demand * 1.6f, 0.f, 0.9f))
+		{
+			TireSprayCooldown = FMath::FRandRange(0.16f, 0.42f);
+			FuelAudio::Play2D(W, TEXT("SFX_Gravel_Spray"), FMath::Clamp(0.26f + 0.42f * Loose * Demand, 0.20f, 0.72f), 1.0f, 0.12f);
+		}
 	}
 }
 
