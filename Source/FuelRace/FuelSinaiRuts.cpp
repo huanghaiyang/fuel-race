@@ -45,6 +45,7 @@ namespace
 		float DepthScale = 0.9f;     // cross-section relief scale (凹陷深度系数)
 		float T0 = 0.f, T1 = 1.f;    // normalised start / end along the whole route
 		float Dark = 0.72f;          // base-colour darkening of the compacted sand
+		bool bStart = false;         // P66：出发锚定印痕——从路线 0m 起即有（不做起点羽化），保证出发点附近也有引导车辙
 	};
 
 	// ----------------------------------------------------------------------------
@@ -117,9 +118,10 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 	}
 	if (Total < 100.f) return;
 
-	// ── P46：确定性随机种子 + 10 条印痕（原 12 条）；7 列断面、4.0m 行距 ──
+	// ── P66（用户："至少8条路线引导车辙，且发现出发点附近没有引导车辙，需要加入"）：12 条印痕 = 4 条出发锚定（T0=0，起点 0m 即存在）
+	//    + 4 条近起点长疤痕（T0 0..6%，铺到路线 80..100%）+ 4 条局部窗口。这样任意里程点都有 ≥8 条覆盖，出发点也有 4 条引导印痕 ──
 	FRandomStream Rng(9100 + EvIdx * 37);
-	const int32 NumRuts = 10;
+	const int32 NumRuts = 12;
 	TArray<FRutDef> Ruts;
 	Ruts.SetNum(NumRuts);
 	for (int32 R = 0; R < NumRuts; ++R)
@@ -139,11 +141,22 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 		D.Strength = Rng.FRandRange(0.44f, 0.80f);
 		D.DepthScale = Rng.FRandRange(0.70f, 1.05f);
 		D.Dark = Rng.FRandRange(0.40f, 0.60f);
-		// ── 偶数号：长疤痕（覆盖路线大部分，首尾随机裁切，强度 +0.12）；奇数号：占全程 16..36% 的随机局部窗口 ──
-		if ((R & 1) == 0)
+		// ── P66 分区：0..3 出发锚定（从 0m 起、铺到 30..62% 全程）；4..7 长疤痕（近乎起点 → 80..100%）；8..11 局部窗口 ──
+		if (R < 4)
 		{
-			// long scar: runs most of the route with a random head / tail trim
-			D.T0 = Rng.FRandRange(0.0f, 0.22f);
+			// 出发锚定：路线起点 0m 处即有（不做起点羽化），4 条分散在路面不同横向位置，车一起步就能看到引导车辙
+			D.bStart = true;
+			D.T0 = 0.f;
+			D.T1 = Rng.FRandRange(0.30f, 0.62f);
+			D.CenterN = (R - 1.5f) * 0.24f + Rng.FRandRange(-0.06f, 0.06f); // 约 -0.42 / -0.18 / +0.18 / +0.42
+			D.AmpN = Rng.FRandRange(0.35f, 0.75f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
+			D.Strength = FMath::Min(0.92f, D.Strength + 0.14f);
+			D.DepthScale = FMath::Max(D.DepthScale, 0.82f);
+		}
+		else if (R < 8)
+		{
+			// long scar: runs most of the route, starting near the grid (0..6 %) and ending anywhere in 80..100 %
+			D.T0 = Rng.FRandRange(0.0f, 0.06f);
 			D.T1 = Rng.FRandRange(0.80f, 1.0f);
 			D.Strength = FMath::Min(0.92f, D.Strength + 0.12f);
 		}
@@ -193,13 +206,12 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 				const float LatCm = FN * MarginM * 100.f;
 				if (bHavePrev) UAccum += static_cast<float>(FVector::Dist2D(P, PrevMid));
 				PrevMid = P; bHavePrev = true;
-				// feather the two ends over 26 m + slow strength breathing so the scar never reads as a uniform stripe
-				// ── 两端 26m 羽化淡入淡出，叠加 0.78..1.0 的缓慢强度呼吸，避免读成均匀条纹 ──
-				float Fade = FMath::SmoothStep(0.f, 26.f, GM - S0) * FMath::SmoothStep(0.f, 26.f, S1 - GM);
+				// ── P66：出发锚定印痕不做起点羽化（FadeIn=1），从 0m 起就可见；其余两端 26m 羽化淡入淡出 ──
+				float Fade = (D.bStart ? 1.f : FMath::SmoothStep(0.f, 26.f, GM - S0)) * FMath::SmoothStep(0.f, 26.f, S1 - GM);
 				Fade *= 0.78f + 0.22f * FMath::Sin(GM * 0.031f + D.Ph[1] * 1.7f);
 				// ── P46 深浅不一：沿程缓慢起伏（0.72..1.0）× 两端羽化渐隐，深度随路程变化 ──
 				const float DepthVar = 0.72f + 0.28f * (0.5f + 0.5f * FMath::Sin(GM * 0.067f + D.Ph[2] * 2.3f + 1.1f * FMath::Sin(GM * 0.019f + D.Ph[0])));
-				const float H = HBase * DepthVar * FMath::SmoothStep(0.f, 18.f, GM - S0) * FMath::SmoothStep(0.f, 18.f, S1 - GM);
+				const float H = HBase * DepthVar * (D.bStart ? 1.f : FMath::SmoothStep(0.f, 18.f, GM - S0)) * FMath::SmoothStep(0.f, 18.f, S1 - GM);
 				const float Wa = FMath::Clamp(Fade, 0.f, 1.f) * D.Strength;
 				for (int32 J = 0; J < RutCols; ++J)
 				{
@@ -262,6 +274,6 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 		TotalTris += Tris.Num() / 3;
 		++Section;
 	}
-	UE_LOG(LogTemp, Display, TEXT("[FR-RUTS] event=%d ruts=%d sections=%d verts=%d tris=%d routeLen=%.0fm mat=%d (P46 wide/curved/concave 7-col)"),
+	UE_LOG(LogTemp, Display, TEXT("[FR-RUTS] event=%d ruts=%d (start-anchored=4) sections=%d verts=%d tris=%d routeLen=%.0fm mat=%d (P66 12 ruts / start covered)"),
 		EvIdx, NumRuts, Section, TotalVerts, TotalTris, Total, RouteRutsMaster != nullptr);
 }

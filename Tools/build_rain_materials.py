@@ -379,11 +379,21 @@ SCREEN_FIELD = r"""
 float2 uv = float2(UV.x * Aspect, UV.y);
 float4 res = float4(0.0, 0.0, 0.0, 0.0);
 
-// ---- 1) 附着在镜头上的静止水珠（两层尺度） ----
-for (int L = 0; L < 2; L++)
+// ---- P66 车辆动力学（C++ 每帧写入）：dyn = 屏幕空间雨滴受力方向（+X 向右、+Y 向下）；spd = 车速/气流 0..1；shk = 颠簸/落地冲击 0..1 ----
+float2 dyn = float2(DynX, DynY);
+float dmag = saturate(length(dyn));
+float2 ddir = (dmag > 0.001) ? dyn / max(length(dyn), 0.001) : float2(0.0, 1.0);
+float2 dperp = float2(-ddir.y, ddir.x);
+float spd = saturate(SpeedK);
+float shk = saturate(Shake);
+// 颠簸抖动（落地/起跳时整片雨珠轻微抖动）+ 受力偏移（气流把水珠整体推动）
+float2 jit = float2(sin(T * 57.0), cos(T * 63.0)) * (0.0018 * shk) + dyn * (0.0045 * dmag);
+
+// ---- 1) 附着在镜头上的水珠（三层尺度：大珠 / 中珠 / 细密雾珠）；受力时沿受力方向拉长并在反向拖出水痕 ----
+for (int L = 0; L < 3; L++)
 {
-    float sc = (L == 0) ? 14.0 : 26.0;
-    float2 g = uv * sc;
+    float sc = (L == 0) ? 14.0 : ((L == 1) ? 26.0 : 46.0);
+    float2 g = uv * sc + jit * sc;
     float2 cell = floor(g);
     float2 f = frac(g) - 0.5;
     float2 key = cell + float2(L * 31.7, L * 7.3);
@@ -391,30 +401,43 @@ for (int L = 0; L < 2; L++)
                         frac(sin(dot(key + 17.37, float2(127.1, 311.7))) * 43758.5453));
     float2 rnd2 = float2(frac(sin(dot(key + 41.3, float2(269.5, 183.3))) * 43758.5453),
                          frac(sin(dot(key + 71.9, float2(269.5, 183.3))) * 43758.5453));
-    // P47b：水珠数量/尺寸/高光大幅收敛（原 61% 格有珠 + 半径 0.15..0.36 格 + 高光 0.85 → 满屏白球）
-    float exists = step(0.78 - 0.26 * Amount, rnd.x);
-    float rad = lerp(0.10, 0.24, rnd.y) * (L == 0 ? 1.0 : 0.65);
+    // P47b：水珠数量/尺寸/高光大幅收敛（原 61% 格有珠 + 半径 0.15..0.36 格 + 高光 0.85 → 满屏白球）；P66 加第三层细雾珠
+    float dens = (L == 2) ? (0.86 - 0.20 * Amount) : (0.78 - 0.26 * Amount);
+    float exists = step(dens, rnd.x);
+    float rad = lerp(0.10, 0.24, rnd.y) * ((L == 0) ? 1.0 : ((L == 1) ? 0.66 : 0.40));
     float2 cen = (rnd2 - 0.5) * 0.36;
     cen.y += sin(T * (0.35 + rnd.x) + rnd.y * 6.28) * 0.045;
     cen.x += sin(T * 0.21 + rnd2.y * 6.28) * 0.02;
     float2 d = f - cen;
     float dist = length(d);
-    float m = smoothstep(rad, rad * 0.50, dist) * exists;
-    // 透镜折射：水珠内部把场景反向放大
-    res.xy += -d * m * 0.055;
-    res.z = max(res.z, m);
+    // 运动变形：沿受力方向 ddir 拉长（stretch），垂直方向略收窄 → 被气流拖住的水珠
+    float along = dot(d, ddir);
+    float across = dot(d, dperp);
+    float stretch = 1.0 + 2.4 * dmag * (0.55 + 0.45 * rnd2.x);
+    float de = length(float2(across * (1.0 + 0.35 * dmag), along / stretch));
+    float m = smoothstep(rad, rad * 0.50, de) * exists;
+    // 拖尾：水珠被推走时在反方向（-ddir）拖出渐细的湿痕
+    float tailLen = rad * (0.4 + 6.0 * dmag * (0.6 + 0.4 * rnd2.y));
+    float tAlong = -along;
+    float tq = saturate((tAlong - rad * 0.25) / max(tailLen, 0.001));
+    float tmask = (tAlong > rad * 0.25) ? (1.0 - tq) : 0.0;
+    float tw = lerp(rad * 0.72, rad * 0.16, tq);
+    float tail = smoothstep(tw, 0.0, abs(across)) * tmask * tmask * exists;
+    // 透镜折射：水珠内部把场景反向放大；拖尾沿受力方向略拉动
+    res.xy += -d * m * 0.055 - ddir * (tail * 0.028);
+    res.z = max(res.z, max(m, tail * 0.32));
     // 左上角高光 + 下缘暗边
-    float2 hp = d / rad - float2(-0.30, 0.36);
-    res.w += exp(-dot(hp, hp) * 8.0) * m * 0.30;
+    float2 hp = d / max(rad, 0.001) - float2(-0.30, 0.36);
+    res.w += exp(-dot(hp, hp) * 8.0) * m * 0.30 + tail * 0.06;
     float rim = smoothstep(rad, rad * 0.86, dist) * smoothstep(rad * 0.62, rad * 0.86, dist);
     res.z = max(res.z, rim * exists * 0.16);
 }
 
-// ---- 2) 沿镜头下滑的雨滴 + 下滑拖尾 ----
+// ---- 2) 沿镜头下滑的雨滴 + 下滑拖尾（响应加速/刹车：下滑相位与拖尾长度；响应转弯：整列横移、拖尾向弯内侧偏） ----
 for (int R = 0; R < 2; R++)
 {
     float cols = (R == 0) ? 4.0 : 7.0;
-    float colF = UV.x * Aspect * cols;
+    float colF = UV.x * Aspect * cols + dyn.x * 0.55 * (0.4 + R * 0.6);
     float col = floor(colF);
     float lx = frac(colF) - 0.5;
     float2 crnd = float2(frac(sin(dot(float2(col, 3.7 + R * 19.1), float2(127.1, 311.7))) * 43758.5453),
@@ -422,16 +445,20 @@ for (int R = 0; R < 2; R++)
     if (crnd.x > 0.56 + 0.22 * Amount)
     {
         float speed = 0.10 + 0.20 * crnd.y;
-        float headY = 1.18 - frac(T * speed + crnd.x * 7.7) * 1.45;
+        // 加速(+Y) → 雨滴被向后拖、下滑相位提前；刹车(-Y) → 雨滴上浮、相位回退
+        float headY = 1.18 - frac(T * speed + crnd.x * 7.7 - dyn.y * 0.55 * (0.5 + 0.5 * crnd.y)) * 1.45;
         float wob = sin(headY * 11.0 + crnd.x * 6.28) * 0.13 + sin(headY * 23.0 + crnd.y * 6.28) * 0.04;
-        float dx = lx - wob;
+        float dx = lx - wob - dyn.x * 0.20 * (0.55 + 0.45 * crnd.y);
         float dy = UV.y - headY;                     // >0：水滴上方 = 拖尾
         float rhead = 0.11 + 0.04 * crnd.y;
-        float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy * 2.0)));
-        float trailLen = 0.22 + 0.32 * crnd.y;
+        // 头部随受力略变形（沿下滑方向拉长）
+        float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy / (2.0 + 1.6 * saturate(dyn.y)))));
+        float trailLen = (0.22 + 0.32 * crnd.y) * (1.0 + 1.1 * dmag + 0.35 * spd);
         float tmask = (dy > 0.0) ? saturate(1.0 - dy / trailLen) : 0.0;
         float wT = lerp(0.080, 0.020, saturate(dy / max(trailLen, 0.001)));
-        float trail = smoothstep(wT, 0.0, abs(dx)) * tmask;
+        // 拖尾随受力/车速弯曲（加速时被气流向后压低，转弯时向一侧甩开）
+        float dxT = dx - dyn.x * 0.22 * saturate(dy / max(trailLen, 0.001)) + dyn.y * 0.05 * sin(dy * 40.0);
+        float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask;
         trail *= 0.55 + 0.45 * sin(dy * 88.0 + crnd.x * 20.0);
         trail = max(trail, 0.0);
         res.xy += float2(-dx * 2.2, -dy * 2.6) * (mh * 0.050 + trail * 0.026);
@@ -466,12 +493,21 @@ def build_screen_drops():
     tm = b.e(unreal.MaterialExpressionTime, -1700, -360)
     amt = b.scalar('Amount', 0.0, -1700, -240)
     asp = b.scalar('Aspect', 1.7778, -1700, -120)
+    # P66：车辆动力学驱动（AFuelWorld::UpdateRainFX 每帧写入）
+    dnx = b.scalar('DynX', 0.0, -1700, 0)
+    dny = b.scalar('DynY', 0.0, -1700, 110)
+    spk = b.scalar('SpeedK', 0.0, -1700, 220)
+    shk = b.scalar('Shake', 0.0, -1700, 330)
 
-    fld = b.custom('RainDropField', unreal.CustomMaterialOutputType.CMOT_FLOAT4, ['UV', 'Aspect', 'T', 'Amount'], SCREEN_FIELD, -1250, -380)
+    fld = b.custom('RainDropField', unreal.CustomMaterialOutputType.CMOT_FLOAT4, ['UV', 'Aspect', 'T', 'Amount', 'DynX', 'DynY', 'SpeedK', 'Shake'], SCREEN_FIELD, -1250, -380)
     b.connect_any(sp, ['ViewportUV', ''], fld, ['UV'], 'sp->fld')
     b.connect_any(asp, '', fld, ['Aspect'], 'asp->fld')
     b.connect_any(tm, '', fld, ['T'], 'tm->fld')
     b.connect_any(amt, '', fld, ['Amount'], 'amt->fld')
+    b.connect_any(dnx, '', fld, ['DynX'], 'dnx->fld')
+    b.connect_any(dny, '', fld, ['DynY'], 'dny->fld')
+    b.connect_any(spk, '', fld, ['SpeedK'], 'spk->fld')
+    b.connect_any(shk, '', fld, ['Shake'], 'shk->fld')
 
     off = b.mask(fld, '', (True, True, False, False), -900, -520)
     b.mask_connected = True

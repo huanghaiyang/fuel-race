@@ -27,6 +27,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
 #include "FuelTypes.h"
+#include "FuelVehicle.h"
+#include "EngineUtils.h"
 
 namespace FuelRainLocal
 {
@@ -147,6 +149,8 @@ void AFuelWorld::BuildRainFX()
 	}
 
 	RainAmount = 0.f; Wetness = 0.f; VegWetness = 0.f; RainCurtainSpin = 0.f;
+	RainFront = 0.f; RainStage = 0; RainPrevVelM = FVector::ZeroVector; RainAccelLong = 0.f; RainAccelLat = 0.f;
+	RainScreenDynX = 0.f; RainScreenDynY = 0.f; RainScreenSpeedK = 0.f; RainScreenShake = 0.f; RainAirTimePrev = 0.f; RainLandKick = 0.f;
 	UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] BuildRainFX streakISM=%s(%d) curtainISM=%s(%d) splashISM=%s(%d) screenMID=%s wetMPC=%s"),
 		RainStreakISM ? TEXT("ok") : TEXT("null"), RainStreaks.Num(),
 		RainCurtainISM ? TEXT("ok") : TEXT("null"), NumCurtains,
@@ -163,10 +167,30 @@ void AFuelWorld::UpdateRainFX(float Dt)
 	using namespace FuelRainLocal;
 	if (!GetWorld()) return;
 
-	// ---- 雨量 & 湿润度 ----
-	const float Tgt = (TargetWeather == EFuelWeather::Thunder) ? 1.f : 0.f;
-	RainAmount = FMath::FInterpTo(RainAmount, Tgt, Dt, 1.15f);
-	if (RainAmount < 0.001f && Tgt <= 0.f) RainAmount = 0.f;
+	// ---- P66 降雨分级（小雨 → 大雨 → 暴雨）+ 湿润度 ----
+	// 用户："天气切换过于生硬，尤其是雨天，应该先小雨再大雨甚至暴雨"
+	//   RainFront 是 0..3 的连续“雨锋进度”：雷雨天气时以 1/5.5 每秒推进（约 5.5s 升到小雨满、再 5.5s 大雨、再 5.5s 暴雨，约 16.5s 走完），
+	//   雨停放晴时以 1/3.6 每秒倒退（约 10.8s 退回无雨）。RainAmount 由 RainFront 分段平滑映射：小雨峰值 0.24、大雨 0.58、暴雨 1.0，
+	//   再做一阶平滑（tau≈0.42s）避免任何台阶感；雨丝/雨幕/水花/湿润/镜头雨滴/音频都按这个连续雨量渐进。
+	{
+		const bool bWantRain = (TargetWeather == EFuelWeather::Thunder);
+		if (bWantRain) RainFront = FMath::Min(3.f, RainFront + Dt / 5.5f);
+		else if (RainFront > 0.f) RainFront = FMath::Max(0.f, RainFront - Dt / 3.6f);
+		const int32 NewStage = RainFront <= 0.001f ? 0 : FMath::Clamp(FMath::CeilToInt(RainFront - 0.0001f), 1, 3);
+		if (NewStage != RainStage)
+		{
+			RainStage = NewStage;
+			UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] stage=%d (%s) front=%.2f"), RainStage,
+				RainStage == 0 ? TEXT("none") : (RainStage == 1 ? TEXT("drizzle") : (RainStage == 2 ? TEXT("heavy") : TEXT("downpour"))), RainFront);
+		}
+		float Tgt = 0.f;
+		if (RainFront <= 0.f) Tgt = 0.f;
+		else if (RainFront < 1.f) Tgt = FMath::Lerp(0.f, 0.24f, FMath::SmoothStep(0.f, 1.f, RainFront));
+		else if (RainFront < 2.f) Tgt = FMath::Lerp(0.24f, 0.58f, FMath::SmoothStep(0.f, 1.f, RainFront - 1.f));
+		else Tgt = FMath::Lerp(0.58f, 1.0f, FMath::SmoothStep(0.f, 1.f, FMath::Min(RainFront - 2.f, 1.f)));
+		RainAmount = FMath::FInterpTo(RainAmount, Tgt, Dt, 2.4f);
+		if (RainAmount < 0.001f && Tgt <= 0.f) RainAmount = 0.f;
+	}
 	// P47b：暴雨湿润上限 0.62（原 1.15 把地面压成“冰面/雪地”泛白蓝）；湿透快 0.20/s、风干慢 0.028/s
 	const float WetTgt = FMath::Clamp(RainAmount * 0.45f, 0.f, 0.45f);
 	Wetness = FMath::FInterpConstantTo(Wetness, WetTgt, Dt, WetTgt > Wetness ? 0.20f : 0.028f);
@@ -177,7 +201,62 @@ void AFuelWorld::UpdateRainFX(float Dt)
 	VegWetness = FMath::FInterpConstantTo(VegWetness, VegTgt, Dt, VegTgt > VegWetness ? 0.22f : 0.010f);
 	if (WetMPCInst) WetMPCInst->SetScalarParameterValue(TEXT("VegWetness"), VegWetness);
 
-	// 屏幕雨滴后处理：Amount 随雨量淡入（小雨量时只有稀疏水珠）；Aspect 由视口宽高比驱动
+	// ---- P66 镜头雨滴动力学：读取玩家车（非 AI）的速度/加速度/离地/落地，驱动 M_RainScreenDrops 的 DynX / DynY / SpeedK / Shake ----
+	//   加速 → 雨珠被后推向下（+V）并拖出下拖尾；刹车 → 雨珠上飘（-V）变短；转弯 → 雨珠向弯外侧滑（DynX）；
+	//   跳跃滞空 → 失重上浮（DynY→-0.45）；落地 → Shake 冲击抖动一下再衰减。
+	{
+		float ALong = 0.f, ALat = 0.f, SpeedKmh = 0.f;
+		bool bAir = false, bHaveVeh = false;
+		float AirTimeNow = 0.f;
+		if (Dt > 1e-4f)
+		{
+			for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+			{
+				AFuelVehicle* V = *It;
+				if (!V || V->IsAIDriven()) continue;
+				bHaveVeh = true;
+				const FVector Vm = V->GetVelocityM();
+				SpeedKmh = V->GetSpeedKmh();
+				AirTimeNow = V->AirTime;
+				bAir = !V->IsGroundedAny() && AirTimeNow > 0.10f;
+				if (RainPrevVelM.IsNearlyZero() && Vm.SizeSquared() > 1.f)
+				{
+					RainPrevVelM = Vm; // 首帧只建立基准，不产生虚假加速度尖峰
+				}
+				else
+				{
+					const FVector Acc = (Vm - RainPrevVelM) / Dt;
+					ALong = FMath::Clamp(FVector::DotProduct(Acc, V->GetForward2D()), -40.f, 40.f);
+					ALat = FMath::Clamp(FVector::DotProduct(Acc, V->GetRight2D()), -40.f, 40.f);
+				}
+				RainPrevVelM = Vm;
+				// 落地检测：上一帧还在滞空（AirTime 明显 >0），这一帧 LastLanding 刚从 0 开始计时 → 记一次冲击
+				if (V->LastLanding > 0.f && V->LastLanding <= Dt * 1.6f + 0.002f && RainAirTimePrev > 0.12f)
+				{
+					RainLandKick = FMath::Clamp(0.35f + RainAirTimePrev * 1.1f, 0.35f, 1.f);
+				}
+				RainAirTimePrev = AirTimeNow;
+				break;
+			}
+		}
+		// 平滑（保留一部分瞬时感）：tau≈0.12s
+		RainAccelLong = FMath::FInterpTo(RainAccelLong, ALong, Dt, 8.f);
+		RainAccelLat = FMath::FInterpTo(RainAccelLat, ALat, Dt, 8.f);
+		const float TgtSpeedK = FMath::Clamp(SpeedKmh / 150.f, 0.f, 1.f);
+		RainScreenSpeedK = FMath::FInterpTo(RainScreenSpeedK, TgtSpeedK, Dt, 4.f);
+		RainLandKick = FMath::Max(0.f, RainLandKick - Dt * 2.4f);
+		// 屏幕坐标：+X 向右、+Y 向下（UE 后处理 ViewportUV 的 V 向下）→ 横向加速度朝右（ALat>0）时雨珠向左滑（DynX<0）
+		const float TgtDynX = FMath::Clamp(-RainAccelLat / 13.f, -1.f, 1.f);
+		float TgtDynY = FMath::Clamp(RainAccelLong / 9.f, -1.f, 1.f); // 加速(+)/刹车(-) → 向下(+) / 向上(-)
+		if (bAir) TgtDynY = FMath::Lerp(TgtDynY, -0.45f, 0.85f);       // 滞空失重：雨珠上浮
+		RainScreenDynX = FMath::FInterpTo(RainScreenDynX, TgtDynX, Dt, 7.f);
+		RainScreenDynY = FMath::FInterpTo(RainScreenDynY, TgtDynY, Dt, 7.f);
+		const float TgtShake = FMath::Clamp((bAir ? 0.35f + 0.25f * FMath::Min(AirTimeNow, 1.f) : 0.f) + RainLandKick, 0.f, 1.f);
+		RainScreenShake = FMath::FInterpTo(RainScreenShake, TgtShake, Dt, 14.f);
+		(void)bHaveVeh;
+	}
+
+	// 屏幕雨滴后处理：Amount 随雨量淡入（小雨量时只有稀疏水珠）；Aspect 由视口宽高比驱动；DynX/DynY/SpeedK/Shake 响应车辆动态
 	float Aspect = 1.7778f;
 	if (GEngine && GEngine->GameViewport)
 	{
@@ -190,6 +269,10 @@ void AFuelWorld::UpdateRainFX(float Dt)
 		const float Scr = FMath::SmoothStep(0.04f, 0.85f, RainAmount);
 		RainScreenMID->SetScalarParameterValue(TEXT("Amount"), Scr);
 		RainScreenMID->SetScalarParameterValue(TEXT("Aspect"), Aspect);
+		RainScreenMID->SetScalarParameterValue(TEXT("DynX"), RainScreenDynX);
+		RainScreenMID->SetScalarParameterValue(TEXT("DynY"), RainScreenDynY);
+		RainScreenMID->SetScalarParameterValue(TEXT("SpeedK"), RainScreenSpeedK);
+		RainScreenMID->SetScalarParameterValue(TEXT("Shake"), RainScreenShake);
 	}
 
 	const bool bRain = RainAmount > 0.015f;
@@ -219,9 +302,11 @@ void AFuelWorld::UpdateRainFX(float Dt)
 	if (RainStreakISM && RainStreaks.Num() > 0)
 	{
 		RainStreakMID->SetVectorParameterValue(TEXT("Color"), SkyCol * (0.55f + 0.28f * RainAmount));
-		RainStreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.21f * RainAmount);
+		// P66：小雨只启用 45% 雨丝且更淡，大雨 78%，暴雨全量——让“小雨→大雨→暴雨”在密度上也能读出来
+		RainStreakMID->SetScalarParameterValue(TEXT("Opacity"), 0.04f + 0.19f * RainAmount);
 		const FVector Center = CamPos + CamFwd * 700.f + FVector(0.f, 0.f, 620.f);
-		for (int32 I = 0; I < RainStreaks.Num(); ++I)
+		const int32 ActiveStreaks = FMath::Clamp(FMath::CeilToInt(RainStreaks.Num() * (0.28f + 0.72f * RainAmount)), 1, RainStreaks.Num());
+		for (int32 I = 0; I < ActiveStreaks; ++I)
 		{
 			FRainStreak& S = RainStreaks[I];
 			const FVector Vel(RainWind.X + S.Drift * 55.f, RainWind.Y - S.Drift * 55.f, -S.Speed);
@@ -249,6 +334,11 @@ void AFuelWorld::UpdateRainFX(float Dt)
 			const float NearK = FMath::Clamp((Dist - 160.f) / 520.f, 0.f, 1.f) * FMath::Clamp((Dist - 3200.f) / 1400.f, 0.25f, 1.f);
 			const float Len = FMath::Clamp(S.Speed * 0.038f * S.LenK, 22.f, 150.f);
 			RainStreakXfs[I] = FTransform(Q, S.Pos, FVector(S.Wid / 100.f * NearK, Len / 100.f * NearK, 1.f));
+		}
+		// 超出当前活跃数的雨丝藏到相机下方（雨变小/停时不能留半空静止的旧雨丝）
+		for (int32 I = ActiveStreaks; I < RainStreakXfs.Num(); ++I)
+		{
+			if (RainStreakXfs[I].GetLocation().Z > -10000.f) RainStreakXfs[I] = HideXf;
 		}
 		RainStreakISM->BatchUpdateInstancesTransforms(0, RainStreakXfs, true, true, true);
 	}
@@ -342,8 +432,9 @@ void AFuelWorld::UpdateRainFX(float Dt)
 				RainLogAcc = 0.f;
 				int32 SplashAct = 0;
 				for (const FRainSplash& Sp : RainSplashPool) if (Sp.bActive) ++SplashAct;
-				UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] amount=%.2f wet=%.2f vegwet=%.2f streaks=%d splash=%d wind=(%.0f,%.0f) camZ=%.0f"),
-					RainAmount, Wetness, VegWetness, RainStreaks.Num(), SplashAct, CurWindX, CurWindY, CamPos.Z);
+				UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] stage=%d front=%.2f amount=%.2f wet=%.2f vegwet=%.2f streaks=%d splash=%d wind=(%.0f,%.0f) camZ=%.0f | dynX=%.2f dynY=%.2f spdK=%.2f shake=%.2f"),
+					RainStage, RainFront, RainAmount, Wetness, VegWetness, RainStreaks.Num(), SplashAct, CurWindX, CurWindY, CamPos.Z,
+					RainScreenDynX, RainScreenDynY, RainScreenSpeedK, RainScreenShake);
 			}
 		}
 	}

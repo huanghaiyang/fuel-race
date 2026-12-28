@@ -356,7 +356,7 @@ void AFuelVehicle::ApplyAppearance()
 			TexPath(FString::Printf(TEXT("T_Car%s_N"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_ORM"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)),
-			/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.45f, /*RoughnessScale*/ 0.42f, /*RoughnessMin*/ 0.06f);
+			/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.15f, /*RoughnessScale*/ 0.50f, /*RoughnessMin*/ 0.07f);
 	}
 
 	// ── 材质槽分配：有 BodyPBR 则所有槽统一用它；无槽（引擎立方体）用单个参数化车漆；否则逐槽按部件名匹配材质 ──
@@ -519,7 +519,7 @@ void AFuelVehicle::ApplyAppearance()
 		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
-			/*MetallicScale*/ 1.35f, /*MetallicAdd*/ 0.62f, /*RoughnessScale*/ 0.42f, /*RoughnessMin*/ 0.05f);
+			/*MetallicScale*/ 1.25f, /*MetallicAdd*/ 0.25f, /*RoughnessScale*/ 0.50f, /*RoughnessMin*/ 0.06f);
 	}
 	for (int32 W = 0; W < 4; ++W)
 	{

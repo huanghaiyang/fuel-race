@@ -484,6 +484,9 @@ struct AFuelSinaiMap::FFuelScatterStream
 	TMap<FCellKey, FCell> FarCells;
 	TArray<FSlot> Slots;
 	TMap<int64, TArray<int32>> FreeSlots; // P28: keyed by pool key (DefId + draw distance)
+	// P66-8：每池最多保留的空闲 HISM 槽数 + 已销毁的超额槽累计计数（超限即销毁组件，不再无限囤积空闲槽）
+	static constexpr int32 MaxFreeSlotsPerPool = 6;
+	int32 DestroyedSlots = 0;
 
 	// ---- tunables ----------------------------------------------------------------------------------------------
 	float BudgetMs = 4.0f;
@@ -1732,7 +1735,30 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 		// ── 清空实例并把槽标记为空闲，按池键放回 FreeSlots 供复用 ──
 		if (Sl.HISM) Sl.HISM->ClearInstances();
 		Sl.bInUse = false;
-		FreeSlots.FindOrAdd(Sl.PoolKey).Add(Idx);
+		TArray<int32>& Free = FreeSlots.FindOrAdd(Sl.PoolKey);
+		Free.Add(Idx);
+		// P66-8（用户："不用的对象需要及时销毁！"）：空闲池按 (DefId, 绘制距离) 设上限（MaxFreeSlotsPerPool=6，等于一圈格子在用的数量级）：
+		//   超出上限就把最早归还的 HISM 组件立即销毁并移出空闲表（释放组件与其 UObject/渲染代理）；Slots 下标由其它 cell 引用不能删除，
+		//   只把 HISM 置空标记为死槽（AcquireSlot 只会从 FreeSlots 取，永远不会再碰到死槽）。记 DestroyedSlots 供日志/QA 核对。
+		while (Free.Num() > MaxFreeSlotsPerPool)
+		{
+			const int32 DeadIdx = Free[0];
+			Free.RemoveAt(0, 1, EAllowShrinking::No);
+			FSlot& D = Slots[DeadIdx];
+			if (D.HISM)
+			{
+				UHierarchicalInstancedStaticMeshComponent* H = D.HISM;
+				D.HISM = nullptr;
+				if (Map)
+				{
+					Map->RemoveInstanceComponent(H);
+					Map->SinaiISMs.Remove(H);
+				}
+				H->UnregisterComponent();
+				H->DestroyComponent();
+				++DestroyedSlots;
+			}
+		}
 	}
 	if (Map && Map->Host)
 	{

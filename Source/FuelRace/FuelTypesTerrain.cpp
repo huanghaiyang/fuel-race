@@ -187,20 +187,119 @@ float FFuelTerrain::SinaiRoadHalfWidthCm(int32 StageIdx)
 }
 
 // ----------------------------------------------------------------------------
+// P66-4 赛段 AABB 剪枝最近赛段查询
+// 背景：DistToStageM 对每条赛段逐线段投影，10 条赛段合计上千段；Sandbox 显示网格 121×121 顶点每次滚动都要
+//       各算一遍最近赛段 + 路面遮罩（≈ 2×14641×上千段 → 单帧 130~146ms 卡顿，tickMs max 实测值）。
+// 做法：按几何指针缓存 10 条赛段的控制折线 AABB；查询时先算点到各 AABB 的下界距离并按升序排赛段，
+//       按序算精确距离，一旦下界 > 当前最优即停（其余更远）。结果与全量遍历一致（并列取小下标）。
+//       线程安全：首次调用（主线程 InitSand）时建缓存，之后只读。
+// ----------------------------------------------------------------------------
+namespace
+{
+	struct FSinaiStageBoxCache
+	{
+		const FSinaiGeom* Geom = nullptr;
+		int32 NumStages = 0;
+		float Box[FuelConst::SinaiStageCount][4]; // MinX, MinY, MaxX, MaxY（本地米）
+	};
+
+	const FSinaiStageBoxCache& SinaiStageBoxes(const FSinaiGeom& G)
+	{
+		static FSinaiStageBoxCache Cache;
+		if (Cache.Geom != &G || Cache.NumStages != G.NumStages)
+		{
+			Cache.Geom = &G;
+			Cache.NumStages = G.NumStages;
+			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+			{
+				const FSinaiStageGeom& St = G.Stages[K];
+				float X0 = 1e30f, Y0 = 1e30f, X1 = -1e30f, Y1 = -1e30f;
+				if (St.EndSeg > St.FirstSeg)
+				{
+					const int32 Last = FMath::Min(St.EndSeg, G.Ctrl.Num() - 1);
+					for (int32 S = St.FirstSeg; S <= Last; ++S)
+					{
+						const FVector2D& P = G.Ctrl[S];
+						X0 = FMath::Min(X0, static_cast<float>(P.X)); X1 = FMath::Max(X1, static_cast<float>(P.X));
+						Y0 = FMath::Min(Y0, static_cast<float>(P.Y)); Y1 = FMath::Max(Y1, static_cast<float>(P.Y));
+					}
+				}
+				Cache.Box[K][0] = X0; Cache.Box[K][1] = Y0; Cache.Box[K][2] = X1; Cache.Box[K][3] = Y1;
+			}
+		}
+		return Cache;
+	}
+
+	FORCEINLINE float SinaiBoxDist2(const float B[4], float LX, float LY)
+	{
+		const float DX = LX < B[0] ? B[0] - LX : (LX > B[2] ? LX - B[2] : 0.f);
+		const float DY = LY < B[1] ? B[1] - LY : (LY > B[3] ? LY - B[3] : 0.f);
+		return DX * DX + DY * DY;
+	}
+
+	// 返回最近赛段中心线距离（米）；OutStage = 最近赛段下标（并列取小下标，与全量遍历口径一致）
+	float SinaiNearestPrunedM(const FSinaiGeom& G, float LX, float LY, int32& OutStage)
+	{
+		const FSinaiStageBoxCache& B = SinaiStageBoxes(G);
+		float LB2[FuelConst::SinaiStageCount];
+		int32 Order[FuelConst::SinaiStageCount];
+		for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)
+		{
+			LB2[K] = SinaiBoxDist2(B.Box[K], LX, LY);
+			Order[K] = K;
+		}
+		// 按下界升序插入排序（10 个元素）
+		for (int32 A = 1; A < FuelConst::SinaiStageCount; ++A)
+		{
+			const int32 Key = Order[A];
+			const float KeyV = LB2[Key];
+			int32 J = A - 1;
+			while (J >= 0 && LB2[Order[J]] > KeyV) { Order[J + 1] = Order[J]; --J; }
+			Order[J + 1] = Key;
+		}
+		float BestD = 1e9f;
+		int32 BestK = 0;
+		for (int32 A = 0; A < FuelConst::SinaiStageCount; ++A)
+		{
+			const int32 K = Order[A];
+			const float LB = FMath::Sqrt(LB2[K]);
+			// 已按 AABB 下界升序：当前下界已超过最优精确距离 → 后面所有赛段都不可能更近
+			if (LB > BestD + 1e-3f) break;
+			if (G.Stages[K].EndSeg <= G.Stages[K].FirstSeg) continue;
+			const float D = DistToStageM(G, K, LX, LY);
+			if (D < BestD - 1e-4f || (D < BestD + 1e-4f && K < BestK)) { BestD = D; BestK = K; }
+		}
+		OutStage = BestK;
+		return BestD;
+	}
+}
+
+// ----------------------------------------------------------------------------
 // 函数：FFuelTerrain::SinaiNearest
 // 作用：求距 (X,Y) 最近的赛段下标（OutStage）及到其中心线的距离（OutDistCm，厘米）。
-// 说明：计算 10 条赛段距离后由 SinaiNearestStageM 选最小者，并顺带刷新其内部缓存。
+// 说明：P66-4 改为 AABB 剪枝的最近优先遍历（SinaiNearestPrunedM），结果与原 10 条赛段全量遍历一致。
 // ----------------------------------------------------------------------------
 void FFuelTerrain::SinaiNearest(float X, float Y, int32& OutStage, float& OutDistCm)
 {
 	const FSinaiGeom& G = SinaiGeom();
 	const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f, LY = Y * 0.01f;
-	float D[FuelConst::SinaiStageCount];
-	for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) D[K] = DistToStageM(G, K, LX, LY);
-	int32 BestK = 0;
-	const float BestM = SinaiNearestStageM(G, LX, LY, BestK, D);
-	OutStage = BestK;
-	OutDistCm = BestM * 100.f;
+	OutDistCm = SinaiNearestPrunedM(G, LX, LY, OutStage) * 100.f;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::SinaiNearestAndMask
+// 作用：P66-4 一次剪枝遍历同时得到最近赛段/距离（厘米）与赛道路面遮罩（= SinaiTrackMaskAt：距最近赛段中心线
+//       < 半宽为 1，半宽..半宽+6m 平滑衰减到 0）。
+// ----------------------------------------------------------------------------
+void FFuelTerrain::SinaiNearestAndMask(float X, float Y, int32& OutStage, float& OutDistCm, float& OutMask)
+{
+	const FSinaiGeom& G = SinaiGeom();
+	const float LX = (X - FuelConst::SinaiOriginXCm) * 0.01f, LY = Y * 0.01f;
+	const float Best = SinaiNearestPrunedM(G, LX, LY, OutStage);
+	OutDistCm = Best * 100.f;
+	const int32 K = FMath::Clamp(OutStage, 0, FuelConst::SinaiStageCount - 1);
+	const float HW = G.Stages[K].HalfWidthCm * 0.01f;
+	OutMask = 1.f - SS(HW, HW + 6.f, Best);
 }
 
 // ----------------------------------------------------------------------------

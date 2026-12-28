@@ -45,6 +45,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Async/ParallelFor.h"
 #include "FuelSandboxInternal.h"
 
 // ----------------------------------------------------------------------------
@@ -53,6 +54,8 @@
 // ----------------------------------------------------------------------------
 void AFuelSandboxActor::InitSand()
 {
+	// P66：重初始化时把切片作业复位到 Idle（防止旧的 SandJobPhase/行游标串到新沙床）
+	SandJob = ESandJob::Idle; SandJobPhase = 0; SandJobRow = 0; SandJobElapsedMs = 0.f; bSandJobChain = false;
 	const int32 N = SandN;
 	// ── 沙床数组分配：厚度/临时/通量清 0，背风影与背风阻尼置 1，道路遮罩与风向清 0 ──
 	SandH.Init(0.f, N * N);
@@ -66,24 +69,34 @@ void AFuelSandboxActor::InitSand()
 	SandDirY.Init(0.f, N * N);
 
 	// Road mask cache + initial low dune ripples (edge-faded so boundaries stay anchored at zero).
-	for (int32 J = 0; J < N; ++J)
+	// P66-4：256×256 逐格路面遮罩从串行全量遍历改为按行 ParallelFor（主线程先预热西奈几何与 AABB 缓存）
+	{
+		int32 S0 = 0; float D0 = 0.f, R0 = 0.f;
+		FFuelTerrain::SinaiMeshHeightCm(SandOrigin.X, SandOrigin.Y);
+		FFuelTerrain::SinaiNearestAndMask(SandOrigin.X, SandOrigin.Y, S0, D0, R0);
+	}
+	float* RoadArr = SandRoad.GetData();
+	float* SandHArr = SandH.GetData();
+	const float Ox = SandOrigin.X, Oy = SandOrigin.Y;
+	const float Cell = SandCellCm;
+	ParallelFor(N, [N, Ox, Oy, Cell, RoadArr, SandHArr](int32 J)
 	{
 		for (int32 I = 0; I < N; ++I)
 		{
-			const float WX = SandOrigin.X + I * SandCellCm;
-			const float WY = SandOrigin.Y + J * SandCellCm;
+			const float WX = Ox + I * Cell;
+			const float WY = Oy + J * Cell;
 			const float Road = FFuelTerrain::SinaiTrackMaskAt(WX, WY) > 0.15f ? 1.f : 0.f;
-			SandRoad[J * N + I] = Road;
+			RoadArr[J * N + I] = Road;
 			// ── 道路遮罩缓存（赛道遮罩>0.15 记 1）+ 边缘淡出权重：距边界 10 格内从 0 渐变到 1，且赛道格为 0（不叠沙）──
 			const float Edge = Smooth01(FMath::Min(FMath::Min(I, N - 1 - I), FMath::Min(J, N - 1 - J)) / 10.f) * (1.f - Road);
 			// Slow dune-swell noise (sum of a few oriented sine ridges + hash grain) as a loose initial sand sheet.
-			const float X = I * SandCellCm, Y = J * SandCellCm;
+			const float X = I * Cell, Y = J * Cell;
 			// ── 初始沙纹噪声：两个交叉定向正弦脊叠加（0.55±0.45）+ hash 颗粒 ±1×0.5，合成 (Ridge×3.2+Grain×0.5)cm × 边缘权重 ──
 			const float Ridge = 0.55f + 0.45f * FMath::Sin(X * 0.0019f + FMath::Sin(Y * 0.0011f) * 1.7f) * FMath::Sin(Y * 0.0027f + 0.6f);
 			const float Grain = (Hash01(I, J) - 0.5f) * 2.f;
-			SandH[J * N + I] = (Ridge * 3.2f + Grain * 0.5f) * Edge;
+			SandHArr[J * N + I] = (Ridge * 3.2f + Grain * 0.5f) * Edge;
 		}
-	}
+	});
 
 	// Display mesh buffers.
 	const int32 VN = DispVertsPerSide;
@@ -95,24 +108,37 @@ void AFuelSandboxActor::InitSand()
 	DispTangents.SetNum(VN * VN);
 	DispBaseZ.SetNum(VN * VN);
 	DispRoad.SetNum(VN * VN);
-	for (int32 J = 0; J < VN; ++J)
+	// ── P66-4：显示网格初始基高/遮罩/顶点同样按行 ParallelFor（西奈几何已在上面预热）──
 	{
-		for (int32 I = 0; I < VN; ++I)
+		float* BaseZ0 = DispBaseZ.GetData();
+		float* RoadP0 = DispRoad.GetData();
+		FVector* Verts0 = DispVerts.GetData();
+		FVector2D* UVs0 = DispUVs.GetData();
+		FVector* Norm0 = DispNormals.GetData();
+		FLinearColor* Col0 = DispColors.GetData();
+		FProcMeshTangent* Tan0 = DispTangents.GetData();
+		const float DOx = SandOrigin.X, DOy = SandOrigin.Y;
+		ParallelFor(VN, [this, VN, DOx, DOy, BaseZ0, RoadP0, Verts0, UVs0, Norm0, Col0, Tan0](int32 J)
 		{
-			const float FX = static_cast<float>(I) / DispN, FY = static_cast<float>(J) / DispN;
-			const float WX = SandOrigin.X + FX * SandSpanCm;
-			const float WY = SandOrigin.Y + FY * SandSpanCm;
-			const int32 Idx = J * VN + I;
-			float Road = 0.f;
-			// ── 每顶点缓存地表基高与道路遮罩；初始顶点 Z 沉到基高-260cm（沙厚为 0 时隐藏在地下）；UV 以 4600cm 为一平铺单位 ──
-			DispBaseZ[Idx] = SurfaceBaseZ(WX, WY, &Road);
-			DispRoad[Idx] = Road;
-			DispVerts[Idx] = FVector(WX, WY, DispBaseZ[Idx] - 260.f);
-			DispNormals[Idx] = FVector::UpVector;
-			DispUVs[Idx] = FVector2D(WX / 4600.f, WY / 4600.f);
-			DispColors[Idx] = FLinearColor::White;
-			DispTangents[Idx] = FProcMeshTangent(1.f, 0.f, 0.f);
-		}
+			const float FY = static_cast<float>(J) / DispN;
+			const float WY = DOy + FY * SandSpanCm;
+			for (int32 I = 0; I < VN; ++I)
+			{
+				const float FX = static_cast<float>(I) / DispN;
+				const float WX = DOx + FX * SandSpanCm;
+				const int32 Idx = J * VN + I;
+				float Road = 0.f;
+				// ── 每顶点缓存地表基高与道路遮罩；初始顶点 Z 沉到基高-260cm（沙厚为 0 时隐藏在地下）；UV 以 4600cm 为一平铺单位 ──
+				const float BZ = SurfaceBaseZ(WX, WY, &Road);
+				BaseZ0[Idx] = BZ;
+				RoadP0[Idx] = Road;
+				Verts0[Idx] = FVector(WX, WY, BZ - 260.f);
+				Norm0[Idx] = FVector::UpVector;
+				UVs0[Idx] = FVector2D(WX / 4600.f, WY / 4600.f);
+				Col0[Idx] = FLinearColor::White;
+				Tan0[Idx] = FProcMeshTangent(1.f, 0.f, 0.f);
+			}
+		});
 	}
 	TArray<int32> Tris;
 	Tris.Reserve(DispN * DispN * 6);
@@ -154,6 +180,8 @@ void AFuelSandboxActor::InitSand()
 // ----------------------------------------------------------------------------
 void AFuelSandboxActor::InitFluid()
 {
+	// P66：重初始化时把流体切片作业复位到 Idle
+	FluidJob = EFluidJob::Idle; FluidPhase = 0; FluidIter = 0; FluidRowIdx = 0; FluidJobElapsedMs = 0.f;
 	const int32 Total = FTotal;
 	Fu.Init(0.f, Total); Fv.Init(0.f, Total); Fw.Init(0.f, Total); Fd.Init(0.f, Total);
 	FuT.Init(0.f, Total); FvT.Init(0.f, Total); FwT.Init(0.f, Total); FdT.Init(0.f, Total);
@@ -242,20 +270,45 @@ float AFuelSandboxActor::SampleFluidDensity(float FX, float FY, float FZ) const
 }
 
 // ----------------------------------------------------------------------------
-// 函数：AFuelSandboxActor::StepFluid
-// 作用：局部 3D 欧拉尘气解算一步（详见文件头 1~5 步：自对流 → 龙卷风强迫+浮力+湍流 → 涡量约束 → Jacobi 压力投影 →
-//   尘密度对流/沉降/耗散/发射）。
-// 参数：Dt —— 时间步（夹 ≤0.09s，约 10Hz 调用）
+// 函数：AFuelSandboxActor::StartFluidJob / RunFluidJob / StepFluid（P66 分帧预算切片版）
+// 作用：32×32×16 3D 欧拉尘气解算原先在一帧内做完（≈11ms，10Hz 一次，日志 EMA fluid=10.8~11.5ms）。P66 拆成 7 个可恢复阶段，
+//   每 Tick 由 Tick 用 RunFluidJob(~2ms 预算) 推进；行游标 FluidRowIdx = K*FNy+J（0..FNz*FNy-1 共 512 行）：
+//     阶段 0 速度半拉格朗日自对流 → 完成时 Fu/Fv/Fw = FuT/FvT/FwT
+//     阶段 1 强迫：解析龙卷风场耦合 + 浮力 + 湍流泵浦
+//     阶段 2 涡量约束（Fedkiw 2001，仅内部格 K=1..FNz-2、J=1..FNy-2）
+//     阶段 3 速度散度 → Fdiv，清零 Fp
+//     阶段 4 Jacobi 泊松 5 次迭代（FluidIter 0..4；每扫完 512 行 Fp = FpT）
+//     阶段 5 压力投影（内部格减压力梯度 + 盒壁/底面固壁条件）
+//     阶段 6 尘密度：半拉格朗日对流 + 沉降 + 耗散 + 底部/壁面发射 → 完成时 Fd = FdT，记 FluidLastMs/FluidEmaMs
+//   计算公式与原版逐格一致；StepFluid(Dt) 保留为同步包装（InitFluid / 预热用：无预算限制一次跑完）。
 // ----------------------------------------------------------------------------
-void AFuelSandboxActor::StepFluid(float Dt)
+void AFuelSandboxActor::StartFluidJob(float Dt)
 {
-	Dt = FMath::Min(Dt, 0.09f);
-	const int32 Total = FTotal;
-	const float InvX = 1.f / FCellCm, InvZ = 1.f / FCellZCm;
+	FluidJob = EFluidJob::Step;
+	FluidPhase = 0;
+	FluidIter = 0;
+	FluidRowIdx = 0;
+	FluidJobDt = FMath::Min(Dt, 0.09f);
+	FluidJobElapsedMs = 0.f;
+}
 
-	// 1) Semi-Lagrangian self-advection of velocity.
-	for (int32 K = 0; K < FNz; ++K)
-		for (int32 J = 0; J < FNy; ++J)
+bool AFuelSandboxActor::RunFluidJob(float BudgetMs)
+{
+	if (FluidJob == EFluidJob::Idle) return true;
+	const double T0 = FPlatformTime::Seconds();
+	double LastT = T0;
+	auto Flush = [&]() { const double Now = FPlatformTime::Seconds(); FluidJobElapsedMs += static_cast<float>((Now - LastT) * 1000.0); LastT = Now; };
+	auto OutOfBudget = [&]() { return static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0) > BudgetMs; };
+	const float Dt = FluidJobDt;
+	const float InvX = 1.f / FCellCm, InvZ = 1.f / FCellZCm;
+	const int32 Rows = FNz * FNy;
+
+	if (FluidPhase == 0)
+	{
+		// 1) Semi-Lagrangian self-advection of velocity.
+		while (FluidRowIdx < Rows)
+		{
+			const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 			for (int32 I = 0; I < FNx; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
@@ -266,45 +319,56 @@ void AFuelSandboxActor::StepFluid(float Dt)
 				const FVector V = SampleFluidVel(Gx, Gy, Gz);
 				FuT[Idx] = V.X; FvT[Idx] = V.Y; FwT[Idx] = V.Z;
 			}
-	Fu = FuT; Fv = FvT; Fw = FwT;
-
-	// 2) Forcing: tornado flow relaxes the box field toward the analytical twister near the bottom + buoyancy + ambient gust.
-	for (int32 K = 0; K < FNz; ++K)
-		for (int32 J = 0; J < FNy; ++J)
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		Fu = FuT; Fv = FvT; Fw = FwT;
+		FluidPhase = 1; FluidRowIdx = 0;
+	}
+	if (FluidPhase == 1)
+	{
+		// 2) Forcing: tornado flow relaxes the box field toward the analytical twister near the bottom + buoyancy + ambient gust.
+		while (FluidRowIdx < Rows)
+		{
+			const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 			for (int32 I = 0; I < FNx; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
 				const FVector P(FluidOrigin.X + I * FCellCm, FluidOrigin.Y + J * FCellCm, FluidOrigin.Z + K * FCellZCm);
-				// ── 2) 强迫项：取解析龙卷风速度场；耦合权重 = min(1,Dt×2.4)×(0.35+0.65×(1-高度占比))，底部耦合满、顶部 35% ──
+				// ── 2) 强迫项：取解析龙卷风速度场；耦合权重 = min(1,Dt×2.4)×(0.35+0.65×(1-高度占比)) ──
 				const FVector Flow = TwisterFlowAt(P);
 				const float ZFrac = static_cast<float>(K) / (FNz - 1);
 				const float Coupling = FMath::Min(1.f, Dt * 2.4f) * (0.35f + 0.65f * (1.f - ZFrac));
 				Fu[Idx] += (Flow.X - Fu[Idx]) * Coupling;
 				Fv[Idx] += (Flow.Y - Fv[Idx]) * Coupling;
 				Fw[Idx] += (Flow.Z - Fw[Idx]) * Coupling;
-				// Buoyancy from suspended dust + turbulent puff pumping so plumes roll over instead of following laminar streamlines.
-				// ── 浮力 + 湍流泵浦：尘密度越大上浮越强（260×Dens），叠加 90×时空变化的正弦余弦扰动，让尘羽翻滚而非沿流线层流 ──
+				// ── 浮力 + 湍流泵浦：尘密度上浮 260×Dens，叠加 90×时空正弦余弦扰动 ──
 				const float Dens = Fd[Idx];
 				Fw[Idx] += Dt * (260.f * Dens + 90.f * FMath::Sin(P.X * 0.0041f + SimTime * 2.6f) * FMath::Cos(P.Y * 0.0037f - SimTime * 2.1f));
 			}
-
-	// 3) Vorticity confinement (Fedkiw 2001) to keep the swirl filamentary at 40^3 resolution.
-	// ── 3) 涡量约束（Fedkiw 2001，ε=2.4）：中心差分求 curl；内部格用“径向向外（相对龙卷风轴）+Nz=0.15”代理法线 N，加速度 ε×(N×curl)×60 单轴夹 ±900 后×Dt 累加，维持细丝状漩涡 ──
-	const float Eps = 2.4f;
-	for (int32 K = 1; K < FNz - 1; ++K)
-		for (int32 J = 1; J < FNy - 1; ++J)
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		FluidPhase = 2; FluidRowIdx = 0;
+	}
+	if (FluidPhase == 2)
+	{
+		// 3) Vorticity confinement (Fedkiw 2001) to keep the swirl filamentary.
+		const float Eps = 2.4f;
+		const int32 RowsV = (FNz - 2) * (FNy - 2);
+		while (FluidRowIdx < RowsV)
+		{
+			const int32 K = 1 + FluidRowIdx / (FNy - 2), J = 1 + FluidRowIdx % (FNy - 2);
 			for (int32 I = 1; I < FNx - 1; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
 				const float Cx = ((Fw[FIdx(I, J + 1, K)] - Fw[FIdx(I, J - 1, K)]) * 0.5f * InvX - (Fv[FIdx(I, J, K + 1)] - Fv[FIdx(I, J, K - 1)]) * 0.5f * InvZ);
 				const float Cy = ((Fu[FIdx(I, J, K + 1)] - Fu[FIdx(I, J, K - 1)]) * 0.5f * InvZ - (Fw[FIdx(I + 1, J, K)] - Fw[FIdx(I - 1, J, K)]) * 0.5f * InvX);
 				const float Cz = ((Fv[FIdx(I + 1, J, K)] - Fv[FIdx(I - 1, J, K)]) * 0.5f * InvX - (Fu[FIdx(I, J + 1, K)] - Fu[FIdx(I, J - 1, K)]) * 0.5f * InvX);
-				// |curl| gradient via cheap forward difference of adjacent cells would need a second array; use analytic proxy:
-				// strength falls off with radius from the twister axis, so confinement force = eps * (axial x curl) direction.
+				// ── 3) 涡量约束：径向向外（相对龙卷风轴）+Nz=0.15 代理法线 N，加速度 ε×(N×curl)×60 单轴夹 ±900 后×Dt 累加 ──
 				const float Mag = FMath::Sqrt(Cx * Cx + Cy * Cy + Cz * Cz);
 				if (Mag > 1.e-5f)
 				{
-					// Normal ~ pointing outward from axis toward cell; confinement pushes along N x curl.
 					const float PLx = FluidOrigin.X + I * FCellCm - TornadoXY.X, PLy = FluidOrigin.Y + J * FCellCm - TornadoXY.Y;
 					const float PR = FMath::Sqrt(PLx * PLx + PLy * PLy) + 1.f;
 					const float Nx = PLx / PR, Ny = PLy / PR, Nz = 0.15f;
@@ -316,10 +380,17 @@ void AFuelSandboxActor::StepFluid(float Dt)
 					Fw[Idx] += FMath::Clamp(Fz, -900.f, 900.f) * Dt;
 				}
 			}
-
-	// 4) Pressure projection: Jacobi Poisson, 8 iterations, solid box sides, open top.
-	for (int32 K = 0; K < FNz; ++K)
-		for (int32 J = 0; J < FNy; ++J)
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		FluidPhase = 3; FluidRowIdx = 0;
+	}
+	if (FluidPhase == 3)
+	{
+		// 4a) Divergence (right-hand side of the Poisson solve) and pressure reset.
+		while (FluidRowIdx < Rows)
+		{
+			const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 			for (int32 I = 0; I < FNx; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
@@ -337,11 +408,19 @@ void AFuelSandboxActor::StepFluid(float Dt)
 				Fdiv[Idx] = -(Dx + Dy + Dz);
 				Fp[Idx] = 0.f;
 			}
-	// ── 4b) Jacobi 泊松迭代 5 次：每格取 6 邻域压力均值（越界邻居除外）减 Fdiv ──
-	for (int32 It = 0; It < 5; ++It)
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		FluidPhase = 4; FluidIter = 0; FluidRowIdx = 0;
+	}
+	if (FluidPhase == 4)
 	{
-		for (int32 K = 0; K < FNz; ++K)
-			for (int32 J = 0; J < FNy; ++J)
+		// 4b) Jacobi Poisson, 5 iterations.
+		while (FluidIter < 5)
+		{
+			while (FluidRowIdx < Rows)
+			{
+				const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 				for (int32 I = 0; I < FNx; ++I)
 				{
 					const int32 Idx = FIdx(I, J, K);
@@ -354,28 +433,44 @@ void AFuelSandboxActor::StepFluid(float Dt)
 					if (K < FNz - 1) { Sum += Fp[Idx + FNx * FNy]; ++Cnt; }
 					FpT[Idx] = (Sum - Fdiv[Idx]) / FMath::Max(Cnt, 1);
 				}
-		Fp = FpT;
+				++FluidRowIdx;
+				if (OutOfBudget()) { Flush(); return false; }
+			}
+			Fp = FpT;
+			++FluidIter;
+			FluidRowIdx = 0;
+		}
+		FluidPhase = 5; FluidIter = 0; FluidRowIdx = 0;
 	}
-	for (int32 K = 0; K < FNz; ++K)
-		for (int32 J = 0; J < FNy; ++J)
+	if (FluidPhase == 5)
+	{
+		// 4c) Pressure projection + hard wall conditions.
+		while (FluidRowIdx < Rows)
+		{
+			const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 			for (int32 I = 0; I < FNx; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
-				// ── 4c) 压力投影：内部格减去压力中心差分梯度（速度变无散）；盒侧 X/Y 法向速度与底面 Z 速度强制为 0（固壁，顶部开放）──
+				// ── 4c) 压力投影：内部格减去压力中心差分梯度；盒侧 X/Y 法向速度与底面 Z 速度强制为 0（固壁，顶部开放）──
 				if (I > 0 && I < FNx - 1) Fu[Idx] -= 0.5f * (Fp[Idx + 1] - Fp[Idx - 1]);
 				if (J > 0 && J < FNy - 1) Fv[Idx] -= 0.5f * (Fp[Idx + FNx] - Fp[Idx - FNx]);
 				if (K > 0 && K < FNz - 1) Fw[Idx] -= 0.5f * (Fp[Idx + FNx * FNy] - Fp[Idx - FNx * FNy]);
-				// Hard wall conditions.
 				if (I == 0 || I == FNx - 1) Fu[Idx] = 0.f;
 				if (J == 0 || J == FNy - 1) Fv[Idx] = 0.f;
 				if (K == 0) Fw[Idx] = 0.f;
 			}
-
-	// 5) Dust density: semi-Lagrangian advection with settling, dissipation, emission from tornado collar + ground sheet.
-	// ── 5) 尘密度：沉降速度 130cm/s 加入 Z 回溯（Fw-Settle）；对流采样值×(1-0.85dt) 耗散；按高度 K 分底部/壁面带发射，夹 0..1.5，XY 边界格减半 ──
-	const float Settle = 130.f;
-	for (int32 K = 0; K < FNz; ++K)
-		for (int32 J = 0; J < FNy; ++J)
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		FluidPhase = 6; FluidRowIdx = 0;
+	}
+	if (FluidPhase == 6)
+	{
+		// 5) Dust density: semi-Lagrangian advection with settling, dissipation, emission.
+		const float Settle = 130.f;
+		while (FluidRowIdx < Rows)
+		{
+			const int32 K = FluidRowIdx / FNy, J = FluidRowIdx % FNy;
 			for (int32 I = 0; I < FNx; ++I)
 			{
 				const int32 Idx = FIdx(I, J, K);
@@ -389,18 +484,16 @@ void AFuelSandboxActor::StepFluid(float Dt)
 				float Emit = 0.f;
 				if (K <= 2)
 				{
-					// Dense dust skirt lifted where the inflow hits the bed, strongest at the funnel base collar.
-					// ── 底部（K≤2）发射：漏斗底部环带 R≈700cm 的高斯 Collar×0.55 最强，叠加半径 3400cm 高斯 Skirt×0.22×0.35；K=0 全量、K=1,2 取 55% ──
+					// ── 底部（K≤2）发射：漏斗底部环带 R≈700cm 高斯 Collar×0.55 最强，叠加半径 3400cm 高斯 Skirt×0.22×0.35 ──
 					const float Collar = FMath::Exp(-FMath::Square((R - 700.f) / 1100.f));
 					const float Skirt = FMath::Exp(-FMath::Square(R / 3400.f)) * 0.22f;
 					Emit = (0.55f * Collar + Skirt * 0.35f) * (K == 0 ? 1.f : 0.55f);
 				}
 				else if (K >= 3 && K <= 12 && ZRel > 200.f)
 				{
-					// Wall stream: dust riding the updraft belt around the funnel radius.
+					// ── 壁面上升带：按高度占比 T 算漏斗半径剖面 Rw，在 R≈0.78Rw 处高斯发射 0.42×Belt×(1-0.4T) ──
 					const float T = FMath::Clamp(ZRel / TornadoHeightCm, 0.f, 1.2f);
 					const float Rw = TornadoR0Cm * (0.34f + 0.90f * FMath::Pow(T, 0.58f) + 0.8f * FMath::Pow(T, 6.f));
-					// ── 壁面上升带（K=3..12 且离地>200cm）：按高度占比 T 算漏斗半径剖面 Rw（T^0.58 扩张 + T^6 顶部外翻），在 R≈0.78Rw 处高斯发射 0.42×Belt×(1-0.4T) ──
 					const float Belt = FMath::Exp(-FMath::Square((R - Rw * 0.78f) / FMath::Max(Rw * 0.42f, 260.f)));
 					Emit = 0.42f * Belt * (1.f - T * 0.4f);
 				}
@@ -408,7 +501,28 @@ void AFuelSandboxActor::StepFluid(float Dt)
 				if (J == 0 || J == FNy - 1 || I == 0 || I == FNx - 1) Dn *= 0.5f;
 				FdT[Idx] = Dn;
 			}
-	Fd = FdT;
+			++FluidRowIdx;
+			if (OutOfBudget()) { Flush(); return false; }
+		}
+		Fd = FdT;
+		Flush();
+		FluidLastMs = FluidJobElapsedMs;
+		FluidEmaMs = 0.9f * FluidEmaMs + 0.1f * FluidLastMs;
+		FluidJob = EFluidJob::Idle;
+		return true;
+	}
+	// 预算耗尽但阶段切换后还没开始扫新阶段（阶段切换本身几乎不耗时）→ 保持作业活跃，下帧继续
+	Flush();
+	return false;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::StepFluid —— 兼容旧调用（InitFluid 预热 / 测试）：无预算限制，一次跑完整个流体步进 ──
+// ----------------------------------------------------------------------------
+void AFuelSandboxActor::StepFluid(float Dt)
+{
+	StartFluidJob(Dt);
+	RunFluidJob(1.0e9f);
 }
 
 // ----------------------------------------------------------------------------

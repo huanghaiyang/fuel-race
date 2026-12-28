@@ -79,6 +79,67 @@ AFuelSandboxActor::AFuelSandboxActor()
 }
 
 // ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::EndPlay（P66-8 及时销毁）
+// 作用：沙暴结束时（UFuelSandstormComponent 在 StormAlpha<=0.01 时 EngineActor->Destroy()）不等 GC 自动扫尾，立刻：
+//   1) 把运行时 NewObject 出来的组件（漏斗壳 FunnelMesh、6 组卷起物 TwDebrisISM）与 4 个 ISM（细丝/薄纱/条带/飞石）
+//      从 InstanceComponents 摘除 → Unregister → DestroyComponent，立刻归还渲染资源；
+//   2) 释放全部 MID（材质实例）与 CreateTransient 的 VolAtlasTex（下次重建才再分配）；
+//   3) 清空 256×256 沙床场、32×32×16 流体场、图集像素、粒子/变换缓存、显示网格缓冲等大数组（Empty 归还堆内存）；
+//   4) 复位切片作业状态为 Idle，防止 Actor 复用（同一帧内重初始化）时串状态。
+// ----------------------------------------------------------------------------
+void AFuelSandboxActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	Super::EndPlay(EndPlayReason);
+
+	auto KillComp = [this](auto& C)
+	{
+		if (!C) return;
+		RemoveInstanceComponent(C);
+		C->UnregisterComponent();
+		C->DestroyComponent();
+		C = nullptr;
+	};
+	// 1) 运行时子组件：漏斗双壳网格 + 卷起物 6 组 ISM + 粒子/环境 4 个 ISM（StreakISM/StoneISM 等由 InitAmbientStorm/InitTwisterParticles 用 NewObject 建）
+	KillComp(FunnelMesh);
+	KillComp(TwisterISM);
+	KillComp(VeilISM);
+	KillComp(StreakISM);
+	KillComp(StoneISM);
+	for (int32 M = 0; M < TwDebrisISM.Num(); ++M)
+	{
+		UInstancedStaticMeshComponent* C = TwDebrisISM[M];
+		KillComp(C);
+	}
+	TwDebrisISM.Empty();
+
+	// 2) MID / 临时贴图引用释放（置空后由引擎按引用回收；VolAtlasTex 是 CreateTransient 贴图，无其他引用即释放 GPU 资源）
+	SandMID = nullptr; TwisterMID = nullptr; VeilMID = nullptr; StreakMID = nullptr; StoneMID = nullptr;
+	FunnelCoreMID = nullptr; FunnelOuterMID = nullptr; FunnelRopeInnerMID = nullptr; FunnelRopeOuterMID = nullptr; VolumeMID = nullptr;
+	VolAtlasTex = nullptr;
+	if (VolumeBox) { VolumeBox->SetMaterial(0, nullptr); VolumeBox->SetStaticMesh(nullptr); }
+
+	// 3) 模拟/显示缓冲释放
+	SandH.Empty(); SandTmp.Empty(); SandQx.Empty(); SandQy.Empty(); SandShadow.Empty(); SandRoad.Empty(); SandLee.Empty(); SandDirX.Empty(); SandDirY.Empty();
+	DispVerts.Empty(); DispNormals.Empty(); DispUVs.Empty(); DispColors.Empty(); DispTangents.Empty(); DispBaseZ.Empty(); DispRoad.Empty();
+	FilamentNodes.Empty(); FilamentRZ.Empty();
+	TwisterParticles.Empty(); TwisterXf.Empty(); VeilXf.Empty();
+	TwDebris.Empty(); TwDebrisXf.Empty(); TwDebrisInit.Empty();
+	Streaks.Empty(); Stones.Empty(); StreakXfs.Empty(); StoneXfs.Empty();
+	Fu.Empty(); Fv.Empty(); Fw.Empty(); Fd.Empty(); FuT.Empty(); FvT.Empty(); FwT.Empty(); FdT.Empty(); Fp.Empty(); FpT.Empty(); Fdiv.Empty();
+	AtlasPixels.Empty();
+	FunnelCoreV.Empty(); FunnelOuterV.Empty(); FunnelCoreN.Empty(); FunnelOuterN.Empty(); FunnelCoreUV.Empty(); FunnelOuterUV.Empty();
+	FunnelCoreC.Empty(); FunnelOuterC.Empty(); FunnelCoreT.Empty(); FunnelOuterT.Empty();
+	RopeInV.Empty(); RopeOutV.Empty(); RopeInN.Empty(); RopeOutN.Empty(); RopeInUV.Empty(); RopeOutUV.Empty();
+	RopeInC.Empty(); RopeOutC.Empty(); RopeInT.Empty(); RopeOutT.Empty();
+
+	// 4) 复位作业与初始化状态
+	SandJob = ESandJob::Idle; SandJobPhase = 0; SandJobRow = 0; bSandJobChain = false;
+	FluidJob = EFluidJob::Idle; FluidPhase = 0; FluidIter = 0; FluidRowIdx = 0;
+	bInited = false;
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] endplay: released runtime components + buffers"));
+}
+
+// ----------------------------------------------------------------------------
 // 函数：AFuelSandboxActor::SurfaceBaseZ
 // 作用：求沙床显示顶点使用的地表基高（cm）：基础为西奈地形网格高度 SinaiMeshHeightCm；找出最近赛道段（SinaiNearest）与
 //   该段路半宽 RoadHalf，在 [Inner=路半宽+25cm, Inner+7400cm] 走廊内把沙面抬高：内半段（45%）6→2.5cm 线性过渡，外半段
@@ -86,11 +147,12 @@ AFuelSandboxActor::AFuelSandboxActor()
 // ----------------------------------------------------------------------------
 float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
 {
-	// ── 基础地表高度取西奈地形网格高度；查最近赛道段与路半宽 ──
+	// ── 基础地表高度取西奈地形网格高度；查最近赛道段与路半宽（P66-4：一次 AABB 剪枝遍历同时给出最近赛段/距离与路面遮罩，替代原两次全量遍历）──
 	const float Ground = FFuelTerrain::SinaiMeshHeightCm(WX, WY);
 	int32 Stage = 1;
 	float Dist = 1e9f;
-	FFuelTerrain::SinaiNearest(WX, WY, Stage, Dist);
+	float Mask = 0.f;
+	FFuelTerrain::SinaiNearestAndMask(WX, WY, Stage, Dist, Mask);
 	const float RoadHalf = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1));
 	const float Inner = RoadHalf + 25.f;
 	// ── 赛道走廊保护跨度 74m：近路段抬高 6→2.5cm（防沙埋路），外段偏移衰减到 -55cm；负偏移最后被夹掉（仅保留正向抬升）──
@@ -102,7 +164,7 @@ float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
 		if (Dist < MidDist) ZOff = FMath::Lerp(6.f, 2.5f, FMath::Clamp((Dist - Inner) / FMath::Max(1.f, MidDist - Inner), 0.f, 1.f));
 		else ZOff = FMath::Lerp(2.5f, -55.f, FMath::Clamp((Dist - MidDist) / FMath::Max(1.f, Inner + Span - MidDist), 0.f, 1.f));
 	}
-	if (OutRoad) *OutRoad = FFuelTerrain::SinaiTrackMaskAt(WX, WY);
+	if (OutRoad) *OutRoad = Mask;
 	return Ground + (ZOff > 0.f ? ZOff : 0.f);
 }
 
@@ -252,16 +314,21 @@ void AFuelSandboxActor::InitProduction(const FVector& CamLoc, const FVector& Cam
 	InitTwisterDebris();
 	InitFluid();
 	InitAmbientStorm();
+	const double TP0 = FPlatformTime::Seconds();
 	// ── 预热 8 步（0.4 秒）让新补丁有初始沙纹；上传沙床；流体盒初始化并立即对齐相机；应用淡入并输出日志 ──
+	// P66-4：预热/上传单列计时（preheatMs/uploadMs），便于定位沙暴启动瞬间的剩余卡顿
 	for (int32 I = 0; I < 8; ++I) { StepWindAndFlux(0.05f); StepSand(0.05f); }
+	const double TP1 = FPlatformTime::Seconds();
 	UploadSandMesh();
+	const double TP2 = FPlatformTime::Seconds();
 	bInited = true;
 	bFluidBoxInit = true;
 	ProdCamPrev = CamLoc;
 	UpdateProdFluidBox();
 	ApplyStormFade();
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] prod_init anchor=(%.0f,%.0f) side=%.0f baseZ=%.0f wind=(%.0f,%.0f)"),
-		TornadoXY.X, TornadoXY.Y, ProdSide, TornadoBaseZ, ProdWindCm.X, ProdWindCm.Y);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] prod_init anchor=(%.0f,%.0f) side=%.0f baseZ=%.0f wind=(%.0f,%.0f) preheatMs=%.1f uploadMs=%.1f"),
+		TornadoXY.X, TornadoXY.Y, ProdSide, TornadoBaseZ, ProdWindCm.X, ProdWindCm.Y,
+		static_cast<float>((TP1 - TP0) * 1000.0), static_cast<float>((TP2 - TP1) * 1000.0));
 	LogDiag(TEXT("prod_init"));
 }
 
@@ -323,33 +390,34 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0);
 	UpdateTwisterAxis(Dt);
 
-	// Sand bed at 5 Hz.
+	// Sand bed at ~5 Hz — P66 burst-sliced: instead of a once-per-0.24s 10 ms (wind+flux) + 3 ms (bed) spike, a job is
+	// started when the accumulator is full and only ~2 ms of it is executed per Tick (RunSandJob below); the WindFlux
+	// phase chains straight into the SandBed phase with whatever budget is left. Wind/sand EMA now measures ~2ms/frame slices.
+	// ── P66 沙床约 5Hz 切片：累计 ≥0.24s 且作业空闲时启动 WindFlux（完成后在剩余预算内自动接 SandBed）；每帧只推进 2ms 预算 ──
 	SandAccum += Dt;
-	// ── 沙床约 5Hz：累计≥0.24s 执行一次风场+输沙通量（StepWindAndFlux）与沙床更新（StepSand），分别计时并更新 Wind/Sand EMA（0.85 旧 + 0.15 新）──
-	if (SandAccum >= 0.24f)
+	if (SandJob == ESandJob::Idle && SandAccum >= 0.24f)
 	{
-		const double TS = FPlatformTime::Seconds();
-		StepWindAndFlux(SandAccum);
-		const double TW = FPlatformTime::Seconds();
-		StepSand(SandAccum);
-		const double TE = FPlatformTime::Seconds();
-		WindLastMs = static_cast<float>((TW - TS) * 1000.0);
-		SandLastMs = static_cast<float>((TE - TW) * 1000.0);
-		WindEmaMs = WindEmaMs * 0.85f + WindLastMs * 0.15f;
-		SandEmaMs = SandEmaMs * 0.85f + SandLastMs * 0.15f;
+		StartSandJob(ESandJob::WindFlux, SandAccum);
+		bSandJobChain = true;
 		SandAccum = 0.f;
 	}
-
-	// Local 3D fluid at ~10 Hz.
-	FluidAccum += Dt;
-	// ── 局部 3D 流体约 10Hz：累计≥0.15s 执行 StepFluid，记录耗时 EMA ──
-	if (FluidAccum >= 0.15f)
+	if (SandJob != ESandJob::Idle && bInited)
 	{
-		const double TF = FPlatformTime::Seconds();
-		StepFluid(FluidAccum);
-		FluidLastMs = static_cast<float>((FPlatformTime::Seconds() - TF) * 1000.0);
-		FluidEmaMs = FluidEmaMs * 0.85f + FluidLastMs * 0.15f;
+		RunSandJob(2.0f);
+	}
+
+	// Local 3D fluid at ~10 Hz — P66 burst-sliced (was an 11 ms single-frame step every 0.15 s): job started when the
+	// accumulator is full, then ~2 ms of slices per Tick.
+	// ── P66 局部 3D 流体约 10Hz 切片：累计 ≥0.15s 且作业空闲时启动，每帧只推进 2ms 预算（原 11ms 突发）──
+	FluidAccum += Dt;
+	if (FluidJob == EFluidJob::Idle && FluidAccum >= 0.15f)
+	{
+		StartFluidJob(FluidAccum);
 		FluidAccum = 0.f;
+	}
+	if (FluidJob != EFluidJob::Idle && bInited)
+	{
+		RunFluidJob(2.0f);
 	}
 
 	// Twister particles, funnel shell and ambient storm particles.  P14 perf: the funnel now roams the whole map and
@@ -358,6 +426,7 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	const double TT = FPlatformTime::Seconds();
 	ApplyStormFade();
 	TwisterDtAccum += Dt;
+	FunnelDtAccum += Dt;
 	// ── P14 性能 LOD：龙卷风未结束且距相机 <2.6km 时每帧推进细丝/薄纱粒子与漏斗壳并重传两个 ISM；更远（或已结束）时按 0.08s≈12Hz 推进且不每帧重传（远距观感相同但省 CPU）──
 	const float TornadoCamDist = FVector2D::Distance(TornadoXY, FVector2D(LastCamLoc.X, LastCamLoc.Y));
 	const bool bTwisterDetail = (TornadoState < 3) && (TornadoCamDist < 260000.f);
@@ -368,7 +437,14 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 		// P52: orbiting debris (grass / shrubs / twigs / stones lifted around the funnel) rides the same cadence as the particles.
 		// ── P52：卷起物（草/灌木/枯枝/石子绕漏斗旋转上升）与粒子同步节奏推进 ──
 		StepTwisterDebris(TwDt);
-		UpdateFunnelMesh(TwDt);
+		// P66 性能：漏斗壳+尘绳顶点（2×40×37 + 2×3×56×9 ≈ 6000 顶点，每帧 CPU 重算 + 4 次 UpdateMeshSection 上传）降到 20Hz；
+		//  材质 UV 滚动由时间连续驱动，粒子/卷起物仍每帧更新，观感不变，省下最贵的一段每帧龙卷风 CPU。
+		// ── 细节模式（<2.6km）下 UpdateFunnelMesh 限频到 20Hz（0.05s）；远距 12Hz 路径保持原节奏 ──
+		if (!bTwisterDetail || FunnelDtAccum >= 0.05f)
+		{
+			UpdateFunnelMesh(TwDt);
+			FunnelDtAccum = 0.f;
+		}
 		TwisterDtAccum = 0.f;
 		if (TwisterISM) TwisterISM->BatchUpdateInstancesTransforms(0, TwisterXf, true, true, true);
 		if (VeilISM) VeilISM->BatchUpdateInstancesTransforms(0, VeilXf, true, true, true);
@@ -392,25 +468,39 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - TT) * 1000.0);
 	TwisterEmaMs = TwisterEmaMs * 0.85f + TwisterLastMs * 0.15f;
 
-	// Mesh + volume upload at ~8 Hz.
+	// Mesh + volume upload — P66: 8 Hz → 6.25 Hz, and each upload is skipped while its producer job is mid-slice
+	// (never upload a field that is halfway through a divergence/Jacobi slice); retry next frame if both were skipped.
+	// ── 网格 + 体积图集约 6.25Hz（0.16s）上传：若对应解算作业正在切片中途则跳过（不传半成品场），两者都跳过则下一帧重试 ──
 	UploadAccum += Dt;
-	// ── 网格 + 体积图集约 8Hz 上传到 GPU（UploadSandMesh + UploadVolumeAtlas），记录 Upload 耗时 EMA ──
-	if (UploadAccum >= 0.125f)
+	if (UploadAccum >= 0.16f)
 	{
 		const double TU = FPlatformTime::Seconds();
-		UploadSandMesh();
-		UploadVolumeAtlas();
-		UploadLastMs = static_cast<float>((FPlatformTime::Seconds() - TU) * 1000.0);
-		UploadEmaMs = UploadEmaMs * 0.85f + UploadLastMs * 0.15f;
-		UploadAccum = 0.f;
+		bool bUp = false;
+		if (SandJob == ESandJob::Idle) { UploadSandMesh(); bUp = true; }
+		if (FluidJob == EFluidJob::Idle) { UploadVolumeAtlas(); bUp = true; }
+		if (bUp)
+		{
+			UploadLastMs = static_cast<float>((FPlatformTime::Seconds() - TU) * 1000.0);
+			UploadEmaMs = UploadEmaMs * 0.85f + UploadLastMs * 0.15f;
+			UploadAccum = 0.f;
+		}
+		else
+		{
+			UploadAccum = 0.15f;
+		}
 	}
 
+	// ── P66-4：记录本帧 Tick 总耗时并更新 EMA/峰值（供 [FR-SANDBOX] tick 日志里的 tickMs 输出）──
+	TickFrameLastMs = static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0);
+	TickFrameEmaMs = TickFrameEmaMs * 0.9f + TickFrameLastMs * 0.1f;
+	TickFrameMaxMs = FMath::Max(TickFrameMaxMs, TickFrameLastMs);
 	LogAccum += Dt;
-	// ── 每 1.5 秒输出一次带耗时的诊断日志（[FR-SANDBOX] tick ...）──
+	// ── 每 1.5 秒输出一次带耗时的诊断日志（[FR-SANDBOX] tick ...），随后清零窗口峰值 ──
 	if (LogAccum >= 1.5f)
 	{
 		LogAccum = 0.f;
 		LogDiag(TEXT("tick"));
+		TickFrameMaxMs = 0.f;
 	}
 }
 
@@ -433,9 +523,9 @@ FString AFuelSandboxActor::GetDiag() const
 		PSizeAvg += P.Size;
 	}
 	PSizeAvg /= FMath::Max(1, TwisterParticles.Num());
-	return FString::Printf(TEXT("t=%.1f | ema ms: wind=%.2f sand=%.2f fluid=%.2f twister=%.2f upload=%.2f | total=%.2f | sand mean=%.1f max=%.1f scour=%.1f | dust mean=%.3f max=%.2f | tw Tp=[%.2f..%.2f] size=%.0f | P52 grow=%.3f R0=%.0f H=%.0f core=%.0f gamma=%.2e windK=%.2f state=%d debris=%d | P52-4 tintG=%.2f,%.2f,%.2f lum=%.2f"),
+	return FString::Printf(TEXT("t=%.1f | ema ms: wind=%.2f sand=%.2f fluid=%.2f twister=%.2f upload=%.2f | total=%.2f | tickMs last=%.2f ema=%.2f max=%.2f | sand mean=%.1f max=%.1f scour=%.1f | dust mean=%.3f max=%.2f | tw Tp=[%.2f..%.2f] size=%.0f | P52 grow=%.3f R0=%.0f H=%.0f core=%.0f gamma=%.2e windK=%.2f state=%d debris=%d | P52-4 tintG=%.2f,%.2f,%.2f lum=%.2f"),
 		SimTime, WindEmaMs, SandEmaMs, FluidEmaMs, TwisterEmaMs, UploadEmaMs,
-		WindEmaMs + SandEmaMs + FluidEmaMs + TwisterEmaMs + UploadEmaMs, SandDepMean, SandDepMax, SandScourMin, FluidMean, FluidMax,
+		WindEmaMs + SandEmaMs + FluidEmaMs + TwisterEmaMs + UploadEmaMs, TickFrameLastMs, TickFrameEmaMs, TickFrameMaxMs, SandDepMean, SandDepMax, SandScourMin, FluidMean, FluidMax,
 		PTMin, PTMax, PSizeAvg, TornadoGrow, TornadoR0Cm, TornadoHeightCm, TornadoCoreCm, TornadoGamma, TornadoWindK, TornadoState, TwDebris.Num(),
 		FunnelTintG.R, FunnelTintG.G, FunnelTintG.B, FunnelTintG.A);
 }

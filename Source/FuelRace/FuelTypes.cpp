@@ -401,8 +401,11 @@ float FFuelTerrain::SinaiGripAt(float X, float Y)
 	return SinaiGripM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
 }
 
-// 西奈路面遮罩：按本地米坐标查表（SinaiMaskM）
+// 西奈路面遮罩：按本地米坐标查表（SinaiMaskM）——P66-4 改走 AABB 剪枝的单次遍历（与 SinaiMaskM 同口径）
 float FFuelTerrain::SinaiTrackMaskAt(float X, float Y)
 {
-	return SinaiMaskM((X - FuelConst::SinaiOriginXCm) * 0.01f, Y * 0.01f);
+	int32 Sg = 0;
+	float DistCm = 0.f, Mask = 0.f;
+	SinaiNearestAndMask(X, Y, Sg, DistCm, Mask);
+	return Mask;
 }

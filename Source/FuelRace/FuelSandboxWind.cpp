@@ -62,6 +62,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Async/ParallelFor.h"
 #include "FuelSandboxInternal.h"
 
 // 函数：AFuelSandboxActor::InitWindField —— 初始化 32×32 稳定流体阵风场并清零累加器 ──
@@ -140,9 +141,14 @@ void AFuelSandboxActor::UpdateProdFluidBox()
 // 作用：把 72m 沙床平移滚动到新中心（供玩家前进/龙卷风靠近时复用已模拟的沙面）：按格差 (SX,SY) 对沙厚/道路遮罩/背风阻尼/
 //   通量/风向各数组做循环平移，新进入的行列补默认值；位移 ≥ 整个沙床（256 格）则整体清零重建；更新 SandOrigin 与
 //   ProdPatchCenter；最后重算 121×121 显示顶点的世界 XY、UV、基高与道路遮罩（沙厚不丢，远处沙丘跟着世界走）。
+// P66-4 性能修复（实测单次 Roll ≈130~146ms、每前进 20m 触发一次，即 tickMs max 的来源）：
+//   1) 7 个沙床数组从"每次 SetNumUninitialized 新分配整块 + 逐格边界分支"改为 RollScratch 双缓冲原地滚动（Swap，零分配，顺序读写）；
+//   2) 显示网格顶点基高走 AABB 剪枝的 SinaiNearestAndMask（SurfaceBaseZ 内），并 ParallelFor 按行并行（每行写互斥下标）；
+//   3) 两段耗时记入 RollCellsMs/RollBaseMs 并输出 [FR-SANDBOX] roll_sand 日志供 QA 核对峰值是否被削平。
 // ----------------------------------------------------------------------------
 void AFuelSandboxActor::RollSandTo(const FVector2D& NewCenter)
 {
+	const double T0 = FPlatformTime::Seconds();
 	const FVector2D CurCenter = SandOrigin + FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 	const int32 SX = FMath::RoundToInt((NewCenter.X - CurCenter.X) / SandCellCm);
 	const int32 SY = FMath::RoundToInt((NewCenter.Y - CurCenter.Y) / SandCellCm);
@@ -157,46 +163,72 @@ void AFuelSandboxActor::RollSandTo(const FVector2D& NewCenter)
 		}
 		else
 		{
-			// ── Roll lambda：输出数组每格取源格 (I+SX, J+SY)，越界填 Fill（默认 0 或 1）；对 7 个沙床数组依次执行 ──
-			auto Roll = [N, SX, SY](TArray<float>& Arr, float Fill)
+			// ── P66-4 双缓冲滚动：Scratch 写完后与 Arr Swap（旧缓冲留给下一个数组复用，全程零分配）──
+			if (RollScratch.Num() != N * N) RollScratch.SetNumUninitialized(N * N);
+			auto Roll = [N, SX, SY](TArray<float>& Arr, TArray<float>& Tmp, float Fill)
 			{
-				TArray<float> NewA; NewA.SetNumUninitialized(N * N);
+				const float* Src = Arr.GetData();
+				float* Dst = Tmp.GetData();
+				const int32 I0 = FMath::Max(0, -SX), I1 = FMath::Min(N, N - SX);
 				for (int32 J = 0; J < N; ++J)
 				{
-					for (int32 I = 0; I < N; ++I)
+					const int32 SJ = J + SY;
+					float* Row = Dst + J * N;
+					if (SJ < 0 || SJ >= N)
 					{
-						const int32 OI = I + SX, OJ = J + SY;
-						NewA[J * N + I] = (OI >= 0 && OI < N && OJ >= 0 && OJ < N) ? Arr[OJ * N + OI] : Fill;
+						for (int32 I = 0; I < N; ++I) Row[I] = Fill;
+						continue;
 					}
+					const float* SRow = Src + SJ * N;
+					for (int32 I = 0; I < I0; ++I) Row[I] = Fill;
+					for (int32 I = I0; I < I1; ++I) Row[I] = SRow[I + SX];
+					for (int32 I = I1; I < N; ++I) Row[I] = Fill;
 				}
-				Arr = MoveTemp(NewA);
+				Swap(Arr, Tmp);
 			};
-			Roll(SandH, 0.f); Roll(SandRoad, 0.f); Roll(SandLee, 1.f);
-			Roll(SandQx, 0.f); Roll(SandQy, 0.f); Roll(SandDirX, 0.f); Roll(SandDirY, 0.f);
+			Roll(SandH, RollScratch, 0.f); Roll(SandRoad, RollScratch, 0.f); Roll(SandLee, RollScratch, 1.f);
+			Roll(SandQx, RollScratch, 0.f); Roll(SandQy, RollScratch, 0.f); Roll(SandDirX, RollScratch, 0.f); Roll(SandDirY, RollScratch, 0.f);
 		}
 	}
 	SandOrigin = NewCenter - FVector2D(SandSpanCm * 0.5f, SandSpanCm * 0.5f);
 	ProdPatchCenter = NewCenter;
+	const double T1 = FPlatformTime::Seconds();
 
 	// Recompute display mesh world coordinates + cached ground height / road mask for the new footprint.
-	// ── 重算显示网格：每顶点新世界 XY、以 4600cm 平铺的 UV、SurfaceBaseZ 基高与道路遮罩 ──
+	// ── 重算显示网格：每顶点新世界 XY、以 4600cm 平铺的 UV、SurfaceBaseZ 基高与道路遮罩（P66-4：ParallelFor 按行并行）──
 	const int32 VN = DispVertsPerSide;
-	for (int32 J = 0; J < VN; ++J)
+	const float Ox = SandOrigin.X, Oy = SandOrigin.Y;
+	// 主线程先调用一次，确保西奈几何与赛段 AABB 缓存已构建（并行体内只读）
 	{
+		int32 S0 = 0; float D0 = 0.f, R0 = 0.f;
+		FFuelTerrain::SinaiMeshHeightCm(Ox, Oy);
+		FFuelTerrain::SinaiNearestAndMask(Ox, Oy, S0, D0, R0);
+	}
+	float* BaseZ = DispBaseZ.GetData();
+	float* RoadP = DispRoad.GetData();
+	FVector* Verts = DispVerts.GetData();
+	FVector2D* UVs = DispUVs.GetData();
+	ParallelFor(VN, [this, VN, Ox, Oy, BaseZ, RoadP, Verts, UVs](int32 J)
+	{
+		const float FY = static_cast<float>(J) / DispN;
+		const float WY = Oy + FY * SandSpanCm;
 		for (int32 I = 0; I < VN; ++I)
 		{
 			const int32 Idx = J * VN + I;
-			const float FX = static_cast<float>(I) / DispN, FY = static_cast<float>(J) / DispN;
-			const float WX = SandOrigin.X + FX * SandSpanCm;
-			const float WY = SandOrigin.Y + FY * SandSpanCm;
+			const float FX = static_cast<float>(I) / DispN;
+			const float WX = Ox + FX * SandSpanCm;
 			float Road = 0.f;
-			DispBaseZ[Idx] = SurfaceBaseZ(WX, WY, &Road);
-			DispRoad[Idx] = Road;
-			DispVerts[Idx].X = WX;
-			DispVerts[Idx].Y = WY;
-			DispUVs[Idx] = FVector2D(WX / 4600.f, WY / 4600.f);
+			BaseZ[Idx] = SurfaceBaseZ(WX, WY, &Road);
+			RoadP[Idx] = Road;
+			Verts[Idx].X = WX;
+			Verts[Idx].Y = WY;
+			UVs[Idx] = FVector2D(WX / 4600.f, WY / 4600.f);
 		}
-	}
+	});
+	const double T2 = FPlatformTime::Seconds();
+	RollCellsMs = static_cast<float>((T1 - T0) * 1000.0);
+	RollBaseMs = static_cast<float>((T2 - T1) * 1000.0);
+	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] roll_sand shift=(%d,%d) cells=%.2fms base=%.2fms"), SX, SY, RollCellsMs, RollBaseMs);
 }
 
 // ----------------------------------------------------------------------------
@@ -544,175 +576,254 @@ FVector AFuelSandboxActor::ParticleWindAt(const FVector& P) const
 }
 
 // ----------------------------------------------------------------------------
-// 函数：AFuelSandboxActor::StepWindAndFlux
-// 作用：沙床 5Hz 步进第一步（详见文件头）：256×256 逐格由基风×阵风+扰动+龙卷风切向/入流算风速 → 摩擦速度 u* → Bagnold 饱和
-//   输沙通量 Q（超阈值 u*t 时才起沙）写 SandQx/Qy 与风向 SandDir；再做 Werner 背风影区遮蔽（上风向 4 格高差产生 Shelter
-//   削弱通量，平滑写入 SandLee 并乘到通量上）。
-// 参数：Dt —— 沙床累加步长（约 0.24s）
+// 函数：AFuelSandboxActor::StartSandJob / RunSandJob / StepWindAndFlux / StepSand（P66 分帧预算切片）
+// 作用：原 P14/P52 版 StepWindAndFlux（≈10ms）与 StepSand（≈3ms）是整块突发，5Hz 触发一次就把两三个 30fps 帧顶爆（用户："沙尘暴来时会很卡"）。
+//   P66 拆成 5 个可恢复阶段，每 Tick 只花 ~2ms 预算（RunSandJob(BudgetMs)）：
+//     WindFlux 阶段 0：逐行 J 计算基风+阵风+龙卷风切向/入流 → 摩擦速度 u* → Bagnold 饱和输沙通量 SandQx/Qy + 风向 SandDir；写满 N 行后进阶段 1
+//     WindFlux 阶段 1：逐行 Werner 背风影区遮蔽（上风向 4 格采样沙厚 → Shelter 平滑到 SandLee 并乘到通量）；完成后记 WindLastMs/WindEmaMs，
+//                      bSandJobChain=true 时自动接 SandBed 继续（同一 Tick 内剩余预算）
+//     SandBed  阶段 0：逐行通量散度堆积/侵蚀（赛道保护/只许侵蚀）+ 扩散 + 龙卷风源汇 → 写 SandTmp；完成后 SandH=SandTmp 并拷贝 SandTmp=SandH 准备崩塌
+//     SandBed  阶段 1：逐行休止角崩塌（1 轮 Jacobi，读 SandH 写 SandTmp）；完成后 SandH=SandTmp
+//     SandBed  阶段 2：逐行夹取 [-34,+32]cm × 边缘 10 格淡出 + 统计 SandDepMean/Max/ScourMin；完成后记 SandLastMs/SandEmaMs
+//   物理解算与原版逐格一致（同公式、同顺序无关的并行安全写法），只是把工作摊到多帧；SandJobRow=N 表示当前阶段扫完。
+// 参数：Job/Dt —— 作业类型与累加步长（≈0.24s）；BudgetMs —— 本帧允许耗时上限（测试/预热用 1e9 表示一次跑完）
 // ----------------------------------------------------------------------------
-void AFuelSandboxActor::StepWindAndFlux(float Dt)
+void AFuelSandboxActor::StartSandJob(ESandJob Job, float Dt)
+{
+	SandJob = Job;
+	SandJobPhase = 0;
+	SandJobRow = 0;
+	SandJobDt = Dt;
+	SandJobElapsedMs = 0.f;
+	if (Job == ESandJob::SandBed)
+	{
+		SandJobMean = 0.f; SandJobMax = -1e9f; SandJobMin = 1e9f;
+	}
+}
+
+bool AFuelSandboxActor::RunSandJob(float BudgetMs)
 {
 	const int32 N = SandN;
-	const float T = SimTime;
-	// Gust envelope shared by all cells.
-	const float Gust = 0.72f + 0.28f * FMath::Sin(T * 1.9f) * FMath::Sin(T * 0.63f + 1.1f) + 0.10f * FMath::Sin(T * 5.1f);
-	const FVector2D Wind0 = bProduction ? FVector2D(FMath::Max(ProdWindCm.X, 500.f), ProdWindCm.Y) : FVector2D(2050.f, 520.f);
-	// ── 基风 + 阵风包络 + 两个低频正弦阵风摆动（180/260cm/s 量级）──
-	const FVector2D BaseWind(Wind0.X * Gust + 180.f * FMath::Sin(T * 2.3f), Wind0.Y * Gust + 260.f * FMath::Sin(T * 1.3f + 0.7f));
-	const float Cd = 0.0035f;
-	const float UstarT = 30.f;
-	const float Kq = 1.55e-3f;
-	// P14: saltation vortex spin halved alongside the visible funnel (same TornadoSpinScale as TwisterFlowAt).
-	const float Gamma = TornadoGamma * TornadoSpinScale, Rc = TornadoCoreCm;
-	// P52: inflow ring follows the funnel girth (centre 0.70×R0, width max(0.5×R0,7m)) and its strength ramps with growth (TornadoWindK).
-	// ── P52：入流环随漏斗粗细缩放（中心 0.70×R0、宽 max(0.5×R0, 700cm)），强度 ×TornadoWindK（成形初期几乎不起沙）──
-	const float InflowC = 0.70f * TornadoR0Cm, InflowW = FMath::Max(0.5f * TornadoR0Cm, 700.f), InflowAmp = 420.f * TornadoWindK;
-
-	for (int32 J = 0; J < N; ++J)
+	for (;;)
 	{
-		for (int32 I = 0; I < N; ++I)
-		{
-			const float WX = SandOrigin.X + I * SandCellCm;
-			const float WY = SandOrigin.Y + J * SandCellCm;
-			float UX = BaseWind.X + 320.f * FMath::Sin(WX * 0.0021f + WY * 0.0013f + T * 1.4f);
-			float UY = BaseWind.Y + 260.f * FMath::Sin(WX * 0.0016f - WY * 0.0019f + T * 1.1f);
-			const float DX = WX - TornadoXY.X, DY = WY - TornadoXY.Y;
-			const float R = FMath::Sqrt(DX * DX + DY * DY) + 1.e-3f;
-			// Burgers-Lamb tangential profile, strongest inside the core; gentle radial inflow ring around the funnel wall.
-			// ── 龙卷风风场（P14 半速；P52 入流环随 R0/风力系数缩放）：Burgers-Lamb 切向剖面 Vt=Γ_eff×R/(R²+Rc²)（核心内最强）叠到 (ux,uy)；壁外 InflowC=0.70×R0 附近高斯入流环 Inflow=InflowAmp×exp(-((R-InflowC)/InflowW)²) 指向轴心 ──
-			const float Vt = Gamma * R / (R * R + Rc * Rc);
-			UX += -DY / R * Vt;
-			UY += DX / R * Vt;
-			const float Inflow = InflowAmp * FMath::Exp(-FMath::Square((R - InflowC) / InflowW));
-			UX += -DX / R * Inflow;
-			UY += -DY / R * Inflow;
+		if (SandJob == ESandJob::Idle) return true;
+		const double T0 = FPlatformTime::Seconds();
+		double LastT = T0;
+		auto Flush = [&]() { const double Now = FPlatformTime::Seconds(); SandJobElapsedMs += static_cast<float>((Now - LastT) * 1000.0); LastT = Now; };
+		auto OutOfBudget = [&]() { return static_cast<float>((FPlatformTime::Seconds() - T0) * 1000.0) > BudgetMs; };
 
-			const float Speed = FMath::Sqrt(UX * UX + UY * UY);
-			const float Ustar = FMath::Sqrt(Cd) * Speed;
-			const float Ex = FMath::Max(Ustar * Ustar - UstarT * UstarT, 0.f);
-			const float Q = Kq * (Ustar / 100.f) * Ex; // saturated saltation flux magnitude (cm^2/s)
-			const float InvS = Speed > 1.f ? 1.f / Speed : 0.f;
-			// ── Bagnold 饱和跃移通量：摩擦速度 u*=√Cd×Speed（Cd=0.0035），超额剪切 Ex=max(u*²-u*t²,0)（阈值 u*t=30），Q=Kq×(u*/100)×Ex（Kq=1.55e-3）；通量矢量 = Q×单位风向，写入 SandQx/Qy 与 SandDirX/Y ──
-			SandQx[J * N + I] = Q * UX * InvS;
-			SandQy[J * N + I] = Q * UY * InvS;
-			SandDirX[J * N + I] = UX * InvS;
-			SandDirY[J * N + I] = UY * InvS;
+		if (SandJob == ESandJob::WindFlux)
+		{
+			const float Dt = SandJobDt;
+			if (SandJobPhase == 0)
+			{
+				const float T = SimTime;
+				// Gust envelope shared by all cells.
+				// ── 基风 + 阵风包络 + 两个低频正弦阵风摆动（180/260cm/s 量级）──
+				const float Gust = 0.72f + 0.28f * FMath::Sin(T * 1.9f) * FMath::Sin(T * 0.63f + 1.1f) + 0.10f * FMath::Sin(T * 5.1f);
+				const FVector2D Wind0 = bProduction ? FVector2D(FMath::Max(ProdWindCm.X, 500.f), ProdWindCm.Y) : FVector2D(2050.f, 520.f);
+				const FVector2D BaseWind(Wind0.X * Gust + 180.f * FMath::Sin(T * 2.3f), Wind0.Y * Gust + 260.f * FMath::Sin(T * 1.3f + 0.7f));
+				const float Cd = 0.0035f;
+				const float UstarT = 30.f;
+				const float Kq = 1.55e-3f;
+				// P14: saltation vortex spin halved alongside the visible funnel (same TornadoSpinScale as TwisterFlowAt).
+				const float Gamma = TornadoGamma * TornadoSpinScale, Rc = TornadoCoreCm;
+				// P52: inflow ring follows the funnel girth (centre 0.70×R0, width max(0.5×R0,7m)) and its strength ramps with growth (TornadoWindK).
+				const float InflowC = 0.70f * TornadoR0Cm, InflowW = FMath::Max(0.5f * TornadoR0Cm, 700.f), InflowAmp = 420.f * TornadoWindK;
+
+				while (SandJobRow < N)
+				{
+					const int32 J = SandJobRow;
+					for (int32 I = 0; I < N; ++I)
+					{
+						const float WX = SandOrigin.X + I * SandCellCm;
+						const float WY = SandOrigin.Y + J * SandCellCm;
+						float UX = BaseWind.X + 320.f * FMath::Sin(WX * 0.0021f + WY * 0.0013f + T * 1.4f);
+						float UY = BaseWind.Y + 260.f * FMath::Sin(WX * 0.0016f - WY * 0.0019f + T * 1.1f);
+						const float DX = WX - TornadoXY.X, DY = WY - TornadoXY.Y;
+						const float R = FMath::Sqrt(DX * DX + DY * DY) + 1.e-3f;
+						// ── 龙卷风风场（P14 半速；P52 入流环随 R0/风力系数缩放）：Burgers-Lamb 切向剖面 + 壁外高斯入流环 ──
+						const float Vt = Gamma * R / (R * R + Rc * Rc);
+						UX += -DY / R * Vt;
+						UY += DX / R * Vt;
+						const float Inflow = InflowAmp * FMath::Exp(-FMath::Square((R - InflowC) / InflowW));
+						UX += -DX / R * Inflow;
+						UY += -DY / R * Inflow;
+
+						const float Speed = FMath::Sqrt(UX * UX + UY * UY);
+						const float Ustar = FMath::Sqrt(Cd) * Speed;
+						const float Ex = FMath::Max(Ustar * Ustar - UstarT * UstarT, 0.f);
+						const float Q = Kq * (Ustar / 100.f) * Ex; // saturated saltation flux magnitude (cm^2/s)
+						const float InvS = Speed > 1.f ? 1.f / Speed : 0.f;
+						// ── Bagnold 饱和跃移通量：u*=√Cd×Speed，超额剪切 Ex=max(u*²-u*t²,0)，Q=Kq×(u*/100)×Ex；通量矢量 = Q×单位风向 ──
+						SandQx[J * N + I] = Q * UX * InvS;
+						SandQy[J * N + I] = Q * UY * InvS;
+						SandDirX[J * N + I] = UX * InvS;
+						SandDirY[J * N + I] = UY * InvS;
+					}
+					++SandJobRow;
+					if (OutOfBudget()) { Flush(); return false; }
+				}
+				SandJobPhase = 1;
+				SandJobRow = 0;
+			}
+			if (SandJobPhase == 1)
+			{
+				// Lee-side shelter: if the bed rises steeply upwind within ~4 cells, the local flux is starved (Werner-type shadow zone).
+				const float Travel = 4.f * SandCellCm;
+				while (SandJobRow < N)
+				{
+					const int32 J = SandJobRow;
+					for (int32 I = 0; I < N; ++I)
+					{
+						const int32 Idx = J * N + I;
+						const float WX = SandOrigin.X + I * SandCellCm, WY = SandOrigin.Y + J * SandCellCm;
+						const float UX = SandDirX[Idx], UY = SandDirY[Idx];
+						const float H0 = SandH[Idx];
+						const float HUp = SampleSandH(WX - UX * Travel, WY - UY * Travel);
+						const float Rise = H0 - HUp;
+						// ── Werner 背风影区：Shelter=clamp(1-(Rise-5)/14, 0.12..1)，用 min(1,Dt×6) 平滑过渡后乘到通量 ──
+						const float Shelter = Rise > 5.f ? FMath::Clamp(1.f - (Rise - 5.f) / 14.f, 0.12f, 1.f) : 1.f;
+						SandLee[Idx] = 1.f + (Shelter - 1.f) * FMath::Min(1.f, Dt * 6.f);
+						SandQx[Idx] *= SandLee[Idx];
+						SandQy[Idx] *= SandLee[Idx];
+					}
+					++SandJobRow;
+					if (OutOfBudget()) { Flush(); return false; }
+				}
+				Flush();
+				WindLastMs = SandJobElapsedMs;
+				WindEmaMs = 0.9f * WindEmaMs + 0.1f * WindLastMs;
+				if (bSandJobChain) { bSandJobChain = false; StartSandJob(ESandJob::SandBed, SandJobDt); continue; }
+				SandJob = ESandJob::Idle;
+				return true;
+			}
 		}
-	}
-
-	// Lee-side shelter: if the bed rises steeply upwind within ~4 cells, the local flux is starved (Werner-type shadow zone).
-	const float Travel = 4.f * SandCellCm;
-	for (int32 J = 0; J < N; ++J)
-	{
-		for (int32 I = 0; I < N; ++I)
+		else if (SandJob == ESandJob::SandBed)
 		{
-			const int32 Idx = J * N + I;
-			const float WX = SandOrigin.X + I * SandCellCm, WY = SandOrigin.Y + J * SandCellCm;
-			const float UX = SandDirX[Idx], UY = SandDirY[Idx];
-			const float H0 = SandH[Idx];
-			const float HUp = SampleSandH(WX - UX * Travel, WY - UY * Travel);
-			const float Rise = H0 - HUp;
-			// ── Werner 背风影区：沿上风向回溯 4 格（Travel=4×格宽）采样沙厚 HUp，若本地高出 Rise>5cm 则该格通量按 Shelter=clamp(1-(Rise-5)/14, 0.12, 1) 削弱（最多削到 12%），用 min(1,Dt×6) 平滑过渡后乘到通量 ──
-			const float Shelter = Rise > 5.f ? FMath::Clamp(1.f - (Rise - 5.f) / 14.f, 0.12f, 1.f) : 1.f;
-			SandLee[Idx] = 1.f + (Shelter - 1.f) * FMath::Min(1.f, Dt * 6.f);
-			SandQx[Idx] *= SandLee[Idx];
-			SandQy[Idx] *= SandLee[Idx];
+			const float Dt = SandJobDt;
+			if (SandJobPhase == 0)
+			{
+				// 1) Flux divergence + tornado source/sink + gentle lateral diffusion.
+				const float Inv2C = 1.f / (2.f * SandCellCm);
+				const float Burn = 0.0035f; // turbulent diffusion smoothing
+				// P52: tornado scour / deposition-ring geometry follows the funnel girth (strengths ramp with growth)
+				const float ScourSig = FMath::Max(0.25f * TornadoR0Cm, 500.f), ScourR = 1.6f * TornadoR0Cm;
+				const float RingC = 0.82f * TornadoR0Cm, RingSig = FMath::Max(0.185f * TornadoR0Cm, 400.f), SrcK = 0.25f + 0.75f * TornadoWindK;
+				while (SandJobRow < N)
+				{
+					const int32 J = SandJobRow;
+					for (int32 I = 0; I < N; ++I)
+					{
+						const int32 Idx = J * N + I;
+						const float Road = SandRoad[Idx];
+						const int32 IL = FMath::Max(I - 1, 0), IR = FMath::Min(I + 1, N - 1);
+						const int32 JD = FMath::Max(J - 1, 0), JU = FMath::Min(J + 1, N - 1);
+						const float Div = (SandQx[J * N + IR] - SandQx[J * N + IL] + SandQy[JU * N + I] - SandQy[JD * N + I]) * Inv2C;
+						// ── 通量散度堆积：D = -div(Q)×Dt，赛道上作用 ×(1-0.94Road) 且只许侵蚀（D≤0）──
+						float D = -Div * Dt * (1.f - 0.94f * Road);
+						if (Road > 0.5f) D = FMath::Min(D, 0.f);
+
+						const float Edge = Smooth01(FMath::Min(FMath::Min(I, N - 1 - I), FMath::Min(J, N - 1 - J)) / 10.f);
+						const float Eco = SandH[Idx];
+						D += Burn * Dt * (SandH[J * N + IL] + SandH[J * N + IR] + SandH[JD * N + I] + SandH[JU * N + I] - 4.f * Eco) / (SandCellCm * SandCellCm) * 60.f;
+
+						const float WX = SandOrigin.X + I * SandCellCm, WY = SandOrigin.Y + J * SandCellCm;
+						const float R = FMath::Sqrt(FMath::Square(WX - TornadoXY.X) + FMath::Square(WY - TornadoXY.Y));
+						// ── 龙卷风源汇：核心高斯冲刷 + 0.82×R0 外墙沉积环；赛道格削弱 95% ──
+						if (R < ScourR && Edge > 0.01f)
+						{
+							const float Scour = FMath::Exp(-FMath::Square(R / ScourSig));
+							const float Ring = FMath::Exp(-FMath::Square((R - RingC) / RingSig));
+							D += Edge * (1.f - 0.95f * Road) * (-4.0f * Scour + 0.9f * Ring) * SrcK * Dt;
+						}
+						if (Road > 0.5f && Eco > 0.5f) D -= (Eco - 0.5f) * FMath::Min(1.f, Dt * 6.f);
+						SandTmp[Idx] = SandH[Idx] + D;
+					}
+					++SandJobRow;
+					if (OutOfBudget()) { Flush(); return false; }
+				}
+				SandH = SandTmp;
+				// 崩塌前把旧场拷进 SandTmp（Jacobi：读 SandH 写 SandTmp）
+				SandTmp = SandH;
+				SandJobPhase = 1;
+				SandJobRow = 0;
+			}
+			if (SandJobPhase == 1)
+			{
+				// 2) Angle-of-repose avalanching (Werner 1995 style): one Jacobi relaxation pass, tan(33 deg) * cell ~ 18.3 cm.
+				const float Thr = 18.3f;
+				const float Rate = 0.22f;
+				while (SandJobRow < N - 2)
+				{
+					const int32 J = SandJobRow + 1;
+					for (int32 I = 1; I < N - 1; ++I)
+					{
+						const int32 Idx = J * N + I;
+						const float Hc = SandH[Idx];
+						float Delta = 0.f;
+						const int32 Nb[4] = { Idx - 1, Idx + 1, Idx - N, Idx + N };
+						for (int32 K = 0; K < 4; ++K)
+						{
+							const float Diff = Hc - SandH[Nb[K]];
+							if (Diff > Thr) Delta -= Rate * (Diff - Thr);
+						}
+						SandTmp[Idx] = Hc + Delta;
+					}
+					++SandJobRow;
+					if (OutOfBudget()) { Flush(); return false; }
+				}
+				SandH = SandTmp;
+				SandJobPhase = 2;
+				SandJobRow = 0;
+			}
+			if (SandJobPhase == 2)
+			{
+				// 3) Clamp + boundary fade + stats.
+				while (SandJobRow < N)
+				{
+					const int32 J = SandJobRow;
+					for (int32 I = 0; I < N; ++I)
+					{
+						const int32 Idx = J * N + I;
+						const float Edge = Smooth01(FMath::Min(FMath::Min(I, N - 1 - I), FMath::Min(J, N - 1 - J)) / 10.f);
+						// ── 沙厚夹在 [-34, +32]cm × 边缘 10 格 Smooth01 淡出；同时汇总均值/最大沉积/最大冲刷 ──
+						float H = FMath::Clamp(SandH[Idx], -34.f, 32.f) * Edge;
+						SandH[Idx] = H;
+						SandJobMean += H; SandJobMax = FMath::Max(SandJobMax, H); SandJobMin = FMath::Min(SandJobMin, H);
+					}
+					++SandJobRow;
+					if (OutOfBudget()) { Flush(); return false; }
+				}
+				Flush();
+				SandDepMean = SandJobMean / (N * N);
+				SandDepMax = SandJobMax;
+				SandScourMin = SandJobMin;
+				SandLastMs = SandJobElapsedMs;
+				SandEmaMs = 0.9f * SandEmaMs + 0.1f * SandLastMs;
+				SandJob = ESandJob::Idle;
+				return true;
+			}
 		}
 	}
 }
 
 // ----------------------------------------------------------------------------
-// 函数：AFuelSandboxActor::StepSand
-// 作用：沙床 5Hz 步进第二步（详见文件头 1)~3)）：通量散度堆积/侵蚀（含道路保护、湍流扩散、龙卷风核心冲刷与外墙沉积环）→
-//   休止角崩塌（Werner 1995）→ 夹取与边界淡出、统计沉积均值/最大/冲刷最小。
-// 参数：Dt —— 沙床累加步长（约 0.24s）
+// 函数：AFuelSandboxActor::StepWindAndFlux —— 兼容旧调用（InitSandbox / InitProduction 预热）：无预算限制，一次跑完 WindFlux 作业 ──
+// ----------------------------------------------------------------------------
+void AFuelSandboxActor::StepWindAndFlux(float Dt)
+{
+	bSandJobChain = false;
+	StartSandJob(ESandJob::WindFlux, Dt);
+	RunSandJob(1.0e9f);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSandboxActor::StepSand —— 兼容旧调用（预热）：无预算限制，一次跑完 SandBed 作业（散度→崩塌→夹取统计）──
 // ----------------------------------------------------------------------------
 void AFuelSandboxActor::StepSand(float Dt)
 {
-	const int32 N = SandN;
-	const float Inv2C = 1.f / (2.f * SandCellCm);
-	const float Burn = 0.0035f; // turbulent diffusion smoothing
-	// P52: tornado scour / deposition-ring geometry follows the funnel girth: scour sigma 0.25×R0, ring at 0.82×R0 (sigma 0.185×R0),
-	// active inside 1.6×R0; strengths ramp with growth (0.25+0.75×TornadoWindK).
-	// ── P52 龙卷风源汇随漏斗粗细缩放：冲刷σ=0.25×R0、沉积环 0.82×R0（σ=0.185×R0）、作用半径 1.6×R0；强度 ×(0.25+0.75×TornadoWindK) ──
-	const float ScourSig = FMath::Max(0.25f * TornadoR0Cm, 500.f), ScourR = 1.6f * TornadoR0Cm;
-	const float RingC = 0.82f * TornadoR0Cm, RingSig = FMath::Max(0.185f * TornadoR0Cm, 400.f), SrcK = 0.25f + 0.75f * TornadoWindK;
-
-	// 1) Flux divergence + tornado source/sink + gentle lateral diffusion.
-	for (int32 J = 0; J < N; ++J)
-	{
-		for (int32 I = 0; I < N; ++I)
-		{
-			const int32 Idx = J * N + I;
-			const float Road = SandRoad[Idx];
-			const int32 IL = FMath::Max(I - 1, 0), IR = FMath::Min(I + 1, N - 1);
-			const int32 JD = FMath::Max(J - 1, 0), JU = FMath::Min(J + 1, N - 1);
-			const float Div = (SandQx[J * N + IR] - SandQx[J * N + IL] + SandQy[JU * N + I] - SandQy[JD * N + I]) * Inv2C;
-			// ── 1) 通量散度堆积：D = -div(Q)×Dt，赛道上作用 ×(1-0.94Road) 且只许侵蚀（D≤0）防止沙堆埋住行车道 ──
-			float D = -Div * Dt * (1.f - 0.94f * Road);
-			// Mobile sand decays onto the road surface but is not allowed to pile up on driving lanes.
-			if (Road > 0.5f) D = FMath::Min(D, 0.f);
-
-			const float Edge = Smooth01(FMath::Min(FMath::Min(I, N - 1 - I), FMath::Min(J, N - 1 - J)) / 10.f);
-			const float Eco = SandH[Idx];
-			D += Burn * Dt * (SandH[J * N + IL] + SandH[J * N + IR] + SandH[JD * N + I] + SandH[JU * N + I] - 4.f * Eco) / (SandCellCm * SandCellCm) * 60.f;
-
-			const float WX = SandOrigin.X + I * SandCellCm, WY = SandOrigin.Y + J * SandCellCm;
-			const float R = FMath::Sqrt(FMath::Square(WX - TornadoXY.X) + FMath::Square(WY - TornadoXY.Y));
-			// ── 龙卷风源汇（P52 随 R0 缩放：距轴 <1.6×R0 且非边缘）：核心 σ=0.25×R0 高斯冲刷（-4.0×SrcK cm/s，把沙卷走），外墙 0.82×R0 沉积环（+0.9×SrcK cm/s，入流停滞处堆出环状沙墙）；赛道格削弱 95% ──
-			if (R < ScourR && Edge > 0.01f)
-			{
-				// Scour inside the core, deposition ring at the eyewall where the radial inflow stalls.
-				const float Scour = FMath::Exp(-FMath::Square(R / ScourSig));
-				const float Ring = FMath::Exp(-FMath::Square((R - RingC) / RingSig));
-				D += Edge * (1.f - 0.95f * Road) * (-4.0f * Scour + 0.9f * Ring) * SrcK * Dt;
-			}
-			if (Road > 0.5f && Eco > 0.5f) D -= (Eco - 0.5f) * FMath::Min(1.f, Dt * 6.f);
-			SandTmp[Idx] = SandH[Idx] + D;
-		}
-	}
-	SandH = SandTmp;
-
-	// 2) Angle-of-repose avalanching (Werner 1995 style): two Jacobi relaxation passes, tan(33 deg) * cell ~ 18.3 cm.
-	// ── 2) 休止角崩塌阈值 Thr=18.3cm（约 tan33°×格宽）：任一 4 邻格高差超阈值时本格按 0.22×超出量向下坡转移 ──
-	const float Thr = 18.3f;
-	const float Rate = 0.22f;
-	// ── Jacobi 松弛 1 轮：基于旧 SandH 副本累计扣除量再写回，避免遍历顺序偏置 ──
-	for (int32 Pass = 0; Pass < 1; ++Pass)
-	{
-		SandTmp = SandH;
-		for (int32 J = 1; J < N - 1; ++J)
-		{
-			for (int32 I = 1; I < N - 1; ++I)
-			{
-				const int32 Idx = J * N + I;
-				const float Hc = SandH[Idx];
-				float Delta = 0.f;
-				const int32 Nb[4] = { Idx - 1, Idx + 1, Idx - N, Idx + N };
-				for (int32 K = 0; K < 4; ++K)
-				{
-					const float Diff = Hc - SandH[Nb[K]];
-					if (Diff > Thr) Delta -= Rate * (Diff - Thr);
-				}
-				SandTmp[Idx] = Hc + Delta;
-			}
-		}
-		SandH = SandTmp;
-	}
-
-	// 3) Clamp + boundary fade.
-	SandDepMean = 0.f; SandDepMax = -1e9f; SandScourMin = 1e9f;
-	for (int32 J = 0; J < N; ++J)
-	{
-		for (int32 I = 0; I < N; ++I)
-		{
-			const int32 Idx = J * N + I;
-			const float Edge = Smooth01(FMath::Min(FMath::Min(I, N - 1 - I), FMath::Min(J, N - 1 - J)) / 10.f);
-			// ── 3) 沙厚夹在 [-34, +32]cm（限制最大风蚀/堆积）× 边缘 10 格 Smooth01 淡出；同时汇总 SandDepMean（均值）、SandDepMax（最大沉积）、SandScourMin（最大冲刷）──
-			float H = FMath::Clamp(SandH[Idx], -34.f, 32.f) * Edge;
-			SandH[Idx] = H;
-			SandDepMean += H; SandDepMax = FMath::Max(SandDepMax, H); SandScourMin = FMath::Min(SandScourMin, H);
-		}
-	}
-	SandDepMean /= (N * N);
+	bSandJobChain = false;
+	StartSandJob(ESandJob::SandBed, Dt);
+	RunSandJob(1.0e9f);
 }

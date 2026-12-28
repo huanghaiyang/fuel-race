@@ -461,6 +461,27 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		Bias->Set(0, ECVF_SetByGameSetting);
 	}
+	// ── P66-7（用户："充分利用内存及gpu"）：把闲置的系统内存与显存用起来 ──
+	//   · r.Streaming.MaxTempMemoryAllowed 50→128MB：流送换入时允许更大的临时解压/上传缓冲，高分辨率贴图批量换入更快、卡顿更少（吃系统内存，不占显存）；
+	//   · r.Streaming.Boost=1.0：不做额外 mip 加减压，预算内尽量保持清晰 mip；
+	//   · r.Nanite.Streaming.StreamingPoolSize（若引擎存在该 CVar）：Nanite 几何页驻留池加大到 256MB，减少大树/巨石的簇页换入换出；
+	//   · r.Streaming.UseFixedPoolSize=0：允许流送池在预算内按需增长而不是提前卡在固定分配上。
+	if (IConsoleVariable* TempMem = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.MaxTempMemoryAllowed")))
+	{
+		TempMem->Set(128, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* Boost = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.Boost")))
+	{
+		Boost->Set(1.0f, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* NanitePool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.Streaming.StreamingPoolSize")))
+	{
+		NanitePool->Set(256, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* FixedPool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.UseFixedPoolSize")))
+	{
+		FixedPool->Set(0, ECVF_SetByGameSetting);
+	}
 
 	// ---- P3 3A cinematic quality pass (quality-gated, live, ECVF_SetByGameSetting) -------------------------------
 	// P10 perf rebalance: same feature set, no visible downgrade, but the most wasteful permutations are gone -

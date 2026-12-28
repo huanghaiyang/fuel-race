@@ -474,7 +474,11 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 // re-push the current visuals) used to force A = 1 and snap every weather value to its target, which made a
 // weather / sandstorm change jump instead of ramping in.  Instant changes go through SetWeather(bInstant = true).
 	// ── 1) 天气渐变系数：约 6 秒完成过渡（Dt=0 时 A=0，不改变当前值，避免瞬间跳变）──
-	const float A = Dt > 0.f ? 1.f - FMath::Exp(-0.50f * Dt) : 0.f;
+	// ── P66（用户："天气切换过于生硬，尤其是雨天，应该先小雨再大雨甚至暴雨"）：过渡再放慢并分目标——雷雨/雨后（RainAmount>0.01）
+	//    用 0.22（tau≈4.5s，约 16s 走完 97%），与 FuelWorldRain 的降雨分级（小雨 5.5s → 大雨 5.5s → 暴雨 5.5s）同步推进；
+	//    其他天气 0.32（约 12s）；bInstant 的瞬间切换仍由 SetWeather 直接对齐，不受影响。──
+	const float FadeRate = (TargetWeather == EFuelWeather::Thunder || RainAmount > 0.01f) ? 0.22f : 0.32f;
+	const float A = Dt > 0.f ? 1.f - FMath::Exp(-FadeRate * Dt) : 0.f;
 	// ── 逐字段平滑插值：太阳/天光/雾/散射/曝光/大灯/抓地/风 ──
 	CurParams.SunIntensity = FMath::Lerp(CurParams.SunIntensity, TgtParams.SunIntensity, A);
 	CurParams.SunColor = FMath::Lerp(CurParams.SunColor, TgtParams.SunColor, A);

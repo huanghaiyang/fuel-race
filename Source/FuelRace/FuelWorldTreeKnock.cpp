@@ -112,6 +112,29 @@ bool AFuelWorld::TryKnockTree(int32 TreeIdx, const FVector& Normal, float Impact
 	if (Dir.SizeSquared() < 80.f * 80.f) Dir = FVector(Normal.X, Normal.Y, 0.f);
 	Dir = Dir.GetSafeNormal();
 	if (Dir.IsNearlyZero()) Dir = FVector(1.f, 0.f, 0.f);
+	// ── P66（用户："根据撞击位置，决定树木的倒向，不要都向前倒，允许一定的角度变化"）：
+	//    偏置角 = 撞击点相对树干的横向偏置。Contact = 树心 + 推出法向 N×R（见 ResolveVehicleCollisions 圆柱分支），
+	//    所以 Off = HitPos − Pivot 的方向就是“车撞在树的哪一侧”。撞在行进方向左侧（Side<0）→ 树被推得向右侧倒（+Yaw），
+	//    撞右侧 → 向左倒；正中撞击 Side≈0 → 只沿行进方向倒。再叠加 ±(5°..16°) 的随机角度，避免多棵树倒向完全一致。──
+	{
+		const FVector Off(HitPosCm.X - K.Pivot.X, HitPosCm.Y - K.Pivot.Y, 0.f);
+		const FVector Right(-Dir.Y, Dir.X, 0.f); // 行进方向右手侧
+		float Side = 0.f;
+		if (Off.SizeSquared() > 4.f * 4.f)
+		{
+			Side = FMath::Clamp(FVector::DotProduct(Off.GetSafeNormal(), Right), -1.f, 1.f);
+		}
+		else
+		{
+			Side = FMath::Clamp(FVector::DotProduct(FVector(Normal.X, Normal.Y, 0.f), Right), -1.f, 1.f);
+		}
+		const float SideYawDeg = -Side * FMath::FRandRange(22.f, 42.f);     // 撞侧偏移越多，倒向越偏离正前方
+		const float RandYawDeg = FMath::FRandRange(-14.f, 14.f);            // 随机角度变化
+		const float YawRad = FMath::DegreesToRadians(SideYawDeg + RandYawDeg);
+		const float Cs = FMath::Cos(YawRad), Sn = FMath::Sin(YawRad);
+		// UE 左手系：绕 Z 轴 +Yaw 把 +X 转向 +Y
+		Dir = FVector(Dir.X * Cs - Dir.Y * Sn, Dir.X * Sn + Dir.Y * Cs, 0.f).GetSafeNormal();
+	}
 	K.FallDir = Dir;
 	K.TiltAxis = FVector::CrossProduct(FVector::UpVector, Dir).GetSafeNormal();
 	K.Tilt = 0.f;

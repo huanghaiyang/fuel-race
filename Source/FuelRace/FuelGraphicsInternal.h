@@ -70,9 +70,11 @@ inline 	int32 ClarityPoolMB(int32 Base, int32 C)
 	{
 		switch (FMath::Clamp(C, 0, 2))
 		{
-		case 0: return Base >= 2 ? 1200 : 800;
-		case 1: return Base >= 2 ? 2200 : 1400;
-		default: return Base >= 2 ? 3200 : 1800;
+		case 0: return Base >= 2 ? 1500 : 1200;
+// P66-7（用户："充分利用内存及gpu"）：低配 1200/2000/2800、高配 1500/2800/4000（原低配 800/1400/1800、高配 1200/2200/3200），
+// 配合 r.Streaming.LimitPoolSizeToVRAM=1 由引擎按实际 VRAM 封顶，把可用显存留给 4K mip 而不是空转
+		case 1: return Base >= 2 ? 2800 : 2000;
+		default: return Base >= 2 ? 4000 : 2800;
 		}
 	}
 

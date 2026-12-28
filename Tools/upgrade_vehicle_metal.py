@@ -139,6 +139,23 @@ def main():
     removed = cleanup(mat)
     log('cleaned %d old nodes' % removed)
 
+    # P66 修复：cleanup 删掉 FRWet 根节点后 MP_BASE_COLOR 引脚会悬空 → 车体变黑。这里先把 BaseColor 接回 BaseColorTex，
+    # 随后 add_wetness_to_materials.py（已修好穿透旧链）会把湿润基色链重新注入。
+    bc_node = None
+    for e in MEL.get_material_expressions(mat):
+        try:
+            if isinstance(e, unreal.MaterialExpressionTextureSampleParameter2D) and str(e.get_editor_property('parameter_name')) == 'BaseColorTex':
+                bc_node = e
+                break
+        except Exception:
+            pass
+    if bc_node is not None:
+        try:
+            MEL.connect_material_property(bc_node, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+            log('MP_BASE_COLOR reconnected to BaseColorTex')
+        except Exception as ex:
+            log('BaseColor reconnect failed: %s' % ex)
+
     # locate the ORM texture sample parameter (keep whatever textures / params the MID already uses)
     orm = None
     for e in MEL.get_material_expressions(mat):

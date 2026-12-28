@@ -57,6 +57,10 @@ public:
 	// 每帧驱动：按各自累加器节流推进沙床/风场/流体/龙卷风/环境风暴，更新网格与材质参数并上传 GPU 数据，统计各阶段耗时 ──
 	virtual void Tick(float DeltaSeconds) override;
 
+	// P66-8（用户："不用的对象需要及时销毁！"）：沙暴/龙卷风引擎结束时显式销毁全部运行时组件、MID/临时贴图并清空模拟缓冲，
+	//   不等 GC 周期扫尾（风暴结束后 EngineActor->Destroy() 立即释放 GPU/CPU 资源）──
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	/** Positions the diorama relative to the gameplay camera (parked car at SS2). */
 	// 沙盒演示初始化：把沙暴场景按给定相机位置/朝向摆好（停放的车辆位于 SS2 处的展示用伪景）──
 	void InitSandbox(const FVector& CamLoc, const FVector& CamFwd);
@@ -139,6 +143,7 @@ private:
 	TArray<float> SandLee;     // lee-side erosion damping (from cached height gradient)
 	TArray<float> SandDirX;
 	TArray<float> SandDirY;
+	TArray<float> RollScratch; // P66-4：RollSandTo 双缓冲滚动的复用缓冲（首次分配后零分配，Swap 轮换）
 	FVector2D SandOrigin = FVector2D::ZeroVector;
 
 	// ── 显示网格缓冲：顶点/法线/UV/颜色/切线及每顶点缓存的地表基高 DispBaseZ 与道路遮罩 DispRoad ──
@@ -187,6 +192,7 @@ bool bTornadoDone = false;
 	float TornadoSpinScale = 0.5f;      // halves every rotational term (particles, shell scroll, ropes, Lamb-Oseen wind, saltation)
 	float TornadoRoamYaw = 0.f;         // current roaming heading (rad)
 	float TwisterDtAccum = 0.f;         // accumulator for the far-distance (~12 Hz) twister LOD
+	float FunnelDtAccum = 0.f;          // P66：细节模式下漏斗壳 UpdateFunnelMesh 限频 20Hz（0.05s）的累加器
 	// Stable-fluids gust field (Stam 1999, see ThirdParty/StableFluids.h): advected eddies sampled by BaseWindAt
 	// ── 稳定流体阵风场（Stam 1999，见 ThirdParty/StableFluids.h）：被对流的涡旋由 BaseWindAt 采样叠加到背景风；WindFieldAccum 为步进累加器，WindFieldSpan 为风场覆盖跨度（cm）──
 	FuelThirdParty::FFuelStableFluids2D WindField;
@@ -323,6 +329,10 @@ bool bTornadoDone = false;
 	float FluidLastMs = 0.f, FluidEmaMs = 0.f;
 	float TwisterLastMs = 0.f, TwisterEmaMs = 0.f;
 	float UploadLastMs = 0.f, UploadEmaMs = 0.f;
+	// ── P66-4：沙暴引擎 Tick 整帧耗时（最近值 / EMA / 1.5s 日志窗口内峰值）——验证分帧预算切片把原来的 15~25ms 单帧突发压平 ──
+	float TickFrameLastMs = 0.f, TickFrameEmaMs = 0.f, TickFrameMaxMs = 0.f;
+	// ── P66-4：最近一次 RollSandTo 的两段耗时（沙床数组滚动 / 显示网格基高重算，ms）——验证 130~146ms 峰值是否被削平 ──
+	float RollCellsMs = 0.f, RollBaseMs = 0.f;
 	float SandDepMean = 0.f, SandDepMax = 0.f, SandScourMin = 0.f;
 	float FluidMean = 0.f, FluidMax = 0.f;
 	FVector LastCamLoc = FVector::ZeroVector;
@@ -339,6 +349,30 @@ bool bTornadoDone = false;
 	// ── 步进：StepWindAndFlux 风场+输沙通量；StepSand 沙床更新（崩塌/沉积/显示网格）；UpdateTwisterAxis 更新龙卷风移动轴；InitFunnelMesh/UpdateFunnelMesh/UpdateFunnelRopes 初始化并刷新双壳漏斗与螺旋尘绳；TornadoAxisAt 返回漏斗高度占比 T 处的轴横向弯曲 ──
 	void StepWindAndFlux(float Dt);
 	void StepSand(float Dt);
+	// ── P66 分帧预算切片（用户："沙尘暴来时会很卡，能否优化下"）：把原先 wind≈10ms / sand≈3ms / fluid≈11ms 的整块突发拆成可恢复阶段机，
+	//    每个 Tick 用 RunSandJob / RunFluidJob 只推进 ~2ms 预算；SandAccum/FluidAccum 在步进开始时清零；
+	//    bSandJobChain=true 时 WindFlux 完成后自动接 SandBed 并在同一预算内继续。InitSand/InitFluid 会把 job 复位到 Idle ──
+	enum class ESandJob : uint8 { Idle, WindFlux, SandBed };
+	ESandJob SandJob = ESandJob::Idle;
+	int32 SandJobPhase = 0;
+	int32 SandJobRow = 0;
+	float SandJobDt = 0.24f;
+	float SandJobElapsedMs = 0.f;
+	float SandJobMean = 0.f, SandJobMax = -1e9f, SandJobMin = 1e9f;
+	bool bSandJobChain = false;
+	void StartSandJob(ESandJob Job, float Dt);
+	bool RunSandJob(float BudgetMs);
+	bool IsSandJobActive() const { return SandJob != ESandJob::Idle; }
+	enum class EFluidJob : uint8 { Idle, Step };
+	EFluidJob FluidJob = EFluidJob::Idle;
+	int32 FluidPhase = 0;
+	int32 FluidIter = 0;
+	int32 FluidRowIdx = 0;
+	float FluidJobDt = 0.09f;
+	float FluidJobElapsedMs = 0.f;
+	void StartFluidJob(float Dt);
+	bool RunFluidJob(float BudgetMs);
+	bool IsFluidJobActive() const { return FluidJob != EFluidJob::Idle; }
 	void UpdateTwisterAxis(float Dt);
 	void InitFunnelMesh();
 	void UpdateFunnelMesh(float Dt);

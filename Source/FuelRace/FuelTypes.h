@@ -302,6 +302,8 @@ namespace FFuelTerrain
 	float SinaiRoadHalfWidthCm(int32 StageIdx);
 	// 查询距 (X,Y) 最近的赛道所属赛段下标与距离（厘米）
 	void SinaiNearest(float X, float Y, int32& OutStage, float& OutDistCm);
+	// P66-4：一次遍历同时给出最近赛段/距离（厘米）与赛道路面遮罩（= SinaiTrackMaskAt，0..1）；带赛段 AABB 剪枝，比 SinaiNearest + SinaiTrackMaskAt 两次全量遍历快数倍
+	void SinaiNearestAndMask(float X, float Y, int32& OutStage, float& OutDistCm, float& OutMask);
 	// 西奈本地米坐标 (lx,ly) -> 世界厘米坐标（X = SinaiOriginXCm + lx*100，Y = ly*100，Z 直接传入厘米）
 	FVector SinaiLocalToWorldCm(float LX, float LY, float ZCm = 0.f);
 	// 世界厘米 -> 西奈本地米坐标（SinaiLocalToWorldCm 的逆变换）

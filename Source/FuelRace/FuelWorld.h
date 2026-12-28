@@ -903,6 +903,20 @@ private:
 	float Wetness = 0.f;
 	float VegWetness = 0.f;
 	float RainCurtainSpin = 0.f;
+	// ──【P66 降雨分级 + 镜头雨滴车辆动力学】RainFront：0..3 连续“雨锋”进度（1 小雨 / 2 大雨 / 3 暴雨，来时约 16.5s 走完、退时约 10.8s 回落）；
+	//   RainStage：当前档位 0..3（仅用于日志/诊断）；ScreenDropDynX/Y（-1..1 屏幕右/下方向的雨滴滑移驱动，来自横向/纵向加速度）、
+	//   ScreenDropSpeedK（0..1 车速/气流系数）、ScreenDropShake（0..1 颠簸冲击：起跳失重/落地弹跳，驱动雨珠抖动与上抛）──
+	float RainFront = 0.f;
+	int32 RainStage = 0;
+	FVector RainPrevVelM = FVector::ZeroVector;
+	float RainAccelLong = 0.f;
+	float RainAccelLat = 0.f;
+	float RainScreenDynX = 0.f;
+	float RainScreenDynY = 0.f;
+	float RainScreenSpeedK = 0.f;
+	float RainScreenShake = 0.f;
+	float RainAirTimePrev = 0.f;
+	float RainLandKick = 0.f;
 	// ──【P47 尘幕层状态】尘幕池/变换缓存/游标/发射累加器（FuelWorldDustVeil.cpp）──
 	TArray<FDustVeil> DustVeilPool;
 	TArray<FTransform> DustVeilXfs;
