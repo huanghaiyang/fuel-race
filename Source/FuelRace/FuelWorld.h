@@ -249,8 +249,10 @@ public:
 	// 参数：车辆、轮索引（0..3）、强度、尺寸倍率、车速系数、打滑系数。由 FuelWorldParticles.cpp 的轮尘发射器调用
 	void EmitWheelGrit(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
 	void EmitWheelGrain(AFuelVehicle* V, int32 Wheel, float Inten, float SizeK, float SpeedF, float SlipF);
-	// 设置信号弹（Flare）位置列表：Tick 会沿这些位置生成带上升/横向漂移的发光烟雾粒子
+	// 设置信号弹（Flare）位置列表：Tick 会沿这些位置生成带上升/横向漂移的发光烟雾粒子。P56 起检查点烟雾柱已取消，当前无调用方传入位置（保留接口备用）
 	void SetFlarePositions(const TArray<FVector>& Positions);
+	// P56：当前是否有激活的信号弹喷烟点（QA 巡检用；检查点烟雾取消后应恒为 false）
+	bool IsFlareActive() const;
 	/** Sandstorm engine diagnostics (QA): log the current particle / drift / timing metrics line. */
 	// 沙暴引擎诊断：把当前粒子数/漂移/耗时等指标写入日志（Tag 为标记）；GetSandstormDiag 返回诊断摘要串
 	void LogSandstormMetrics(const FString& Tag) const;

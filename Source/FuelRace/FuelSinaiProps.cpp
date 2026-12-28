@@ -130,6 +130,69 @@ UInstancedStaticMeshComponent* AFuelSinaiMap::SpawnTexturedISM(const TCHAR* Mesh
 }
 
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::BuildCheckpointGates（P56）
+// 作用：给西奈 4 场赛事的每个检查点重新立起拱门（P14 退役 BuildProps 时一并消失的门架）：
+//   - Event 0 西奈拉力赛：起点 SM_Sinai_Gantry + GateControls 前 9 个门 SM_Sinai_Gantry（第 9 个门放大 1.34 倍贴合 SS10 终点大道）
+//     + 最后一个门 SM_Sinai_FinishGate；
+//   - Event 3 耐力赛 / 4 冲刺杯 / 5 卡姆辛狂飙：起点龙门 + 每个检查点一个拱门（最后一个门用 SM_Sinai_FinishGate）。
+//   位置取 FFuelTracks::GateAnchor（沿路线挑平地/坡顶，不在斜坡腰上），朝向取锚点切线；门架按实际两立柱位置分别量地形高度：
+//   Z = 两腿地面中点 − 12cm（两腿都落地、不悬空），Roll = −atan2(h右 − h左, 2×立柱跨距)（绕切线滚转，让横梁贴合横坡，不再一腿悬空）。
+//   每条腿注册 OBB 碰撞（RegisterGantryLegs），车可从门洞中间穿过。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::BuildCheckpointGates()
+{
+	using namespace FuelSinaiLocal;
+	if (!Host) return;
+	const FLinearColor GateSteel(0.30f, 0.29f, 0.28f, 1.f);
+	// ── PlaceGate：按锚点摆放一扇门架并注册两腿碰撞；HalfSpanM 为未缩放时立柱半跨距（与 RegisterGantryLegs 同一口径）──
+	auto PlaceGate = [this, GateSteel](const TCHAR* MeshName, int32 Ev, int32 Ctrl, float Scale, int32 Variant, float LegHalfXM, float LegHalfYM, float LegHeightM, float HalfSpanM)
+	{
+		const FGateAnchor& A = FFuelTracks::GateAnchor(Ev, Ctrl);
+		const FVector R(-A.Dir.Y, A.Dir.X, 0.f);
+		const float SpanCm = HalfSpanM * 100.f * Scale;
+		const float HL = FFuelTerrain::SinaiMeshHeightCm(A.PosCm.X - R.X * SpanCm, A.PosCm.Y - R.Y * SpanCm);
+		const float HR = FFuelTerrain::SinaiMeshHeightCm(A.PosCm.X + R.X * SpanCm, A.PosCm.Y + R.Y * SpanCm);
+		// ── 落地：Z 取两立柱地面中点再下沉 12cm；滚转按右/左立柱高差（FRotationMatrix 下 +Roll 压右腿，故取负角）──
+		const float Z = 0.5f * (HL + HR) - 12.f;
+		const float RollDeg = -FMath::RadiansToDegrees(FMath::Atan2(HR - HL, 2.f * SpanCm));
+		const float YawDeg = FMath::RadiansToDegrees(FMath::Atan2(A.Dir.Y, A.Dir.X));
+		const FString AssetPath = FString::Printf(TEXT("/Game/FuelRace/Meshes/%s.%s"), MeshName, MeshName);
+		if (UStaticMeshComponent* G = Host->SpawnPropAt(AssetPath, FVector(A.PosCm.X, A.PosCm.Y, Z), FRotator(0.f, YawDeg, RollDeg), Scale, GateSteel, OrangeNeon, false, Variant))
+		{
+			Host->RegisterGantryLegs(G, HalfSpanM, LegHalfXM, LegHalfYM, LegHeightM);
+			UE_LOG(LogTemp, Log, TEXT("[FR-GATE] placed %s E%d ctrl=%d scale=%.2f z=%.0f roll=%.1f legH=%.2f/%.2f"), MeshName, Ev, Ctrl, Scale, Z, RollDeg, HL * 0.01f, HR * 0.01f);
+		}
+	};
+
+	// ── Event 0 西奈拉力赛：发车龙门 + 9 个赛段门（第 9 个门 = SS10 终点大道，放大 1.34 倍）+ 终点拱门 ──
+	PlaceGate(TEXT("SM_Sinai_Gantry"), 0, 0, 1.0f, 0, 0.98f, 1.35f, 4.2f, 8.5f);
+	const int32 GateN0 = FFuelTracks::GateCount(0);
+	for (int32 G = 0; G < GateN0; ++G)
+	{
+		const int32 Ctrl = FFuelTracks::GateControl(0, G);
+		if (G == GateN0 - 1) PlaceGate(TEXT("SM_Sinai_FinishGate"), 0, Ctrl, 1.0f, 9, 1.32f, 1.45f, 4.6f, 11.0f);
+		else PlaceGate(TEXT("SM_Sinai_Gantry"), 0, Ctrl, (G == 8) ? 1.34f : 1.0f, G + 1, 0.98f, 1.35f, 4.2f, 8.5f);
+	}
+
+	// ── Event 3 耐力赛 / 4 冲刺杯 / 5 卡姆辛狂飙：起点龙门 + 每个检查点一个拱门（最后一个门为终点拱门）──
+	static const int32 ExtraEvents[3] = { 3, 4, 5 };
+	for (int32 Ei = 0; Ei < 3; ++Ei)
+	{
+		const int32 Ev = ExtraEvents[Ei];
+		PlaceGate(TEXT("SM_Sinai_Gantry"), Ev, 0, 1.0f, 0, 0.98f, 1.35f, 4.2f, 8.5f);
+		const int32 GateN = FFuelTracks::GateCount(Ev);
+		for (int32 G = 0; G < GateN; ++G)
+		{
+			const int32 Ctrl = FFuelTracks::GateControl(Ev, G);
+			if (G == GateN - 1) PlaceGate(TEXT("SM_Sinai_FinishGate"), Ev, Ctrl, 1.0f, 0, 1.32f, 1.45f, 4.6f, 11.0f);
+			else PlaceGate(TEXT("SM_Sinai_Gantry"), Ev, Ctrl, 1.0f, G + 1, 0.98f, 1.35f, 4.2f, 8.5f);
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("[FR-GATE] checkpoint arches built: Event0=%d gates, Event3/4/5=%d/%d/%d gates (+4 start gantries)"),
+		GateN0, FFuelTracks::GateCount(3), FFuelTracks::GateCount(4), FFuelTracks::GateCount(5));
+}
+
 // =================================================================================================
 // Sinai desert rally props: 10 stage gates, boards, grandstands, barriers, flag rows, dune markers,
 // lamps, tents, tires, palms, Sharm El-Sheikh city blocks, boulders and sponsor hoardings.
@@ -144,6 +207,8 @@ UInstancedStaticMeshComponent* AFuelSinaiMap::SpawnTexturedISM(const TCHAR* Mesh
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::BuildProps()
 {
+	// P56 (user)：检查点拱门加回来——独立于下面 P14 退役的赛道摆件总布置，一进 BuildProps 就先立拱门（不受开关影响）
+	BuildCheckpointGates();
 	// P14 (user): "去掉赛道上的所有地面以上物体，按照以下规则重新布置" -> the whole legacy prop pass is retired:
 	// stage gantries/gates, sponsor boards, grandstands, barriers, flag rows + cloth flags, dune markers, tents, tires,
 	// boulevard palms, Sharm El-Sheikh city blocks / mosque / service camps / landmarks / mesas / spires / boulders and

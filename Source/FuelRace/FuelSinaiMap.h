@@ -189,6 +189,8 @@ protected:
 	void BuildOverlays();
 	// 构建西奈固定摆件：门架、看台、护栏、旗帜、沙丘标记、帐篷、棕榈、巨石、崖壁、扫描岩石、城市街区、广告牌等
 	void BuildProps();
+	// P56：检查点拱门（4 场西奈赛事的每个门：平地/坡顶选址 + 随坡落地 + 立柱碰撞）——独立于 P14 退役的赛道摆件，始终执行
+	void BuildCheckpointGates();
 	// 懒构建开发用 QA 网格（100m 单元格 + A1..S20 文本标签），仅非 Shipping 有效
 	void BuildDevGrid();
 	// 每帧按相机所在格更新 QA 标签显隐（仅显示附近单元格编号，其余隐藏）

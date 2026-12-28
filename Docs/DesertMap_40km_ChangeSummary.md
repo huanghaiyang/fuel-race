@@ -1222,3 +1222,39 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 
 - **涉及文件**：`Source/FuelRace/FuelSinaiScatterStream.cpp`、`Source/FuelRace/FuelSinaiScatter.cpp`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p55a.log` / `build_p55b.log`）；QA：`p55probe`（诊断基线 spray）、`p55b`（改后 spray 10 张）、`p55b_perf`（改后 perf）、`p55b_photo`（改后 photo 12 站）。
+## P56 检查点拱门恢复 + 平地/坡顶选址 + 去掉检查点烟雾
+
+- **用户需求**：「为每个赛道检查点添加拱门（加回来），将烟雾去掉，另需要注意，赛道检查点不要放置到斜坡上，但可以放到坡顶」。
+- **背景/诊断（P56-1）**：
+  - P14 按用户要求退役了 `AFuelSinaiMap::BuildProps()`（`bSinaiTrackPropsEnabled=false` 早退），旧的门架 `SM_Sinai_Gantry`/`SM_Sinai_FinishGate` 随之消失，检查点只剩 `SetCheckpointMarker→SetFlarePositions` 驱动的信号弹烟雾柱（`FlarePool`）。
+  - 西奈 4 场开放赛（Event 0/3/4/5）的事件点落在未整平 DEM 上（P0 起走廊 cut/fill 关闭），路线横坡/纵坡普遍很大：Event 0 原地门口 GATE5 横坡 16.7%、GATE7 17.3%/12.7%、GATE8 横坡 29.6% 且腿高差 2.77m、终点纵坡 35.4%，E3/E4 起点横坡 20%/24% —— 直接把门架放控制点会悬腿/倾斜严重，必须沿路线另选门址。
+  - 离线选址脚本（`.tmp/pf/p56_slope.py`、`p56_anchor.py`、`p56_pick.py`、`p56_finish_probe.py`）读取 `Content/Data/SinaiHeight.bin`，按与 C++ 相同的指标/分档复现锚点，产出期望表；修正过 `ControlMeters` 解析漏加 OX=22000m 的单位/偏移错误。
+- **实现（P56-2）**：
+  - `Source/FuelRace/FuelTypes.h` + `FuelTypesData.cpp`：新增 `FGateAnchor`（PosCm/Dir/DsM/Tier/GlonPct/GcrossPct/GapM/bCrest/bValid）与 `FFuelTracks::GateAnchor(Event, Ctrl)` / `GateAnchorPosCm` / `GateAnchorDir`（带 `TMap<uint64,FGateAnchor>` 缓存，首次计算打 `[FR-GATE] anchor ...` 日志）：
+    - 候选点步长 2m，沿 `SampleAtDistance` 取路线点与切向；用 `FFuelTerrain::SinaiMeshHeightCm`（= 渲染网格高度）采样中心 H0、左右 ±8.5m 的 HL/HR、前后 ±7m 的 HB/HF；
+    - 指标：纵坡 `Glon=|HF−HB|/14m`、横坡 `Gcross=|HR−HL|/17m`、腿高差 `Gap=max(|H0−HL|,|H0−HR|)`；坡顶 `bCrest`：中心比前后 4m 都高（允许 −3cm 容差）且至少高 15cm；
+    - 平地 `bGood`：`Glon≤2.5% && Gcross≤3.0% && Gap≤0.45m`；惩罚 `Pen=max(Glon,Gcross)+0.35(Glon+Gcross)+0.02|Ds|−1.5(crest)`（越小越好，坡顶有加成）；
+    - 搜索窗：起点固定 −8..+12m（发车格位置不动）；普通门 ±120m 且不超过到前后相邻门距离的 45%（避免两门贴太近，也避免赛段 split 偏差过大）；终点只允许 +4m、回退窗口放宽到 450m（各赛事终点 DEM 均为陡坡，E0 沙姆山坡横坡 26.3%；放宽后 E0 终点从 −106m/横坡 26.3%/roll −14.7° 改善为 −216m/横坡 10.4%/roll −5.6°，E4 终点 −262m 找到平地，E3 终点原地 −74m 即平地，E5 终点 −192m）；
+    - 分档：tier0 = 30m 内平地（取最小 Pen）；tier1 = 窗内任意平地；tier2 = 窗内最小 Pen 折中（DEM 上确实无平地时，如实记录在日志里）。
+  - `Source/FuelRace/FuelSinaiMap.h` + `FuelSinaiProps.cpp`：新增 `AFuelSinaiMap::BuildCheckpointGates()`，在 `BuildProps()` 开头无条件调用（在 P14 退役早退之前），日志 `[FR-GATE] checkpoint arches built: Event0=10 gates, Event3/4/5=10/4/8 gates (+4 start gantries)`：
+    - Event 0：起点龙门（Ctrl 0）+ 9 个赛段门（最后一个 1.34 倍）+ 终点门（`SM_Sinai_FinishGate`）；Event 3/4/5：起点龙门 + 每个 `GateControls` 门 + 终点门；
+    - 门架用 `SpawnPropAt` 生成（保持原调色板/霓虹色 `OrangeNeon`），并按**实际腿距**重新量地形：`Z = 0.5×(HL+HR) − 12cm`（两腿中较低一侧保证不悬空），`Roll = −atan2(HR−HL, 2×跨距)` 让横梁随横坡贴合（左右两腿都落地）；同时 `RegisterGantryLegs` 注册两条塔腿碰撞。
+  - `Source/FuelRace/FuelGameModeRace.cpp`：`CheckRacerCheckpoint` 开放赛的门中心改用 `GateAnchorPosCm`（触发半径仍是 `max(GateRadiusCm, 34m)`，AI 与玩家一致）；`UpdateRace` 中"到下一门距离"进度比例同样改按锚点算；删掉开放赛过门时的 `SpawnBurst(CP,16,1.15)` 尘土爆发（闭环赛道保留）；`FinishRaceForPlayer` 里的 `SetFlarePositions({})` 保留作清理。
+  - `Source/FuelRace/FuelWorldParticles.cpp` + `FuelWorld.h`：`SetCheckpointMarker` 不再向检查点上方 40cm 放喷烟点（改为只清空 `FlarePositions`，并新增 `IsFlareActive()` 供 QA 断言）；`FlareTick`/`SetFlarePositions` 接口保留但无位置传入，处于空转；注释同步更新。
+  - `Source/FuelRace/FuelSinaiScatter.cpp`：Stage 0 的 9 个门两侧沙袋/警示三角/A 字护栏/水马/爆闪灯装饰改为跟随 `GateAnchorPosCm/GateAnchorDir`（与拱门同址）。
+  - QA 巡检：`FuelGameMode.h`/`FuelGameModeAutoDemo.cpp`/`FuelGameMode.cpp` 新增 AutoMode 31 `gates`（`-GateEvent=0|3|4|5`）；新建 `Source/FuelRace/FuelAutoDemoGates.cpp`：等进入 Racing 后冻结玩家，逐门把车放到锚点前方 46m（在 36m 触发半径外，不会误触发检查点）、车头朝门架、`SetCheckpointMarker` 显示标记，停 2.6s 截图 `Gate_00_Start`/`Gate_01..NN`，并打 `[FR-GATE] tour shot=... flareActive=0` 日志。
+- **实拍/复核（P56-3）**：
+
+| 项 | 数据/观察 |
+|---|---|
+| 编译 | `build.ps1` Result: Succeeded（`build_p56a..e.log`，0 error；`FuelTypesData.cpp` 里 UE 5.9 `TArray` 无 `FindIndex`，改为手写下标查找） |
+| `gates` Event 0（`QA_p56g0b`，11 张） | 起点龙门 + 9 门 + 终点门全部可见、两腿落地；起点/门1–4/门6 为 tier0/1 平地（横坡 0.7–1.5%），门5/7/8/9 为 tier2 折中（横坡 3.2–9.9%），终点 −216m 横坡 10.4% roll −5.6°（改前 −14.7° 歪斜明显，现基本竖直） |
+| `gates` Event 3（`QA_p56g3`，11 张） | 全部 11 个拱门可见落地；门 1–10 横坡 4.8–15.1% 不等（该线在 DEM 山地上 ±120m 窗内无更平点），实拍门架随坡贴合、无悬空；第 9/10 门为 tier1 平地（横坡 1.4%） |
+| `gates` Event 4（`QA_p56g4`，5 张） | 起点（不可移，横坡 24.5%）随坡贴合；门 2/3/4 及终点为平地/缓坡（终点 −262m 横坡 2.0% roll −1.5°） |
+| `gates` Event 5（`QA_p56g5`，9 张） | 9 个拱门日志全部 placed（两腿高度差 ≤ 1.7m）；终点 −192m roll +2.7°；门 5/7 处玩家站位在刀脊/反面坡上，跟拍相机被坡体遮挡（属巡游机位问题，门架本身已落地，日志 legH 正常） |
+| 烟雾 | 全部 4 场赛事的 `[FR-GATE] tour` 日志 `flareActive=0`；截图内检查点上方无任何烟柱；开放赛过门不再 SpawnBurst |
+| 回归（`QA_p56race` sinai 自动驾驶 170s） | 玩家车从发车格起步、正常穿过起点龙门并触发第 1 个检查点（日志 `seq=0 → seq=1`，随后在 SS2 sample 251→259 行驶），无卡死/报错；170s 超时正常退出 |
+
+- **说明/限制**：E3/E5/E0 部分门在 ±120m 窗内 DEM 无严格平地（离线试算把窗口放到 200/300m 也只多改善 1–2 个门，却会让赛段 split 偏差变大），这些门采用"横梁随横坡贴合、两腿落地"的折中；E0/E4 的起点发车格位置由 `StartEvent` 固定，未移动。
+- **涉及文件**：`Source/FuelRace/FuelTypes.h`、`FuelTypesData.cpp`、`FuelSinaiMap.h`、`FuelSinaiProps.cpp`、`FuelSinaiScatter.cpp`、`FuelGameModeRace.cpp`、`FuelWorldParticles.cpp`、`FuelWorld.h`、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`、新增 `FuelAutoDemoGates.cpp`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p56a..e.log`）；QA 5 轮：`p56g0`（改前基线，11 张，仅用于对照）、`p56g0b`（终点窗口放宽后 Event 0）、`p56g3`、`p56g4`、`p56g5`、`p56race`（sinai 回归 170s）。

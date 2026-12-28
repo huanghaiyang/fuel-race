@@ -264,6 +264,194 @@ namespace FFuelTracks
 		const int32 N = FMath::Max(1, Def.ControlMeters.Num());
 		return (GateIdx + 1) % N;
 	}
+
+	// ----------------------------------------------------------------------------
+	// 函数（内部）：SampleAtDistance —— 在赛道采样折线上按累计里程（米）线性插值出位置（XY，厘米）与单位切向（XY）
+	// ----------------------------------------------------------------------------
+	static void SampleAtDistance(const FTrackData& T, float DistM, FVector& OutPos, FVector& OutDir)
+	{
+		const int32 Num = T.SampleDistances.Num();
+		if (Num < 2 || T.Samples.Num() < Num || T.SampleDirs.Num() < Num)
+		{
+			OutPos = FVector::ZeroVector; OutDir = FVector::ForwardVector;
+			return;
+		}
+		const float D = FMath::Clamp(DistM, 0.f, T.SampleDistances[Num - 1]);
+		int32 Lo = 0, Hi = Num - 1;
+		while (Hi - Lo > 1)
+		{
+			const int32 Mid = (Lo + Hi) / 2;
+			if (T.SampleDistances[Mid] <= D) Lo = Mid; else Hi = Mid;
+		}
+		const float Seg = T.SampleDistances[Hi] - T.SampleDistances[Lo];
+		const float A = Seg > KINDA_SMALL_NUMBER ? FMath::Clamp((D - T.SampleDistances[Lo]) / Seg, 0.f, 1.f) : 0.f;
+		const FVector& P0 = T.Samples[Lo];
+		const FVector& P1 = T.Samples[Hi];
+		OutPos = FVector(FMath::Lerp(P0.X, P1.X, A), FMath::Lerp(P0.Y, P1.Y, A), 0.f);
+		const FVector Dir = FMath::Lerp(T.SampleDirs[Lo], T.SampleDirs[Hi], A).GetSafeNormal2D();
+		OutDir = Dir.IsNearlyZero() ? FVector::ForwardVector : Dir;
+	}
+
+	// ----------------------------------------------------------------------------
+	// 函数：FFuelTracks::GateAnchor（P56）—— 为检查点拱门在门控制点附近挑一块“能立门”的地：平地优先、坡顶加成、避开斜坡腰
+	// 做法：以门控制点里程 D0 为中心，沿路线每 2m 取一个候选点（±120m 内，且不越过相邻门 / 起点只允许 −8..+12m / 终点只向前 +4m），
+	//   对每个候选点用地形渲染高度 SinaiMeshHeightCm 量三件事：
+	//     Glon   纵向坡度 = |h(前 7m) − h(后 7m)| / 14m（%）
+	//     Gcross 横向坡度 = |h(右 8.5m) − h(左 8.5m)| / 17m（%）
+	//     Gap    立柱处地面与路心的最大高差（米）
+	//   并判 bCrest（中心比前后 ±4m 都高且至少 15cm = 坡顶）。
+	//   平地标准：Glon ≤ 2.5% 且 Gcross ≤ 3.0% 且 Gap ≤ 0.45m。惩罚 = max(Glon,Gcross) + 0.35×(Glon+Gcross) + 0.02×|Ds| − 坡顶 1.5。
+	//   选取顺序：① ±30m 内的平地 ② 整个搜索窗内的平地 ③ 全窗惩罚最小（极端地形下的最佳折中：纵坡≈0 或横坡最小）。
+	// 结果按 (赛事, 控制点) 缓存并打印一行 [FR-GATE] 日志（tier / 偏移 / 坡度 / 坡顶 / 坐标）。
+	// ----------------------------------------------------------------------------
+	const FGateAnchor& GateAnchor(int32 EventIdx, int32 ControlIdx)
+	{
+		static TMap<uint64, FGateAnchor> Cache;
+		const uint64 Key = (static_cast<uint64>(static_cast<uint32>(EventIdx)) << 32) | static_cast<uint32>(ControlIdx);
+		if (const FGateAnchor* Hit = Cache.Find(Key)) return *Hit;
+
+		EnsureInit();
+		FGateAnchor Out;
+		const FTrackData& T = Get(EventIdx);
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		const int32 NumCtrl = FMath::Max(1, Def.ControlMeters.Num());
+		const int32 Ctrl = Def.bOpen ? FMath::Clamp(ControlIdx, 0, NumCtrl - 1) : ((ControlIdx % NumCtrl) + NumCtrl) % NumCtrl;
+		const int32 NumSamples = T.SampleDistances.Num();
+		Out.PosCm = ControlPosCm(EventIdx, ControlIdx);
+		Out.Dir = ControlDir(EventIdx, ControlIdx);
+		Out.bValid = true;
+		if (NumSamples < 2 || T.ControlToSample.Num() < NumCtrl)
+		{
+			Cache.Add(Key, Out);
+			return Cache[Key];
+		}
+
+		const float Total = T.SampleDistances[NumSamples - 1];
+		const float D0 = T.SampleDistances[T.ControlToSample[Ctrl]];
+		const bool bOpenEv = Def.bOpen && Def.GateControls.Num() > 0;
+		const bool bStart = (Ctrl == 0);
+		const bool bFinish = bOpenEv && (Ctrl == Def.GateControls.Last());
+		// ── 搜索窗：起点固定在发车格 ±8/+12m；普通门 ±120m，且不超过到前后相邻门距离的 45%；
+		//    终点只允许向前 +4m，向后回退窗口放宽到 450m —— 各赛事终点 DEM 均为陡坡（E0 沙姆山坡横坡 26%），
+		//    需要沿路线往回多找一段才能把终点门架落到平地（E3 −410m / E4 −262m 实测为平；E0/E5 为较缓折中）──
+		static constexpr float WMaxM = 120.f;
+		static constexpr float WFinishBackM = 450.f;
+		float LoM = -WMaxM, HiM = WMaxM;
+		if (bStart)
+		{
+			LoM = -8.f; HiM = 12.f;
+		}
+		else if (bOpenEv)
+		{
+			int32 GI = INDEX_NONE;
+			for (int32 K = 0; K < Def.GateControls.Num(); ++K)
+			{
+				if (Def.GateControls[K] == Ctrl) { GI = K; break; }
+			}
+			float HalfBack = WMaxM, HalfFwd = WMaxM;
+			if (GI > 0)
+			{
+				const float PrevD = T.SampleDistances[T.ControlToSample[Def.GateControls[GI - 1]]];
+				HalfBack = FMath::Min(bFinish ? WFinishBackM : WMaxM, 0.45f * FMath::Max(0.f, D0 - PrevD));
+			}
+			if (GI >= 0 && GI + 1 < Def.GateControls.Num())
+			{
+				const float NextD = T.SampleDistances[T.ControlToSample[Def.GateControls[GI + 1]]];
+				HalfFwd = FMath::Min(WMaxM, 0.45f * FMath::Max(0.f, NextD - D0));
+			}
+			LoM = -HalfBack;
+			HiM = bFinish ? FMath::Min(HalfFwd, 4.f) : HalfFwd;
+		}
+
+		// ── 候选点评分（步长 2m）──
+		struct FCand { float Ds = 0.f; float X = 0.f; float Y = 0.f; float Tx = 1.f; float Ty = 0.f; float H0 = 0.f; float HL = 0.f; float HR = 0.f; float Glon = 0.f; float Gx = 0.f; float Gap = 0.f; float Pen = 0.f; bool bCrest = false; bool bGood = false; };
+		TArray<FCand> Cands;
+		const int32 K0 = FMath::RoundToInt(LoM / 2.f);
+		const int32 K1 = FMath::RoundToInt(HiM / 2.f);
+		Cands.Reserve(K1 - K0 + 1);
+		for (int32 K = K0; K <= K1; ++K)
+		{
+			const float Ds = static_cast<float>(K) * 2.f;
+			const float D = FMath::Clamp(D0 + Ds, 0.f, Total);
+			FVector Pos, Dir;
+			SampleAtDistance(T, D, Pos, Dir);
+			const float Tx = Dir.X, Ty = Dir.Y;
+			const float Rx = -Ty, Ry = Tx;
+			// 西奈地图：门架落地与坡度都按渲染高度（SinaiMeshHeightCm == HeightCm）计算，与实际地形网格一致
+			const float H0 = FFuelTerrain::SinaiMeshHeightCm(Pos.X, Pos.Y);
+			const float HL = FFuelTerrain::SinaiMeshHeightCm(Pos.X - Rx * 850.f, Pos.Y - Ry * 850.f);
+			const float HR = FFuelTerrain::SinaiMeshHeightCm(Pos.X + Rx * 850.f, Pos.Y + Ry * 850.f);
+			const float HB = FFuelTerrain::SinaiMeshHeightCm(Pos.X - Tx * 700.f, Pos.Y - Ty * 700.f);
+			const float HF = FFuelTerrain::SinaiMeshHeightCm(Pos.X + Tx * 700.f, Pos.Y + Ty * 700.f);
+			FCand C;
+			C.Ds = D - D0;
+			C.X = Pos.X; C.Y = Pos.Y; C.Tx = Tx; C.Ty = Ty;
+			C.H0 = H0; C.HL = HL; C.HR = HR;
+			C.Glon = FMath::Abs(HF - HB) / 1400.f * 100.f;
+			C.Gx = FMath::Abs(HR - HL) / 1700.f * 100.f;
+			C.Gap = FMath::Max(FMath::Abs(H0 - HL), FMath::Abs(H0 - HR)) * 0.01f;
+			Cands.Add(C);
+		}
+		if (Cands.Num() == 0)
+		{
+			Cache.Add(Key, Out);
+			return Cache[Key];
+		}
+
+		// ── 坡顶判定（与前后 4m 的候选点比较）+ 平地判定 + 惩罚（越小越好）──
+		for (int32 I = 0; I < Cands.Num(); ++I)
+		{
+			FCand& C = Cands[I];
+			if (I >= 2 && I + 2 < Cands.Num())
+			{
+				const float HA = Cands[I - 2].H0;
+				const float HB = Cands[I + 2].H0;
+				C.bCrest = (C.H0 >= HA - 3.f) && (C.H0 >= HB - 3.f) && (C.H0 - FMath::Max(HA, HB) >= 15.f);
+			}
+			C.bGood = (C.Glon <= 2.5f) && (C.Gx <= 3.0f) && (C.Gap <= 0.45f);
+			C.Pen = FMath::Max(C.Glon, C.Gx) + 0.35f * (C.Glon + C.Gx) + 0.02f * FMath::Abs(C.Ds) - (C.bCrest ? 1.5f : 0.f);
+		}
+
+		const FCand* BestNear = nullptr;   // tier 0：±30m 内平地
+		const FCand* BestGood = nullptr;   // tier 1：全窗平地
+		const FCand* BestAny = nullptr;    // tier 2：全窗最小惩罚
+		for (const FCand& C : Cands)
+		{
+			if (!BestAny || C.Pen < BestAny->Pen) BestAny = &C;
+			if (C.bGood)
+			{
+				if (!BestGood || C.Pen < BestGood->Pen) BestGood = &C;
+				if (FMath::Abs(C.Ds) <= 30.01f && (!BestNear || C.Pen < BestNear->Pen)) BestNear = &C;
+			}
+		}
+		const FCand* Pick = BestNear ? BestNear : (BestGood ? BestGood : BestAny);
+		Out.Tier = BestNear ? 0 : (BestGood ? 1 : 2);
+		Out.PosCm = FVector(Pick->X, Pick->Y, 0.5f * (Pick->HL + Pick->HR));
+		Out.Dir = FVector(Pick->Tx, Pick->Ty, 0.f);
+		Out.GlonPct = Pick->Glon;
+		Out.GcrossPct = Pick->Gx;
+		Out.LegGapM = Pick->Gap;
+		Out.DsM = Pick->Ds;
+		Out.bCrest = Pick->bCrest;
+		Out.RollDeg = -FMath::RadiansToDegrees(FMath::Atan2(Pick->HR - Pick->HL, 1700.f));
+		Out.bValid = true;
+		Cache.Add(Key, Out);
+		UE_LOG(LogTemp, Log, TEXT("[FR-GATE] anchor E%d ctrl=%d tier=%d ds=%+.0fm glon=%.1f%% gcross=%.1f%% gap=%.2fm crest=%d pos=(%.0f,%.0f,%.0f) yaw=%.1f"),
+			EventIdx, Ctrl, Out.Tier, Out.DsM, Out.GlonPct, Out.GcrossPct, Out.LegGapM, Out.bCrest ? 1 : 0, Out.PosCm.X, Out.PosCm.Y, Out.PosCm.Z, FMath::RadiansToDegrees(FMath::Atan2(Out.Dir.Y, Out.Dir.X)));
+		return Cache[Key];
+	}
+
+	// P56：检查点拱门锚点位置（XY 在路线上，Z = 两立柱中点地面高度）
+	FVector GateAnchorPosCm(int32 EventIdx, int32 ControlIdx)
+	{
+		return GateAnchor(EventIdx, ControlIdx).PosCm;
+	}
+
+	// P56：检查点拱门锚点处的路线单位切向（XY）
+	FVector GateAnchorDir(int32 EventIdx, int32 ControlIdx)
+	{
+		return GateAnchor(EventIdx, ControlIdx).Dir;
+	}
 }
 
 namespace FFuelEvents

@@ -414,6 +414,7 @@ void AutoDemoTree(float Dt);
 	// P52: 龙卷风近距 QA 巡游（AutoMode 30 tornado）：晴天沙盒里固定机位拍摄龙卷风成形（由小变大）全过程 + 基部近景（卷起物/条带颜色），
 	//   支持环境变量 FR_QA_TW_DIST=<米> / FR_QA_TW_AZ=<度> / FR_QA_TW_BIRTH=<秒>
 	void AutoDemoTornado(float Dt);
+	void AutoDemoGates(float Dt); // P56: 检查点拱门巡检（AutoMode 31）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

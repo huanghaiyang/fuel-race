@@ -132,6 +132,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("mudflap")) AutoMode = 28; // P49: rear soft-body mudflap QA (rest / high-speed / brake close-ups)
 		else if (ModeStr == TEXT("vdyn")) AutoMode = 29; // P50: vehicle physics validation (accel / brake / skidpad metrics)
 		else if (ModeStr == TEXT("tornado")) AutoMode = 30; // P52: close-up tornado QA (grow-in from tiny to full + base debris/color)
+		else if (ModeStr == TEXT("gates")) AutoMode = 31; // P56: checkpoint gate arch tour (anchor placement / grounded legs / no smoke)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -192,7 +193,7 @@ void AFuelGameMode::BeginPlay()
 	if (bAutoDemo && AutoMode != 5)
 	{
 		FFuelGraphics::ResetDefaults(Save);
-		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21 || AutoMode == 22 || AutoMode == 28 || AutoMode == 30) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too; P21 FH scatter probe; P49 mudflap close-ups; P52 tornado close-ups)
+		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21 || AutoMode == 22 || AutoMode == 28 || AutoMode == 30 || AutoMode == 31) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too; P21 FH scatter probe; P49 mudflap close-ups; P52 tornado close-ups; P56 gate arch tour)
 		FFuelGraphics::Apply(Save, false);
 	}
 	else

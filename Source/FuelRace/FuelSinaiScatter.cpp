@@ -241,12 +241,12 @@ void AFuelSinaiMap::BuildScultaProps()
 		}
 		}
 	// stage gates share the single Sinai route (index 0) -> dress both sides of every gate once
-	// ── 关卡门装饰：Stage 0 共享同一条路线，9 个门（B=1..9）两侧 ±11m 摆沙袋、警示三角、A 字护栏、水马、爆闪灯 ──
+	// ── 关卡门装饰：Stage 0 共享同一条路线，9 个门（B=1..9）两侧 ±11m 摆沙袋、警示三角、A 字护栏、水马、爆闪灯；P56 起跟随拱门锚点（平地/坡顶选址）──
 	for (int32 B = 1; B <= 9; ++B)
 	{
 		const int32 Ctrl = FFuelTracks::GateControl(0, B - 1);
-		const FVector P = FFuelTracks::ControlPosCm(0, Ctrl);
-		const FVector D = FFuelTracks::ControlDir(0, Ctrl);
+		const FVector P = FFuelTracks::GateAnchorPosCm(0, Ctrl);
+		const FVector D = FFuelTracks::GateAnchorDir(0, Ctrl);
 		const FVector R = RightOf(D);
 		const float Yaw = YawOf(D);
 		auto Side2 = [&](float LatM, float AlongM) { return FVector2D(P.X + R.X * LatM * 100.f + D.X * AlongM * 100.f, P.Y + R.Y * LatM * 100.f + D.Y * AlongM * 100.f); };

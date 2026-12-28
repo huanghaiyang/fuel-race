@@ -216,11 +216,10 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		AI->SetControlsEnabled(false);
 	}
 
-	// First gate marker + flare
+	// First gate marker (P56: 检查点烟雾柱取消，只保留主世界环道的检查点信号柱；拱门由 AFuelSinaiMap::BuildCheckpointGates 摆放)
 	const int32 FirstTarget = GetNextControlForSeq(0);
-	// ── 第一道门的检查点标记与信号弹；让玩家控制器占有玩家并设为视角目标 ──
+	// ── 第一道门的检查点标记；让玩家控制器占有玩家并设为视角目标 ──
 	World->SetCheckpointMarker(SelectedEvent, FirstTarget, true);
-	World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, FirstTarget) });
 
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
@@ -380,11 +379,12 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	const int32 N = Def.ControlMeters.Num();
 	if (N < 2) return;
 	const int32 Target = GetNextControlForSeq(V->RaceSeq);
-	const FVector CP = FFuelTracks::ControlPosCm(SelectedEvent, Target);
+	const bool bOpen = Def.bOpen && Def.GateControls.Num() > 0;
+	// ── P56：开放赛的门中心取拱门锚点（FFuelTracks::GateAnchor：沿路线挑的平地/坡顶），触发点与拱门位置一致；闭环仍用控制点 ──
+	const FVector CP = bOpen ? FFuelTracks::GateAnchorPosCm(SelectedEvent, Target) : FFuelTracks::ControlPosCm(SelectedEvent, Target);
 	const FVector PP = V->GetActorLocation();
 	const float DX = CP.X - PP.X;
 	const float DY = CP.Y - PP.Y;
-	const bool bOpen = Def.bOpen && Def.GateControls.Num() > 0;
 	// ── 检查点触发半径：开放赛段取门半径且至少 34m；闭环起点 33m、其他门 36m；超出半径直接返回 ──
 	const float Radius = bOpen ? FMath::Max(Def.GateRadiusCm, 3400.f) : ((Target == 0) ? 3300.f : 3600.f);
 	if (DX * DX + DY * DY > Radius * Radius) return;
@@ -444,14 +444,13 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 				}
 				ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN2), Sub, 1.7f, Def.Accent);
 				PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
-				World->SpawnBurst(CP, 16, 1.15f);
+				// P56：开放赛检查点不再喷尘土烟（用户“将烟雾去掉”）——过门反馈改由拱门 + 横幅 + 音效承担（闭环赛道的 SpawnBurst 保留）
 			}
 		const int32 NextCtrl = GetNextControlForSeq(V->RaceSeq);
 		V->SetTargetControl(NextCtrl);
 		if (bIsPlayer)
 		{
 			World->SetCheckpointMarker(SelectedEvent, NextCtrl, true);
-			World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, NextCtrl) });
 		}
 		return;
 	}
@@ -494,7 +493,6 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 	if (bIsPlayer)
 	{
 		World->SetCheckpointMarker(SelectedEvent, NextCtrl, true);
-		if (NextCtrl != 0) World->SetFlarePositions({ FFuelTracks::ControlPosCm(SelectedEvent, NextCtrl) });
 	}
 }
 
@@ -620,7 +618,9 @@ void AFuelGameMode::UpdateRace(float Dt)
 		if (V->CheckpointFlash > 0.f) V->CheckpointFlash = FMath::Max(0.f, V->CheckpointFlash - Dt * 1.8f);
 		if (V->bRaceFinished) continue;
 		const int32 Target = GetNextControlForSeq(V->RaceSeq);
-		const FVector CP = FFuelTracks::ControlPosCm(SelectedEvent, Target);
+		// P56：开放赛的“到下一门距离”也按拱门锚点算（与触发中心一致），进度比例在拱门下达到峰值
+		const bool bOpenProg = Def.bOpen && Def.GateControls.Num() > 0;
+		const FVector CP = bOpenProg ? FFuelTracks::GateAnchorPosCm(SelectedEvent, Target) : FFuelTracks::ControlPosCm(SelectedEvent, Target);
 		const FVector PP = V->GetActorLocation();
 		const float Dist = FVector2D::Distance(FVector2D(PP.X, PP.Y), FVector2D(CP.X, CP.Y));
 		// ── 赛程进度：到下一控制点距离在 320m 内按线性给 0..0.96 的比例；RaceProgress=开放(赛段+比例) / 闭环(圈×N+序号+比例) ──

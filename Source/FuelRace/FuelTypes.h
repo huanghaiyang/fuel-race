@@ -193,6 +193,32 @@ struct FTrackData
 };
 
 // ============================================================================
+// P56 检查点拱门锚点（FFuelTracks::GateAnchor 的返回值）
+//   PosCm      锚点世界坐标：XY 在路线上；Z = ±8.5m 两立柱地面高度的中点（门架落地时再下沉，见 FuelSinaiProps）
+//   Dir        锚点处路线单位切向（XY）
+//   GlonPct    纵向坡度（沿路线 ±7m 高差 / 14m，%）
+//   GcrossPct  横向坡度（左右 ±8.5m 立柱高差 / 17m，%）
+//   LegGapM    中心与两立柱处地面高差的最大值（米）
+//   DsM        相对门控制点的沿线偏移（米，正 = 前进方向；0 = 控制点原地）
+//   RollDeg    让横梁贴合 ±8.5m 横坡所需的绕切线滚转角（度，仅日志参考；实际摆放按各自立柱跨距重算）
+//   bCrest     是否坡顶：中心比前后 ±4m 都高，且至少高出 15cm
+//   Tier       0 = ±30m 内即找到平地；1 = 搜索窗（±120m 内且不越过相邻门）内找到平地；2 = 全窗取坡度最小折中
+// ============================================================================
+struct FGateAnchor
+{
+	FVector PosCm = FVector::ZeroVector;
+	FVector Dir = FVector::ForwardVector;
+	float GlonPct = 0.f;
+	float GcrossPct = 0.f;
+	float LegGapM = 0.f;
+	float DsM = 0.f;
+	float RollDeg = 0.f;
+	bool bCrest = false;
+	bool bValid = false;
+	int32 Tier = 2;
+};
+
+// ============================================================================
 // 全局常量（编译期）
 //   主世界（Prime Ridge）尺寸：WorldHalfCm 半边长、PlayHalfCm 可玩半边长、TerrainCells 地形格数、VistaCount 远景数量、HubGroundOffsetCm 基地地面抬高
 //   西奈地图：坐标原点/半边长/可玩半边长/地形格数（2049² 顶点，约 19.5m 一格）/X 阈值/赛段数
@@ -307,6 +333,10 @@ namespace FFuelTracks
 	bool IsOpen(int32 EventIdx);
 	int32 GateCount(int32 EventIdx);
 	int32 GateControl(int32 EventIdx, int32 GateIdx);
+	// P56：检查点拱门选址（平地优先、坡顶加成、绝不落在明显斜坡腰上；结果按赛事+控制点缓存并打印 [FR-GATE] 日志）
+	const FGateAnchor& GateAnchor(int32 EventIdx, int32 ControlIdx);
+	FVector GateAnchorPosCm(int32 EventIdx, int32 ControlIdx);
+	FVector GateAnchorDir(int32 EventIdx, int32 ControlIdx);
 }
 
 // 赛事表接口：All 返回全部赛事定义，Get 按索引取单个，Count 返回数量（数据在 FuelTypesData.cpp）

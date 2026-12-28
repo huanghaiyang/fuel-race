@@ -930,31 +930,31 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	}
 }
 
-// 设置信号弹烟雾位置列表：非空即激活（Tick 中沿每个位置持续喷出上升烟雾）
+// 设置信号弹烟雾位置列表：非空即激活（Tick 中沿每个位置持续喷出上升烟雾）。P56 起检查点烟雾柱取消，当前无调用方传入非空列表
 void AFuelWorld::SetFlarePositions(const TArray<FVector>& Positions)
 {
 	FlarePositions = Positions;
 	bFlareActive = Positions.Num() > 0;
 }
 
+// P56：是否有激活的信号弹喷烟点（QA 巡检用）
+bool AFuelWorld::IsFlareActive() const
+{
+	return bFlareActive;
+}
+
 // ----------------------------------------------------------------------------
 // 函数：AFuelWorld::SetCheckpointMarker
-// 作用：显示/隐藏某赛事第 ControlIdx 个控制点的检查点标记：主世界/环道地图更新检查点门柱（PrimeMap::UpdateCheckpointPylons），
-//   同时在该点上方 40cm 处放置（或清空）信号弹烟雾柱（西奈地图的标记即信号弹烟雾）。
+// 作用：显示/隐藏某赛事第 ControlIdx 个控制点的检查点标记：主世界/环道地图更新检查点门柱（PrimeMap::UpdateCheckpointPylons）。
+//   P56（用户“将烟雾去掉”）：检查点上方 40cm 的信号弹烟雾柱已取消 —— 西奈开放赛的检查点改由拱门标记
+//   （AFuelSinaiMap::BuildCheckpointGates），这里只清空可能残留的 FlarePositions，不再设置新的喷烟点。
 // ----------------------------------------------------------------------------
 void AFuelWorld::SetCheckpointMarker(int32 EventIdx, int32 ControlIdx, bool bVisible)
 {
-	const FVector CP = FFuelTracks::ControlPosCm(EventIdx, ControlIdx);
 	// Checkpoint flare pylons belong to the Prime Ridge / circuit maps (own actor + colliders).
 	if (PrimeMap) PrimeMap->UpdateCheckpointPylons(EventIdx, ControlIdx, bVisible);
-	if (bVisible)
-	{
-		SetFlarePositions({ CP + FVector(0.f, 0.f, 40.f) });
-	}
-	else
-	{
-		SetFlarePositions({});
-	}
+	// ── P56：不再在检查点放信号弹烟雾（FlarePool 保留为空转，接口留给将来需要烟雾的玩法）──
+	if (bFlareActive) SetFlarePositions({});
 }
 
 // 转发给 PrimeMap：显示/隐藏主世界全部燃料缓存（自由探索模式用）
