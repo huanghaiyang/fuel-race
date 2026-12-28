@@ -397,8 +397,18 @@ void AFuelGameMode::AutoDemoHud(float Dt)
 	}
 	else if (AutoPhase == 3)
 	{
-		// ── 阶段 3：闪光最强时（0.14s）截 HUD04_CheckpointFlash ──
-		if (AutoStageTime >= 0.14f) { TakeShot(TEXT("HUD04_CheckpointFlash")); AutoPhase = 4; AutoStageTime = 0.f; }
+		// ── 阶段 3：闪光最强时（0.14s）截 HUD04_CheckpointFlash，随后暂停进入 P59 暂停页截图阶段 ──
+		if (AutoStageTime >= 0.14f) { TakeShot(TEXT("HUD04_CheckpointFlash")); TogglePause(); AutoPhase = 31; AutoStageTime = 0.f; }
+	}
+	else if (AutoPhase == 31)
+	{
+		// ── 阶段 3b（P59）：暂停页出现 0.5s 后截 HUD04b_Pause（截图请求在帧末抓取，故下一阶段再恢复，避免同帧切回 Racing）──
+		if (AutoStageTime >= 0.5f) { TakeShot(TEXT("HUD04b_Pause")); AutoPhase = 32; AutoStageTime = 0.f; }
+	}
+	else if (AutoPhase == 32)
+	{
+		// ── 阶段 3c（P59）：等暂停页截图落盘后恢复比赛，继续结算流程 ──
+		if (AutoStageTime >= 0.4f) { TogglePause(); AutoPhase = 4; AutoStageTime = 0.f; }
 	}
 	else if (AutoPhase == 4)
 	{

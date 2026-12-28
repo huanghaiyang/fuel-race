@@ -1336,3 +1336,43 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `pitch`（`QA_p58pitch`，`-PitchStage=1`）：`peakDeg=7.82 meanDeg=1.40 peakRate=0.54 airPeak=0.59 topMps=58.0 bodyPen=0.0 resets=0`（新线 SS1 起伏更大，俯仰/腾空高于 P50 旧线；无翻车、无复位、无穿地）。
 - **涉及文件**：`Source/FuelRace/FuelVehiclePhysics.cpp`、`FuelVehicle.h`、`FuelVehicleControl.cpp`、`FuelGameMode.h`、`FuelGameMode.cpp`、`FuelGameModeAutoDemo.cpp`、`FuelAutoDemoMisc.cpp`（vdyn 护板遥测）、新增 `FuelAutoDemoBump.cpp`、`Tools/run_qa.ps1`；工具脚本（未入库）：`.tmp\pf\p58_bump.ps1`、`p58_queue.ps1`、`p58_rest.ps1`、`p58_cmp.py`、`p58_scan.py`、`p58_scan2.py`。
 - **验证**：`build.ps1` Result: Succeeded（`build_p58b.log`、`build_p58c.log`）；QA 10 轮：bump 修复前 4 场（`p58b0/3/4/5`）、修复后 4 场（`p58a0/3/4/5b`，E5 首轮 400 s 超时截断后以 640 s 重跑）、`p58vdyn`/`p58vdyn2`（vdyn）、`p58pitch`（pitch）。
+
+## P59 全套 UI 重绘：参考 Forza Horizon 风格（硬边切角 / 斜切色块 / 窄体数字）
+
+- **用户需求**：「当前 UI 实在是太难看了，可以参考极限竞速系列，重新绘制下」。
+- **设计语言（AFTERBURN RALLY SYSTEM，仿 Forza Horizon）**：废弃旧版「圆角玻璃卡片 + 柔影 + 胶囊条 + 圆形色盘 + 旋转圆环」；统一为硬边、右上 45° 切角、斜切纯色块、扁平直角进度条；选中项 = 整行/整卡实心强调色 + 深墨（Ink）反白文字（或纸白整卡 + 深墨字），未选中 = 深墨半透明 + 纸白字；大标题/大数字一律窄体粗（字重 5 BoldCondensed）+ 全大写 + tracked 小标题；配色沿用品牌橙 `HC::Orange`，赛事/地区用各自 `Accent`，零件页青、选项页预设色（高=薄荷绿、中=蓝、低=青、超高=金）、环境页金/绿。Canvas 文字无法倾斜/旋转，动感由窄体 + 全大写 + 字距 + 斜切色块/两根橙色斜杠实现。
+- **公共绘制原语整体换皮（`FuelHudInternal.h`）**——先改原语，让所有旧调用点自动换装：
+  - 新增 `ChamferPath / ChamferFill / ChamferStroke`（切角矩形路径 / 渐变填充 / 描边，Corner 0 右上、1 右下、2 左上、3 底左）、`Parallelogram`（顶边右移 Skew 的平行四边形）、`SkewTag`（斜切纯色标签 + 居中反白/深墨字，返回总宽）。
+  - `Panel` → 切角硬边面板（右上切角 8..14px，竖向微渐变，左侧整高实心强调条，`ChamferStroke` 描边，无柔影）；`GlassCard` → HUD 切角平板（右上切角 `clamp(R*0.8,10,22)`，顶部/左侧纸白发丝高光，底部暗线，切角斜线倒角，可选 5px 左侧整高强调条，Shadow 参数忽略）；`CapsuleBar` → 直角扁平进度条（暗轨 + 直角填充 + 头部 3px 亮竖线）；`KeyCap` → 直角深色键帽方块（顶部纸白发丝线 + 底部 2px 亮边 + 左右 1.2px 细边，等宽 12 号）；`RoundFill / RoundStroke` 退化为直角矩形渐变填充 / 直角描边（忽略 R）；`SoftShadow` 改为空实现。
+  - `DrawBrand` → 双橙色斜切块 + 窄体 `FUEL` + 橙色 `// AFTERBURN`；`DrawProfile` → 9.5 号 tracked CREDITS + 30 号窄体积分 + 橙色斜切小块 + MEDALS；`DrawWeatherIcon` → 切角方形色块 + 顶部强调线；`DrawWeatherChip` → 切角板 + 左侧 4px 色条 + 25 号窄体天气名 + 扁平 GRIP 条。
+- **赛时 HUD（`FuelHudRace.cpp`、`FuelPlayerController.h/.cpp`）**：
+  - `DrawCopilotPanel` **签名改为 `(FFuelHudPainter& P, AFuelGameMode* GM, float X0, float Y0)`**（同步头文件声明），从顶部居中（与中央计时/横幅重叠）移到右侧信息柱（比赛 `DW-36-420,130` / 自由驾驶 `152`），420×136：切角平板 + 左整高强度色条 + 标题行 + 强度色箭头 + 窄体 34 号 `RIGHT n/LEFT n/STRAIGHT` + 特征行 + 右侧 44 号距离 / 斜切 `NOW` / `FINISH` + Y0+86 扁平路面条（左路面名+松软，右下次变化倒计时）+ 底部 `THEN` 最多 3 个后续项（斜切强度色条，旧胶囊移除）；领航逻辑原样保留。
+  - `DrawSpeedo` → Forza 仪表簇 424×(246 或 292 含车损)：切角板（加速时顶边青色 3px）、顶部斜切实心档位块（倒车 R 青色）+ 地面材质斜块 + FPS + 8 刻度水平转速条（86%+ 红区）；**118 号窄体车速数字 + 左侧 KM/H + 0..300 水平速度刻度轨**（每 20 刻度、每 60 标数、86%+ 红区）；底部 NITRO 扁平条（<25% 变红）与可选 DAMAGE 条（>60% 变红）；旧圆形表盘完全移除。
+  - `DrawCountdown` → 全屏上下渐隐速度暗带 + 左侧实心橙斜切主块（150×304 skew56）+ 同色细条 + 纸白细线 + **204 号窄体数字**（淡入放大）+ `GET READY` 两侧斜杠块 + 420 宽扁平进度轨（10 刻度）+ 38 号窄体赛事名 + 斜切副标题名牌条。
+  - `DrawBanner` → 斜切深墨平行四边形板（skew 22，y=108）+ 左两条实心强调色斜杠 + 顶部强调细线 + 36 号窄体标题 + 等宽副标题。
+  - `DrawRaceHud` → 检查点四边闪光保留；顶部进度轨改扁平直角轨 + 起终点斜切方块 + 中途细刻度 + 已通过菱形；左上赛事瓦片 = 实心强调色平行四边形名次块（P# 58 号窄体 + /4 + POSITION）+ 切角深墨板（赛事行 / 赛段·圈数 27 号窄体 / 检查点·路面行）+ `SkewTag` AIRBORNE/DRIFTING；中上计时瓦片 380×88（底部整宽强调色 3px 条 + 44 号计时 + BEST//GOLD）；右侧信息柱：天气卡 304×86 @ `DW-36-304,32` + 领航牌 420×136 @ `DW-36-420,130`；左下小地图、右下速度表、底部图例；逆行警示移到 y=132 的 600×96 斜切深红板（左右红斜块 + 三角感叹号 + 46 号 WRONG WAY）。
+  - `DrawFreeRideHud` → 左上双斜块标题 + 52 号窄体 `OPEN WORLD` + 区域/天气行；燃料缓存瓦片（12 个斜切进度块）；90 秒冲刺面板/按键提示；右侧天气卡（带 Note）与领航牌 @ `DW-36-420,152`；自由小地图、速度表、图例、AIRBORNE 斜切标签。
+  - `DrawPause` → 全屏 74% 墨压暗 + 居中 760×660 切角大平板（左整高 + 顶 5px 强调条）+ 78 号 `PAUSED`（中文「已暂停」）+ 赛事/天气/赛段 + 用时/名次 + 4 行菜单（选中行整行实心橙斜切块 + 深墨反白 30 号窄体 + 右侧深墨斜切方块）；底部新键帽图例。
+  - `DrawResults` → 1600×980 切角大平板 + 顶部 6px 强调条；左对齐 64 号 `EVENT COMPLETE` + 右侧强调色副标题；左列：112 号窄体完赛时间 + 奖牌实心条（奖牌色整条 + 深墨名 + NEW PERSONAL BEST 斜切标签）+ 历史最佳 + 52 号名次 + 金/银/铜三档行（达成 = 实心奖牌色整行 + 深墨字 + EARNED；未达成 = 暗行 + 奖牌色细条 + TARGET）+ 奖金斜切橙色半透明面板；右列：STANDINGS 4 行（玩家行整行实心强调色斜切块 + 深墨字）/ RUN TELEMETRY 切角暗板 2×3 六项；页脚图例 + PROFILE SAVED。
+  - `DrawMinimap` 小幅改：`GlassCard(..., RouteAccent, 0.9f)` 加左侧整高强调条，内部圆角描边换两条发丝细线；`DrawLegend`（`FuelPlayerController.cpp`）改斜切深墨底条（42 高）+ 左侧 4px 橙条 + 顶部发丝线 + 新 `KeyCap`。
+- **菜单（`FuelHudScreens.cpp`、`FuelHudGarage.cpp`）**：
+  - `DrawLoading`：双橙斜块 + 150 号窄体 `FUEL` + 橙色 AFTERBURN + 实心橙横条；底部进度面板改 `Panel` 切角板 + 左侧条 + 顶部橙细线；旋转圆环换成三根脉冲斜切小条；48 号窄体百分比 + 扁平进度条 + 斜切游标 + 10% 刻度；READY 变绿逻辑保留。
+  - `DrawRoot`：最前加 980 宽墨色横向渐隐（`RoundFill(..., false)` 60%→0%，保证亮背景可读）；双橙斜切块 + **196 号窄体 FUEL** + 74 号 AFTERBURN + 实心橙横条 + 副标题/中文行；行高 74、起始 y=630，选中项 = 整行实心品牌橙斜切块（664×52 skew14）+ 29 号窄体深墨字 + 右侧深墨斜块 + 块下方描述，未选中 = 纸白 86% 常规体 27 号。
+  - `DrawEvents`：页眉双斜块 + 62 号窄体标题；左侧赛事卡选中 = 实心纸白 94% 整卡 + 深墨字 + 左侧 8px 赛事强调色条，未选 = 深墨 62%；三枚奖牌改斜切小方块；右侧详情面板 = 切角板 + 顶部 5px 强调条 + 60 号窄体赛事名 + 统计格（强调色小斜块 + 10.5 号 tracked 标签 + 36 号窄体数值）+ 个人最佳/奖牌斜块 + 路线小地图子面板。
+  - `DrawLocations`：页眉同上；地区卡选中 = 实心纸白 94% + 深墨字 + 左 8px 强调色条 + 右上强调色斜切方块 + **深墨双笔画对勾（`Line` 5px，字库无 ✓）**；右侧路线预览切角板 + 顶部 5px 强调条 + 38 号窄体地区名。
+  - `DrawGarage`：页眉双橙斜块 + 68 号窄体；车辆卡选中 = 整卡实心品牌橙 + 深墨反白 38 号窄体车名，未选 = 深墨 58%；涂装色块改斜切方形块（选中 = 纸白斜切底板 + 橙侧条 + 内嵌色块）；升级条选中栏 = 实心橙斜切块 + 深墨字/深墨等级块；统计条扁平橙→金 + 头部亮边 + 18 号窄体数值。
+  - `DrawTune`：页眉双橙斜块 + 62 号窄体；左卡窄体 + 斜切预设条；选中滑杆行 = 整行实心品牌橙斜切块 + 深墨反白文字（轨道/填充/中点线/滑块均深墨，滑块为斜切方块），右侧数值 28 号窄体。
+  - `DrawParts`：页眉双青斜块；左卡窄体 + CREDITS `FormatInt`；槽卡片选中 = 整卡实心青色 94% + 深墨反白字，升级块选中为深墨。
+  - `DrawEventEnv`：页眉双金斜块；左卡窄体 + 斜切状态条/签名标题 tracked；设置行选中 = 整行实心行强调色斜切块（开始比赛绿 / 重置行银 / 其余金）+ 深墨反白窄体字，未选中行间细分隔线保留。
+  - `DrawOptions`：页眉双橙斜块（`HC::Orange`）+ 68 号窄体；左面板左侧 5px 预设色条；选中行 = 整行实心行强调色斜切块（`Preset==0` 用 `HC::Paper`）+ 深墨反白字 + 深墨能量条/箭头/数值；右面板顶部 5px 条、68 号窄体预设名、统计项小斜块 + tracked 标签 + 36 号数值、特性开关灯改斜切小方块、底部 ACTIVE INPUT 斜切块。
+- **编译修正**：`build_p59a` 报 2 个错误——`FuelHudGarage.cpp(545/546): C2065 'Accent' undeclared identifier`（DrawOptions 页眉斜块引用了函数后部才声明的局部变量 `Accent`）→ 页眉斜块改用 `HC::Orange`；`build_p59b/c/d/e/f/g` 全部 `Result: Succeeded`。
+- **QA 实拍与迭代**（`-Lang=0` 中文界面）：
+  - `hud`（`QA_p59hud` 5 张 + `QA_p59hud3` 6 张）：HUD01 倒计时（橙斜块 + 204 号「3」+ 准备就绪 + 西奈沙漠拉力赛 + 斜切名牌）、HUD02 出发横幅、HUD03 赛时（P4/4 实心橙名次块、计时 00:04.714、天气卡 沙尘暴 17:14 抓地 92%、领航牌 直道 54 m、速度表 177 km/h 5 档 89% 氮气 2% 损伤）、HUD04 检查点四边闪光、HUD04b 暂停页（已暂停 / 继续比赛 / 重新开始 / 画质与显示 / 放弃并返回赛事 / 新键帽图例）、HUD05 结算（00:05.707 金牌 P1/4、此前最佳 00:05.699、三档奖牌已达成、+5,200 信用点、STANDINGS 玩家行实心橙、RUN TELEMETRY 2×3、存档已保存）。
+  - `menutour`（`QA_p59menu` 7 张）：M01 根菜单（196 号 FUEL + 橙斜块选中项）、M02/M03/M07 地点（纸白选中卡 + 右侧路线图）、M04/M05/M06 赛事（纸白选中卡 + 详情 + 地图）。
+  - `garage2`（`QA_p59gar` 15 张）：G03–G05 环境设置（金色选中行）、G06/G12 车库（橙色选中车卡 + 斜切涂装块）、G07–G09 调校（橙色选中滑杆行）、G10/G11 零件（青色选中槽）、G13 就绪、G14/G15 开赛。
+  - `ui`（`QA_p59ui2` 7 张选项各状态；`QA_p59ui3` 9 张；`QA_p59ui4` 13 张）：选项页高/低/超高/窗口/高级（预设色随档位变化、选中行整行实心色斜切块、右面板遥测）、自由驾驶 HUD（`UI07`：开放世界双斜块标题、燃料缓存 1/12、90 秒冲刺横幅、天气卡 晴朗天空 抓地 100%、速度表 84 km/h）。
+  - `boot`（`QA_p59boot` 3 张 B01–B03 无世界标题/地点/赛事）：旧 BootQA 脚本在 P26 之后确认赛事会进入环境设置页而非 Loading，B04+ 加载画面未拍到（QA 脚本流程过时，非 UI 回归）；`DrawLoading` 仅经编译与代码走查，未实拍。
+  - 实拍后修正 2 处：① `DrawLocations` 选中标记原为「斜切方块 + 短横」像减号，改为双笔画深墨对勾；② `DrawRoot` 增加左侧 980 宽 60% 墨色横向渐隐遮罩，未选中项纸白 68%→86%、序号 50%，亮沙景上可读。另给 `AutoDemoHud` 增加暂停页截图阶段（`AutoPhase 31/32`：截 `HUD04b_Pause` 后隔 0.4 s 再 `TogglePause()` 恢复，避免同帧切回 Racing 拍到非暂停画面）。
+- **说明/限制**：未改任何玩法/物理/赛程/存档/UI 流程与状态机逻辑，仅重绘与布局（领航牌位置与签名变化）；旧 UI 模式 `ui` 的 `UI09/UI10/UI11` 因 P26 菜单流程变化实际停在环境设置页（旧脚本时序已错位），暂停页改由 `hud` 模式补拍；加载页未实拍；未测英文界面（本机 QA 均 `-Lang=0`）。
+- **涉及文件**：`Source/FuelRace/FuelHudInternal.h`、`FuelHudRace.cpp`、`FuelHudScreens.cpp`、`FuelHudGarage.cpp`、`FuelPlayerController.h`、`FuelPlayerController.cpp`、`FuelAutoDemoMenu.cpp`；工具脚本（未入库）：`.tmp\pf\p59\replace_fn.py`、`fn_*.txt`、`sheet.py`、`jpg.py`、`crop*.py`。
+- **验证**：`build.ps1` Result: Succeeded（`build_p59e.log`、`build_p59g.log`）；QA 9 轮：`p59hud`、`p59hud2`、`p59hud3`、`p59menu`、`p59gar`、`p59ui2`、`p59ui3`、`p59ui4`、`p59boot`（共 48 张实拍）。

@@ -47,80 +47,94 @@
 // 函数：DrawGarage —— 车库主界面（详见文件头）：左列车辆卡片列表 + 涂装面板，右列升级条 + 车辆统计面板，底部图例与展厅提示。
 //   GarageVehicle 为当前选中车辆，GarageColor 为选中涂装索引；升级条由 GarageUpgradeSlot 选中的部件槽高亮。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawGarage —— P59 Forza 风格车库主界面：页眉双斜切块 + 窄体大标题 GARAGE + 说明行；
+//   左列车辆卡（540×152 切角面板：选中车 = 整卡实心品牌橙 + 深墨反白字（编号/车名窄体/级别/标语），未选中 = 深墨半透明 + 纸白字）；
+//   左下 LIVERY 涂装面板（切角深墨板 + 顶部橙细线）：当前涂装名 + 8 个斜切方形色块（选中色 = 纸白斜切底板 + 橙侧条）；
+//   右列上方升级条（ENGINE/TYRES/NITRO 三栏：选中栏 = 实心品牌橙斜切块 + 深墨字/深墨等级块，未选栏 = 暗格 + 金色等级块）；
+//   右下统计面板（切角深墨板 + 顶部 5px 橙条 + 窄体车名）：5 项扁平属性条（橙→金渐变）；底部按键图例与展厅提示。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Text(FFuelLoc::T(TEXT("GARAGE")), 92.f, 96.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE")), 96.f, 176.f, 18.f, HC::Dim, 0);
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Orange);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("GARAGE")), 122.f, 96.f, 68.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE")), 126.f, 176.f, 17.f, HC::Dim, 6);
 
 	const int32 VC = FFuelVehicles::Count();
-	// ── 左侧车辆列表：每车一张 540×152 卡片纵向排布（编号、名称、级别、标语，选中车高亮并加深橙底边与右侧橙色竖条）──
+	// ── 车辆卡：选中车 = 整卡实心品牌橙（深墨反白字 + 底部深墨细条），未选中 = 深墨 58% ──
 	const float CX = 76.f, CY = 232.f, CW = 540.f, CH = 152.f, Gap = 14.f;
 	for (int32 i = 0; i < VC; ++i)
 	{
 		const FVehicleSpec& Sp = FFuelVehicles::Get(i);
 		const float Y = CY + i * (CH + Gap);
 		const bool bSel = (GM->GarageVehicle == i);
-		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Ink, 0.88f) : WithA(HC::Ink, 0.56f), bSel ? WithA(HC::Orange, 0.95f) : WithA(HC::Paper, 0.14f), bSel ? 2.2f : 1.2f, bSel ? 6.f : 0.f, HC::Orange);
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), CX + 26.f, Y + 20.f, 14.f, bSel ? HC::Orange : HC::Faint, 6);
-		P.Text(FFuelLoc::T(Sp.Name), CX + 26.f, Y + 40.f, 34.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
-		P.Text(FFuelLoc::T(Sp.ClassLabel), CX + 28.f, Y + 88.f, 17.f, bSel ? HC::Orange : HC::Dim, 2);
-		P.Text(FFuelLoc::T(Sp.Tagline), CX + 28.f, Y + 116.f, 14.f, HC::Dim, 0);
-		if (bSel) P.Tile(CX + CW - 5.f, Y, 5.f, CH, HC::Orange);
+		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Orange, 0.96f) : WithA(HC::Ink, 0.58f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, 0.f, FLinearColor::Transparent);
+		if (bSel) P.Parallelogram(CX + CW - 64.f, Y + 18.f, 12.f, 12.f, 5.f, HC::Ink);
+		P.Text(FString::Printf(TEXT("0%d"), i + 1), CX + 26.f, Y + 18.f, 13.f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
+		P.Text(FFuelLoc::T(Sp.Name), CX + 25.f, Y + 36.f, 38.f, bSel ? HC::Ink : WithA(HC::Paper, 0.74f), 5, 0, bSel ? 0.f : 1.5f, 0.45f);
+		P.Text(FFuelLoc::T(Sp.ClassLabel), CX + 28.f, Y + 88.f, 17.f, bSel ? WithA(HC::Ink, 0.86f) : WithA(HC::Orange, 0.92f), 6, 0, 1.f, 0.35f);
+		P.Text(FFuelLoc::T(Sp.Tagline), CX + 28.f, Y + 116.f, 14.f, bSel ? WithA(HC::Ink, 0.70f) : HC::Dim, 2);
 	}
 
 	// Palette
 	const int32 GI = FMath::Clamp(GM->GarageVehicle, 0, VC - 1);
 	const FVehicleSpec& Sp = FFuelVehicles::Get(GI);
 	const int32 CI = FMath::Clamp(GM->GarageColor, 0, FMath::Max(0, Sp.Colors.Num() - 1));
-	// ── 左下 LIVERY 涂装面板：当前涂装名大字 + 最多 8 个颜色圆点（4 列两行），选中色有纸白底光与圆环 ──
+	// ── 左下 LIVERY 涂装面板：切角深墨板 + 顶部橙细线；8 个斜切方形色块（选中色 = 纸白斜切底板 + 左侧橙条 + 内嵌色块）──
 	const float PX = 76.f, PY = 734.f, PW = 540.f, PH = 258.f;
-	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Text(FFuelLoc::T(TEXT("LIVERY")), PX + 24.f, PY + 20.f, 13.f, HC::Dim, 6);
-	P.Text(FFuelLoc::Tf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 20.f, 13.f, HC::Dim, 6, 2);
+	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(PX, PY, PW - 14.f, 2.f, HC::Orange);
+	P.Text(Tracked(FFuelLoc::T(TEXT("LIVERY"))), PX + 26.f, PY + 20.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FFuelLoc::Tf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 18.f, 13.f, HC::Dim, 6, 2);
 	const FString ColorName = FFuelLoc::T(Sp.ColorNames.IsValidIndex(CI) ? Sp.ColorNames[CI] : FString(TEXT("CUSTOM")));
-	P.Text(ColorName, PX + 24.f, PY + 42.f, 30.f, HC::Paper, 4);
+	P.Text(ColorName, PX + 25.f, PY + 40.f, 32.f, HC::Paper, 5, 0, 1.5f, 0.4f);
 	const int32 ColCount = Sp.Colors.Num();
 	for (int32 c = 0; c < ColCount && c < 8; ++c)
 	{
-		const float SXc = PX + 62.f + (c % 4) * 122.f;
-		const float SYc = PY + 132.f + (c / 4) * 86.f;
+		const float SXc = PX + 64.f + (c % 4) * 122.f;
+		const float SYc = PY + 148.f + (c / 4) * 86.f;
 		if (c == CI)
 		{
-			P.Disc(SXc, SYc, 36.f, WithA(HC::Paper, 0.10f));
-			P.Ring(SXc, SYc, 34.f, HC::Paper, 2.8f, 28);
+			P.Parallelogram(SXc - 40.f, SYc - 28.f, 68.f, 56.f, 12.f, WithA(HC::Paper, 0.95f));
+			P.Parallelogram(SXc - 34.f, SYc - 28.f, 8.f, 56.f, 12.f, HC::Orange);
+			P.Parallelogram(SXc - 25.f, SYc - 18.f, 46.f, 36.f, 9.f, Sp.Colors[c]);
 		}
-		P.Disc(SXc, SYc, 25.f, Sp.Colors[c]);
-		P.Ring(SXc, SYc, 25.f, WithA(HC::Paper, 0.30f), 1.2f, 28);
+		else
+		{
+			P.Parallelogram(SXc - 25.f, SYc - 18.f, 46.f, 36.f, 9.f, Sp.Colors[c]);
+			P.Tile(SXc - 20.f, SYc + 22.f, 44.f, 2.f, WithA(Sp.Colors[c], 0.80f));
+		}
 	}
 
 	// Stats panel (right)
-	// P1: upgrade strip (engine / tyres / nitro) above the stats panel - Q/E (pad LB/RB) select part, U (pad X) buy.
+	// P1/P59: upgrade strip (engine / tyres / nitro) above the stats panel - Q/E (pad LB/RB) select part, U (pad X) buy.
 	const float RX = P.DW - 560.f, RY = 592.f, RW = 500.f, RH = 400.f;
 	{
-		// ── P1：统计面板上方的升级条（ENGINE/TYRES/NITRO 三栏）：每栏显示名称、3 格等级金块、下一级价格（满级绿色 MAX），选中栏橙色高亮 ──
-		const float UY = RY - 72.f, UH = 62.f;
-		P.Panel(RX, UY, RW, UH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.4f, 0.f);
+		// ── 升级条：ENGINE/TYRES/NITRO 三栏；选中栏 = 实心品牌橙斜切块 + 深墨字/深墨等级块，未选中 = 暗格 + 金色等级块 + 价格 ──
+		const float UY = RY - 74.f, UH = 64.f;
+		P.Panel(RX, UY, RW, UH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
 		static const TCHAR* PartNames[3] = { TEXT("ENGINE"), TEXT("TYRES"), TEXT("NITRO") };
 		for (int32 S = 0; S < 3; ++S)
 		{
 			const int32 Lv = GM->GetUpgradeLevel(GI, S);
 			const bool bSel = (GM->GarageUpgradeSlot == S);
 			const float X = RX + 14.f + S * 162.f;
-			P.Tile(X, UY + 8.f, 154.f, UH - 16.f, bSel ? WithA(HC::Orange, 0.22f) : WithA(HC::Paper, 0.05f));
-			if (bSel) P.Tile(X, UY + 8.f, 154.f, 2.5f, HC::Orange);
-			P.Text(FFuelLoc::T(PartNames[S]), X + 10.f, UY + 13.f, 13.f, bSel ? HC::Orange : HC::Dim, 6);
-			for (int32 K = 0; K < 3; ++K) P.Tile(X + 10.f + K * 22.f, UY + 34.f, 18.f, 9.f, K < Lv ? HC::Gold : WithA(HC::Paper, 0.16f));
+			if (bSel) P.Parallelogram(X, UY + 10.f, 150.f, UH - 20.f, 10.f, WithA(HC::Orange, 0.96f));
+			else P.Tile(X + 4.f, UY + 10.f, 146.f, UH - 20.f, WithA(HC::Paper, 0.06f));
+			P.Text(FFuelLoc::T(PartNames[S]), X + 14.f + (bSel ? 4.f : 0.f), UY + 16.f, 12.5f, bSel ? WithA(HC::Ink, 0.82f) : HC::Dim, 6);
+			for (int32 K = 0; K < 3; ++K) P.Tile(X + 14.f + (bSel ? 4.f : 0.f) + K * 20.f, UY + 37.f, 16.f, 8.f, K < Lv ? (bSel ? HC::Ink : HC::Gold) : (bSel ? WithA(HC::Ink, 0.25f) : WithA(HC::Paper, 0.16f)));
 			const FString Cost = Lv >= 3 ? FFuelLoc::T(TEXT("MAX")) : FString::Printf(TEXT("%d"), GM->GetUpgradeCost(Lv));
-			P.Text(Cost, X + 146.f, UY + 29.f, 14.f, Lv >= 3 ? HC::Green : HC::Paper, 2, 2);
+			P.Text(Cost, X + 150.f - (bSel ? 2.f : 6.f), UY + 32.f, 15.f, bSel ? HC::Ink : (Lv >= 3 ? HC::Green : HC::Paper), 5, 2);
 		}
 	}
-	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(RX, RY, RW, 4.f, HC::Orange);
-	P.Text(FFuelLoc::T(Sp.Name), RX + 26.f, RY + 22.f, 34.f, HC::Paper, 4);
-	P.Text(FFuelLoc::T(Sp.ClassLabel), RX + 28.f, RY + 68.f, 17.f, HC::Orange, 2);
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(RX, RY, RW - 14.f, 5.f, HC::Orange);
+	P.Text(FFuelLoc::T(Sp.Name), RX + 25.f, RY + 20.f, 38.f, HC::Paper, 5, 0, 1.5f, 0.4f);
+	P.Text(FFuelLoc::T(Sp.ClassLabel), RX + 28.f, RY + 68.f, 16.f, HC::Orange, 6, 0, 1.f, 0.35f);
 
 	struct FStatRow { const TCHAR* Label; float Val; float MinV; float MaxV; FString Txt; };
 	const FStatRow Rows[5] =
@@ -131,16 +145,17 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 		{ TEXT("GRIP"), Sp.Grip, 0.90f, 1.18f, FString::Printf(TEXT("%.2f"), Sp.Grip) },
 		{ TEXT("HANDLING"), Sp.Handling, 0.80f, 1.20f, FString::Printf(TEXT("%.2f"), Sp.Handling) }
 	};
-	// ── 右侧车辆统计面板：名称/级别 + 5 项属性条（数值按 MinV..MaxV 归一化，条色由橙渐变到金，右侧显示格式化数值）──
+	// ── 右侧车辆统计面板：5 项扁平属性条（暗轨道 + 橙→金渐变实心填充 + 头部 3px 亮边）+ 右侧窄体数值 ──
 	const float BarX = RX + 190.f, BarW = 200.f;
 	for (int32 r = 0; r < 5; ++r)
 	{
 		const float Y = RY + 114.f + r * 52.f;
 		const float T = FMath::Clamp((Rows[r].Val - Rows[r].MinV) / (Rows[r].MaxV - Rows[r].MinV), 0.05f, 1.f);
-		P.Text(FFuelLoc::T(Rows[r].Label), RX + 28.f, Y + 4.f, 14.f, HC::Dim, 6);
-		P.Tile(BarX, Y + 9.f, BarW, 8.f, WithA(HC::Paper, 0.12f));
-		P.Tile(BarX, Y + 9.f, BarW * T, 8.f, LerpC(HC::Orange, HC::Gold, T * 0.55f));
-		P.Text(Rows[r].Txt, RX + RW - 24.f, Y + 2.f, 16.f, HC::Paper, 2, 2);
+		P.Text(Tracked(FFuelLoc::T(Rows[r].Label)), RX + 28.f, Y + 4.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+		P.Tile(BarX, Y + 8.f, BarW, 10.f, WithA(HC::Paper, 0.11f));
+		P.Tile(BarX, Y + 8.f, BarW * T, 10.f, LerpC(HC::Orange, HC::Gold, T * 0.55f));
+		P.Tile(BarX + BarW * T - 3.f, Y + 8.f, 3.f, 10.f, WithA(HC::Paper, 0.85f));
+		P.Text(Rows[r].Txt, RX + RW - 24.f, Y + 2.f, 18.f, HC::Paper, 5, 2);
 	}
 
 	// Bottom prompt
@@ -178,26 +193,27 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 	const int32 PresetIdx = FuelTune::MatchPreset(&GM->Save->VehicleTune[V * FuelTune::NumSliders]);
 	const int32 Sel = FMath::Clamp(GM->TuneSlider, 0, FuelTune::NumSliders - 1);
 
-	// ── 调校页标题区：橙色竖条 + GARAGE // CHASSIS SETUP 小标题 + TUNING WORKSHOP 大字 + 操作提示 ──
-	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Orange);
-	P.Text(FFuelLoc::T(TEXT("GARAGE  //  CHASSIS SETUP")), 116.f, 100.f, 15.f, HC::Orange, 6);
-	P.Text(FFuelLoc::T(TEXT("TUNING WORKSHOP")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN SLIDER   D-PAD LEFT/RIGHT ADJUST   Y PRESET   X STOCK   B BACK") : TEXT("W/S SLIDER   A/D ADJUST   TAB PRESET   R STOCK   ENTER BACK")), 118.f, 194.f, 17.f, HC::Dim, 0);
+	// ── P59 调校页标题区：双橙色斜切块 + GARAGE // CHASSIS SETUP 小标题 + 窄体 TUNING WORKSHOP 大字 + 操作提示 ──
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Orange);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("GARAGE  //  CHASSIS SETUP")), 124.f, 96.f, 14.f, HC::Orange, 6, 0, 1.2f, 0.5f);
+	P.Text(FFuelLoc::T(TEXT("TUNING WORKSHOP")), 122.f, 118.f, 62.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN SLIDER   D-PAD LEFT/RIGHT ADJUST   Y PRESET   X STOCK   B BACK") : TEXT("W/S SLIDER   A/D ADJUST   TAB PRESET   R STOCK   ENTER BACK")), 126.f, 194.f, 16.f, HC::Dim, 6);
 
 	// ---- left: vehicle card + derived setup summary ----
 	const float LX = 84.f, LY = 232.f, LW = 520.f, LH = 720.f;
-	// ── 左侧车辆卡：编号/名称/级别；激活预设条（匹配预设为青色，自定义为金色）──
-	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 4.f, HC::Orange);
+	// ── 左侧车辆卡：切角深墨板 + 左侧橙条；编号/名称（窄体）/级别；激活预设条（扁平暗带 + 左色条：匹配预设青，自定义金）──
+	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.2f, 4.f, HC::Orange);
 	P.Text(FString::Printf(TEXT("0%d"), V + 1), LX + 28.f, LY + 22.f, 14.f, HC::Faint, 6);
-	P.Text(FFuelLoc::T(Sp.Name), LX + 26.f, LY + 42.f, 42.f, HC::Paper, 4);
-	P.Text(FFuelLoc::T(Sp.ClassLabel), LX + 28.f, LY + 102.f, 17.f, HC::Orange, 2);
+	P.Text(FFuelLoc::T(Sp.Name), LX + 25.f, LY + 40.f, 44.f, HC::Paper, 5, 0, 2.f, 0.45f);
+	P.Text(FFuelLoc::T(Sp.ClassLabel), LX + 28.f, LY + 102.f, 17.f, HC::Orange, 6, 0, 1.f, 0.35f);
 	{
 		const FString PresetStr = PresetIdx >= 0 ? FuelTune::PresetName(PresetIdx) : FFuelLoc::T(TEXT("CUSTOM SETUP"));
 		const FLinearColor PC = PresetIdx >= 0 ? HC::Cyan : HC::Gold;
-		P.Tile(LX + 26.f, LY + 140.f, LW - 52.f, 44.f, WithA(PC, 0.14f));
+		P.ChamferFill(LX + 26.f, LY + 140.f, LW - 52.f, 44.f, 10.f, 0, WithA(PC, 0.16f), WithA(PC, 0.06f), true);
 		P.Tile(LX + 26.f, LY + 140.f, 4.f, 44.f, PC);
-		P.Text(FFuelLoc::T(TEXT("ACTIVE PRESET")), LX + 44.f, LY + 154.f, 12.f, WithA(PC, 0.85f), 6);
-		P.Text(PresetStr, LX + LW - 30.f, LY + 147.f, 22.f, PC, 3, 2);
+		P.Text(Tracked(FFuelLoc::T(TEXT("ACTIVE PRESET"))), LX + 44.f, LY + 155.f, 10.f, WithA(PC, 0.90f), 6);
+		P.Text(PresetStr, LX + LW - 30.f, LY + 146.f, 24.f, PC, 5, 2, 1.5f, 0.4f);
 	}
 	struct FSumRow { FString Label; FString Val; float Frac; };
 	TArray<FSumRow> Sum;
@@ -217,22 +233,23 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 		for (int32 i = 0; i < Sum.Num(); ++i)
 		{
 			const float Y = SY + i * 56.f;
-			P.Text(Sum[i].Label, LX + 28.f, Y + 2.f, 14.f, HC::Dim, 6);
-			P.Tile(LX + 28.f, Y + 26.f, 300.f, 6.f, WithA(HC::Paper, 0.12f));
-			if (i < 8) P.Tile(LX + 28.f, Y + 26.f, 300.f * FMath::Clamp(Sum[i].Frac, 0.02f, 1.f), 6.f, LerpC(HC::Orange, HC::Gold, 0.35f));
-			P.Text(Sum[i].Val, LX + LW - 28.f, Y, 18.f, HC::Paper, 3, 2);
+			P.Text(Tracked(Sum[i].Label), LX + 28.f, Y + 2.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+			P.Tile(LX + 28.f, Y + 24.f, 300.f, 8.f, WithA(HC::Paper, 0.11f));
+			if (i < 8) P.Tile(LX + 28.f, Y + 24.f, 300.f * FMath::Clamp(Sum[i].Frac, 0.02f, 1.f), 8.f, LerpC(HC::Orange, HC::Gold, 0.35f));
+			P.Text(Sum[i].Val, LX + LW - 28.f, Y, 19.f, HC::Paper, 5, 2);
 		}
 	}
 
 	// ---- right: the 8 sliders ----
 	const float RX = 634.f, RY = 232.f, RW = 1202.f, RH = 720.f;
-	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(RX, RY, RW, 4.f, HC::Orange);
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(RX, RY, RW - 14.f, 5.f, HC::Orange);
 	// ── 右侧 BALANCE SHEET 面板：顶部标题、0.5=原厂规格/0.0 与 1.0=极限 的说明行，下面逐根滑杆 ──
-	P.Text(FFuelLoc::T(TEXT("BALANCE SHEET")), RX + 32.f, RY + 24.f, 14.f, HC::Dim, 6);
-	P.Text(FFuelLoc::T(TEXT("0.5 = FACTORY SPEC    0.0 / 1.0 = LIMIT")), RX + RW - 32.f, RY + 24.f, 13.f, HC::Faint, 6, 2);
+	P.Text(Tracked(FFuelLoc::T(TEXT("BALANCE SHEET"))), RX + 32.f, RY + 24.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FFuelLoc::T(TEXT("0.5 = FACTORY SPEC    0.0 / 1.0 = LIMIT")), RX + RW - 32.f, RY + 24.f, 12.f, HC::Faint, 6, 2);
 
-	// ── 滑杆行循环（每行 78 高）：选中行橙底描边；左侧序号+滑杆名；中间胶囊轨道围绕原厂中点绘制向上(橙金)/向下(青)的偏差条与中点刻线；右侧数值与 ±% 标签 ──
+	// ── 滑杆行循环（每行 78 高）：选中行 = 整行实心品牌橙斜切块 + 深墨反白文字；中间围绕原厂中点绘制向上(橙金)/向下(青)扁平偏差条（选中行改深墨）+ 中点刻线；
+	//    斜切方形滑块；右侧窄体大号当前值与 ±% 标签 ──
 	const float RowH = 78.f, Top = RY + 66.f;
 	const float BarX = RX + 300.f, BarW = 620.f;
 	for (int32 i = 0; i < FuelTune::NumSliders; ++i)
@@ -243,35 +260,34 @@ void AFuelPlayerController::DrawTune(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Delta = FuelTune::DeltaFromNorm(i, Norm);
 		if (bSel)
 		{
-			P.RoundFill(RX + 16.f, Y - 4.f, RW - 32.f, RowH - 10.f, 8.f, WithA(HC::Orange, 0.20f), WithA(HC::Orange, 0.05f));
-			P.RoundStroke(RX + 16.f, Y - 4.f, RW - 32.f, RowH - 10.f, 8.f, 1.8f, WithA(HC::Orange, 0.95f), WithA(HC::Orange, 0.45f));
+			P.Parallelogram(RX + 14.f, Y - 4.f, RW - 28.f, RowH - 10.f, 16.f, WithA(HC::Orange, 0.96f));
 		}
-		P.Text(FuelTune::SliderName(i), RX + 40.f, Y + 16.f, 21.f, bSel ? HC::Paper : WithA(HC::Paper, 0.78f), bSel ? 3 : 2);
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), RX + 40.f, Y + 2.f, 11.f, bSel ? HC::Orange : HC::Faint, 6);
+		P.Text(FuelTune::SliderName(i), RX + 42.f, Y + 14.f, 24.f, bSel ? HC::Ink : WithA(HC::Paper, 0.78f), bSel ? 5 : 2);
+		P.Text(FString::Printf(TEXT("0%d"), i + 1), RX + 42.f, Y + 1.f, 11.f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
 
-		// capsule track + fill around the stock centre
+		// flat track + fill around the stock centre
 		const float BY = Y + 32.f;
-		P.RoundFill(BarX, BY, BarW, 14.f, 7.f, WithA(HC::Paper, 0.10f), WithA(HC::Paper, 0.10f), false);
+		P.Tile(BarX, BY, BarW, 14.f, bSel ? WithA(HC::Ink, 0.24f) : WithA(HC::Paper, 0.10f));
 		const float MidX = BarX + BarW * 0.5f;
 		if (Delta >= 0.f)
 		{
-			P.RoundFill(MidX, BY, FMath::Max(8.f, BarW * 0.5f * Delta), 14.f, 7.f, LerpC(HC::Orange, HC::Gold, 0.45f), LerpC(HC::Orange, HC::Gold, 0.2f), false);
+			P.Tile(MidX, BY, FMath::Max(8.f, BarW * 0.5f * Delta), 14.f, bSel ? HC::Ink : LerpC(HC::Orange, HC::Gold, 0.45f));
 		}
 		else
 		{
-			P.RoundFill(MidX + BarW * 0.5f * Delta, BY, FMath::Max(8.f, -BarW * 0.5f * Delta), 14.f, 7.f, LerpC(HC::Cyan, HC::Cyan, 0.f), WithA(HC::Cyan, 0.55f), false);
+			P.Tile(MidX - FMath::Max(8.f, -BarW * 0.5f * Delta), BY, FMath::Max(8.f, -BarW * 0.5f * Delta), 14.f, bSel ? WithA(HC::Ink, 0.80f) : HC::Cyan);
 		}
-		P.Line(MidX, BY - 5.f, MidX, BY + 19.f, WithA(HC::Paper, 0.55f), 1.6f);
-		// ── 滑块（墨色外圈 + 纸白内芯）位置 = BarX + BarW*Norm；右侧大字为格式化当前值，下方为相对原厂的 ±% 或 STOCK 标签（正金负青）──
+		P.Line(MidX, BY - 5.f, MidX, BY + 19.f, bSel ? WithA(HC::Ink, 0.65f) : WithA(HC::Paper, 0.55f), 1.6f);
+		// ── 滑块：斜切方块（选中行 = 深墨斜块 + 橙色中心条；未选中 = 纸白斜块 + 墨色中心条）位置 = BarX + BarW*Norm ──
 		const float ThumbX = BarX + BarW * Norm;
-		P.Disc(ThumbX, BY + 7.f, 11.f, HC::Ink);
-		P.Disc(ThumbX, BY + 7.f, 8.5f, bSel ? HC::Paper : WithA(HC::Paper, 0.85f));
+		P.Parallelogram(ThumbX - 13.f, BY - 5.f, 14.f, 24.f, 6.f, bSel ? HC::Ink : HC::Paper);
+		P.Parallelogram(ThumbX - 6.f, BY + 1.f, 3.f, 12.f, 1.5f, bSel ? HC::Orange : HC::Ink);
 
 		const FString ValStr = FuelTune::FormatNorm(i, Norm);
-		P.Text(ValStr, RX + RW - 34.f, Y + 12.f, 26.f, bSel ? HC::Paper : WithA(HC::Paper, 0.8f), 4, 2);
+		P.Text(ValStr, RX + RW - 34.f, Y + 10.f, 28.f, bSel ? HC::Ink : WithA(HC::Paper, 0.82f), 5, 2);
 		// +/- delta against the stock value, colour-coded
 		const FString DeltaStr = FMath::Abs(Delta) < 0.005f ? FFuelLoc::T(TEXT("STOCK")) : FString::Printf(TEXT("%s%.0f%%"), Delta > 0.f ? TEXT("+") : TEXT(""), Delta * 100.f);
-		P.Text(DeltaStr, RX + RW - 34.f, Y + 44.f, 12.f, FMath::Abs(Delta) < 0.005f ? HC::Faint : (Delta > 0.f ? HC::Gold : HC::Cyan), 6, 2);
+		P.Text(DeltaStr, RX + RW - 34.f, Y + 45.f, 12.f, bSel ? (FMath::Abs(Delta) < 0.005f ? WithA(HC::Ink, 0.60f) : HC::Ink) : (FMath::Abs(Delta) < 0.005f ? HC::Faint : (Delta > 0.f ? HC::Gold : HC::Cyan)), 6, 2);
 	}
 
 	// bottom prompt
@@ -302,19 +318,20 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FVehicleSpec& Sp = FFuelVehicles::Get(V);
 	const int32 Sel = FMath::Clamp(GM->PartsSlot, 0, FuelParts::Count - 1);
 
-	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Cyan);
-	P.Text(FFuelLoc::T(TEXT("GARAGE  //  MODULAR ASSEMBLY")), 116.f, 100.f, 15.f, HC::Cyan, 6);
-	// ── 零件箱标题区：青色竖条 + GARAGE // MODULAR ASSEMBLY 小标题 + PARTS BIN 大字 + 操作提示 ──
-	P.Text(FFuelLoc::T(TEXT("PARTS BIN")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN SLOT   D-PAD LEFT/RIGHT OPTION   A EQUIP / BUY   B BACK") : TEXT("W/S SLOT   A/D OPTION   ENTER EQUIP / BUY   ESC BACK")), 118.f, 194.f, 17.f, HC::Dim, 0);
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Cyan);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Cyan);
+	P.Text(FFuelLoc::T(TEXT("GARAGE  //  MODULAR ASSEMBLY")), 124.f, 96.f, 14.f, HC::Cyan, 6, 0, 1.2f, 0.5f);
+	// ── P59 零件箱标题区：双青色斜切块 + 小标题 + 窄体 PARTS BIN 大字 + 操作提示 ──
+	P.Text(FFuelLoc::T(TEXT("PARTS BIN")), 122.f, 118.f, 62.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN SLOT   D-PAD LEFT/RIGHT OPTION   A EQUIP / BUY   B BACK") : TEXT("W/S SLOT   A/D OPTION   ENTER EQUIP / BUY   ESC BACK")), 126.f, 194.f, 16.f, HC::Dim, 6);
 
 	// left summary card
 	const float LX = 84.f, LY = 232.f, LW = 520.f, LH = 720.f;
-	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 4.f, HC::Cyan);
+	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.2f, 4.f, HC::Cyan);
 	P.Text(FString::Printf(TEXT("0%d"), V + 1), LX + 28.f, LY + 22.f, 14.f, HC::Faint, 6);
-	P.Text(FFuelLoc::T(Sp.Name), LX + 26.f, LY + 42.f, 42.f, HC::Paper, 4);
-	P.Text(FFuelLoc::T(Sp.ClassLabel), LX + 28.f, LY + 102.f, 17.f, HC::Cyan, 2);
-	P.Text(FFuelLoc::T(Sp.Tagline), LX + 28.f, LY + 130.f, 14.f, HC::Dim, 0);
+	P.Text(FFuelLoc::T(Sp.Name), LX + 25.f, LY + 40.f, 44.f, HC::Paper, 5, 0, 2.f, 0.45f);
+	P.Text(FFuelLoc::T(Sp.ClassLabel), LX + 28.f, LY + 102.f, 17.f, HC::Cyan, 6, 0, 1.f, 0.35f);
+	P.Text(FFuelLoc::T(Sp.Tagline), LX + 28.f, LY + 130.f, 14.f, HC::Dim, 2);
 	{
 		// ── 组装状态：若玩家车辆由零件组装（IsPartAssembled）显示在线模块数（绿色），否则显示 REFERENCE MESH；逐槽位画在线(绿点)/离线(灰点) ──
 		const int32 Assembled = (GM->Player && GM->Player->IsPartAssembled()) ? GM->Player->GetPartComponentCount() : 0;
@@ -333,20 +350,20 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float CX = LX + 26.f, CY = LY + 420.f, CW = LW - 52.f, CH = 62.f;
 		// ── 当前空气动力套件栏（青色高亮）：套件名 + 该套件对应的调校质量倍率 × 质量标签 ──
 		const int32 Aero = GM->GetPartOption(V, FuelParts::AeroKit);
-		P.Tile(CX, CY, CW, CH, WithA(HC::Cyan, 0.10f));
+		P.ChamferFill(CX, CY, CW, CH, 10.f, 0, WithA(HC::Cyan, 0.16f), WithA(HC::Cyan, 0.06f), true);
 		P.Tile(CX, CY, 4.f, CH, HC::Cyan);
-		P.Text(FFuelLoc::T(TEXT("ACTIVE AERO PACK")), CX + 20.f, CY + 12.f, 12.f, WithA(HC::Cyan, 0.85f), 6);
-		P.Text(FuelParts::OptionName(FuelParts::AeroKit, Aero), CX + 20.f, CY + 30.f, 20.f, HC::Paper, 3);
+		P.Text(Tracked(FFuelLoc::T(TEXT("ACTIVE AERO PACK"))), CX + 20.f, CY + 13.f, 10.f, WithA(HC::Cyan, 0.90f), 6);
+		P.Text(FuelParts::OptionName(FuelParts::AeroKit, Aero), CX + 20.f, CY + 28.f, 22.f, HC::Paper, 5);
 		P.Text(FString::Printf(TEXT("%.3f x %s"), FuelTune::DecodeTuning(&GM->Save->VehicleTune[V * FuelTune::NumSliders], Aero).MassScale, *FFuelLoc::T(TEXT("MASS"))), CX + CW - 18.f, CY + 34.f, 14.f, HC::Dim, 6, 2);
 	}
-	P.Text(FFuelLoc::T(TEXT("CREDITS")), LX + 28.f, LY + LH - 70.f, 12.f, HC::Dim, 6);
-	P.Text(FString::Printf(TEXT("%d"), GM->Save->Credits), LX + 28.f, LY + LH - 50.f, 30.f, HC::Gold, 4);
+	P.Text(Tracked(FFuelLoc::T(TEXT("CREDITS"))), LX + 28.f, LY + LH - 70.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FormatInt(GM->Save->Credits), LX + 28.f, LY + LH - 52.f, 34.f, HC::Gold, 5);
 
 	// right: part slot cards (2 columns x 3 rows)
 	const float RX = 634.f, RY = 232.f, RW = 1202.f, RH = 720.f;
-	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(RX, RY, RW, 4.f, HC::Cyan);
-	// ── 右侧零件槽网格：2 列 × Rows 行等分面板，卡片含 SLOT 编号、槽位名、当前选项名与描述、底部升级级别/价格或可切换选项计数，选中卡青色高亮 ──
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(RX, RY, RW - 14.f, 5.f, HC::Cyan);
+	// ── P59 零件槽网格：2 列 × Rows 行等分面板；选中卡 = 整卡实心青色（深墨反白字，类 Forza 青色 tile），未选中 = 深墨 56% ──
 	const int32 Cols = 2, Rows = (FuelParts::Count + 1) / 2;
 	const float Gap = 14.f;
 	const float CardW = (RW - 2 * 24.f - Gap) / Cols;
@@ -360,24 +377,23 @@ void AFuelPlayerController::DrawParts(FFuelHudPainter& P, AFuelGameMode* GM)
 		const int32 Opt = GM->GetPartOption(V, Slot);
 		const int32 Track = FuelParts::UpgradeTrackForSlot(Slot);
 		const int32 Lv = Track >= 0 ? GM->GetUpgradeLevel(V, Track) : 0;
-		P.Panel(X, Y, CardW, CardH, bSel ? WithA(HC::Ink, 0.94f) : WithA(HC::Ink, 0.55f), bSel ? WithA(HC::Cyan, 0.95f) : WithA(HC::Paper, 0.12f), bSel ? 2.2f : 1.2f, bSel ? 6.f : 0.f, HC::Cyan);
-		P.Text(FString::Printf(TEXT("SLOT 0%d"), Slot + 1), X + 24.f, Y + 18.f, 12.f, bSel ? HC::Cyan : HC::Faint, 6);
-		P.Text(FuelParts::SlotName(Slot), X + 24.f, Y + 40.f, 28.f, bSel ? HC::Paper : WithA(HC::Paper, 0.78f), 4);
-		P.Text(FuelParts::OptionName(Slot, Opt), X + 24.f, Y + 84.f, 19.f, bSel ? HC::Gold : WithA(HC::Paper, 0.7f), 3);
-		P.Text(FuelParts::OptionDesc(Slot, Opt), X + 24.f, Y + 118.f, 14.f, HC::Dim, 0);
+		P.Panel(X, Y, CardW, CardH, bSel ? WithA(HC::Cyan, 0.94f) : WithA(HC::Ink, 0.56f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, 0.f, FLinearColor::Transparent);
+		P.Text(FString::Printf(TEXT("SLOT 0%d"), Slot + 1), X + 24.f, Y + 18.f, 12.f, bSel ? WithA(HC::Ink, 0.72f) : HC::Faint, 6);
+		P.Text(FuelParts::SlotName(Slot), X + 23.f, Y + 38.f, 30.f, bSel ? HC::Ink : WithA(HC::Paper, 0.78f), 5);
+		P.Text(FuelParts::OptionName(Slot, Opt), X + 24.f, Y + 84.f, 20.f, bSel ? WithA(HC::Ink, 0.88f) : WithA(HC::Paper, 0.70f), bSel ? 5 : 2);
+		P.Text(FuelParts::OptionDesc(Slot, Opt), X + 24.f, Y + 118.f, 14.f, bSel ? WithA(HC::Ink, 0.74f) : HC::Dim, 2);
 		if (Track >= 0)
 		{
-			for (int32 K = 0; K < 3; ++K) P.Tile(X + 24.f + K * 30.f, Y + CardH - 38.f, 24.f, 9.f, K < Lv ? HC::Gold : WithA(HC::Paper, 0.16f));
+			for (int32 K = 0; K < 3; ++K) P.Tile(X + 24.f + K * 30.f, Y + CardH - 38.f, 24.f, 9.f, K < Lv ? (bSel ? HC::Ink : HC::Gold) : (bSel ? WithA(HC::Ink, 0.24f) : WithA(HC::Paper, 0.16f)));
 			const FString Cost = Lv >= 3 ? FFuelLoc::T(TEXT("MAX LEVEL")) : FFuelLoc::Tf(TEXT("NEXT LEVEL  %d CR"), GM->GetUpgradeCost(Lv));
-			P.Text(Cost, X + CardW - 24.f, Y + CardH - 44.f, 15.f, Lv >= 3 ? HC::Green : (GM->Save->Credits >= GM->GetUpgradeCost(Lv) ? HC::Paper : HC::Red), 6, 2);
+			P.Text(Cost, X + CardW - 24.f, Y + CardH - 44.f, 15.f, bSel ? HC::Ink : (Lv >= 3 ? HC::Green : (GM->Save->Credits >= GM->GetUpgradeCost(Lv) ? HC::Paper : HC::Red)), 6, 2);
 		}
 		else
 		{
 			const int32 Opts = FMath::Max(1, FuelParts::OptionCount(Slot));
-			P.Text(FFuelLoc::Tf(TEXT("OPTION %d / %d"), Opt + 1, Opts), X + 24.f, Y + CardH - 44.f, 14.f, Opts > 1 ? HC::Cyan : HC::Faint, 6);
-			if (bSel && Opts > 1) P.Text(FFuelLoc::T(TEXT("A/D  SWITCH PACK")), X + CardW - 24.f, Y + CardH - 44.f, 13.f, HC::Dim, 6, 2);
+			P.Text(FFuelLoc::Tf(TEXT("OPTION %d / %d"), Opt + 1, Opts), X + 24.f, Y + CardH - 44.f, 14.f, bSel ? WithA(HC::Ink, 0.78f) : (Opts > 1 ? HC::Cyan : HC::Faint), 6);
+			if (bSel && Opts > 1) P.Text(FFuelLoc::T(TEXT("A/D  SWITCH PACK")), X + CardW - 24.f, Y + CardH - 44.f, 13.f, WithA(HC::Ink, 0.72f), 6, 2);
 		}
-		if (bSel) P.Tile(X, Y, CardW, 3.f, HC::Cyan);
 	}
 
 	const float BY2 = P.DH - 66.f;
@@ -408,44 +424,45 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FFuelEventEnv Env = GM->BuildEventEnv();
 	const int32 Sel = FMath::Clamp(GM->EnvRow, 0, AFuelGameMode::EnvRowCount() - 1);
 
-	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Gold);
-	P.Text(FFuelLoc::T(TEXT("EVENT  //  BEFORE THE GREEN LIGHT")), 116.f, 100.f, 15.f, HC::Gold, 6);
-	// ── 环境设置页标题区：金色竖条 + EVENT // BEFORE THE GREEN LIGHT 小标题 + EVENT SETUP 大字 + 操作提示 ──
-	P.Text(FFuelLoc::T(TEXT("EVENT SETUP")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN ROW   D-PAD LEFT/RIGHT ADJUST   A CYCLE / CONFIRM   X RESET   B BACK") : TEXT("W/S ROW   A/D ADJUST   ENTER CYCLE / CONFIRM   R RESET   ESC BACK")), 118.f, 194.f, 17.f, HC::Dim, 0);
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Gold);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Gold);
+	P.Text(FFuelLoc::T(TEXT("EVENT  //  BEFORE THE GREEN LIGHT")), 124.f, 96.f, 14.f, HC::Gold, 6, 0, 1.2f, 0.5f);
+	// ── P59 环境设置页标题区：双金色斜切块 + 小标题 + 窄体 EVENT SETUP 大字 + 操作提示 ──
+	P.Text(FFuelLoc::T(TEXT("EVENT SETUP")), 122.f, 118.f, 62.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("D-PAD UP/DOWN ROW   D-PAD LEFT/RIGHT ADJUST   A CYCLE / CONFIRM   X RESET   B BACK") : TEXT("W/S ROW   A/D ADJUST   ENTER CYCLE / CONFIRM   R RESET   ESC BACK")), 126.f, 194.f, 16.f, HC::Dim, 6);
 
 	// left: event card
 	const float LX = 84.f, LY = 232.f, LW = 520.f, LH = 720.f;
-	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 4.f, Def.Accent);
-	P.Text(FFuelLoc::Tf(TEXT("EVENT %02d / %02d"), EI + 1, FFuelEvents::Count()), LX + 28.f, LY + 22.f, 12.f, WithA(Def.Accent, 0.95f), 6);
-	P.Text(FFuelLoc::T(Def.Name), LX + 26.f, LY + 42.f, 40.f, HC::Paper, 4);
-	P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), LX + 28.f, LY + 102.f, 16.f, Def.Accent, 2);
+	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.2f, 4.f, Def.Accent);
+	P.Text(FFuelLoc::Tf(TEXT("EVENT %02d / %02d"), EI + 1, FFuelEvents::Count()), LX + 28.f, LY + 22.f, 12.f, WithA(Def.Accent, 0.95f), 6, 0, 1.2f, 0.4f);
+	P.Text(FFuelLoc::T(Def.Name), LX + 25.f, LY + 40.f, 42.f, HC::Paper, 5, 0, 2.f, 0.45f);
+	P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), LX + 28.f, LY + 102.f, 16.f, Def.Accent, 6, 0, 1.f, 0.35f);
 	{
 		// ── 赛事签名区块：赛事默认时间（格式化小时 + 时段名）与签名天气 ──
 		const EFuelWeather SigW = Def.Weather;
-		P.Text(FFuelLoc::T(TEXT("EVENT SIGNATURE")), LX + 28.f, LY + 156.f, 12.f, HC::Dim, 6);
-		P.Text(FuelEnv::FormatHour(GM->GetEventDefaultHour(EI)) + TEXT("  ·  ") + FuelEnv::PhaseName(GM->GetEventDefaultHour(EI)), LX + 28.f, LY + 178.f, 24.f, HC::Paper, 3);
-		P.Text(FFuelText::WeatherName(SigW), LX + 28.f, LY + 216.f, 20.f, WithA(Def.Accent, 0.95f), 2);
+		P.Text(Tracked(FFuelLoc::T(TEXT("EVENT SIGNATURE"))), LX + 28.f, LY + 156.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+		P.Text(FuelEnv::FormatHour(GM->GetEventDefaultHour(EI)) + TEXT("  ·  ") + FuelEnv::PhaseName(GM->GetEventDefaultHour(EI)), LX + 28.f, LY + 178.f, 26.f, HC::Paper, 5);
+		P.Text(FFuelText::WeatherName(SigW), LX + 28.f, LY + 216.f, 20.f, WithA(Def.Accent, 0.95f), 6);
 	}
 	// live status chip: custom override vs signature
 	{
-		// ── 状态条：自定义覆盖生效时为金色，遵循赛事签名时为绿色 ──
+		// ── 状态条：自定义覆盖生效时为金色，遵循赛事签名时为绿色（扁平斜切暗带 + 左色条）──
 		const FLinearColor SC = Env.bCustom ? HC::Gold : HC::Green;
-		P.Tile(LX + 26.f, LY + 276.f, LW - 52.f, 54.f, WithA(SC, 0.13f));
+		P.ChamferFill(LX + 26.f, LY + 276.f, LW - 52.f, 54.f, 12.f, 0, WithA(SC, 0.16f), WithA(SC, 0.06f), true);
 		P.Tile(LX + 26.f, LY + 276.f, 4.f, 54.f, SC);
-		P.Text(Env.bCustom ? FFuelLoc::T(TEXT("CUSTOM OVERRIDE ACTIVE")) : FFuelLoc::T(TEXT("FOLLOWING EVENT SIGNATURE")), LX + 46.f, LY + 292.f, 19.f, SC, 3);
+		P.Text(Env.bCustom ? FFuelLoc::T(TEXT("CUSTOM OVERRIDE ACTIVE")) : FFuelLoc::T(TEXT("FOLLOWING EVENT SIGNATURE")), LX + 46.f, LY + 292.f, 20.f, SC, 5);
 		P.Text(Env.bCustom ? FFuelLoc::T(TEXT("EDITED ON THIS SCREEN")) : FFuelLoc::T(TEXT("EDIT ANY ROW TO CUSTOMISE")), LX + LW - 28.f, LY + 296.f, 12.f, WithA(SC, 0.8f), 6, 2);
 	}
 	// preview readout: what the stage will look like
 	{
 		// ── 发车线预览：显示起跑时将采用的时间/时段/天气/云量偏差/风力倍率/龙卷风模式/时间流速 ──
 		const float SY = LY + 362.f;
-		P.Text(FFuelLoc::T(TEXT("AT THE START LINE")), LX + 28.f, SY, 12.f, HC::Dim, 6);
+		P.Text(Tracked(FFuelLoc::T(TEXT("AT THE START LINE"))), LX + 28.f, SY, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 		const float HourNow = Env.bCustom ? Env.Hour : GM->GetEventDefaultHour(EI);
 		const EFuelWeather WNow = Env.bCustom ? Env.Weather : Def.Weather;
-		P.Text(FuelEnv::FormatHour(HourNow), LX + 28.f, SY + 22.f, 46.f, HC::Paper, 4);
-		P.Text(FuelEnv::PhaseName(HourNow), LX + 200.f, SY + 40.f, 20.f, HC::Gold, 2);
-		P.Text(FFuelText::WeatherName(WNow), LX + 28.f, SY + 94.f, 24.f, HC::Paper, 3);
+		P.Text(FuelEnv::FormatHour(HourNow), LX + 28.f, SY + 22.f, 46.f, HC::Paper, 5);
+		P.Text(FuelEnv::PhaseName(HourNow), LX + 200.f, SY + 42.f, 20.f, HC::Gold, 6);
+		P.Text(FFuelText::WeatherName(WNow), LX + 28.f, SY + 94.f, 24.f, HC::Paper, 5);
 		P.Text(FFuelLoc::Tf(TEXT("CLOUDS %+.0f%%   WIND %d%%"), Env.CloudBias * 100.f, FMath::RoundToInt(Env.WindScale * 100.f)), LX + 28.f, SY + 136.f, 15.f, HC::Dim, 6);
 		P.Text(FFuelLoc::Tf(TEXT("TORNADO  %s"), *FuelEnv::TornadoModeName(Env.Tornado)), LX + 28.f, SY + 164.f, 15.f, Env.Tornado == 0 ? HC::Faint : HC::Orange, 6);
 		P.Text(FFuelLoc::Tf(TEXT("TIME SPEED  %s"), *FuelEnv::TimeScaleName(Env.bCustom ? Env.TimeScale : 1.f)), LX + 28.f, SY + 190.f, 15.f, HC::Dim, 6);
@@ -453,8 +470,8 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	// right: setup rows
 	const float RX = 634.f, RY = 232.f, RW = 1202.f, RH = 720.f;
-	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(RX, RY, RW, 4.f, HC::Gold);
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(RX, RY, RW - 14.f, 5.f, HC::Gold);
 	struct FEnvRowDef { const TCHAR* Label; FString Value; FString Hint; bool bAction; };
 	const float HourV = Env.bCustom ? Env.Hour : GM->GetEventDefaultHour(EI);
 	const EFuelWeather WeatherV = Env.bCustom ? Env.Weather : Def.Weather;
@@ -471,7 +488,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	Rows.Add({ TEXT("RESET ENVIRONMENT"), Env.bCustom ? FFuelLoc::T(TEXT("BACK TO EVENT SIGNATURE")) : FFuelLoc::T(TEXT("ALREADY ON EVENT SIGNATURE")), FFuelLoc::T(TEXT("ENTER  RESET")), false });
 	Rows.Add({ TEXT("START RACE"), FFuelLoc::T(TEXT("CONFIRM & LAUNCH")), FFuelLoc::T(TEXT("ENTER  START")), true });
 
-	// ── 设置行循环（每行高 82）：选中行高亮（开始比赛绿色 30%、其余金色 20%，重置行灰色）、行间细分隔线；左侧标签，右侧当前值与提示 ──
+	// ── P59 设置行循环（每行高 82）：选中行 = 整行实心行强调色斜切块（开始比赛绿 / 重置行灰 / 其余金）+ 深墨反白窄体文字；未选中行间细分隔线 ──
 	const float Top = RY + 26.f;
 	const float RowH = 82.f;
 	for (int32 r = 0; r < Rows.Num(); ++r)
@@ -479,19 +496,18 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Y = Top + r * RowH;
 		const bool bSel = (r == Sel);
 		const bool bAction = Rows[r].bAction;
-		const FLinearColor Accent = bAction ? HC::Green : (r == 6 ? HC::Dim : HC::Gold);
+		const FLinearColor Accent = bAction ? HC::Green : (r == 6 ? HC::Silver : HC::Gold);
 		if (bSel)
 		{
-			P.RoundFill(RX + 16.f, Y, RW - 32.f, RowH - 10.f, 8.f, WithA(Accent, bAction ? 0.30f : 0.20f), WithA(Accent, 0.05f));
-			P.RoundStroke(RX + 16.f, Y, RW - 32.f, RowH - 10.f, 8.f, 1.8f, WithA(Accent, 0.95f), WithA(Accent, 0.45f));
+			P.Parallelogram(RX + 14.f, Y, RW - 28.f, RowH - 10.f, 18.f, WithA(Accent, 0.96f));
 		}
 		else if (r > 0)
 		{
-			P.Line(RX + 34.f, Y - 5.f, RX + RW - 34.f, Y - 5.f, WithA(HC::Paper, 0.07f), 1.2f);
+			P.Line(RX + 34.f, Y - 5.f, RX + RW - 34.f, Y - 5.f, WithA(HC::Paper, 0.08f), 1.2f);
 		}
-		P.Text(FFuelLoc::T(Rows[r].Label), RX + 44.f, Y + (bAction ? 26.f : 16.f), bAction ? 26.f : 22.f, bSel ? HC::Paper : WithA(HC::Paper, 0.8f), bSel ? 4 : 2);
-		P.Text(Rows[r].Value, RX + RW - 44.f, Y + (bAction ? 22.f : 10.f), bAction ? 26.f : 24.f, bSel ? Accent : WithA(Accent, 0.9f), 4, 2);
-		P.Text(Rows[r].Hint, RX + RW - 44.f, Y + (bAction ? 54.f : 42.f), 12.f, HC::Faint, 6, 2);
+		P.Text(FFuelLoc::T(Rows[r].Label), RX + 46.f, Y + (bAction ? 25.f : 15.f), bAction ? 28.f : 23.f, bSel ? HC::Ink : WithA(HC::Paper, 0.80f), bSel ? 5 : 2);
+		P.Text(Rows[r].Value, RX + RW - 46.f, Y + (bAction ? 23.f : 11.f), bAction ? 28.f : 25.f, bSel ? HC::Ink : WithA(Accent, 0.92f), bSel ? 5 : 4, 2);
+		P.Text(Rows[r].Hint, RX + RW - 46.f, Y + (bAction ? 55.f : 44.f), 12.f, bSel ? WithA(HC::Ink, 0.68f) : HC::Faint, 6, 2);
 	}
 
 	const float BY2 = P.DH - 66.f;
@@ -526,8 +542,10 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Text(FFuelLoc::T(TEXT("OPTIONS")), 92.f, 98.f, 66.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(TEXT("GRAPHICS & DISPLAY  //  EVERY CHANGE APPLIES TO THE LIVE RENDERER INSTANTLY AND SAVES TO YOUR PROFILE")), 96.f, 178.f, 17.f, HC::Dim, 0);
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Orange);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("OPTIONS")), 122.f, 96.f, 68.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("GRAPHICS & DISPLAY  //  EVERY CHANGE APPLIES TO THE LIVE RENDERER INSTANTLY AND SAVES TO YOUR PROFILE")), 126.f, 178.f, 16.f, HC::Dim, 6);
 
 	auto PresetColor = [](int32 P) -> FLinearColor
 	{
@@ -547,8 +565,8 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	// ------------------------------------------------ Left: settings list ------------------------------------------------
 	// ── 左侧设置列表面板（964×708）：左侧竖条随当前预设着色；PresetColor 把 LOW/MEDIUM/HIGH/ULTRA/CUSTOM 映射为灰/青/绿/金/橙 ──
 	const float LX = 72.f, LY = 216.f, LW = 964.f, LH = 708.f;
-	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(LX, LY, 6.f, LH, Accent);
+	P.Panel(LX, LY, LW, LH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(LX, LY, 5.f, LH, Accent);
 
 	// 18 rows share the panel through a scrolling window: 12 rows visible at once
 	// (6 px top inset + 11 * 50 px pitch + 45 px row = 601 px) + a 107 px footer with scroll position.
@@ -570,43 +588,44 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const bool bReset = (i == FFuelGraphics::RowReset);
 		const bool bAdv = (i >= FFuelGraphics::RowGI && i <= FFuelGraphics::RowAntiAliasing);
 		const FLinearColor RowAccent = bReset ? HC::Gold : (bAdv ? HC::Cyan : Accent);
+		// P59：选中行 = 整行实心行强调色斜切块 + 深墨反白文字（Forza 设置列表选中样式）；未选中 = 纸白 70% 常规体
 		if (bSel)
 		{
-			P.Tile(LX + 8.f, Top, LW - 16.f, 45.f, WithA(HC::Paper, 0.085f));
-			P.Tile(LX + 8.f, Top, 5.f, 45.f, RowAccent);
-			P.Tile(LX + 13.f, Top, LW - 21.f, 1.f, WithA(RowAccent, 0.35f));
+			P.Parallelogram(LX + 10.f, Top, LW - 20.f, 45.f, 12.f, bReset || bAdv ? RowAccent : (Preset == 0 ? HC::Paper : RowAccent));
 		}
-		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 20.f, Top + 15.f, 12.f, bSel ? RowAccent : HC::Faint, 6);
-		P.Text(FFuelGraphics::RowLabel(i), LX + 52.f, Top + 1.f, 20.f, bSel ? HC::Paper : WithA(HC::Paper, 0.70f), bSel ? 3 : 2);
-		P.Text(FFuelGraphics::RowHint(i), LX + 53.f, Top + 23.f, 11.5f, bSel ? WithA(HC::Paper, 0.62f) : HC::Faint, 0);
+		const FLinearColor LabelCol = bSel ? HC::Ink : WithA(HC::Paper, 0.70f);
+		const FLinearColor HintCol = bSel ? WithA(HC::Ink, 0.68f) : HC::Faint;
+		P.Text(FString::Printf(TEXT("%02d"), i + 1), LX + 24.f, Top + 15.f, 12.f, bSel ? WithA(HC::Ink, 0.72f) : HC::Faint, 6);
+		P.Text(FFuelGraphics::RowLabel(i), LX + 56.f, Top + 1.f, 21.f, LabelCol, bSel ? 5 : 2);
+		P.Text(FFuelGraphics::RowHint(i), LX + 57.f, Top + 24.f, 11.5f, HintCol, 6);
 
 		// meter
-		// ── 行内能量条（若该行有）：400 宽 3 高，填充比例 RowMeter（选中时更亮）──
+		// ── 行内能量条（若该行有）：400 宽 3 高，填充比例 RowMeter（选中行改深墨填充）──
 		const float Meter = FFuelGraphics::RowMeter(S, i);
 		if (Meter >= 0.f)
 		{
-			const float MX0 = LX + 52.f, MW = 400.f, MY = Top + 39.f;
-			P.Tile(MX0, MY, MW, 3.f, WithA(HC::Paper, 0.10f));
-			P.Tile(MX0, MY, MW * FMath::Clamp(Meter, 0.f, 1.f), 3.f, WithA(RowAccent, bSel ? 0.95f : 0.55f));
+			const float MX0 = LX + 56.f, MW = 400.f, MY = Top + 38.f;
+			P.Tile(MX0, MY, MW, 3.f, bSel ? WithA(HC::Ink, 0.25f) : WithA(HC::Paper, 0.10f));
+			P.Tile(MX0, MY, MW * FMath::Clamp(Meter, 0.f, 1.f), 3.f, bSel ? WithA(HC::Ink, 0.88f) : WithA(RowAccent, 0.60f));
 		}
 
 		// value + arrows
-		// ── 右侧当前值与箭头：选中且非重置行显示橙色左右箭头 "<" ">"，选中重置行显示金色 ">>" 提示确认──
+		// ── 右侧当前值与箭头：选中行 = 深墨窄体数值 + 深墨左右箭头（重置行 ">>"），未选中 = 强调色/纸白数值 ──
 		const FString Val = FFuelGraphics::RowValue(S, i);
-		const float ValuePx = 21.f;
+		const float ValuePx = 22.f;
 		const float VW = P.TextW(Val, ValuePx, 4);
 		const float RB = LX + LW - 46.f;
-		const FLinearColor ValCol = bReset ? HC::Gold : (bSel ? RowAccent : WithA(HC::Paper, 0.84f));
-		P.Text(Val, RB, Top + 6.f, ValuePx, ValCol, 4, 2);
+		const FLinearColor ValCol = bSel ? HC::Ink : (bReset ? HC::Gold : WithA(HC::Paper, 0.84f));
+		P.Text(Val, RB, Top + 5.f, ValuePx, ValCol, bSel ? 5 : 4, 2);
 		if (bSel && !bReset)
 		{
-			const float ArrowY = Top + 6.f;
-			P.Text(TEXT("<"), RB - VW - 34.f, ArrowY, 22.f, HC::Orange, 3, 1);
-			P.Text(TEXT(">"), RB + 6.f, ArrowY, 22.f, HC::Orange, 3, 0);
+			const float ArrowY = Top + 5.f;
+			P.Text(TEXT("<"), RB - VW - 34.f, ArrowY, 23.f, HC::Ink, 5, 1);
+			P.Text(TEXT(">"), RB + 6.f, ArrowY, 23.f, HC::Ink, 5, 0);
 		}
 		else if (bSel && bReset)
 		{
-			P.Text(TEXT(">>"), RB + 14.f, Top + 9.f, 20.f, HC::Gold, 3, 0);
+			P.Text(TEXT(">>"), RB + 14.f, Top + 8.f, 21.f, HC::Ink, 5, 0);
 		}
 	}
 
@@ -632,13 +651,13 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	// ------------------------------------------------ Right: live renderer telemetry ------------------------------------------------
 	// ── 右侧实时渲染遥测面板（788×708）：预设名大字 + 预设说明 + 分隔线 + 三项实时统计 + 活动渲染特性 + 引擎实时 CVar ──
 	const float RX = 1060.f, RY = 216.f, RW = 788.f, RH = 708.f;
-	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.16f), 1.5f, 0.f);
-	P.Tile(RX, RY, RW, 4.f, Accent);
-	P.Text(FFuelLoc::T(TEXT("LIVE RENDER TELEMETRY")), RX + 30.f, RY + 22.f, 13.f, HC::Dim, 6);
+	P.Panel(RX, RY, RW, RH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(RX, RY, RW - 14.f, 5.f, Accent);
+	P.Text(Tracked(FFuelLoc::T(TEXT("LIVE RENDER TELEMETRY"))), RX + 30.f, RY + 22.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 	P.Text(FFuelLoc::T(TEXT("AUTO-SAVED  //  PROFILE")), RX + RW - 30.f, RY + 22.f, 12.f, HC::Faint, 6, 2);
 
-	P.Text(FFuelGraphics::PresetName(Preset), RX + 26.f, RY + 44.f, 66.f, HC::Paper, 4, 0, 3.f, 0.55f);
-	P.Text(FFuelGraphics::PresetDesc(Preset), RX + 32.f, RY + 126.f, 13.5f, Accent, 2);
+	P.Text(FFuelGraphics::PresetName(Preset), RX + 26.f, RY + 42.f, 68.f, HC::Paper, 5, 0, 3.f, 0.55f);
+	P.Text(FFuelGraphics::PresetDesc(Preset), RX + 32.f, RY + 126.f, 13.5f, Accent, 6);
 	P.Line(RX + 30.f, RY + 158.f, RX + RW - 30.f, RY + 158.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live stats
@@ -655,13 +674,14 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const float SX = RX + 32.f + i * 248.f;
-		P.Text(FFuelLoc::T(Stats[i].Label), SX, RY + 176.f, 12.f, HC::Dim, 6);
-		P.Text(Stats[i].Value, SX - 2.f, RY + 194.f, 34.f, Stats[i].Col, 4);
+		P.Parallelogram(SX, RY + 178.f, 5.f, 10.f, 3.f, Stats[i].Col.A < 0.99f ? Accent : HC::Orange);
+		P.Text(Tracked(FFuelLoc::T(Stats[i].Label)), SX + 13.f, RY + 176.f, 10.f, WithA(HC::Paper, 0.55f), 6);
+		P.Text(Stats[i].Value, SX - 2.f, RY + 194.f, 36.f, Stats[i].Col, 5);
 	}
 	P.Line(RX + 30.f, RY + 262.f, RX + RW - 30.f, RY + 262.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Active render features (mirrors the 4 advanced rows: GI / reflections / VSM / TSR can each be switched OFF)
-	P.Text(FFuelLoc::T(TEXT("ACTIVE RENDER FEATURES")), RX + 30.f, RY + 276.f, 12.f, HC::Dim, 6);
+	P.Text(Tracked(FFuelLoc::T(TEXT("ACTIVE RENDER FEATURES"))), RX + 30.f, RY + 276.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 	static const TCHAR* VDScale[4] = { TEXT("0.4x"), TEXT("0.6x"), TEXT("0.8x"), TEXT("1.0x") };
 	auto AdvName = [](int32 Q) -> FString
 	{
@@ -698,16 +718,16 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float ColX = RX + 32.f + (i % 2) * 372.f;
 		const float RowY = RY + 304.f + (i / 2) * 37.f;
 		const FLinearColor DotCol = Feats[i].bOn ? HC::Green : WithA(HC::Paper, 0.22f);
-		P.Disc(ColX + 6.f, RowY + 10.f, 5.f, DotCol);
-		if (Feats[i].bOn) P.Ring(ColX + 6.f, RowY + 10.f, 8.5f, WithA(DotCol, 0.45f), 1.3f, 18);
+		P.Parallelogram(ColX, RowY + 4.f, 10.f, 12.f, 4.f, DotCol);
+		if (Feats[i].bOn) P.Tile(ColX, RowY + 19.f, 10.f, 2.f, WithA(DotCol, 0.55f));
 		P.Text(FFuelLoc::T(Feats[i].Name), ColX + 22.f, RowY + 2.f, 13.f, WithA(HC::Paper, 0.72f), 6);
-		P.Text(Feats[i].Value, ColX + 352.f, RowY, 16.f, Feats[i].bOn ? HC::Paper : HC::Faint, 3, 2);
+		P.Text(Feats[i].Value, ColX + 352.f, RowY - 1.f, 17.f, Feats[i].bOn ? HC::Paper : HC::Faint, 5, 2);
 		P.Tile(ColX, RowY + 30.f, 352.f, 1.f, WithA(HC::Paper, 0.08f));
 	}
 	P.Line(RX + 30.f, RY + 499.f, RX + RW - 30.f, RY + 499.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live console variables straight from the engine (proves the values are really in effect)
-	P.Text(FFuelLoc::T(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES")), RX + 30.f, RY + 510.f, 12.f, HC::Dim, 6);
+	P.Text(Tracked(FFuelLoc::T(TEXT("ENGINE STATE  //  LIVE CONSOLE VARIABLES"))), RX + 30.f, RY + 510.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
 	auto CVarVal = [](const TCHAR* Name) -> FString
 	{
 		if (const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) return V->GetString();
@@ -740,6 +760,6 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, 92.f, CY, { { TEXT("W"), TEXT("NAVIGATE") }, { TEXT("S"), TEXT("NAVIGATE") }, { TEXT("A"), TEXT("ADJUST") }, { TEXT("D"), TEXT("ADJUST") }, { TEXT("ENTER"), TEXT("TOGGLE / RESET") }, { TEXT("ESC"), TEXT("SAVE & BACK") } });
 	}
-	P.Disc(P.DW - 96.f - P.TextW(FFuelLoc::T(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE")), 13.f, 6) - 14.f, CY + 13.f, 5.f, bUsingGamepad ? HC::Green : HC::Cyan);
+	P.Parallelogram(P.DW - 96.f - P.TextW(FFuelLoc::T(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE")), 13.f, 6) - 26.f, CY + 8.f, 9.f, 11.f, 4.f, bUsingGamepad ? HC::Green : HC::Cyan);
 	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("ACTIVE INPUT  //  XINPUT GAMEPAD") : TEXT("ACTIVE INPUT  //  KEYBOARD + MOUSE")), P.DW - 96.f, CY + 7.f, 13.f, WithA(HC::Paper, 0.65f), 6, 2);
 }

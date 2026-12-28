@@ -209,29 +209,27 @@ struct FFuelHudPainter
 		}
 	}
 
-	// P15: every menu / HUD card goes through here, so upgrading Panel to a rounded glass card re-skins the
-	// whole menu flow (title, events, locations, garage, options) in one place.
+	// P59: Forza-inspired flat hard-edged tiles -- every menu / HUD card goes through Panel / GlassCard / ChamferFill,
+	// so re-skinning these three primitives re-skins the whole UI in one place.
 	// ----------------------------------------------------------------------------
-	// 函数：Panel —— P15：菜单与 HUD 的通用圆角卡片（标题/赛事/地点/车库/选项全流程共用此样式）：
-	//   竖向光泽渐变（顶部提亮约 1.22x、底部压暗约 0.78x）+ 柔和投影 + 圆角填充 + 可选左侧彩色竖条(LeftBar/LeftCol) + 描边(Border/BorderPx)。
+	// 函数：Panel —— P59 Forza 风格通用面板：切角硬边（右上角 45° 切角 14px，无圆角/无柔影），竖向微渐变暗色填充，
+	//   可选左侧整高纯色强调条(LeftBar/LeftCol)与发丝描边(Border/BorderPx)。标题/赛事/地点/车库/选项全流程共用。
 	// ----------------------------------------------------------------------------
 	void Panel(float x, float y, float w, float h, const FLinearColor& Fill, const FLinearColor& Border, float BorderPx = 1.5f, float LeftBar = 0.f, const FLinearColor& LeftCol = FLinearColor::Transparent) const
 	{
 		if (w <= 0.f || h <= 0.f || Fill.A <= 0.001f) return;
-		const float R = FMath::Min(16.f, FMath::Min(w, h) * 0.30f);
-		// vertical sheen: slightly lifted top, deeper bottom
-		const FLinearColor Top = FLinearColor(Fill.R * 1.22f + 0.012f, Fill.G * 1.22f + 0.014f, Fill.B * 1.22f + 0.018f, Fill.A);
-		const FLinearColor Bot = FLinearColor(Fill.R * 0.78f, Fill.G * 0.78f, Fill.B * 0.82f, Fill.A);
-		SoftShadow(x, y, w, h, R, 14.f, 0.34f);
-		RoundFill(x, y, w, h, R, Top, Bot, true);
+		const float Cut = FMath::Clamp(FMath::Min(w, h) * 0.10f, 8.f, 14.f);
+		const FLinearColor Top = FLinearColor(FMath::Min(1.f, Fill.R * 1.12f + 0.012f), FMath::Min(1.f, Fill.G * 1.12f + 0.014f), FMath::Min(1.f, Fill.B * 1.12f + 0.018f), Fill.A);
+		const FLinearColor Bot = FLinearColor(Fill.R * 0.86f, Fill.G * 0.86f, Fill.B * 0.90f, Fill.A);
+		ChamferFill(x, y, w, h, Cut, 0, Top, Bot, true);
 		if (LeftBar > 0.f && LeftCol.A > 0.001f)
 		{
 			const float BW = FMath::Max(3.5f, LeftBar);
-			RoundFill(x + 1.2f, y + h * 0.15f, BW, h * 0.70f, FMath::Min(BW * 0.5f, 4.f), WithA(LeftCol, LeftCol.A * 0.96f), WithA(LeftCol, LeftCol.A * 0.55f), true);
+			Tile(x, y, BW, h, WithA(LeftCol, LeftCol.A * 0.96f));
 		}
 		if (Border.A > 0.002f)
 		{
-			RoundStroke(x + 0.5f, y + 0.5f, w - 1.f, h - 1.f, R, FMath::Max(1.2f, BorderPx), WithA(Border, FMath::Min(1.f, Border.A * 1.25f)), WithA(Border, Border.A * 0.55f));
+			ChamferStroke(x + 0.5f, y + 0.5f, w - 1.f, h - 1.f, Cut, 0, FMath::Max(1.f, BorderPx * 0.8f), WithA(Border, FMath::Min(1.f, Border.A * 1.15f)), WithA(Border, Border.A * 0.75f));
 		}
 	}
 
@@ -328,6 +326,91 @@ struct FFuelHudPainter
 		Item.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(Item);
 	}
+	// ================= P59: Forza-inspired hard-edged primitives (no rounding, no soft shadows) =================
+	// 函数：ChamferPath —— 生成切角矩形轮廓点列（Corner：0=右上 1=右下 2=左上 3=底左；Cut 为切角边长，顺时针 TL→TR→BR→BL）──
+	void ChamferPath(float x, float y, float w, float h, float Cut, int32 Corner, TArray<FVector2D>& Out) const
+	{
+		Out.Reset();
+		Cut = FMath::Clamp(Cut, 0.f, FMath::Min(w, h) * 0.6f);
+		if (Corner == 0)
+		{
+			Out.Add(FVector2D(x, y)); Out.Add(FVector2D(x + w - Cut, y)); Out.Add(FVector2D(x + w, y + Cut));
+			Out.Add(FVector2D(x + w, y + h)); Out.Add(FVector2D(x, y + h));
+		}
+		else if (Corner == 1)
+		{
+			Out.Add(FVector2D(x, y)); Out.Add(FVector2D(x + w, y)); Out.Add(FVector2D(x + w, y + h - Cut));
+			Out.Add(FVector2D(x + w - Cut, y + h)); Out.Add(FVector2D(x, y + h));
+		}
+		else if (Corner == 2)
+		{
+			Out.Add(FVector2D(x + Cut, y)); Out.Add(FVector2D(x + w, y)); Out.Add(FVector2D(x + w, y + h));
+			Out.Add(FVector2D(x, y + h)); Out.Add(FVector2D(x, y + Cut));
+		}
+		else
+		{
+			Out.Add(FVector2D(x, y)); Out.Add(FVector2D(x + w, y)); Out.Add(FVector2D(x + w, y + h));
+			Out.Add(FVector2D(x + Cut, y + h)); Out.Add(FVector2D(x, y + h - Cut));
+		}
+	}
+
+	// 函数：ChamferFill —— 切角矩形渐变填充（凸多边形扇形三角化，顶点按竖向或横向在 C0→C1 间插值）──
+	void ChamferFill(float x, float y, float w, float h, float Cut, int32 Corner, const FLinearColor& C0, const FLinearColor& C1, bool bVertical = true) const
+	{
+		if (w <= 0.f || h <= 0.f) return;
+		TArray<FVector2D> Path;
+		ChamferPath(x, y, w, h, Cut, Corner, Path);
+		auto ColAt = [&](const FVector2D& Q) -> FLinearColor
+		{
+			const float Tt = FMath::Clamp((float)(bVertical ? ((Q.Y - y) / h) : ((Q.X - x) / w)), 0.f, 1.f);
+			return LerpC(C0, C1, Tt);
+		};
+		TArray<FCanvasUVTri> T;
+		T.Reserve(Path.Num());
+		const int32 N = Path.Num();
+		for (int32 i = 1; i + 1 < N; ++i)
+		{
+			AddTri(T, Path[0] * S, ColAt(Path[0]), Path[i] * S, ColAt(Path[i]), Path[i + 1] * S, ColAt(Path[i + 1]));
+		}
+		FlushTris(T);
+	}
+
+	// 函数：ChamferStroke —— 切角矩形描边（沿轮廓闭合折线逐段画线；上/左用 ColTop、下/右用 ColBot 近似玻璃高光）──
+	void ChamferStroke(float x, float y, float w, float h, float Cut, int32 Corner, float Thick, const FLinearColor& ColTop, const FLinearColor& ColBot) const
+	{
+		if (w <= 0.f || h <= 0.f || Thick <= 0.f) return;
+		TArray<FVector2D> Path;
+		ChamferPath(x, y, w, h, Cut, Corner, Path);
+		const int32 N = Path.Num();
+		for (int32 i = 0; i < N; ++i)
+		{
+			const FVector2D& A = Path[i];
+			const FVector2D& B = Path[(i + 1) % N];
+			const bool bLower = A.Y > y + h * 0.5f && B.Y > y + h * 0.5f;
+			Line(A.X, A.Y, B.X, B.Y, bLower ? ColBot : ColTop, Thick);
+		}
+	}
+
+	// 函数：Parallelogram —— 平行四边形色块（顶边右移 Skew；斜切强调块/标签底/进度条头）：(x+Sk,y) (x+w+Sk,y) (x+w,y+h) (x,y+h) ──
+	void Parallelogram(float x, float y, float w, float h, float Skew, const FLinearColor& C) const
+	{
+		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
+		TArray<FVector2D> Pts;
+		Pts.Add(FVector2D(x + Skew, y)); Pts.Add(FVector2D(x + w + Skew, y));
+		Pts.Add(FVector2D(x + w, y + h)); Pts.Add(FVector2D(x, y + h));
+		Poly(Pts, C);
+	}
+
+	// 函数：SkewTag —— P59 Forza 风格斜切标签：斜切纯色块 + 居中反白/深墨文字，返回标签总宽 ──
+	float SkewTag(float x, float y, const FString& Str, float Px, int32 Weight, const FLinearColor& Fill, const FLinearColor& TextCol, float PadX = 14.f, float H = 28.f) const
+	{
+		const float TW = TextW(Str, Px, Weight) + PadX * 2.f;
+		const float Sk = H * 0.36f;
+		Parallelogram(x, y, TW, H, Sk, Fill);
+		Text(Str, x + Sk * 0.5f + TW * 0.5f, y + (H - Px * 1.05f) * 0.5f + Px * 0.02f, Px, TextCol, Weight, 1, 0.f, 0.f);
+		return TW + Sk;
+	}
+
 	// ================= P15: rounded "glass" primitives (batched triangle strips, no assets) =================
 	// 函数：AddTri / FlushTris —— 把带逐顶点颜色的三角形追加进批次数组；FlushTris 用白纹理把整批三角带一次绘制并清空（半透明混合）──
 	void AddTri(TArray<FCanvasUVTri>& T, const FVector2D& A, const FLinearColor& CA, const FVector2D& B, const FLinearColor& CB, const FVector2D& C, const FLinearColor& CC) const
@@ -367,121 +450,73 @@ struct FFuelHudPainter
 		}
 	}
 
-	// Filled rounded rectangle: vertical (default) or horizontal two-colour gradient, fanned from the centre.
-	// 函数：RoundFill —— 圆角矩形填充：从中心做扇形三角化，顶点按竖直（默认）或水平方向在 C0→C1 间渐变，一次提交 ──
+	// P59: everything is hard-edged now -- RoundFill is kept as an alias for a sharp two-colour gradient rectangle
+	// (R is ignored) so the dozens of legacy call sites turn into flat Forza tiles without touching each one.
+	// 函数：RoundFill —— P59：圆角已全面废弃，此函数退化为直角矩形渐变填充（忽略 R；C0→C1 竖向或横向渐变），旧调用点自动变成硬边色块 ──
 	void RoundFill(float x, float y, float w, float h, float R, const FLinearColor& C0, const FLinearColor& C1, bool bVertical = true) const
 	{
-		if (w <= 0.f || h <= 0.f) return;
-		TArray<FVector2D> Path;
-		RoundPath(x, y, w, h, R, Path);
-		auto ColAt = [&](const FVector2D& Q) -> FLinearColor
-		{
-			const float Tt = FMath::Clamp((float)(bVertical ? ((Q.Y - y) / h) : ((Q.X - x) / w)), 0.f, 1.f);
-			return LerpC(C0, C1, Tt);
-		};
-		TArray<FCanvasUVTri> T;
-		T.Reserve(Path.Num());
-		const FVector2D Ctr((x + w * 0.5f) * S, (y + h * 0.5f) * S);
-		const FLinearColor Cc = LerpC(C0, C1, 0.5f);
-		const int32 N = Path.Num();
-		for (int32 i = 0; i < N; ++i)
-		{
-			const FVector2D& Pa = Path[i];
-			const FVector2D& Pb = Path[(i + 1) % N];
-			AddTri(T, Ctr, Cc, Pa * S, ColAt(Pa), Pb * S, ColAt(Pb));
-		}
-		FlushTris(T);
+		(void)R;
+		ChamferFill(x, y, w, h, 0.f, 0, C0, C1, bVertical);
 	}
 
-	// Rounded outline stroke; top/bottom colours let a rim brighten towards the top ("glass sheen").
-	// 函数：RoundStroke —— 圆角矩形描边：沿路径法线内外偏移 Thick/2 生成带状三角，颜色由顶 ColTop 渐变到底 ColBot（玻璃质感的顶部高光）──
+	// P59: sharp rectangular outline; ColTop on the upper half, ColBot on the lower half.
+	// 函数：RoundStroke —— P59：退化为直角矩形描边（忽略 R）：上边/竖边用 ColTop，下边用 ColBot ──
 	void RoundStroke(float x, float y, float w, float h, float R, float Thick, const FLinearColor& ColTop, const FLinearColor& ColBot) const
 	{
+		(void)R;
 		if (w <= 0.f || h <= 0.f || Thick <= 0.f) return;
-		TArray<FVector2D> Path;
-		RoundPath(x, y, w, h, R, Path);
-		const int32 N = Path.Num();
-		auto ColAt = [&](const FVector2D& Q) -> FLinearColor
-		{
-			const float Tt = FMath::Clamp((float)((Q.Y - y) / h), 0.f, 1.f);
-			return LerpC(ColTop, ColBot, Tt);
-		};
-		TArray<FCanvasUVTri> T;
-		T.Reserve(N * 2);
-		const float Ht = Thick * 0.5f;
-		FVector2D PrevI(0.f, 0.f), PrevO(0.f, 0.f);
-		FLinearColor PrevC = ColTop;
-		for (int32 i = 0; i <= N; ++i)
-		{
-			const FVector2D Pp = Path[i % N];
-			FVector2D Tan = Path[(i + 1) % N] - Path[(i + N - 1) % N];
-			if (!Tan.Normalize()) Tan = FVector2D(1.f, 0.f);
-			const FVector2D Nrm(Tan.Y, -Tan.X);
-			const FVector2D Pi = Pp - Nrm * Ht, Po = Pp + Nrm * Ht;
-			const FLinearColor Cc = ColAt(Pp);
-			if (i > 0)
-			{
-				AddTri(T, PrevO * S, PrevC, PrevI * S, PrevC, Pi * S, Cc);
-				AddTri(T, PrevO * S, PrevC, Pi * S, Cc, Po * S, Cc);
-			}
-			PrevI = Pi; PrevO = Po; PrevC = Cc;
-		}
-		FlushTris(T);
+		Line(x, y, x + w, y, ColTop, Thick);
+		Line(x, y, x, y + h, ColTop, Thick);
+		Line(x + w, y, x + w, y + h, ColBot, Thick);
+		Line(x, y + h, x + w, y + h, ColBot, Thick);
 	}
 
-	// Soft drop shadow built from a few expanding rounded strokes.
-	// 函数：SoftShadow —— 用 4 层逐层扩张且更淡的圆角描边模拟柔和投影（Spread 为扩散范围，Alpha 为总强度）──
+	// P59: soft drop shadows are gone (flat hard-edge language) -- kept as a no-op so old call sites compile unchanged.
+	// 函数：SoftShadow —— P59：Forza 扁平硬边语言不再使用柔和投影，保留为空实现（旧调用点无需改动）──
 	void SoftShadow(float x, float y, float w, float h, float R, float Spread = 16.f, float Alpha = 0.40f) const
 	{
-		for (int32 k = 0; k < 4; ++k)
-		{
-			const float E = Spread * (float)(k + 1) / 4.f;
-			const float A = Alpha * (0.30f - 0.065f * k);
-			RoundStroke(x - E, y - E + E * 0.35f, w + E * 2.f, h + E * 2.f, R + E, FMath::Max(2.f, E * 0.62f), FLinearColor(0.f, 0.f, 0.f, A), FLinearColor(0.f, 0.f, 0.f, A));
-		}
+		(void)x; (void)y; (void)w; (void)h; (void)R; (void)Spread; (void)Alpha;
 	}
 
-	// The HUD's standard glass card: drop shadow + deep ink gradient + hairline rim (brighter on top) + optional accent notch.
+	// P59 Forza HUD plate: hard chamfered top-right corner, flat deep-ink gradient, hairline top/left edge (no glow,
+	// no shadow, no rounding) + optional solid full-height accent stripe on the left.
 	// ----------------------------------------------------------------------------
-	// 函数：GlassCard —— HUD 标准“玻璃卡片”：柔和投影 + 深墨色竖向渐变 + 顶部更亮的细发丝描边 + 可选左侧彩色强调条(Accent)；
-	//   A 为整体透明度，Shadow 为投影强度倍率。所有 HUD 卡片（天气、房间信息、提示条等）都基于它。
+	// 函数：GlassCard —— P59 Forza 风格 HUD 面板（替换旧玻璃卡）：右上 45° 切角硬边 + 深墨竖向渐变（顶部微亮）+ 顶部/左侧发丝高光 +
+	//   底边暗线 + 可选左侧整高纯色强调条(Accent)；R 仅用于推导切角大小（约 0.8R，夹在 10..22），Shadow 参数保留但不画投影。
 	// ----------------------------------------------------------------------------
 	void GlassCard(float x, float y, float w, float h, float R, float A = 1.f, const FLinearColor& Accent = FLinearColor::Transparent, float Shadow = 1.f) const
 	{
+		(void)Shadow;
 		if (w <= 0.f || h <= 0.f || A <= 0.001f) return;
-		SoftShadow(x, y, w, h, R, 16.f, 0.46f * Shadow * A);
-		RoundFill(x, y, w, h, R, FLinearColor(0.090f, 0.110f, 0.152f, 0.74f * A), FLinearColor(0.012f, 0.016f, 0.026f, 0.88f * A), true);
-		RoundStroke(x + 0.5f, y + 0.5f, w - 1.f, h - 1.f, R, 1.3f, WithA(HC::Paper, 0.30f * A), WithA(HC::Paper, 0.08f * A));
+		const float Cut = FMath::Clamp(R * 0.8f, 10.f, 22.f);
+		ChamferFill(x, y, w, h, Cut, 0, FLinearColor(0.086f, 0.098f, 0.122f, 0.80f * A), FLinearColor(0.016f, 0.020f, 0.030f, 0.90f * A), true);
+		// hairlines: bright top & left, faint right, dark bottom
+		Tile(x, y, w - Cut, 1.f, WithA(HC::Paper, 0.20f * A));
+		Tile(x, y, 1.f, h, WithA(HC::Paper, 0.13f * A));
+		Tile(x + w - 1.f, y + Cut, 1.f, h - Cut, WithA(HC::Paper, 0.08f * A));
+		Tile(x, y + h - 1.f, w, 1.f, FLinearColor(0.f, 0.f, 0.f, 0.45f * A));
+		// chamfer bevel: a short accent slash riding the cut corner
+		Line(x + w - Cut, y, x + w, y + Cut, WithA(Accent.A > 0.01f ? Accent : HC::Paper, 0.55f * A), 1.6f);
 		if (Accent.A > 0.01f)
 		{
-			RoundFill(x + 0.8f, y + 18.f, 4.f, h - 36.f, 2.f, WithA(Accent, 0.98f * A), WithA(Accent, 0.50f * A), true);
+			Tile(x, y, 5.f, h, WithA(Accent, 0.97f * A));
 		}
 	}
 
-	// Capsule progress bar: recessed rounded track + two-colour gradient fill + glossy top line + glowing head.
+	// P59 Forza flat progress bar: square track + solid gradient fill + bright 2px leading edge (no pills, no gloss).
 	// ----------------------------------------------------------------------------
-	// 函数：CapsuleBar —— 胶囊形进度条：凹陷的圆角轨道 + 两色渐变填充（长度 = clamp(Frac)*w）+ 顶部高光线 + 发光头部圆点。
-	// ----------------------------------------------------------------------------
+	// 函数：CapsuleBar —— P59 扁平进度条（替换旧胶囊条）：直角暗轨道 + 直角两色渐变填充（长度 = clamp(Frac)*w）+ 填充头部 2px 高亮竖线 ──
 	void CapsuleBar(float x, float y, float w, float h, float Frac, const FLinearColor& C0, const FLinearColor& C1, float TrackA = 1.f) const
 	{
 		if (w <= 0.f || h <= 0.f) return;
-		const float R = h * 0.5f;
-		RoundFill(x, y, w, h, R, FLinearColor(0.06f, 0.075f, 0.10f, 0.90f * TrackA), FLinearColor(0.015f, 0.02f, 0.03f, 0.92f * TrackA), true);
-		RoundStroke(x, y, w, h, R, 1.f, WithA(HC::Paper, 0.16f * TrackA), WithA(HC::Paper, 0.05f * TrackA));
+		Tile(x, y, w, h, FLinearColor(1.f, 1.f, 1.f, 0.13f * TrackA));
+		Tile(x, y + h - 1.f, w, 1.f, FLinearColor(0.f, 0.f, 0.f, 0.35f * TrackA));
 		const float Fw = FMath::Clamp(Frac, 0.f, 1.f) * w;
-		if (Fw > 1.f)
+		if (Fw > 0.5f)
 		{
-			RoundFill(x, y, Fw, h, FMath::Min(R, Fw * 0.5f), C0, C1, false);
-			if (Fw > h * 1.6f && h >= 7.f)
-			{
-				RoundFill(x + R, y + 1.3f, Fw - R * 2.f, FMath::Max(1.4f, h * 0.26f), FMath::Max(0.7f, h * 0.13f), FLinearColor(1.f, 1.f, 1.f, 0.30f), FLinearColor(1.f, 1.f, 1.f, 0.06f), false);
-			}
-			if (Fw >= h * 1.6f)
-			{
-				const float Hx = x + Fw - R, Hy = y + R;
-				Disc(Hx, Hy, R * 2.3f, WithA(C1, 0.16f), 18);
-				Disc(Hx, Hy, R * 1.25f, WithA(FLinearColor::White, 0.34f), 14);
-			}
+			Tile(x, y, Fw, h, C0);
+			Tile(x + Fw - FMath::Min(Fw, 3.f), y, FMath::Min(Fw, 3.f), h, WithA(C1, 0.95f));
+			if (Fw > 6.f) Tile(x, y, Fw - 3.f, 1.f, WithA(FLinearColor::White, 0.22f));
 		}
 	}
 
@@ -626,12 +661,15 @@ inline void WrapText(const FFuelHudPainter& P, const FString& Str, float MaxW, f
 	PushLine();
 }
 
-// 函数：KeyCap —— 绘制一个按键提示胶囊（最小宽 30、等宽字体标签、上亮下暗渐变+细描边），返回下一个提示的起始 x 坐标 ──
+// 函数：KeyCap —— P59 Forza 风格按键帽：直角深色小方块（顶部纸白发丝边、底部 2px 亮度边、左右细边）+ 等宽字体标签，返回下一个提示的起始 x 坐标 ──
 inline float KeyCap(const FFuelHudPainter& P, float x, float y, const FString& Label)
 {
 	const float W = FMath::Max(30.f, P.TextW(Label, 12, 6) + 20.f);
-	P.RoundFill(x, y, W, 26.f, 8.f, FLinearColor(0.24f, 0.27f, 0.33f, 0.95f), FLinearColor(0.075f, 0.09f, 0.125f, 0.96f), true);
-	P.RoundStroke(x, y, W, 26.f, 8.f, 1.2f, WithA(HC::Paper, 0.42f), WithA(HC::Paper, 0.14f));
+	P.Tile(x, y, W, 26.f, FLinearColor(0.022f, 0.026f, 0.036f, 0.80f));
+	P.Tile(x, y, W, 1.4f, WithA(HC::Paper, 0.36f));
+	P.Tile(x, y + 24.4f, W, 1.6f, WithA(HC::Paper, 0.62f));
+	P.Tile(x, y, 1.2f, 26.f, WithA(HC::Paper, 0.22f));
+	P.Tile(x + W - 1.2f, y, 1.2f, 26.f, WithA(HC::Paper, 0.22f));
 	P.Text(Label, x + W * 0.5f, y + 6.f, 12.f, HC::Paper, 6, 1, 0.f);
 	return x + W + 8.f;
 }
@@ -658,8 +696,9 @@ inline float LegendWidth(const FFuelHudPainter& P, const TArray<FLegendEntry>& I
 // ----------------------------------------------------------------------------
 inline void DrawWeatherIcon(const FFuelHudPainter& P, float cx, float cy, EFuelWeather Wx, const FLinearColor& Accent)
 {
-	P.Disc(cx, cy, 22.f, WithA(Accent, 0.16f), 28);
-	P.Ring(cx, cy, 22.f, WithA(Accent, 0.60f), 1.4f, 28);
+	// P59: 斜切方形色块取代旧圆形色片（Forza 硬边语言），顶部加一条强调色亮边
+	P.ChamferFill(cx - 23.f, cy - 21.f, 46.f, 42.f, 13.f, 0, WithA(Accent, 0.26f), WithA(Accent, 0.10f), true);
+	P.Line(cx - 23.f, cy - 21.f, cx + 23.f - 13.f, cy - 21.f, WithA(Accent, 0.85f), 1.8f);
 	const FLinearColor PaperCol = WithA(HC::Paper, 0.94f);
 	switch (Wx)
 	{
@@ -717,43 +756,49 @@ inline void DrawWeatherIcon(const FFuelHudPainter& P, float cx, float cy, EFuelW
 	}
 }
 
-// 函数：DrawBrand —— 左上角品牌角标：橙色竖条 + "FUEL: AFTERBURN" 标题 + 副标题 ──
+// 函数：DrawBrand —— P59 左上角品牌角标：双橙色斜杠 + "FUEL" 窄黑体白字 + 橙色 "// AFTERBURN" + 副标题等宽小字 ──
 inline void DrawBrand(const FFuelHudPainter& P)
 {
-	P.Tile(94.f, 52.f, 4.f, 30.f, HC::Orange);
-	P.Text(TEXT("FUEL: AFTERBURN"), 110.f, 50.f, 22.f, HC::Paper, 3);
-	P.Text(FFuelLoc::T(TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER")), 110.f, 80.f, 12.f, HC::Dim, 6);
+	P.Parallelogram(92.f, 48.f, 5.f, 34.f, 7.f, HC::Orange);
+	P.Parallelogram(102.f, 48.f, 5.f, 34.f, 7.f, HC::Orange);
+	P.Text(TEXT("FUEL"), 124.f, 45.f, 25.f, HC::Paper, 5, 0, 1.5f, 0.5f);
+	const float FW = P.TextW(TEXT("FUEL"), 25.f, 5);
+	P.Text(TEXT("// AFTERBURN"), 124.f + FW + 10.f, 45.f, 25.f, HC::Orange, 5, 0, 1.5f, 0.5f);
+	P.Text(FFuelLoc::T(TEXT("ORIGINAL TRIBUTE  //  UE 5.9 + BLENDER")), 125.f, 78.f, 11.f, WithA(HC::Paper, 0.50f), 6);
 }
 
-// 函数：DrawProfile —— 右上角玩家档案：积分数（FormatInt 千分位）与已获奖牌数 / 总奖牌数（3×赛事数）──
+// 函数：DrawProfile —— 右上角玩家档案：积分数（FormatInt 千分位，窄黑体大字）与橙色斜切标记 + 已获奖牌数 / 总奖牌数 ──
 inline void DrawProfile(const FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (!GM || !GM->Save) return;
 	int32 Medals = 0;
 	for (int32 M : GM->Save->Medals) if (M > 0) ++Medals;
 	const float RX = P.DW - 96.f;
-	P.Text(FFuelLoc::T(TEXT("CREDITS")), RX, 50.f, 12.f, HC::Dim, 6, 2);
-	P.Text(FormatInt(GM->Save->Credits), RX, 66.f, 26.f, HC::Paper, 4, 2);
-	P.Text(FFuelLoc::Tf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), RX, 100.f, 12.f, HC::Orange, 6, 2);
+	P.Text(Tracked(FFuelLoc::T(TEXT("CREDITS"))), RX, 46.f, 9.5f, WithA(HC::Paper, 0.50f), 6, 2);
+	P.Text(FormatInt(GM->Save->Credits), RX, 58.f, 30.f, HC::Paper, 5, 2, 1.5f, 0.5f);
+	const float MW = P.TextW(FFuelLoc::Tf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), 11.5f, 6);
+	P.Parallelogram(RX - MW - 20.f, 104.f, 7.f, 9.f, 3.f, HC::Orange);
+	P.Text(FFuelLoc::Tf(TEXT("MEDALS %d / %d"), Medals, 3 * FFuelEvents::Count()), RX, 102.f, 11.5f, HC::Orange, 6, 2);
 }
 
-// 函数：DrawWeatherChip —— 实时天气卡片：玻璃卡底 + 天气图标 + "WEATHER // LIVE" 小标题 + 当前时间 + 天气名 + 左下抓地力进度条
-//   与右下百分比（GRIP N%，取 GM->World->GetWeatherGrip()，夹到 0..1）+ 可选卡片下方附注──
+// 函数：DrawWeatherChip —— P59 实时天气卡片：切角深墨平板 + 斜切天气图标 + "WEATHER // LIVE" 小标题 + 当前时间 + 窄体天气名 +
+//   左下抓地力扁平进度条与右下百分比（取 GM->World->GetWeatherGrip()，夹到 0..1）+ 可选卡片下方附注──
 inline void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float W, float H, const FLinearColor& Accent, const FString& Note = FString())
 {
 	if (!GM || !GM->World) return;
 	const EFuelWeather Wx = GM->World->GetWeather();
 	P.GlassCard(X, Y, W, H, 18.f, 1.f, FLinearColor::Transparent, 0.8f);
-	DrawWeatherIcon(P, X + 42.f, Y + H * 0.5f, Wx, Accent);
-	P.Text(Tracked(FFuelLoc::T(TEXT("WEATHER  //  LIVE"))), X + 76.f, Y + 10.f, 10.5f, WithA(HC::Paper, 0.52f), 6, 0, 1.f, 0.45f);
-	P.Text(GM->World->GetTimeString(), X + W - 18.f, Y + 11.f, 12.f, WithA(HC::Paper, 0.58f), 6, 2, 1.f, 0.45f);
-	P.Text(FFuelText::WeatherName(Wx), X + 76.f, Y + 25.f, 23.f, HC::Paper, 4, 0, 1.5f, 0.5f);
+	P.Tile(X, Y, 4.f, H, Accent);
+	DrawWeatherIcon(P, X + 44.f, Y + H * 0.5f, Wx, Accent);
+	P.Text(Tracked(FFuelLoc::T(TEXT("WEATHER  //  LIVE"))), X + 80.f, Y + 9.f, 9.5f, WithA(HC::Paper, 0.48f), 6, 0, 1.f, 0.45f);
+	P.Text(GM->World->GetTimeString(), X + W - 18.f, Y + 9.f, 11.5f, WithA(HC::Paper, 0.62f), 6, 2, 1.f, 0.45f);
+	P.Text(FFuelText::WeatherName(Wx), X + 79.f, Y + 23.f, 25.f, HC::Paper, 5, 0, 1.5f, 0.5f);
 	const float Grip = FMath::Clamp(GM->World ? GM->World->GetWeatherGrip() : 1.f, 0.f, 1.f);
 	const int32 GripPct = FMath::RoundToInt(Grip * 100.f);
-	P.Text(FFuelLoc::Tf(TEXT("GRIP %d%%"), GripPct), X + W - 18.f, Y + H - 34.f, 13.f, Accent, 6, 2, 1.f, 0.4f);
-	const float BarW = W - 76.f - 112.f;
-	if (BarW > 30.f) P.CapsuleBar(X + 76.f, Y + H - 24.f, BarW, 6.f, Grip, WithA(Accent, 0.70f), Accent);
-	if (!Note.IsEmpty()) P.Text(Note, X + 20.f, Y + H + 8.f, 12.f, HC::Dim, 6);
+	P.Text(FFuelLoc::Tf(TEXT("GRIP %d%%"), GripPct), X + W - 18.f, Y + H - 32.f, 12.5f, Accent, 6, 2, 1.f, 0.4f);
+	const float BarW = W - 80.f - 108.f;
+	if (BarW > 30.f) P.CapsuleBar(X + 80.f, Y + H - 24.f, BarW, 6.f, Grip, WithA(Accent, 0.55f), Accent);
+	if (!Note.IsEmpty()) P.Text(Note, X + 4.f, Y + H + 8.f, 12.f, WithA(HC::Paper, 0.70f), 6);
 }
 
 // ----------------------------------------------------------------------------

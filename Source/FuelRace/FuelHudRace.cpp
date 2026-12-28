@@ -148,11 +148,13 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 	AFuelVehicle* Pl = GM->Player;
 	if (!Pl || !GM->World) return;
 	const FLinearColor RouteAccent = FFuelEvents::Get(GM->SelectedEvent).Accent;
-	P.GlassCard(X, Y, Size, Size, 24.f, 1.f, FLinearColor::Transparent, 0.9f);
+	// P59：切角硬边深墨平板 + 左侧整高赛事强调色条；内部细框改为直角发丝框
+	P.GlassCard(X, Y, Size, Size, 24.f, 1.f, RouteAccent, 0.9f);
 	const float Inset = 22.f;
 	const float MX = X + Inset, MY = Y + Inset, MW = Size - Inset * 2.f, MH = Size - Inset * 2.f;
 	// inner hairline + dot grid
-	P.RoundStroke(X + 7.f, Y + 7.f, Size - 14.f, Size - 14.f, 18.f, 1.f, WithA(HC::Paper, 0.08f), WithA(HC::Paper, 0.03f));
+	P.Tile(X + 10.f, Y + 8.f, Size - 18.f, 1.f, WithA(HC::Paper, 0.08f));
+	P.Tile(X + 10.f, Y + Size - 9.f, Size - 18.f, 1.f, WithA(HC::Paper, 0.05f));
 	for (int32 gy = 1; gy <= 5; ++gy)
 	{
 		for (int32 gx = 1; gx <= 5; ++gx)
@@ -345,7 +347,21 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 //      右 = 下一次路面变化倒计时 "180 米  >>  盐壳"（≤120m 变金色脉冲；无变化不显示）；
 //   7) 底部（细分割线下方）："接着" + 最多 3 个后续路书项胶囊（弯道项：强度色圆点 + "右3  180 米"）。
 // ----------------------------------------------------------------------------
-void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float TopY)
+// ----------------------------------------------------------------------------
+// 函数：DrawCopilotPanel —— P44/P45 领航系统（Co-driver / Pace Notes）路书牌（P59 Forza 风格重绘：宽 420×136，位于右侧信息柱 X0/Y0）：
+//   1) 先用玩家位置推进 FFuelCopilotState（FFuelCopilot::Update），再按进度查询路书（FFuelCopilot::Query）；
+//      仅在倒计时/比赛/自由驾驶流程工作；未定位或横向偏离路线 >90m（自由驾驶离开赛道）时隐藏；
+//   2) 外框：右上切角硬边深墨平板 + 左侧整高强度色条（弯道取强度色 青/金/橙/红，直道为青色）；
+//   3) 标题行：左 "领航员 // 路书"、右 路线进度 "x.x / y.y km"；
+//   4) 左侧转向箭头图标：弯道按方向镜像、扫掠角随强度 1..6 从 42° 增至 168°、颜色按强度，距弯越近背后脉冲光晕越亮；
+//   5) 中部：弯道 = 窄体大字方向+强度（"左 4"/"LEFT 4"）+ 特征行（短弯/长弯 · 收紧/放开 + 地形特征 坡顶/跳坡/…，
+//      皆无时显示总转角）；直道项 = "直道" + "直道分段 xxx 米"（+ 地形特征）；无路书 = "直道" + "全油门直道"；
+//   6) 右侧：距目标点剩余距离（弯道=弯入口，直道=直道终点；≥100m 取整到 5m，弯中或 <10m 改为斜切实心 "进弯/NOW"，
+//      ≤40m 数字染强度色）；无路书后显示 "终点" + 剩余米数；
+//   7) P45/P59 路面条（Y0+86，高 20 扁平暗带）：左 = 路面色斜块 + "路面  沙地 · 松软"；右 = 下一次路面变化倒计时（≤120m 金橙脉冲）；
+//   8) 底部："接着" + 最多 3 个后续路书项（斜切强度色条 + "右3  180 米"，取消旧胶囊）。
+// ----------------------------------------------------------------------------
+void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float X0, float Y0)
 {
 	AFuelVehicle* Pl = GM ? GM->Player : nullptr;
 	if (!Pl || !GM->World) return;
@@ -364,8 +380,7 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 	const bool bStraightNow = bHasNote && Nt->bStraight;
 	const float Now = (float)FPlatformTime::Seconds();
 
-	// P45：地形/环境特征后缀（按优先级最多取 MaxN 个：跳坡 > 坡顶 > 凹谷 > 颠簸 > 陡上坡 > 陡下坡 > 预留项），
-	//      词条来自 FFuelCopilot::FlagLocKey（预留特征位同样可显示）
+	// P45：地形/环境特征后缀（按优先级最多取 MaxN 个：跳坡 > 坡顶 > 凹谷 > 颠簸 > 陡上坡 > 陡下坡 > 预留项）
 	auto FlagsSuffix = [](uint32 Flags, int32 MaxN) -> FString
 	{
 		FString Out;
@@ -384,34 +399,33 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 	const int32 Dir = bHasCorner ? (Nt->AngleDeg > 0.f ? 1 : -1) : 0;
 	const float SweepDeg = bHasCorner ? (16.f + 26.f * (float)Nt->Severity) : 0.f; // 1→42° … 6→172°（内部夹到 168°）
 
-	// ── 卡片外框（左侧强调条：弯道为强度色，直道为青色）──
-	const float W = 464.f, H = 136.f;
-	const float X0 = P.DW * 0.5f - W * 0.5f, Y0 = TopY;
-	P.GlassCard(X0, Y0, W, H, 20.f, 1.f, SevCol, 0.9f);
+	// ── P59 外框：切角硬边深墨平板 + 左侧整高强度色条 ──
+	const float W = 420.f, H = 136.f;
+	P.GlassCard(X0, Y0, W, H, 22.f, 1.f, SevCol, 0.9f);
 
 	// ── 标题行：CO-DRIVER // PACE NOTES（左） + 路线进度 km（右）──
-	P.Text(Tracked(FFuelLoc::T(TEXT("CO-DRIVER // PACE NOTES"))), X0 + 24.f, Y0 + 10.f, 9.5f, WithA(HC::Paper, 0.50f), 6, 0, 0.f);
-	P.Text(FString::Printf(TEXT("%.1f / %.1f km"), GM->Copilot.ProgressM * 0.001f, Rt->LengthM * 0.001f), X0 + W - 24.f, Y0 + 10.f, 9.5f, WithA(HC::Paper, 0.42f), 6, 2, 0.f);
+	P.Text(Tracked(FFuelLoc::T(TEXT("CO-DRIVER // PACE NOTES"))), X0 + 20.f, Y0 + 9.f, 9.5f, WithA(HC::Paper, 0.50f), 6, 0, 0.f);
+	P.Text(FString::Printf(TEXT("%.1f / %.1f km"), GM->Copilot.ProgressM * 0.001f, Rt->LengthM * 0.001f), X0 + W - 20.f, Y0 + 9.f, 9.5f, WithA(HC::Paper, 0.46f), 6, 2, 0.f);
 
 	// ── 左侧转向箭头图标：接近弯道时背后出现强度色光晕 ──
-	const float IcX = X0 + 64.f;
-	const float IcBase = Y0 + 80.f;
+	const float IcX = X0 + 62.f;
+	const float IcBase = Y0 + 86.f;
 	const float Near = bHasCorner ? FMath::Clamp(1.f - Q.CurDistM / 140.f, 0.f, 1.f) : 0.f;
 	if (bHasCorner && Near > 0.05f)
 	{
-		P.Glow(IcX + Dir * 12.f, Y0 + 54.f, 30.f + 10.f * Near, SevCol, 0.10f + 0.22f * Near);
+		P.Glow(IcX + Dir * 12.f, Y0 + 58.f, 28.f + 10.f * Near, SevCol, 0.10f + 0.22f * Near);
 	}
-	DrawPaceTurnArrow(P, IcX, IcBase, 21.f, Dir, SweepDeg, SevCol, 5.0f);
+	DrawPaceTurnArrow(P, IcX, IcBase, 20.f, Dir, SweepDeg, SevCol, 5.0f);
 
 	// 竖分隔线（图标列 | 文字列）
-	P.Tile(X0 + 122.f, Y0 + 28.f, 1.f, 46.f, WithA(HC::Paper, 0.12f));
+	P.Tile(X0 + 118.f, Y0 + 30.f, 1.f, 48.f, WithA(HC::Paper, 0.12f));
 
 	// ── 中部：方向 + 强度 / 特征行（几何修饰 + P45 地形特征）──
-	const float TX = X0 + 140.f;
+	const float TX = X0 + 134.f;
 	if (bHasCorner)
 	{
 		const FString Main = FFuelLoc::Tf(Nt->AngleDeg > 0.f ? TEXT("RIGHT %d") : TEXT("LEFT %d"), Nt->Severity);
-		P.Text(Main, TX, Y0 + 25.f, 31.f, HC::Paper, 4, 0, 2.f, 0.55f);
+		P.Text(Main, TX, Y0 + 24.f, 34.f, HC::Paper, 5, 0, 2.f, 0.55f);
 		// 特征行：短/长弯 + 收紧/放开 + 地形特征（坡顶/跳坡/凹谷/颠簸/陡坡，最多 2 个）；皆无时显示总转角
 		TArray<FString> Mods;
 		if (Nt->bShort) Mods.Add(FFuelLoc::T(TEXT("SHORT")));
@@ -429,72 +443,70 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 			Sub = FFuelLoc::Tf(TEXT("%d° TURN"), FMath::Max(1, FMath::RoundToInt(FMath::Abs(Nt->AngleDeg))));
 		}
 		Sub += FlagsSuffix(Nt->Flags, 2);
-		P.Text(Sub, TX, Y0 + 63.f, 12.f, WithA(SevCol, 0.92f), 6, 0, 1.f, 0.45f);
+		P.Text(Sub, TX, Y0 + 64.f, 12.f, WithA(SevCol, 0.95f), 6, 0, 1.f, 0.45f);
 	}
 	else
 	{
 		// 直道项或无路书：直行大字 + 副标题（直道项显示该分段长度 + 地形特征；无路书时为全油门直道）
-		P.Text(FFuelLoc::T(TEXT("STRAIGHT")), TX, Y0 + 25.f, 31.f, HC::Paper, 4, 0, 2.f, 0.55f);
+		P.Text(FFuelLoc::T(TEXT("STRAIGHT")), TX, Y0 + 24.f, 34.f, HC::Paper, 5, 0, 2.f, 0.55f);
 		FString Sub = bStraightNow
 			? FFuelLoc::Tf(TEXT("STRAIGHT SPLIT  %d m"), FMath::Max(1, FMath::RoundToInt(Nt->LengthM)))
 			: FFuelLoc::T(TEXT("OPEN ROAD  //  FLAT OUT"));
 		if (bStraightNow) Sub += FlagsSuffix(Nt->Flags, 1);
-		P.Text(Sub, TX, Y0 + 63.f, 12.f, WithA(HC::Cyan, 0.88f), 6, 0, 1.f, 0.45f);
+		P.Text(Sub, TX, Y0 + 64.f, 12.f, WithA(HC::Cyan, 0.90f), 6, 0, 1.f, 0.45f);
 	}
 
 	// ── 右侧：距目标点距离 / 脉冲 "进弯" / 终点剩余 ──
-	const float RX = X0 + W - 24.f;
+	const float RX = X0 + W - 20.f;
 	if (bHasCorner || bStraightNow)
 	{
 		if (bHasCorner && (Q.bInCorner || Q.CurDistM < 10.f))
 		{
 			const float Pulse = 0.72f + 0.28f * FMath::Abs(FMath::Sin(Now * 9.f));
-			P.Text(FFuelLoc::T(TEXT("NOW")), RX, Y0 + 28.f, 34.f, WithA(SevCol, Pulse), 4, 2, 2.f, 0.55f);
+			P.SkewTag(RX - 84.f, Y0 + 24.f, FFuelLoc::T(TEXT("NOW")), 24.f, 5, WithA(SevCol, Pulse), HC::Ink, 12.f, 38.f);
 		}
 		else
 		{
 			const int32 Rounded = (Q.CurDistM >= 100.f) ? (FMath::RoundToInt(Q.CurDistM / 5.f) * 5) : FMath::RoundToInt(Q.CurDistM);
 			const FString NumStr = FString::FromInt(FMath::Max(1, Rounded));
 			const FString UnitStr = TEXT(" m");
-			const float WNum = P.TextW(NumStr, 40.f, 4);
-			const float WUnit = P.TextW(UnitStr, 16.f, 6);
+			const float WNum = P.TextW(NumStr, 44.f, 5);
+			const float WUnit = P.TextW(UnitStr, 15.f, 6);
 			const bool bHot = Q.CurDistM <= 40.f;
 			const float NX = RX - WNum - WUnit - 2.f;
-			P.Text(NumStr, NX, Y0 + 22.f, 40.f, bHot ? SevCol : HC::Paper, 4, 0, 2.f, 0.55f);
-			P.Text(UnitStr, NX + WNum + 2.f, Y0 + 48.f, 16.f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.45f);
+			P.Text(NumStr, NX, Y0 + 20.f, 44.f, bHot ? SevCol : HC::Paper, 5, 0, 2.f, 0.55f);
+			P.Text(UnitStr, NX + WNum + 2.f, Y0 + 50.f, 15.f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.45f);
 		}
 	}
 	else if (Q.bRouteDone)
 	{
 		const float Rem = FMath::Max(0.f, Rt->LengthM - GM->Copilot.ProgressM);
-		P.Text(FFuelLoc::T(TEXT("FINISH")), RX, Y0 + 30.f, 20.f, WithA(HC::Paper, 0.86f), 4, 2, 1.5f, 0.5f);
+		P.Text(FFuelLoc::T(TEXT("FINISH")), RX, Y0 + 28.f, 22.f, WithA(HC::Paper, 0.88f), 5, 2, 1.5f, 0.5f);
 		P.Text(FFuelLoc::Tf(TEXT("%d m"), FMath::RoundToInt(Rem)), RX, Y0 + 56.f, 15.f, WithA(HC::Cyan, 0.92f), 6, 2, 1.f, 0.45f);
 	}
 
-	// ── P45 路面条：当前位置路面（色点 + 名称 + 松软） | 右侧：下一次路面变化倒计时（近 120m 变金色脉冲）──
+	// ── P45/P59 路面条（扁平直角暗带，取消旧胶囊）：当前位置路面（色块 + 名称 + 松软） | 右侧：下一次路面变化倒计时 ──
 	{
-		const float SY = Y0 + 83.f;
-		const float SW = W - 40.f;
-		P.RoundFill(X0 + 20.f, SY, SW, 20.f, 10.f, WithA(HC::Paper, 0.075f), WithA(HC::Paper, 0.03f), true);
+		const float SY = Y0 + 86.f;
+		P.Tile(X0 + 14.f, SY, W - 32.f, 20.f, WithA(HC::Paper, 0.07f));
 		const FLinearColor SurfCol = CopilotSurfaceColor(Q.Surface);
-		P.Disc(X0 + 34.f, SY + 10.f, 3.4f, SurfCol, 12);
+		P.Parallelogram(X0 + 22.f, SY + 3.f, 5.f, 14.f, 3.f, SurfCol);
 		FString SurfStr = FFuelLoc::T(TEXT("SURFACE")) + TEXT("  ") + FFuelLoc::T(FFuelCopilot::SurfaceLocKey(Q.Surface));
 		if (Q.bSurfaceLoose) SurfStr += TEXT("  ·  ") + FFuelLoc::T(TEXT("FLAG LOOSE"));
-		P.Text(SurfStr, X0 + 42.f, SY + 4.f, 11.5f, WithA(HC::Paper, 0.90f), 5, 0, 1.f, 0.4f);
+		P.Text(SurfStr, X0 + 38.f, SY + 4.f, 11.5f, WithA(HC::Paper, 0.90f), 5, 0, 1.f, 0.4f);
 		if (Q.NextSurfaceDistM >= 0.f && Q.NextSurface != (uint8)EFuelPaceSurface::Unknown)
 		{
 			const FLinearColor ChgCol = CopilotSurfaceColor(Q.NextSurface);
 			const FString ChgStr = FFuelLoc::Tf(TEXT("%d m  >>  %s"), FMath::RoundToInt(Q.NextSurfaceDistM), *FFuelLoc::T(FFuelCopilot::SurfaceLocKey(Q.NextSurface)));
 			const bool bNear = Q.NextSurfaceDistM <= 120.f;
 			const float Blink = bNear ? (0.72f + 0.28f * FMath::Abs(FMath::Sin(Now * 8.f))) : 1.f;
-			P.Text(ChgStr, X0 + W - 28.f, SY + 4.f, 11.f, WithA(LerpC(ChgCol, HC::Orange, bNear ? 0.45f : 0.f), 0.90f * Blink), 6, 2, 1.f, 0.4f);
+			P.Text(ChgStr, X0 + W - 22.f, SY + 4.f, 11.f, WithA(LerpC(ChgCol, HC::Orange, bNear ? 0.45f : 0.f), 0.92f * Blink), 6, 2, 1.f, 0.4f);
 		}
 	}
 
-	// ── 底部：细分割线 + "接着" + 最多 3 个后续路书项胶囊（后续项均为弯道；直道分支保留以兼容旧数据）──
-	P.Tile(X0 + 20.f, Y0 + 108.f, W - 40.f, 1.f, WithA(HC::Paper, 0.10f));
-	P.Text(Tracked(FFuelLoc::T(TEXT("THEN"))), X0 + 24.f, Y0 + 115.f, 9.5f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
-	float ChipX = X0 + 76.f;
+	// ── 底部："接着" + 最多 3 个后续路书项（斜切强度色条 + 文字，取消旧胶囊）──
+	P.Text(Tracked(FFuelLoc::T(TEXT("THEN"))), X0 + 18.f, Y0 + 114.f, 9.5f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
+	float ChipX = X0 + 74.f;
 	for (int32 k = 0; k < Q.Count && k < 3; ++k)
 	{
 		if (!Rt->Notes.IsValidIndex(Q.UpIndex[k])) continue;
@@ -513,12 +525,11 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 				: FFuelLoc::Tf(TEXT("L%d  %d m"), Un.Severity, FMath::RoundToInt(Q.UpDistM[k]));
 			Cc = CopilotSevColor(Un.Severity);
 		}
-		const float TW = P.TextW(Str, 12.5f, 5) + 27.f;
-		P.RoundFill(ChipX, Y0 + 111.f, TW, 16.f, 8.f, WithA(Cc, 0.22f), WithA(Cc, 0.10f), true);
-		P.Disc(ChipX + 10.f, Y0 + 119.f, 3.0f, Cc, 12);
-		P.Text(Str, ChipX + 17.f, Y0 + 111.5f, 12.5f, WithA(HC::Paper, 0.86f), 5, 0, 1.f, 0.4f);
-		ChipX += TW + 8.f;
-		if (ChipX > X0 + W - 30.f) break;
+		const float TW = P.TextW(Str, 12.5f, 5) + 26.f;
+		if (ChipX + TW > X0 + W - 12.f) break;
+		P.Parallelogram(ChipX, Y0 + 111.f, 5.f, 16.f, 3.f, Cc);
+		P.Text(Str, ChipX + 12.f, Y0 + 113.f, 12.5f, WithA(HC::Paper, 0.88f), 5, 0, 1.f, 0.4f);
+		ChipX += TW + 6.f;
 	}
 }
 
@@ -529,6 +540,13 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 //   渐变数值弧+发光头、0..300 刻度线与每 60 的数字、指针与轴心、大号数字速度与 KM/H、档位数字/倒车 R 与转速条、氮气胶囊条、
 //   可选车损条、氮气加速标签。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawSpeedo —— P59 Forza Horizon 风格速度仪表簇（取代旧圆形表盘，右下角 424×(246 或 292 含车损)）：
+//   Kmh 夹到 0..330，Frac=Kmh/300；加速时强调色青色、超速(Frac>0.86)红色、其余品牌橙；氮气加速时顶边青色高亮。
+//   布局（自上而下）：斜切实心档位块（反白档位/倒车 R）+ 地面材质斜块与文字 + FPS 读数 + 水平转速条（每 1/8 刻度）；
+//   发丝分隔线；超大窄体车速数字（右对齐）+ 左侧 KM/H；0..300 水平速度刻度轨（每 20 刻度、每 60 标数字、86%+ 红色危险区）；
+//   底部 NITRO 扁平条（<25% 变红）与可选 DAMAGE 车损条（>60% 变红）。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -536,125 +554,91 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 	const bool bShowFps = GM->Save && GM->Save->ShowFPS;
 	const float Dmg = Pl->GetDamage();
 	const bool bDmg = Dmg > 0.01f;
-	const float CW = 372.f;
-	const float CH = bDmg ? 414.f : 378.f;
+	const float CW = 424.f;
+	const float CH = bDmg ? 292.f : 246.f;
 	const float X = P.DW - 36.f - CW;
 	const float Y = P.DH - 22.f - CH;
-	const float CX = X + CW * 0.5f;
-	const float CY = Y + 184.f;
-	const float R = 112.f;
-	// ── 速度映射与强调色：Kmh 夹 0..330，Frac = Kmh/300 对应 270° 表盘；加速=青、超速(>86%)=红、常规=橙 ──
+	// ── 速度映射与强调色：Kmh 夹 0..330，Frac = Kmh/300；加速=青、超速(>86%)=红、常规=橙 ──
 	const float Kmh = FMath::Clamp(FMath::Abs(Pl->GetSpeedKmh()), 0.f, 330.f);
 	const float Frac = FMath::Clamp(Kmh / 300.f, 0.f, 1.f);
-	const float A0 = FMath::DegreesToRadians(135.f);
-	const float Sweep = FMath::DegreesToRadians(270.f);
-	auto Ang = [&](float F) { return A0 + Sweep * F; };
 	const bool bBoost = Pl->IsBoostingNow();
 	const bool bHot = Frac > 0.86f;
 	const FLinearColor Acc = bBoost ? HC::Cyan : (bHot ? HC::Red : HC::Orange);
 
-	if (bBoost) P.Glow(CX, CY + 4.f, R + 86.f, HC::Cyan, 0.24f);
-	P.GlassCard(X, Y, CW, CH, 26.f, 1.f, FLinearColor::Transparent, 1.0f);
-	if (bBoost) P.RoundStroke(X + 1.6f, Y + 1.6f, CW - 3.2f, CH - 3.2f, 25.f, 2.2f, WithA(HC::Cyan, 0.85f), WithA(HC::Cyan, 0.18f));
+	P.GlassCard(X, Y, CW, CH, 26.f, 1.f, bBoost ? HC::Cyan : FLinearColor::Transparent, 1.f);
+	if (bBoost) P.Tile(X, Y, CW - 21.f, 3.f, WithA(HC::Cyan, 0.95f));
 
-	// --- top row: surface chip (left) + optional FPS readout (right) ---
-	{
-		// ── 顶部一行：左侧地面材质胶囊（SurfaceName + 圆点）；若存档开启 ShowFPS，右侧显示平滑后的 FPS 与帧耗时毫秒 ──
-		const float SurfW = P.TextW(Pl->SurfaceName, 12.f, 6) + 32.f;
-		P.RoundFill(X + 20.f, Y + 16.f, SurfW, 24.f, 12.f, WithA(Acc, 0.26f), WithA(Acc, 0.08f), true);
-		P.RoundStroke(X + 20.f, Y + 16.f, SurfW, 24.f, 12.f, 1.f, WithA(Acc, 0.62f), WithA(Acc, 0.28f));
-		P.Disc(X + 33.f, Y + 28.f, 3.2f, Acc, 12);
-		P.Text(Pl->SurfaceName, X + 42.f, Y + 21.f, 12.f, HC::Paper, 6, 0, 0.f);
-		if (bShowFps)
-		{
-			P.Text(FString::Printf(TEXT("%.0f FPS  %.1f MS"), SmoothedFPS, SmoothedFrameMs), X + CW - 20.f, Y + 22.f, 11.f, WithA(HC::Paper, 0.55f), 6, 2, 0.f);
-		}
-	}
+	const float InX = X + 20.f, InW = CW - 40.f;
 
-	// --- gauge backdrop + arcs ---
-	// ── 表盘弧线：墨色底盘 + 外圈细线；半径 R、厚 11 的 270° 暗色轨道（两端圆帽）；外缘 86%..100% 红色危险区弧；按 Frac 画渐变数值弧与发光头 ──
-	P.Disc(CX, CY, R + 17.f, WithA(HC::Ink, 0.50f), 72);
-	P.ArcBand(CX, CY, R + 17.f, 1.4f, 0.f, PI * 2.f, WithA(HC::Paper, 0.10f), WithA(HC::Paper, 0.10f), 72);
-	P.ArcBand(CX, CY, R, 11.f, Ang(0.f), Ang(1.f), FLinearColor(0.22f, 0.25f, 0.30f, 0.55f), FLinearColor(0.10f, 0.12f, 0.155f, 0.55f), 72, true, true);
-	// hot zone mark on the outer rim
-	P.ArcBand(CX, CY, R + 12.f, 3.f, Ang(0.86f), Ang(1.f), WithA(HC::Red, 0.88f), WithA(HC::Red, 0.88f), 18);
-	// value arc
-	if (Frac > 0.004f)
+	// --- top strip: slanted solid gear block + rpm rail + surface / fps readout ---
 	{
-		const int32 SegN = FMath::Clamp(FMath::CeilToInt(Frac * 72.f) + 2, 4, 74);
-		P.ArcBand(CX, CY, R, 11.f, Ang(0.f), Ang(Frac), WithA(LerpC(Acc, HC::Ink, 0.45f), 0.90f), Acc, SegN, true, true);
-		const float Ah = Ang(Frac);
-		const float Hx = CX + FMath::Cos(Ah) * R, Hy = CY + FMath::Sin(Ah) * R;
-		P.Glow(Hx, Hy, 14.f, Acc, 0.75f);
-		P.Disc(Hx, Hy, 4.6f, HC::Paper, 18);
-	}
-	// ticks + numerals (P23: 0..300 km/h dial)
-	// ── P23：0..300 km/h 刻度（每 10 一格，每 20 主刻度更长更亮，每 60 标数字）──
-	for (int32 V = 0; V <= 300; V += 10)
-	{
-		const float F = V / 300.f;
-		const float A = Ang(F);
-		const bool bMajor = (V % 20 == 0);
-		const float R1 = R - (bMajor ? 13.f : 7.f), R2 = R - (bMajor ? 22.f : 15.f);
-		P.Line(CX + FMath::Cos(A) * R1, CY + FMath::Sin(A) * R1, CX + FMath::Cos(A) * R2, CY + FMath::Sin(A) * R2, WithA(HC::Paper, bMajor ? 0.72f : 0.26f), bMajor ? 2.f : 1.2f);
-		if (V % 60 == 0)
-		{
-			const float RL = R - 36.f;
-			P.Text(FString::Printf(TEXT("%d"), V), CX + FMath::Cos(A) * RL, CY + FMath::Sin(A) * RL - 7.f, 12.f, WithA(HC::Paper, 0.55f), 6, 1, 0.f);
-		}
-	}
-	// needle (under the digits) + hub
-	{
-		const float AN = Ang(Frac);
-		P.Line(CX - FMath::Cos(AN) * 10.f, CY - FMath::Sin(AN) * 10.f, CX + FMath::Cos(AN) * (R - 26.f), CY + FMath::Sin(AN) * (R - 26.f), WithA(HC::Paper, 0.90f), 2.4f);
-		P.Disc(CX, CY, 8.6f, HC::Paper, 24);
-		P.Disc(CX, CY, 4.2f, HC::Ink, 20);
-	}
-	// digital speed + unit
-	P.Text(FString::Printf(TEXT("%.0f"), Kmh), CX, CY - 64.f, 60.f, HC::Paper, 4, 1, 2.f, 0.55f);
-	P.Text(FFuelLoc::T(TEXT("KM/H")), CX, CY + 22.f, 12.f, WithA(HC::Paper, 0.58f), 6, 1, 0.f);
-
-	// --- P23: gear indicator + in-gear rpm bar (right of the needle rest position, inside the dial's bottom gap) ---
-	{
-		// ── P23：档位显示（倒车速度<-0.8 时显示青色 R）与当前档位转速比例条（>86% 变红）──
+		// 斜切档位块：实心强调色平行四边形 + 反白大号档位（倒车 R 用青色）
 		const int32 G = FMath::Clamp(Pl->GetGear(), 1, 6);
 		const bool bRev = Pl->GetForwardSpeed() < -0.8f;
 		const FString GearTxt = bRev ? FString(TEXT("R")) : FString::Printf(TEXT("%d"), G);
-		const float GY = CY + 42.f;
-		P.Text(Tracked(FFuelLoc::T(TEXT("GEAR"))), CX - 30.f, GY + 5.f, 9.f, WithA(HC::Paper, 0.55f), 6, 0, 2);
-		P.Text(GearTxt, CX + 2.f, GY - 2.f, 24.f, bRev ? HC::Cyan : HC::Paper, 4, 0, 1.f, 0.4f);
+		const float Sk = 12.f;
+		P.Parallelogram(X + 20.f, Y + 16.f, 46.f, 40.f, Sk, bRev ? HC::Cyan : Acc);
+		P.Text(GearTxt, X + 20.f + 23.f + Sk * 0.5f, Y + 19.f, 33.f, HC::Ink, 5, 1, 0.f);
+
 		const float RR = FMath::Clamp(Pl->GetGearRatio(), 0.f, 1.f);
-		P.Tile(CX - 30.f, GY + 25.f, 46.f, 5.f, WithA(HC::Paper, 0.16f));
-		P.Tile(CX - 30.f, GY + 25.f, 46.f * RR, 5.f, RR > 0.86f ? HC::Red : HC::Orange);
+		const float RX0 = InX + 86.f, RW = CW - 20.f - RX0, RY = Y + 36.f, RH = 8.f;
+		P.Parallelogram(RX0, Y + 17.f, 5.f, 13.f, 3.f, Acc);
+		P.Text(Pl->SurfaceName, RX0 + 12.f, Y + 16.f, 11.5f, WithA(HC::Paper, 0.82f), 6, 0, 1.f, 0.4f);
+		if (bShowFps)
+		{
+			P.Text(FString::Printf(TEXT("%.0f FPS  %.1f MS"), SmoothedFPS, SmoothedFrameMs), X + CW - 20.f, Y + 16.f, 11.f, WithA(HC::Paper, 0.52f), 6, 2, 0.f);
+		}
+		P.Tile(RX0, RY, RW, RH, FLinearColor(1.f, 1.f, 1.f, 0.13f));
+		P.Tile(RX0 + RW * 0.86f, RY, RW * 0.14f, RH, WithA(HC::Red, 0.50f));
+		if (RR > 0.005f) P.Tile(RX0, RY, RW * RR, RH, RR > 0.86f ? HC::Red : Acc);
+		for (int32 k = 1; k < 8; ++k) P.Tile(RX0 + RW * (float)k / 8.f - 1.f, RY + RH, 2.f, 4.f, WithA(HC::Paper, 0.30f));
 	}
+	P.Tile(InX, Y + 64.f, InW, 1.f, WithA(HC::Paper, 0.10f));
 
-	// --- nitro ---
-	// ── 底部胶囊条：氮气 NITRO（百分比，>25% 青色否则红色，低于 25% 读数变红）；若车辆受损>1% 追加 DAMAGE 车损条（>60% 变红）──
-	const float BarX = X + 24.f, BarW = CW - 48.f;
-	const float NY = Y + 322.f;
-	const float BF = FMath::Clamp(Pl->GetBoostFraction(), 0.f, 1.f);
-	P.Text(Tracked(FFuelLoc::T(TEXT("NITRO"))), BarX, NY, 10.5f, WithA(HC::Paper, 0.62f), 6, 0, 0.f);
-	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(BF * 100.f)), BarX + BarW, NY - 3.f, 15.f, BF > 0.25f ? HC::Paper : HC::Red, 4, 2, 1.f, 0.4f);
+	// --- giant condensed speed number + unit ---
 	{
-		const FLinearColor NC0 = BF > 0.25f ? FLinearColor(0.10f, 0.42f, 0.60f, 1.f) : FLinearColor(0.45f, 0.08f, 0.05f, 1.f);
-		const FLinearColor NC1 = BF > 0.25f ? HC::Cyan : HC::Red;
-		P.CapsuleBar(BarX, NY + 20.f, BarW, 10.f, BF, NC0, NC1);
+		const FString SpeedStr = FString::Printf(TEXT("%.0f"), Kmh);
+		const float NumPx = 118.f;
+		const float NumW = P.TextW(SpeedStr, NumPx, 5);
+		const float NumX = X + CW - 18.f;
+		P.Text(SpeedStr, NumX, Y + 56.f, NumPx, HC::Paper, 5, 2, 2.5f, 0.5f);
+		P.Text(Tracked(FFuelLoc::T(TEXT("KM/H"))), NumX - NumW - 12.f, Y + 140.f, 17.f, WithA(HC::Paper, 0.56f), 6, 2, 1.f, 0.45f);
 	}
 
-	// --- damage ---
+	// --- flat speed rail 0..300 with ticks & numerals ---
+	{
+		const float RY = Y + 180.f, RX0 = InX, RW = InW, RH = 6.f;
+		P.Tile(RX0, RY, RW, RH, FLinearColor(1.f, 1.f, 1.f, 0.13f));
+		P.Tile(RX0 + RW * 0.86f, RY, RW * 0.14f, RH, WithA(HC::Red, 0.28f));
+		if (Frac > 0.004f) P.Tile(RX0, RY, RW * Frac, RH, LerpC(Acc, HC::Paper, 0.10f));
+		for (int32 V = 0; V <= 300; V += 20)
+		{
+			const float Tx = RX0 + RW * ((float)V / 300.f);
+			const bool bMajor = (V % 60 == 0);
+			P.Tile(FMath::Clamp(Tx - 1.f, RX0, RX0 + RW - 2.f), RY + RH, 2.f, bMajor ? 8.f : 4.f, WithA(HC::Paper, bMajor ? 0.62f : 0.26f));
+			if (bMajor)
+			{
+				const int32 Al = (V == 300) ? 2 : (V == 0 ? 0 : 1);
+				P.Text(FString::Printf(TEXT("%d"), V), Tx, RY + 13.f, 9.5f, WithA(HC::Paper, 0.50f), 6, Al, 0.f);
+			}
+		}
+	}
+
+	// --- nitro (+ optional damage) flat bars ---
+	const float BF = FMath::Clamp(Pl->GetBoostFraction(), 0.f, 1.f);
+	{
+		const float NY = Y + 206.f;
+		P.Text(Tracked(FFuelLoc::T(TEXT("NITRO"))), InX, NY, 9.5f, WithA(HC::Paper, 0.58f), 6, 0, 0.f);
+		P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(BF * 100.f)), X + CW - 20.f, NY - 3.f, 14.f, BF > 0.25f ? HC::Paper : HC::Red, 5, 2, 1.f, 0.4f);
+		const FLinearColor NC0 = BF > 0.25f ? FLinearColor(0.08f, 0.36f, 0.55f, 1.f) : FLinearColor(0.42f, 0.07f, 0.05f, 1.f);
+		const FLinearColor NC1 = BF > 0.25f ? HC::Cyan : HC::Red;
+		P.CapsuleBar(InX, NY + 15.f, InW, 7.f, BF, NC0, NC1);
+	}
 	if (bDmg)
 	{
-		const float DY = NY + 44.f;
-		P.Text(Tracked(FFuelLoc::Tf(TEXT("DAMAGE %d%%"), FMath::RoundToInt(Dmg * 100.f))), BarX, DY, 10.5f, Dmg > 0.6f ? HC::Red : WithA(HC::Paper, 0.62f), 6, 0, 0.f);
-		P.CapsuleBar(BarX, DY + 20.f, BarW, 8.f, FMath::Clamp(Dmg, 0.f, 1.f), Dmg > 0.6f ? FLinearColor(0.55f, 0.10f, 0.06f, 1.f) : FLinearColor(0.55f, 0.22f, 0.05f, 1.f), Dmg > 0.6f ? HC::Red : HC::Orange);
-	}
-
-	// --- boost tag ---
-	if (bBoost)
-	{
-		const float TW = 96.f;
-		P.RoundFill(CX - TW * 0.5f, Y + 52.f, TW, 22.f, 11.f, WithA(HC::Cyan, 0.92f), WithA(HC::Cyan, 0.62f));
-		P.Text(FFuelLoc::T(TEXT("NITRO")), CX, Y + 56.f, 11.f, HC::Ink, 4, 1, 0.f);
+		const float DY = Y + 250.f;
+		P.Text(Tracked(FFuelLoc::Tf(TEXT("DAMAGE %d%%"), FMath::RoundToInt(Dmg * 100.f))), InX, DY, 9.5f, Dmg > 0.6f ? HC::Red : WithA(HC::Paper, 0.58f), 6, 0, 0.f);
+		P.CapsuleBar(InX, DY + 15.f, InW, 7.f, FMath::Clamp(Dmg, 0.f, 1.f), Dmg > 0.6f ? FLinearColor(0.50f, 0.08f, 0.05f, 1.f) : FLinearColor(0.50f, 0.20f, 0.04f, 1.f), Dmg > 0.6f ? HC::Red : HC::Orange);
 	}
 }
 
@@ -663,60 +647,56 @@ void AFuelPlayerController::DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM)
 //   弹出缩放(Pop=1+0.10*CellFrac)；内容：柔影+墨色玻璃圆盘、环形轨道、扫掠弧与光晕、GET READY 胶囊（两侧菱形）、巨大数字 1..3、
 //   赛事名与副标题（开放=赛段数+AI 数；闭环=圈数+AI 数，区分中英文）。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawCountdown —— P59 Forza 风格开赛倒计时：横贯全屏的暗色速度带（上下渐隐）+ 左侧实心强调色斜切速度块（双斜条）+
+//   超大白字数字（窄体，按秒内小数 Pop 放大）+ 顶部 "GET READY" 斜杠标题 + 底部 420 宽扁平倒计时进度轨（10 等分刻度）+
+//   赛事名（窄体大字）与副标题名牌条。Frac = CountdownTime/3.9。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
-	const float CX = P.DW * 0.5f, CY = P.DH * 0.47f;
+	const float CX = P.DW * 0.5f, CY = P.DH * 0.46f;
 	const float Frac = FMath::Clamp(GM->CountdownTime / 3.9f, 0.f, 1.f);
 	const float CellFrac = FMath::Clamp(GM->CountdownTime - FMath::FloorToFloat(GM->CountdownTime), 0.f, 1.f);
 	const int32 Digit = FMath::Clamp(GM->CountdownInt, 1, 3);
 	const FLinearColor Accent = Def.Accent;
 
-	// glass disc + recessed ring track
-	// ── 倒计时玻璃圆盘：柔和投影 + 墨色圆底 + 半径 172 的环形轨道；起点在正上方(-90°)，随 Frac 顺时针扫掠 ──
-	P.SoftShadow(CX - 172.f, CY - 172.f, 344.f, 344.f, 172.f, 28.f, 0.55f);
-	P.Disc(CX, CY, 172.f, WithA(HC::Ink, 0.58f), 72);
-	P.ArcBand(CX, CY, 172.f, 9.f, 0.f, PI * 2.f, WithA(HC::Paper, 0.11f), WithA(HC::Paper, 0.11f), 72);
-	// accent sweep, rounded head + glow
-	const float StartA = -PI * 0.5f;
-	if (Frac > 0.002f)
-	{
-		P.ArcBand(CX, CY, 172.f, 9.f, StartA, StartA + Frac * PI * 2.f, WithA(Accent, 0.38f), Accent, 72, true, false);
-		const float Ah = StartA + Frac * PI * 2.f;
-		P.Glow(CX + FMath::Cos(Ah) * 172.f, CY + FMath::Sin(Ah) * 172.f, 24.f, Accent, 0.75f);
-	}
-	P.ArcBand(CX, CY, 172.f, 1.4f, 0.f, PI * 2.f, WithA(HC::Paper, 0.22f), WithA(HC::Paper, 0.08f), 72);
-	P.Ring(CX, CY, 150.f, WithA(HC::Paper, 0.09f), 1.4f, 72);
+	// ── 全屏暗带：中段最深、上下渐隐，保证亮沙背景上数字与标题清晰 ──
+	P.GradVertical(0.f, CY - 200.f, P.DW, 200.f, FLinearColor(0.006f, 0.008f, 0.014f, 1.f), 0.0f, 0.74f, 14);
+	P.GradVertical(0.f, CY, P.DW, 200.f, FLinearColor(0.006f, 0.008f, 0.014f, 1.f), 0.74f, 0.0f, 14);
 
-	// "GET READY" pill
+	const float Pop = 1.f + 0.08f * CellFrac;
+	// 背后的斜切速度条（实心强调色主块 + 同色系细条 + 纸白细线）
+	P.Parallelogram(CX - 250.f * Pop, CY - 152.f, 150.f, 304.f, 56.f, WithA(Accent, 0.94f));
+	P.Parallelogram(CX - 250.f * Pop + 180.f, CY - 152.f, 18.f, 304.f, 56.f, WithA(Accent, 0.55f));
+	P.Parallelogram(CX + 86.f, CY - 152.f, 10.f, 304.f, 56.f, WithA(HC::Paper, 0.22f));
+	P.Text(FString::Printf(TEXT("%d"), Digit), CX + 16.f, CY - 120.f * Pop, 204.f * Pop, HC::Paper, 5, 1, 4.f, 0.55f);
+
+	// "GET READY" 标题行（两侧斜杠块）
 	{
-		// ── "GET READY" 深色玻璃胶囊（强调色描边+左右菱形点缀），在亮沙背景上也能清晰可读 ──
 		const FString Ready = Tracked(FFuelLoc::T(TEXT("GET READY")));
-		const float RW = P.TextW(Ready, 12.f, 6) + 46.f;
-		// dark glass pill with an accent rim so it reads on bright dunes
-		P.SoftShadow(CX - RW * 0.5f, CY - 252.f, RW, 32.f, 16.f, 10.f, 0.45f);
-		P.RoundFill(CX - RW * 0.5f, CY - 253.f, RW, 32.f, 16.f, FLinearColor(0.085f, 0.10f, 0.14f, 0.86f), FLinearColor(0.015f, 0.02f, 0.03f, 0.92f), true);
-		P.RoundStroke(CX - RW * 0.5f, CY - 253.f, RW, 32.f, 16.f, 1.4f, WithA(Accent, 0.90f), WithA(Accent, 0.35f));
-		P.Diamond(CX - RW * 0.5f + 18.f, CY - 237.f, 3.6f, Accent);
-		P.Diamond(CX + RW * 0.5f - 18.f, CY - 237.f, 3.6f, Accent);
-		P.Text(Ready, CX, CY - 245.f, 12.f, HC::Paper, 6, 1, 1.f, 0.5f);
+		const float RW = P.TextW(Ready, 15.f, 6);
+		P.Parallelogram(CX - RW * 0.5f - 36.f, CY - 222.f, 18.f, 8.f, 5.f, Accent);
+		P.Text(Ready, CX, CY - 226.f, 15.f, HC::Paper, 6, 1, 1.5f, 0.5f);
+		P.Parallelogram(CX + RW * 0.5f + 20.f, CY - 222.f, 18.f, 8.f, 5.f, Accent);
 	}
 
-	// digit with pop
-	// ── 倒计时大号数字（每秒内逐渐放大弹出）+ 赛事名 + 深色细条副标题 ──
-	const float Pop = 1.f + 0.10f * CellFrac;
-	P.Glow(CX, CY, 128.f * Pop, Accent, 0.28f);
-	P.Text(FString::Printf(TEXT("%d"), Digit), CX, CY - 108.f * Pop, 186.f * Pop, HC::Paper, 4, 1, 4.f, 0.55f);
-	P.Text(FFuelLoc::T(Def.Name), CX, CY + 204.f, 34.f, HC::Paper, 4, 1, 2.5f, 0.80f);
+	// 倒计时进度轨：扁平条 + 10 等分刻度
+	const float BarW = 420.f, BX = CX - BarW * 0.5f, BY = CY + 164.f;
+	P.CapsuleBar(BX, BY, BarW, 6.f, Frac, WithA(Accent, 0.55f), Accent);
+	for (int32 k = 1; k < 10; ++k) P.Tile(BX + BarW * (float)k / 10.f - 1.f, BY + 6.f, 2.f, 6.f, WithA(HC::Paper, 0.30f));
+
+	// 赛事名 + 副标题名牌条（斜切暗条 + 左侧强调色块）
+	P.Text(FFuelLoc::T(Def.Name), CX, CY + 190.f, 38.f, HC::Paper, 5, 1, 2.5f, 0.80f);
 	FString SubLine;
 	if (Def.bOpen) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d STAGES  //  %d AI RIVALS"), *FFuelLoc::T(Def.Subtitle), Def.GateControls.Num(), 3);
 	else if (FFuelLoc::IsZh()) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d 圈  //  %d 名 AI 对手"), *FFuelLoc::T(Def.Subtitle), Def.Laps, 3);
 	else SubLine = FString::Printf(TEXT("%s  //  %d LAPS  //  %d AI RIVALS"), *Def.Subtitle, Def.Laps, 3);
-	// dark hairline + paper-white text so the sub-line survives on bright sand
 	{
-		const float SW = P.TextW(SubLine, 15.f, 6) + 44.f;
-		P.RoundFill(CX - SW * 0.5f, CY + 247.f, SW, 30.f, 15.f, FLinearColor(0.06f, 0.075f, 0.10f, 0.62f), FLinearColor(0.015f, 0.02f, 0.03f, 0.70f), true);
-		P.Text(SubLine, CX, CY + 253.f, 15.f, HC::Paper, 6, 1, 1.5f, 0.7f);
+		const float SW = P.TextW(SubLine, 14.f, 6) + 52.f;
+		P.ChamferFill(CX - SW * 0.5f, CY + 244.f, SW, 30.f, 10.f, 0, FLinearColor(0.040f, 0.048f, 0.064f, 0.82f), FLinearColor(0.014f, 0.018f, 0.026f, 0.88f), true);
+		P.Tile(CX - SW * 0.5f, CY + 244.f, 4.f, 30.f, Accent);
+		P.Text(SubLine, CX + 2.f, CY + 250.f, 14.f, WithA(HC::Paper, 0.90f), 6, 1, 1.5f, 0.6f);
 	}
 }
 
@@ -724,32 +704,34 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 // 函数：DrawBanner —— 顶部中央横幅：BannerTime/BannerDuration 计算渐显渐隐透明度 A（首尾各约 0.2s 过渡），卡片宽取标题/副标题最大宽+150
 //   且至少 520，位于屏幕中央 y=130 处并随 A 轻微上滑；玻璃卡 + 强调色顶部细线、两侧竖条、左右菱形 + 标题(提亮强调色)与副标题(纸白)。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawBanner —— P59 Forza 风格顶部中央横幅：BannerTime/BannerDuration 计算渐显渐隐透明度 A（首尾各约 0.2s 过渡），
+//   宽取标题/副标题最大宽+190 且至少 560，位于中上 y=108（领航牌已移至右侧，不再重叠）并随 A 轻微下滑；
+//   斜切平行四边形深墨板（顶边右倾 22）+ 左侧两条实心强调色斜杠 + 顶部强调细线 + 窄体白字标题 + 等宽副标题。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	if (GM->BannerTime <= 0.f || GM->BannerDuration <= 0.f) return;
 	const float T = GM->BannerDuration - GM->BannerTime;
 	const float A = FMath::Clamp(FMath::Min(T * 5.f, GM->BannerTime * 5.f), 0.f, 1.f);
 	if (A <= 0.01f) return;
-	const float TW = P.TextW(GM->BannerTitle, 36.f, 4);
-	const float SW = GM->BannerSub.IsEmpty() ? 0.f : P.TextW(GM->BannerSub, 15.f, 1);
-	const float W = FMath::Max(520.f, FMath::Max(TW, SW) + 150.f);
-	const float H = GM->BannerSub.IsEmpty() ? 82.f : 114.f;
+	const float TW = P.TextW(GM->BannerTitle, 36.f, 5);
+	const float SW = GM->BannerSub.IsEmpty() ? 0.f : P.TextW(GM->BannerSub, 14.f, 6);
+	const float W = FMath::Max(560.f, FMath::Max(TW, SW) + 190.f);
+	const float H = GM->BannerSub.IsEmpty() ? 76.f : 104.f;
 	const float X = P.DW * 0.5f - W * 0.5f;
-	const float Y = 130.f + (1.f - A) * 14.f;
+	const float Y = 108.f + (1.f - A) * 14.f;
 	const FLinearColor BC = GM->BannerColor;
+	const float Sk = 22.f;
 
-	P.GlassCard(X, Y, W, H, 20.f, A, FLinearColor::Transparent, 1.1f);
-	// accent top hairline + side notches
-	P.RoundFill(X + 26.f, Y + 0.8f, W - 52.f, 3.f, 1.5f, WithA(BC, 0.25f * A), WithA(BC, 0.98f * A), false);
-	P.RoundFill(X + 1.2f, Y + 20.f, 4.f, H - 40.f, 2.f, WithA(BC, 0.98f * A), WithA(BC, 0.45f * A), true);
-	P.RoundFill(X + W - 5.2f, Y + 20.f, 4.f, H - 40.f, 2.f, WithA(BC, 0.98f * A), WithA(BC, 0.45f * A), true);
-	P.Diamond(X + 38.f, Y + H * 0.5f, 5.5f, WithA(BC, A));
-	P.Diamond(X + W - 38.f, Y + H * 0.5f, 5.5f, WithA(BC, A));
-	const FLinearColor TitleCol = LerpC(BC, FLinearColor::White, 0.62f);
-	P.Text(GM->BannerTitle, P.DW * 0.5f, Y + (GM->BannerSub.IsEmpty() ? 21.f : 16.f), 36.f, WithA(TitleCol, A), 4, 1, 2.f, 0.5f);
+	P.Parallelogram(X, Y, W, H, Sk, FLinearColor(0.022f, 0.028f, 0.040f, 0.88f * A));
+	P.Parallelogram(X + 12.f, Y, 10.f, H, Sk, WithA(BC, 0.95f * A));
+	P.Parallelogram(X + 28.f, Y, 4.f, H, Sk, WithA(BC, 0.55f * A));
+	P.Tile(X + Sk + 46.f, Y, W - 92.f, 2.f, WithA(BC, 0.95f * A));
+	P.Text(GM->BannerTitle, P.DW * 0.5f + 18.f, Y + (GM->BannerSub.IsEmpty() ? 17.f : 13.f), 36.f, WithA(HC::Paper, A), 5, 1, 2.f, 0.5f);
 	if (!GM->BannerSub.IsEmpty())
 	{
-		P.Text(GM->BannerSub, P.DW * 0.5f, Y + 72.f, 15.f, WithA(HC::Paper, 0.88f * A), 1, 1, 1.f, 0.4f);
+		P.Text(GM->BannerSub, P.DW * 0.5f + 18.f, Y + 64.f, 14.f, WithA(LerpC(BC, HC::Paper, 0.35f), 0.92f * A), 6, 1, 1.f, 0.4f);
 	}
 }
 
@@ -761,6 +743,17 @@ void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
 //   4) 中上计时卡：ELAPSED、当前用时大字、BEST 与 GOLD 目标、底部强调色短线；
 //   5) 右上天气卡 DrawWeatherChip；左下小地图；右下速度表；底部按键图例（手柄/键鼠两套）；
 //   6) 逆行警示：WrongWayTime>0.35s 时中央红色闪烁警示卡（三角感叹号 + WRONG WAY + 复位按键提示）。
+// ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawRaceHud —— P59 Forza Horizon 风格比赛 HUD 总装：
+//   1) 检查点闪光（CheckpointFlash>0.01 且比赛中）：屏幕四边强调色渐变边缘发光；
+//   2) 顶部赛段进度轨：扁平直角轨道 + 强调色填充 + 起点/终点斜切方块与中途细刻度（已通过节点叠强调色菱形）；
+//   3) 左上赛事瓦片：左侧实心强调色平行四边形名次块（P# 窄体大白字 + /4 + POSITION）+ 右侧切角深墨板（EVENT 行 / 赛段或圈数窄体大字 /
+//      检查点与路面行）；下方 AIRBORNE/DRIFTING 斜切实心标签；
+//   4) 中上计时瓦片：切角深墨板 + 底部整宽强调色实心条 + ELAPSED + 窄体计时 + BEST/GOLD 小字；
+//   5) 右侧信息柱：右上天气卡（304×86）+ 其下领航路书牌（420×136 @ DW-36-420,130）——不再与横幅重叠；
+//   6) 左下小地图、右下 Forza 速度仪表簇、底部按键图例（手柄/键鼠两套）；
+//   7) 逆行警示：WrongWayTime>0.35s 时中上 y=132 红色闪烁斜切警示条（左红感叹号块 + WRONG WAY + 复位键提示）。
 // ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 {
@@ -783,30 +776,36 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.GradHorizontal(P.DW - 64.f, 0.f, 64.f, P.DH, WithA(Accent, 0.55f * FA), false);
 	}
 
-	// ---- top progress rail: capsule track + diamond stage markers ----
+	// ---- top progress rail: flat track + accent fill + tick markers ----
 	{
-		// ── 顶部进度轨：胶囊条填充 RaceSeq/Stages，叠加 0..Stages 的菱形节点（已通过的节点更大且为强调色）──
+		// ── P59 顶部赛段进度轨：扁平直角轨道 + 强调色填充 + 刻度节点（起终点为斜切方块，已通过节点叠强调色菱形）──
 		const int32 Stages = FMath::Max(1, Def.GateControls.Num());
 		const float RFrac = bCountdown ? 0.f : FMath::Clamp((float)Pl->RaceSeq / (float)Stages, 0.f, 1.f);
-		const float RY = 15.f, RX0 = 44.f, RX1 = P.DW - 44.f;
-		P.CapsuleBar(RX0, RY, RX1 - RX0, 6.f, RFrac, WithA(Accent, 0.55f), LerpC(Accent, HC::Gold, 0.45f));
+		const float RY = 12.f, RX0 = 52.f, RX1 = P.DW - 52.f;
+		P.Tile(RX0, RY, RX1 - RX0, 4.f, WithA(HC::Paper, 0.18f));
+		P.Tile(RX0, RY, (RX1 - RX0) * RFrac, 4.f, Accent);
 		for (int32 Sg = 0; Sg <= Stages; ++Sg)
 		{
 			const float SXp = RX0 + (RX1 - RX0) * ((float)Sg / (float)Stages);
 			const bool bDone = (Sg <= Pl->RaceSeq && !bCountdown);
-			P.Disc(SXp, RY + 3.f, bDone ? 8.5f : 6.5f, WithA(HC::Ink, 0.92f), 14);
-			P.Diamond(SXp, RY + 3.f, bDone ? 5.6f : 3.8f, bDone ? Accent : WithA(HC::Paper, 0.62f));
+			if (Sg == 0 || Sg == Stages)
+			{
+				P.Parallelogram(SXp - 5.f, RY - 3.f, 10.f, 10.f, 4.f, bDone ? HC::Paper : WithA(HC::Paper, 0.72f));
+			}
+			else
+			{
+				P.Tile(SXp - 1.5f, RY - 4.f, 3.f, 12.f, WithA(HC::Paper, 0.55f));
+				if (bDone) P.Diamond(SXp, RY + 2.f, 3.6f, Accent);
+			}
 		}
 	}
 
-	// ---- top-left: position + stage glass card ----
+	// ---- top-left: position block + event/stage tile ----
 	{
-		// ── 左上名次/赛段卡：倒计时期间名次固定显示 P3 预排；宽按名次字宽 + 赛事文本最大宽度动态计算，左缘带强调色竖条 ──
-		const float X0 = 36.f, Y0 = 32.f, H0 = 100.f;
+		// ── P59 左上赛事瓦片：左 = 实心强调色平行四边形名次块（P# 窄体大白字 + /4 + POSITION）；右 = 切角深墨平板显示赛事/赛段/检查点/路面 ──
+		const float X0 = 36.f, Y0 = 32.f, H0 = 94.f;
 		const int32 Place = bCountdown ? 3 : GM->GetPlayerPlace();
 		const FString PlaceStr = FString::Printf(TEXT("P%d"), Place);
-		const float PlaceW = P.TextW(PlaceStr, 62.f, 4);
-		const float RankW = FMath::Max(136.f, PlaceW + 54.f);
 		const bool bOpenRace = Def.bOpen && Def.GateControls.Num() > 0;
 		const int32 StageN = Def.GateControls.Num();
 		const int32 StageNow = FMath::Clamp(Pl->RaceSeq + 1, 1, StageN);
@@ -822,61 +821,55 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 			BigLine = FFuelLoc::T(TEXT("LAP")) + FString::Printf(TEXT("  %d / %d"), FMath::Min(Pl->RaceLap + 1, Def.Laps), Def.Laps);
 			Row3 = FFuelLoc::Tf(TEXT("CHECKPOINT  %d / %d  ·  %s"), FMath::Min(Pl->RaceSeq, N - 1), FMath::Max(1, N - 1), *Pl->SurfaceName);
 		}
-		const float BlockW = FMath::Max3(P.TextW(EvLine, 11.f, 6), P.TextW(BigLine, 27.f, 4), P.TextW(Row3, 12.5f, 6));
-		const float CardW = 24.f + RankW + 20.f + 18.f + BlockW + 28.f;
-		P.GlassCard(X0, Y0, CardW, H0, 20.f, 1.f, Accent, 0.9f);
-		// rank
-		P.Text(PlaceStr, X0 + 24.f, Y0 + 10.f, 62.f, HC::Paper, 4, 0, 2.5f, 0.55f);
-		P.Text(TEXT("/ 4"), X0 + 24.f + PlaceW + 8.f, Y0 + 46.f, 19.f, WithA(HC::Paper, 0.55f), 2, 0, 1.5f, 0.5f);
-		P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), X0 + 26.f, Y0 + 80.f, 9.5f, WithA(HC::Paper, 0.45f), 6, 0, 0.f);
-		// divider
-		const float DX = X0 + 24.f + RankW + 18.f;
-		P.Tile(DX, Y0 + 18.f, 1.f, H0 - 36.f, WithA(HC::Paper, 0.13f));
-		// event / stage block
-		const float TX = DX + 18.f;
-		P.Text(EvLine, TX, Y0 + 12.f, 11.f, Accent, 6, 0, 1.f, 0.4f);
-		P.Text(BigLine, TX - 1.f, Y0 + 27.f, 27.f, HC::Paper, 4, 0, 2.f, 0.5f);
-		P.Text(Row3, TX, Y0 + 66.f, 12.5f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.45f);
+		const float BlockW = FMath::Max3(P.TextW(EvLine, 11.f, 6), P.TextW(BigLine, 27.f, 5), P.TextW(Row3, 12.f, 6));
+		const float CardW = 146.f + 20.f + BlockW + 26.f;
+		P.GlassCard(X0, Y0, CardW, H0, 22.f, 1.f, FLinearColor::Transparent, 0.9f);
+		// 名次块（平行四边形，顶边右倾 18）
+		P.Parallelogram(X0, Y0, 130.f, H0, 18.f, WithA(Accent, 0.96f));
+		P.Text(PlaceStr, X0 + 18.f, Y0 + 8.f, 58.f, HC::Paper, 5, 0, 2.2f, 0.55f);
+		const float PlaceW = P.TextW(PlaceStr, 58.f, 5);
+		P.Text(TEXT("/4"), X0 + 18.f + PlaceW + 6.f, Y0 + 42.f, 17.f, WithA(HC::Paper, 0.86f), 3, 0, 1.2f, 0.5f);
+		P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), X0 + 20.f, Y0 + 72.f, 9.f, WithA(HC::Paper, 0.86f), 6, 0, 1.f, 0.5f);
+		// 右侧文字块
+		const float TX = X0 + 150.f;
+		P.Text(EvLine, TX, Y0 + 11.f, 11.f, Accent, 6, 0, 1.f, 0.4f);
+		P.Text(BigLine, TX - 1.f, Y0 + 25.f, 27.f, HC::Paper, 5, 0, 2.f, 0.5f);
+		P.Text(Row3, TX, Y0 + 63.f, 12.f, WithA(HC::Paper, 0.64f), 6, 0, 1.f, 0.45f);
 
-		// status pill under the card (airborne / drifting)
+		// 「AIRBORNE / DRIFTING」斜切实心标签（取代旧胶囊）
 		if (bRacing && (Pl->AirTime > 0.28f || Pl->SlipAmount > 0.55f))
 		{
 			const bool bAir = Pl->AirTime > 0.28f;
 			const FString Txt = bAir ? FFuelLoc::Tf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime) : FFuelLoc::T(TEXT("DRIFTING"));
 			const FLinearColor Tc = bAir ? HC::Cyan : HC::Gold;
-			const float TW = P.TextW(Txt, 13.5f, 6) + 50.f;
-			P.RoundFill(40.f, Y0 + H0 + 12.f, TW, 30.f, 15.f, WithA(Tc, 0.26f), WithA(Tc, 0.08f), true);
-			P.RoundStroke(40.f, Y0 + H0 + 12.f, TW, 30.f, 15.f, 1.2f, WithA(Tc, 0.80f), WithA(Tc, 0.32f));
-			P.Diamond(56.f, Y0 + H0 + 27.f, 4.6f, Tc);
-			P.Text(Txt, 68.f, Y0 + H0 + 19.f, 13.5f, HC::Paper, 6, 0, 1.f, 0.45f);
+			P.SkewTag(X0, Y0 + H0 + 10.f, Txt, 12.5f, 5, Tc, HC::Ink, 14.f, 28.f);
 		}
 	}
 
-	// ---- top-centre: stage clock card ----
+	// ---- top-centre: stage clock tile ----
 	{
-		// ── 中上用时卡：ELAPSED 小标题、RaceTime 大号计时、BEST 最佳与 GOLD 金牌目标时间 ──
-		const float CW = 392.f, CH = 92.f;
-		const float CX = P.DW * 0.5f, X = CX - CW * 0.5f, Y = 34.f;
-		P.GlassCard(X, Y, CW, CH, 24.f, 1.f, FLinearColor::Transparent, 0.9f);
-		P.Text(Tracked(FFuelLoc::T(TEXT("ELAPSED"))), CX, Y + 9.f, 10.5f, WithA(HC::Paper, 0.52f), 6, 1, 0.f);
-		P.Text(FFuelText::FormatTime(GM->RaceTime), CX, Y + 19.f, 46.f, HC::Paper, 4, 1, 2.5f, 0.55f);
+		// ── P59 中上计时瓦片：切角深墨平板 + 底部整宽强调色实心条 + ELAPSED 小标题 + 窄体大号计时 + BEST/GOLD 等宽小字 ──
+		const float CW = 380.f, CH = 88.f;
+		const float CX = P.DW * 0.5f, X = CX - CW * 0.5f, Y = 32.f;
+		P.GlassCard(X, Y, CW, CH, 22.f, 1.f, FLinearColor::Transparent, 0.9f);
+		P.Tile(X + 20.f, Y + CH - 3.f, CW - 20.f, 3.f, Accent);
+		P.Text(Tracked(FFuelLoc::T(TEXT("ELAPSED"))), CX, Y + 7.f, 9.5f, WithA(HC::Paper, 0.55f), 6, 1, 0.f);
+		P.Text(FFuelText::FormatTime(GM->RaceTime), CX, Y + 17.f, 44.f, HC::Paper, 5, 1, 2.2f, 0.55f);
 		const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(GM->SelectedEvent)) ? GM->Save->BestTimes[GM->SelectedEvent] : -1.f;
-		P.Text(FFuelLoc::Tf(TEXT("BEST %s   //   GOLD %s"), Best > 0.f ? *FFuelText::FormatTime(Best) : TEXT("--:--.--"), *FFuelText::FormatTime(Def.ParGold)), CX, Y + 68.f, 11.5f, WithA(HC::Paper, 0.56f), 6, 1, 1.f, 0.4f);
-		P.RoundFill(CX - 28.f, Y + CH - 1.6f, 56.f, 3.f, 1.5f, WithA(Accent, 0.30f), Accent, false);
+		P.Text(FFuelLoc::Tf(TEXT("BEST %s   //   GOLD %s"), Best > 0.f ? *FFuelText::FormatTime(Best) : TEXT("--:--.--"), *FFuelText::FormatTime(Def.ParGold)), CX, Y + 64.f, 11.f, WithA(HC::Paper, 0.58f), 6, 1, 1.f, 0.4f);
 	}
 
-	// P44：中上领航路书面板（用时卡正下方 Y=138，随赛程实时更新当前弯/距离/后续弯）
-	DrawCopilotPanel(P, GM, 138.f);
+	// P59：领航路书牌移到右上信息柱（天气卡正下方），不再与顶部横幅/计时瓦片重叠
+	DrawCopilotPanel(P, GM, P.DW - 36.f - 420.f, 130.f);
 
 	// Weather chip top-right
-	// ── 右上天气卡 + 左下小地图（284×284）+ 右下速度表 + 底部按键图例（据 bUsingGamepad 显示 RT/LT/LS/A/X/Y/B/START 或 W/S/A/D/SPACE/SHIFT/C/R/ESC）──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent);
 
 	// Left-bottom minimap, right-bottom speedometer cluster
 	DrawMinimap(P, GM, 40.f, P.DH - 26.f - 284.f, 284.f, false);
 	DrawSpeedo(P, GM);
 
-	// Bottom control legend pill
+	// Bottom control legend strip
 	{
 		TArray<FLegendEntry> Legend;
 		if (bUsingGamepad)
@@ -894,24 +887,25 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		DrawLegend(P, P.DW * 0.5f - LegendWidth(P, Legend) * 0.5f, P.DH - 44.f, Legend, true);
 	}
 
-	// Wrong way alert card
-	// ── 逆行警示卡：闪烁红框玻璃卡 + 红色三角感叹号 + WRONG WAY 大字 + 复位按键提示（手柄 B / 键盘 R）──
+	// Wrong way alert: red blinking skewed banner under the clock tile
+	// ── P59 逆行警示条：斜切深红平板 + 左右实心红斜块 + 红三角感叹号 + WRONG WAY 窄体大字 + 复位按键提示 ──
 	if (!bCountdown && Pl->bWrongWay && GM->WrongWayTime > 0.35f && bRacing)
 	{
 		const float Blink = 0.55f + 0.45f * FMath::Abs(FMath::Sin((float)FPlatformTime::Seconds() * 8.f));
-		const float CW = 620.f, CH = 128.f, X = P.DW * 0.5f - CW * 0.5f, Y = 288.f; // P45：领航面板加高到 136（138..274），警示卡随之下移到 288
-		P.GlassCard(X, Y, CW, CH, 22.f, 1.f, FLinearColor::Transparent, 1.0f);
-		P.RoundStroke(X + 1.2f, Y + 1.2f, CW - 2.4f, CH - 2.4f, 21.f, 2.2f, WithA(HC::Red, 0.92f * Blink), WithA(HC::Red, 0.34f * Blink));
+		const float CW = 600.f, CH = 96.f, X = P.DW * 0.5f - CW * 0.5f, Y = 132.f;
+		P.Parallelogram(X, Y, CW, CH, 20.f, FLinearColor(0.030f, 0.012f, 0.012f, 0.88f));
+		P.Parallelogram(X, Y, 16.f, CH, 20.f, WithA(HC::Red, Blink));
+		P.Parallelogram(X + CW - 16.f, Y, 16.f, CH, 20.f, WithA(HC::Red, Blink));
 		{
-			const float Tx = X + 62.f, Ty = Y + CH * 0.5f + 2.f;
-			P.Glow(Tx, Ty, 34.f, HC::Red, 0.30f + 0.35f * Blink);
+			const float Tx = X + 70.f, Ty = Y + CH * 0.5f + 2.f;
+			P.Glow(Tx, Ty, 30.f, HC::Red, 0.28f + 0.30f * Blink);
 			TArray<FVector2D> Tri;
-			Tri.Add(FVector2D(Tx, Ty - 21.f)); Tri.Add(FVector2D(Tx + 23.f, Ty + 17.f)); Tri.Add(FVector2D(Tx - 23.f, Ty + 17.f));
-			P.Poly(Tri, WithA(HC::Red, 0.92f));
-			P.Text(TEXT("!"), Tx, Ty - 13.f, 25.f, HC::Ink, 4, 1, 0.f);
+			Tri.Add(FVector2D(Tx, Ty - 19.f)); Tri.Add(FVector2D(Tx + 21.f, Ty + 16.f)); Tri.Add(FVector2D(Tx - 21.f, Ty + 16.f));
+			P.Poly(Tri, WithA(HC::Red, 0.95f));
+			P.Text(TEXT("!"), Tx, Ty - 13.f, 23.f, HC::Ink, 5, 1, 0.f);
 		}
-		P.Text(FFuelLoc::T(TEXT("WRONG WAY")), P.DW * 0.5f + 18.f, Y + 14.f, 50.f, WithA(LerpC(HC::Red, FLinearColor::White, 0.25f), 0.80f + 0.20f * Blink), 4, 1, 2.5f, 0.5f);
-		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("TURN AROUND  //  PRESS B TO RECOVER") : TEXT("TURN AROUND  //  PRESS R TO RECOVER")), P.DW * 0.5f + 18.f, Y + 82.f, 15.f, WithA(HC::Paper, 0.85f), 6, 1, 1.f, 0.45f);
+		P.Text(FFuelLoc::T(TEXT("WRONG WAY")), P.DW * 0.5f + 22.f, Y + 10.f, 46.f, WithA(LerpC(HC::Red, FLinearColor::White, 0.25f), 0.82f + 0.18f * Blink), 5, 1, 2.2f, 0.5f);
+		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("TURN AROUND  //  PRESS B TO RECOVER") : TEXT("TURN AROUND  //  PRESS R TO RECOVER")), P.DW * 0.5f + 22.f, Y + 64.f, 14.f, WithA(HC::Paper, 0.86f), 6, 1, 1.f, 0.45f);
 	}
 }
 
@@ -921,6 +915,13 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 //   燃料缓存卡（12 格进度点、NEAREST CACHE 距离或全部收集提示）；90 秒冲刺面板或按键提示；天气卡带“切换天气”附注；小地图(自由模式)、
 //   速度表、底部图例、腾空>0.28s 时的 AIRBORNE 胶囊。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawFreeRideHud —— P59 Forza 风格自由驾驶 HUD：
+//   强调色按天气取（雷暴/暴雪用青色，其余橙色）；左上标题区（实心斜切竖块 + FREE RIDE // PRIME RIDGE 小标题 + 窄体 OPEN WORLD +
+//   当前地形区与天气）；燃料缓存瓦片（12 格直角进度块、NEAREST CACHE 距离或全部收集提示）；90 秒冲刺瓦片或按键提示；
+//   右侧信息柱：天气卡（带切换天气附注）+ 其下领航路书牌（Y=152）；左下小地图(自由模式)、右下速度仪表簇、底部图例、
+//   腾空>0.28s 时的 AIRBORNE 斜切实心标签。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -928,59 +929,56 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	const EFuelWeather Wx = GM->World->GetWeather();
 	const FLinearColor Accent = (Wx == EFuelWeather::Thunder || Wx == EFuelWeather::Blizzard) ? HC::Cyan : HC::Orange;
 
-	// P44：自由驾驶也显示领航路书面板（顶部居中 Y=32；偏离路线 >90m 时自动隐藏）
-	DrawCopilotPanel(P, GM, 32.f);
-
 	// top-left title cluster
-	// ── 左上标题区：强调色竖条 + 小标题 + OPEN WORLD 大字 + 当前区域与天气行 ──
-	P.RoundFill(40.f, 32.f, 4.f, 66.f, 2.f, Accent, WithA(Accent, 0.45f), true);
-	P.Text(FFuelLoc::T(TEXT("FREE RIDE // PRIME RIDGE")), 58.f, 28.f, 11.f, Accent, 6, 0, 1.2f, 0.6f);
-	P.Text(FFuelLoc::T(TEXT("OPEN WORLD")), 56.f, 44.f, 50.f, HC::Paper, 4, 0, 2.5f, 0.55f);
-	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, *FFuelText::WeatherName(Wx)), 58.f, 106.f, 17.f, WithA(HC::Paper, 0.74f), 2, 0, 1.5f, 0.6f);
+	// ── 左上标题区：实心强调色斜切竖块 + 小标题 + 窄体 OPEN WORLD 大字 + 当前区域与天气行 ──
+	P.Parallelogram(40.f, 30.f, 6.f, 78.f, 10.f, Accent);
+	P.Text(FFuelLoc::T(TEXT("FREE RIDE // PRIME RIDGE")), 62.f, 28.f, 11.f, Accent, 6, 0, 1.2f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("OPEN WORLD")), 60.f, 43.f, 52.f, HC::Paper, 5, 0, 2.5f, 0.55f);
+	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, *FFuelText::WeatherName(Wx)), 62.f, 106.f, 16.f, WithA(HC::Paper, 0.76f), 2, 0, 1.5f, 0.6f);
 
-	// cache tracker glass card
-	// ── 燃料缓存追踪卡：标题 FUEL CACHES、n/12 计数、12 个圆角进度点（已收集橙色带高光）；下方最近缓存距离(青色)或全部收集(绿色) ──
+	// cache tracker tile
+	// ── 燃料缓存追踪瓦片：切角深墨平板（左侧强调色条）；标题 FUEL CACHES、n/12 窄体计数、12 个直角进度块（已收集为实心橙）；下方最近缓存距离(青)或全部收集(绿) ──
 	const float CX = 40.f, CY = 148.f, CW = 400.f, CH = 128.f;
-	P.GlassCard(CX, CY, CW, CH, 20.f, 1.f, Accent, 0.9f);
-	P.Text(Tracked(FFuelLoc::T(TEXT("FUEL CACHES"))), CX + 24.f, CY + 14.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FString::Printf(TEXT("%d / 12"), GM->FreeRideCaches), CX + CW - 22.f, CY + 8.f, 26.f, HC::Paper, 4, 2);
+	P.GlassCard(CX, CY, CW, CH, 22.f, 1.f, Accent, 0.9f);
+	P.Text(Tracked(FFuelLoc::T(TEXT("FUEL CACHES"))), CX + 22.f, CY + 14.f, 9.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FString::Printf(TEXT("%d / 12"), GM->FreeRideCaches), CX + CW - 20.f, CY + 7.f, 28.f, HC::Paper, 5, 2);
 	const int32 CacheMask = GM->Save ? GM->Save->CollectedMask : 0;
 	for (int32 i = 0; i < 12; ++i)
 	{
-		const float PipX = CX + 24.f + i * 29.5f;
+		const float PipX = CX + 22.f + i * 29.5f;
 		const bool bGot = (CacheMask & (1 << i)) != 0;
-		P.RoundFill(PipX, CY + 54.f, 23.f, 8.f, 4.f, bGot ? HC::Orange : FLinearColor(0.11f, 0.13f, 0.17f, 0.85f), bGot ? WithA(HC::Orange, 0.55f) : FLinearColor(0.04f, 0.05f, 0.07f, 0.85f), true);
-		if (bGot) P.Disc(PipX + 11.5f, CY + 58.f, 2.f, WithA(FLinearColor::White, 0.45f), 8);
+		P.Parallelogram(PipX, CY + 52.f, 22.f, 10.f, 4.f, bGot ? HC::Orange : FLinearColor(1.f, 1.f, 1.f, 0.12f));
 	}
 	FVector Nearest; float NDist = 0.f;
 	if (GM->GetNearestCacheInfo(Nearest, NDist))
 	{
-		P.Diamond(CX + 30.f, CY + 96.f, 4.6f, HC::Cyan);
-		P.Text(FFuelLoc::Tf(TEXT("NEAREST CACHE  %d m"), FMath::RoundToInt(NDist)), CX + 44.f, CY + 86.f, 14.f, HC::Cyan, 6, 0, 1.f, 0.4f);
+		P.Parallelogram(CX + 24.f, CY + 92.f, 5.f, 14.f, 3.f, HC::Cyan);
+		P.Text(FFuelLoc::Tf(TEXT("NEAREST CACHE  %d m"), FMath::RoundToInt(NDist)), CX + 40.f, CY + 88.f, 14.f, HC::Cyan, 6, 0, 1.f, 0.4f);
 	}
 	else
 	{
-		P.Diamond(CX + 30.f, CY + 96.f, 4.6f, HC::Green);
-		P.Text(FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE")), CX + 44.f, CY + 87.f, 13.f, HC::Green, 6, 0, 1.f, 0.4f);
+		P.Parallelogram(CX + 24.f, CY + 92.f, 5.f, 14.f, 3.f, HC::Green);
+		P.Text(FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE")), CX + 40.f, CY + 89.f, 13.f, HC::Green, 6, 0, 1.f, 0.4f);
 	}
 
-	// 90 s free-ride sprint panel
-	// ── 90 秒自由冲刺面板：剩余秒数 / 期间收集数 / 历史最佳，底部剩余时间进度条；未激活时显示启动按键提示（手柄 X / 键盘 T）──
+	// 90 s free-ride sprint tile
+	// ── 90 秒自由冲刺瓦片：剩余秒数 / 期间收集数 / 历史最佳，底部剩余时间进度条；未激活时显示启动按键提示（手柄 X / 键盘 T）──
 	if (GM->bSprintActive)
 	{
 		const float SY = CY + CH + 10.f;
-		P.GlassCard(CX, SY, CW, 70.f, 18.f, 1.f, HC::Orange, 0.9f);
-		P.Text(Tracked(FFuelLoc::T(TEXT("90s SPRINT"))), CX + 24.f, SY + 10.f, 10.5f, HC::Orange, 6, 0, 0.f);
-		P.Text(FFuelLoc::Tf(TEXT("%.0f s   //   %d CACHES   //   BEST %d"), FMath::Max(0.f, GM->SprintTimeLeft), FMath::Max(0, GM->FreeRideCaches - GM->SprintStartCaches), GM->Save ? GM->Save->FreeRideSprintBest : 0), CX + 24.f, SY + 27.f, 16.f, HC::Paper, 2);
-		P.CapsuleBar(CX + 24.f, SY + 56.f, CW - 48.f, 4.f, FMath::Clamp(GM->SprintTimeLeft / 90.f, 0.f, 1.f), WithA(HC::Orange, 0.45f), HC::Orange);
+		P.GlassCard(CX, SY, CW, 70.f, 20.f, 1.f, HC::Orange, 0.9f);
+		P.Text(Tracked(FFuelLoc::T(TEXT("90s SPRINT"))), CX + 22.f, SY + 10.f, 9.5f, HC::Orange, 6, 0, 0.f);
+		P.Text(FFuelLoc::Tf(TEXT("%.0f s   //   %d CACHES   //   BEST %d"), FMath::Max(0.f, GM->SprintTimeLeft), FMath::Max(0, GM->FreeRideCaches - GM->SprintStartCaches), GM->Save ? GM->Save->FreeRideSprintBest : 0), CX + 22.f, SY + 27.f, 16.f, HC::Paper, 2);
+		P.CapsuleBar(CX + 22.f, SY + 56.f, CW - 42.f, 4.f, FMath::Clamp(GM->SprintTimeLeft / 90.f, 0.f, 1.f), WithA(HC::Orange, 0.50f), HC::Orange);
 	}
 	else
 	{
 		P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("X  START 90s SPRINT") : TEXT("T  START 90s SPRINT")), CX + 8.f, CY + CH + 12.f, 13.f, WithA(HC::Paper, 0.62f), 6, 0, 1.f, 0.5f);
 	}
 
-	// ── 右上天气卡（附注切换天气按键）+ 左下小地图(自由模式含缓存点) + 右下速度表 + 底部图例 ──
+	// ── 右侧信息柱：右上天气卡（附注切换天气按键）+ 其下领航路书牌；左下小地图(自由模式含缓存点) + 右下速度仪表簇 + 底部图例 ──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent, FFuelLoc::T(bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER")));
+	DrawCopilotPanel(P, GM, P.DW - 36.f - 420.f, 152.f);
 
 	DrawMinimap(P, GM, 40.f, P.DH - 26.f - 284.f, 284.f, true);
 	DrawSpeedo(P, GM);
@@ -1002,15 +1000,11 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 		DrawLegend(P, P.DW * 0.5f - LegendWidth(P, Legend) * 0.5f, P.DH - 44.f, Legend, true);
 	}
 
-	// ── 腾空提示胶囊（青色）：AIRBORNE 及滞空秒数 ──
+	// ── 腾空提示斜切实心标签（青色底 + 墨字）：AIRBORNE 及滞空秒数 ──
 	if (Pl->AirTime > 0.28f)
 	{
 		const FString Txt = FFuelLoc::Tf(TEXT("AIRBORNE  %.1fs"), Pl->AirTime);
-		const float TW = P.TextW(Txt, 13.5f, 6) + 50.f;
-		P.RoundFill(48.f, 302.f, TW, 30.f, 15.f, WithA(HC::Cyan, 0.26f), WithA(HC::Cyan, 0.08f), true);
-		P.RoundStroke(48.f, 302.f, TW, 30.f, 15.f, 1.2f, WithA(HC::Cyan, 0.80f), WithA(HC::Cyan, 0.32f));
-		P.Diamond(64.f, 317.f, 4.6f, HC::Cyan);
-		P.Text(Txt, 76.f, 309.f, 13.5f, HC::Paper, 6, 0, 1.f, 0.45f);
+		P.SkewTag(48.f, 302.f, Txt, 12.5f, 5, HC::Cyan, HC::Ink, 14.f, 28.f);
 	}
 }
 
@@ -1019,37 +1013,40 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 //   标题 PAUSED、赛事名/天气/赛段进度、比赛用时与名次；分隔线后 4 个菜单项（01..04 序号 + GetPauseLabel，选中项有高亮底/描边/强调竖条/右侧菱形）；
 //   底部根据输入设备画 D-PAD/A/START 或 W/S/ENTER/ESC 图例。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawPause —— P59 Forza 风格暂停菜单：全屏 74% 墨色压暗；居中 760×660 切角深墨大平板（左侧整高强调色条 + 顶部 5px 实心强调条）；
+//   左对齐窄体巨号 PAUSED、赛事名/天气/赛段进度（强调色）、比赛用时与名次；分隔线后 4 个菜单项（01..04 序号 + GetPauseLabel，
+//   选中项整行实心强调色斜切块 + 深墨反白文字 + 右侧深墨斜切方块，未选中纸白 74% 中黑体）；底部根据输入设备画图例。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 {
-	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.66f));
+	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.74f));
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
-	// ── 暂停面板尺寸与居中定位；背景压暗后铺玻璃卡，顶部加强调色渐变细线 ──
-	const float W = 680.f, H = 640.f;
+	// ── 暂停大平板：居中定位，切角深墨底 + 左侧整高强调条（GlassCard）+ 顶部整宽实心强调条 ──
+	const float W = 760.f, H = 660.f;
 	const float X = P.DW * 0.5f - W * 0.5f;
 	const float Y = P.DH * 0.5f - H * 0.5f;
-	P.GlassCard(X, Y, W, H, 28.f, 1.f, Def.Accent, 1.1f);
-	P.RoundFill(X + 30.f, Y + 0.8f, W - 60.f, 3.f, 1.5f, WithA(Def.Accent, 0.25f), Def.Accent, false);
-	P.Text(FFuelLoc::T(TEXT("PAUSED")), P.DW * 0.5f, Y + 30.f, 72.f, HC::Paper, 4, 1, 2.5f, 0.5f);
-	P.Text(FFuelLoc::Tf(TEXT("%s  //  %s  //  STAGE %d / %d"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), P.DW * 0.5f, Y + 124.f, 18.f, Def.Accent, 2, 1, 1.5f, 0.5f);
-	P.Text(FFuelLoc::Tf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), P.DW * 0.5f, Y + 158.f, 13.f, WithA(HC::Paper, 0.58f), 6, 1, 1.f, 0.4f);
-	P.Tile(X + 70.f, Y + 198.f, W - 140.f, 1.f, WithA(HC::Paper, 0.12f));
+	P.GlassCard(X, Y, W, H, 30.f, 1.f, Def.Accent, 1.f);
+	P.Tile(X + 5.f, Y, W - 29.f, 5.f, Def.Accent);
+	P.Text(FFuelLoc::T(TEXT("PAUSED")), X + 54.f, Y + 34.f, 78.f, HC::Paper, 5, 0, 2.5f, 0.5f);
+	P.Text(FFuelLoc::Tf(TEXT("%s  //  %s  //  STAGE %d / %d"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), FMath::Clamp(GM->Player ? GM->Player->RaceSeq : 0, 0, Def.GateControls.Num()), Def.GateControls.Num()), X + 58.f, Y + 124.f, 18.f, Def.Accent, 3, 0, 1.5f, 0.5f);
+	P.Text(FFuelLoc::Tf(TEXT("RACE TIME  %s   //   POSITION  P%d"), *FFuelText::FormatTime(GM->RaceTime), GM->GetPlayerPlace()), X + 58.f, Y + 156.f, 13.f, WithA(HC::Paper, 0.60f), 6, 0, 1.f, 0.4f);
+	P.Tile(X + 54.f, Y + 194.f, W - 108.f, 1.f, WithA(HC::Paper, 0.14f));
 
-	// ── 4 个菜单项：PauseIndex 为当前选中项，选中项以高亮底 + 描边 + 左侧强调竖条 + 右侧菱形标示 ──
+	// ── 4 个菜单项：选中项整行实心强调色斜切块 + 深墨反白文字（Forza 列表选中样式），未选中项纸白中黑体 ──
 	for (int32 i = 0; i < 4; ++i)
 	{
-		const float RY = Y + 228.f + i * 68.f;
+		const float RY = Y + 224.f + i * 68.f;
 		const bool bSel = (GM->PauseIndex == i);
 		if (bSel)
 		{
-			P.RoundFill(X + 56.f, RY - 8.f, W - 112.f, 56.f, 14.f, WithA(HC::Paper, 0.11f), WithA(HC::Paper, 0.04f), true);
-			P.RoundStroke(X + 56.f, RY - 8.f, W - 112.f, 56.f, 14.f, 1.2f, WithA(HC::Paper, 0.22f), WithA(HC::Paper, 0.06f));
-			P.RoundFill(X + 56.f, RY - 2.f, 4.f, 44.f, 2.f, Def.Accent, WithA(Def.Accent, 0.5f), true);
+			P.Parallelogram(X + 40.f, RY - 6.f, W - 80.f, 58.f, 12.f, Def.Accent);
 		}
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 84.f, RY + 8.f, 15.f, bSel ? Def.Accent : HC::Faint, 6);
-		P.Text(GM->GetPauseLabel(i), X + 130.f, RY, 29.f, bSel ? HC::Paper : WithA(HC::Paper, 0.62f), bSel ? 4 : 2);
+		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 70.f, RY + 8.f, 15.f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
+		P.Text(GM->GetPauseLabel(i), X + 116.f, RY + 2.f, 30.f, bSel ? HC::Ink : WithA(HC::Paper, 0.76f), bSel ? 5 : 3, 0, bSel ? 0.f : 1.5f, 0.5f);
 		if (bSel)
 		{
-			P.Diamond(X + W - 88.f, RY + 20.f, 6.5f, Def.Accent);
+			P.Parallelogram(X + W - 100.f, RY + 15.f, 12.f, 12.f, 5.f, HC::Ink);
 		}
 	}
 	const float BY = Y + H - 74.f;
@@ -1070,6 +1067,16 @@ void AFuelPlayerController::DrawPause(FFuelHudPainter& P, AFuelGameMode* GM)
 //   右列：STANDINGS 最终排名（4 行：名次色金/银/铜/灰、车手名、车辆名、完赛时间或 ON TRACK，玩家行强调色高亮）、RUN TELEMETRY 遥测
 //     （6 项两列：通过检查点、重置次数、车辆、天气、最佳圈、终点地面材质）；底部按键提示与 PROFILE SAVED。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawResults —— P59 Forza Horizon 风格结算页：全屏 78% 墨色压暗 + 1600×980 切角深墨大平板（顶部 6px 实心强调条 + 左侧强调条）；
+//   页眉：左对齐窄体巨号 EVENT COMPLETE + 右侧强调色赛事副标题 + 分隔线；
+//   左列（680）：FINISH TIME + 116 号窄体完赛时间；奖牌实心条（奖牌色整条填充 + 深墨反白名 + NEW PERSONAL BEST 斜切标签，无奖牌时用暗条）；
+//     历史最佳行；POSITION + 名次大字与 CHEQUERED FLAG；右侧金/银/铜三档目标行（达成 = 实心奖牌色整行 + 深墨字 + EARNED，未达成 = 暗行 + 奖牌色字 TARGET）；
+//     奖金面板（半透明橙色斜切底板 + 左侧 6px 橙条 + 顶部橙细线）：PURSE AWARDED、+N CREDITS 大号窄体、CREDIT BALANCE；
+//   右列（RW=744）：STANDINGS 表头 + 4 行排名（玩家行整行实心强调色斜切块 + 深墨字，其余暗行 + 名次色 P#）；
+//     RUN TELEMETRY 切角暗板（2×3 六项：检查点/重试/车辆/天气/最佳圈/终点路面）；
+//   页脚：Go/Pad 图例 + 右下绿色 PROFILE SAVED。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	AFuelVehicle* Pl = GM->Player;
@@ -1077,49 +1084,48 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
 	const FLinearColor Accent = Def.Accent;
 
-	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.66f));
-	// ── 结算大面板：全屏压暗 + 1600×980 居中玻璃卡 + 顶部强调色渐变细线 + 标题/副标题/分隔线 ──
+	P.Tile(0.f, 0.f, P.DW, P.DH, WithA(HC::Ink, 0.78f));
+	// ── 结算大平板：切角深墨底 + 顶部 6px 实心强调色条 ──
 	const float PW = 1600.f, PH = 980.f;
 	const float PX = P.DW * 0.5f - PW * 0.5f, PY = P.DH * 0.5f - PH * 0.5f;
-	P.GlassCard(PX, PY, PW, PH, 30.f, 1.f, Accent, 1.2f);
-	P.RoundFill(PX + 40.f, PY + 0.8f, PW - 80.f, 4.f, 2.f, WithA(Accent, 0.25f), Accent, false);
+	P.GlassCard(PX, PY, PW, PH, 32.f, 1.f, Accent, 1.f);
+	P.Tile(PX + 5.f, PY, PW - 29.f, 6.f, Accent);
 
-	P.Text(FFuelLoc::T(TEXT("EVENT COMPLETE")), P.DW * 0.5f, PY + 24.f, 60.f, HC::Paper, 4, 1, 2.5f, 0.5f);
+	P.Text(FFuelLoc::T(TEXT("EVENT COMPLETE")), PX + 56.f, PY + 28.f, 64.f, HC::Paper, 5, 0, 2.5f, 0.5f);
 	FString ResultSub;
 	if (Def.bOpen) ResultSub = FFuelLoc::Tf(TEXT("%s  //  %s  //  %d STAGES"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), Def.GateControls.Num());
 	else if (FFuelLoc::IsZh()) ResultSub = FFuelLoc::Tf(TEXT("%s  //  %s  //  %d 圈"), *FFuelLoc::T(Def.Name), *FFuelLoc::T(Def.WeatherName), Def.Laps);
 	else ResultSub = FString::Printf(TEXT("%s  //  %s  //  %d LAP%s"), *Def.Name, *Def.WeatherName, Def.Laps, Def.Laps > 1 ? TEXT("S") : TEXT(""));
-	P.Text(ResultSub, P.DW * 0.5f, PY + 96.f, 21.f, Accent, 2, 1, 1.5f, 0.5f);
-	P.Tile(PX + 56.f, PY + 138.f, PW - 112.f, 1.f, WithA(HC::Paper, 0.12f));
+	P.Text(ResultSub, PX + PW - 56.f, PY + 58.f, 19.f, Accent, 6, 2, 1.5f, 0.5f);
+	P.Tile(PX + 56.f, PY + 126.f, PW - 112.f, 1.f, WithA(HC::Paper, 0.14f));
 
 	// ----- left column -----
-	// ── 左列（宽 680）：完赛时间大字 + 奖牌胶囊（New Personal Best 徽标）+ 历史最佳说明 + 名次 + 左侧三档奖牌目标 ──
+	// ── 左列顶：完赛时间（窄体 112 号大字）──
 	const float LX = PX + 56.f, LW = 680.f;
-	P.Text(Tracked(FFuelLoc::T(TEXT("FINISH TIME"))), LX, PY + 154.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FFuelText::FormatTime(GM->LastResultTime), LX - 4.f, PY + 168.f, 96.f, HC::Paper, 4, 0, 3.f, 0.55f);
+	P.Text(Tracked(FFuelLoc::T(TEXT("FINISH TIME"))), LX, PY + 144.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FFuelText::FormatTime(GM->LastResultTime), LX - 4.f, PY + 158.f, 112.f, HC::Paper, 5, 0, 3.f, 0.55f);
 
+	// ── 奖牌实心条：有奖牌 = 奖牌色整条填充 + 深墨反白名 + 深墨斜块；无奖牌 = 暗条 + 纸白字；新纪录 = 斜切实心标签 ──
 	const FLinearColor MC = MedalColor(GM->LastResultMedal);
-	P.RoundFill(LX, PY + 294.f, LW, 58.f, 16.f, WithA(MC, 0.22f), WithA(MC, 0.07f), true);
-	P.RoundStroke(LX, PY + 294.f, LW, 58.f, 16.f, 1.4f, WithA(MC, 0.65f), WithA(MC, 0.22f));
-	P.Glow(LX + 38.f, PY + 323.f, 22.f, MC, 0.55f);
-	P.Disc(LX + 38.f, PY + 323.f, 10.f, MC, 20);
-	P.Text(MedalName(GM->LastResultMedal), LX + 64.f, PY + 306.f, 28.f, MC, 4);
+	const bool bHasMedal = GM->LastResultMedal > 0;
+	P.Tile(LX, PY + 298.f, LW, 58.f, bHasMedal ? WithA(MC, 0.94f) : WithA(HC::Paper, 0.12f));
+	P.Parallelogram(LX + 16.f, PY + 315.f, 10.f, 24.f, 5.f, bHasMedal ? HC::Ink : WithA(HC::Paper, 0.55f));
+	P.Text(MedalName(GM->LastResultMedal), LX + 44.f, PY + 309.f, 31.f, bHasMedal ? HC::Ink : WithA(HC::Paper, 0.82f), 5);
 	if (GM->bLastNewBest)
 	{
-		const float NBW = P.TextW(FFuelLoc::T(TEXT("NEW PERSONAL BEST")), 12.f, 6) + 26.f;
-		P.RoundFill(LX + LW - 16.f - NBW, PY + 310.f, NBW, 26.f, 13.f, WithA(HC::Cyan, 0.30f), WithA(HC::Cyan, 0.10f), true);
-		P.RoundStroke(LX + LW - 16.f - NBW, PY + 310.f, NBW, 26.f, 13.f, 1.f, WithA(HC::Cyan, 0.8f), WithA(HC::Cyan, 0.35f));
-		P.Text(FFuelLoc::T(TEXT("NEW PERSONAL BEST")), LX + LW - 16.f - NBW * 0.5f, PY + 316.f, 12.f, HC::Cyan, 6, 1, 0.f);
+		const FString NB = FFuelLoc::T(TEXT("NEW PERSONAL BEST"));
+		const float NBW = P.TextW(NB, 12.f, 5) + 28.f + 10.f;
+		P.SkewTag(LX + LW - 14.f - NBW, PY + 313.f, NB, 12.f, 5, bHasMedal ? HC::Ink : HC::Cyan, bHasMedal ? HC::Cyan : HC::Ink, 14.f, 28.f);
 	}
 	const float PrevBest = GM->LastResultPrevBest;
-	P.Text(PrevBest > 0.f ? FFuelLoc::Tf(TEXT("PREVIOUS BEST  %s"), *FFuelText::FormatTime(PrevBest)) : FFuelLoc::T(TEXT("FIRST RECORDED RUN ON THIS ROUTE")), LX + 2.f, PY + 366.f, 13.f, WithA(HC::Paper, 0.58f), 6, 0, 1.f, 0.4f);
+	P.Text(PrevBest > 0.f ? FFuelLoc::Tf(TEXT("PREVIOUS BEST  %s"), *FFuelText::FormatTime(PrevBest)) : FFuelLoc::T(TEXT("FIRST RECORDED RUN ON THIS ROUTE")), LX + 2.f, PY + 370.f, 13.f, WithA(HC::Paper, 0.58f), 6, 0, 1.f, 0.4f);
 
 	// position + medal thresholds side by side
-	P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), LX, PY + 410.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, 4), LX - 2.f, PY + 426.f, 48.f, Accent, 4);
-	P.Text(FFuelLoc::T(TEXT("CHEQUERED FLAG")), LX + 2.f, PY + 486.f, 11.f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
+	// ── 名次（窄体 52 号强调色 P# / 4）+ 右侧金/银/铜三档目标行（达成 = 实心奖牌色整行 + 深墨字；未达成 = 暗行 + 左侧奖牌色细条 + TARGET）──
+	P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), LX, PY + 412.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, 4), LX - 2.f, PY + 428.f, 52.f, Accent, 5);
+	P.Text(FFuelLoc::T(TEXT("CHEQUERED FLAG")), LX + 2.f, PY + 492.f, 11.f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
 
-	// ── 金/银/铜三档目标时间行：达成(bGot)以奖牌色点亮并显示 EARNED，否则灰色显示 TARGET ──
 	const float TX = LX + 270.f, TW = 410.f;
 	const float Pars[3] = { Def.ParGold, Def.ParSilver, Def.ParBronze };
 	for (int32 m = 0; m < 3; ++m)
@@ -1128,30 +1134,41 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 		const FLinearColor Col = MedalColor(Level);
 		const bool bGot = GM->LastResultTime <= Pars[m];
 		const float RY = PY + 410.f + m * 50.f;
-		P.RoundFill(TX, RY, TW, 42.f, 12.f, bGot ? WithA(Col, 0.20f) : WithA(HC::Paper, 0.05f), bGot ? WithA(Col, 0.06f) : WithA(HC::Paper, 0.02f), true);
-		P.RoundStroke(TX, RY, TW, 42.f, 12.f, 1.1f, WithA(Col, bGot ? 0.65f : 0.16f), WithA(Col, bGot ? 0.22f : 0.06f));
-		P.Disc(TX + 20.f, RY + 21.f, 8.5f, bGot ? Col : WithA(HC::Paper, 0.14f), 20);
-		P.Text(FFuelLoc::T(Level == 3 ? TEXT("GOLD") : (Level == 2 ? TEXT("SILVER") : TEXT("BRONZE"))), TX + 40.f, RY + 9.f, 19.f, bGot ? Col : HC::Dim, 3);
-		P.Text(FFuelText::FormatTime(Pars[m]), TX + 188.f, RY + 9.f, 19.f, bGot ? HC::Paper : HC::Dim, 2);
-		P.Text(FFuelLoc::T(bGot ? TEXT("EARNED") : TEXT("TARGET")), TX + TW - 12.f, RY + 13.f, 11.f, bGot ? Col : HC::Faint, 6, 2);
+		const FString MedalKey = (Level == 3) ? FString(TEXT("GOLD")) : (Level == 2 ? FString(TEXT("SILVER")) : FString(TEXT("BRONZE")));
+		if (bGot)
+		{
+			P.Tile(TX, RY, TW, 42.f, WithA(Col, 0.94f));
+			P.Parallelogram(TX + 10.f, RY + 14.f, 6.f, 14.f, 3.f, HC::Ink);
+			P.Text(FFuelLoc::T(MedalKey), TX + 28.f, RY + 9.f, 20.f, HC::Ink, 5);
+			P.Text(FFuelText::FormatTime(Pars[m]), TX + 176.f, RY + 9.f, 20.f, HC::Ink, 5);
+			P.Text(FFuelLoc::T(TEXT("EARNED")), TX + TW - 14.f, RY + 14.f, 11.f, WithA(HC::Ink, 0.78f), 6, 2);
+		}
+		else
+		{
+			P.Tile(TX, RY, TW, 42.f, WithA(HC::Paper, 0.06f));
+			P.Tile(TX, RY, 4.f, 42.f, WithA(Col, 0.62f));
+			P.Text(FFuelLoc::T(MedalKey), TX + 20.f, RY + 9.f, 20.f, WithA(Col, 0.78f), 5);
+			P.Text(FFuelText::FormatTime(Pars[m]), TX + 176.f, RY + 9.f, 20.f, HC::Dim, 2);
+			P.Text(FFuelLoc::T(TEXT("TARGET")), TX + TW - 14.f, RY + 14.f, 11.f, HC::Faint, 6, 2);
+		}
 	}
 
 	// Prize panel
-	// ── 奖金面板：PURSE AWARDED、本场奖励 +N CREDITS 大字、账户余额 CREDIT BALANCE ──
+	// ── 奖金面板：半透明橙色斜切底板 + 左侧 6px 橙条 + 顶部橙细线；PURSE AWARDED、+N CREDITS 窄体大字、CREDIT BALANCE ──
 	const float PY2 = PY + 764.f, PH2 = 144.f;
-	P.RoundFill(LX, PY2, LW, PH2, 18.f, WithA(HC::Orange, 0.20f), WithA(HC::Orange, 0.06f), true);
-	P.RoundStroke(LX, PY2, LW, PH2, 18.f, 1.4f, WithA(HC::Orange, 0.62f), WithA(HC::Orange, 0.22f));
-	P.RoundFill(LX + 1.f, PY2 + 18.f, 4.f, PH2 - 36.f, 2.f, HC::Orange, WithA(HC::Orange, 0.45f), true);
-	P.Text(Tracked(FFuelLoc::T(TEXT("PURSE AWARDED"))), LX + 28.f, PY2 + 15.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FFuelLoc::Tf(TEXT("+%s CREDITS"), *FormatInt(FMath::RoundToInt(GM->LastResultReward))), LX + 26.f, PY2 + 34.f, 46.f, HC::Paper, 4);
-	P.Text(FFuelLoc::Tf(TEXT("CREDIT BALANCE  %s"), GM->Save ? *FormatInt(GM->Save->Credits) : TEXT("0")), LX + 30.f, PY2 + 102.f, 13.f, WithA(HC::Paper, 0.58f), 6, 0, 1.f, 0.4f);
+	P.ChamferFill(LX, PY2, LW, PH2, 16.f, 0, WithA(HC::Orange, 0.17f), WithA(HC::Orange, 0.07f), true);
+	P.Tile(LX, PY2, 6.f, PH2, HC::Orange);
+	P.Tile(LX, PY2, LW - 16.f, 1.f, WithA(HC::Orange, 0.60f));
+	P.Text(Tracked(FFuelLoc::T(TEXT("PURSE AWARDED"))), LX + 30.f, PY2 + 15.f, 10.5f, WithA(HC::Paper, 0.58f), 6, 0, 0.f);
+	P.Text(FFuelLoc::Tf(TEXT("+%s CREDITS"), *FormatInt(FMath::RoundToInt(GM->LastResultReward))), LX + 28.f, PY2 + 32.f, 48.f, HC::Paper, 5);
+	P.Text(FFuelLoc::Tf(TEXT("CREDIT BALANCE  %s"), GM->Save ? *FormatInt(GM->Save->Credits) : TEXT("0")), LX + 32.f, PY2 + 102.f, 13.f, WithA(HC::Paper, 0.58f), 6, 0, 1.f, 0.4f);
 
 	// ----- right column: standings -----
-	// ── 右列：最终排名表（POS/DRIVER/VEHICLE/TIME 表头 + 4 行，Gold/Silver/Bronze 名次色；玩家行强调色高亮；未完赛显示 ON TRACK）──
+	// ── 右列：最终排名表（玩家行 = 整行实心强调色斜切块 + 深墨字；其余暗行 + 名次色 P# + 窄体时间；未完赛显示 ON TRACK）──
 	const float RX = PX + 800.f, RW = PW - 800.f - 56.f;
-	P.Text(Tracked(FFuelLoc::T(TEXT("STANDINGS"))), RX, PY + 154.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FFuelLoc::T(TEXT("FINAL CLASSIFICATION")), RX + RW, PY + 155.f, 11.f, WithA(HC::Paper, 0.42f), 6, 2, 0.f);
-	const float HY = PY + 194.f;
+	P.Text(Tracked(FFuelLoc::T(TEXT("STANDINGS"))), RX, PY + 144.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FFuelLoc::T(TEXT("FINAL CLASSIFICATION")), RX + RW, PY + 145.f, 11.f, WithA(HC::Paper, 0.42f), 6, 2, 0.f);
+	const float HY = PY + 180.f;
 	P.Text(FFuelLoc::T(TEXT("POS")), RX + 16.f, HY, 11.f, HC::Faint, 6);
 	P.Text(FFuelLoc::T(TEXT("DRIVER")), RX + 86.f, HY, 11.f, HC::Faint, 6);
 	P.Text(FFuelLoc::T(TEXT("VEHICLE")), RX + 398.f, HY, 11.f, HC::Faint, 6);
@@ -1160,43 +1177,35 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	for (int32 i = 0; i < GM->ResultNames.Num() && i < 4; ++i)
 	{
-		const float RY = HY + 38.f + i * 70.f;
+		const float RY = HY + 38.f + i * 68.f;
 		const bool bMe = GM->ResultIsPlayer.IsValidIndex(i) && GM->ResultIsPlayer[i] != 0;
-		if (bMe)
-		{
-			P.RoundFill(RX, RY, RW, 62.f, 14.f, WithA(Accent, 0.26f), WithA(Accent, 0.07f), true);
-			P.RoundStroke(RX, RY, RW, 62.f, 14.f, 1.2f, WithA(Accent, 0.60f), WithA(Accent, 0.20f));
-			P.RoundFill(RX + 0.8f, RY + 14.f, 4.f, 34.f, 2.f, Accent, WithA(Accent, 0.45f), true);
-		}
-		else
-		{
-			P.RoundFill(RX, RY, RW, 62.f, 14.f, WithA(HC::Paper, 0.06f), WithA(HC::Paper, 0.025f), true);
-			P.RoundStroke(RX, RY, RW, 62.f, 14.f, 1.f, WithA(HC::Paper, 0.10f), WithA(HC::Paper, 0.04f));
-		}
-		const FLinearColor PosCol = i == 0 ? HC::Gold : (i == 1 ? HC::Silver : (i == 2 ? HC::Bronze : HC::Dim));
-		P.Text(FString::Printf(TEXT("P%d"), i + 1), RX + 18.f, RY + 15.f, 27.f, PosCol, 4);
+		if (bMe) P.Parallelogram(RX, RY, RW, 60.f, 10.f, WithA(Accent, 0.94f));
+		else P.Tile(RX, RY, RW, 60.f, WithA(HC::Paper, 0.065f));
+		const FLinearColor PosCol = bMe ? HC::Ink : (i == 0 ? HC::Gold : (i == 1 ? HC::Silver : (i == 2 ? HC::Bronze : HC::Dim)));
+		P.Text(FString::Printf(TEXT("P%d"), i + 1), RX + 18.f, RY + 13.f, 28.f, PosCol, 5);
 		const FString Driver = FFuelLoc::T(GM->ResultNames[i]);
-		P.Text(Driver, RX + 86.f, RY + 17.f, 23.f, bMe ? HC::Paper : WithA(HC::Paper, 0.84f), bMe ? 4 : 3);
+		P.Text(Driver, RX + 86.f, RY + 15.f, 24.f, bMe ? HC::Ink : WithA(HC::Paper, 0.86f), bMe ? 5 : 4);
 		const int32 VT = GM->ResultVehicles.IsValidIndex(i) ? FMath::Clamp(GM->ResultVehicles[i], 0, FFuelVehicles::Count() - 1) : 0;
-		P.Text(FFuelLoc::T(FFuelVehicles::Get(VT).Name), RX + 398.f, RY + 21.f, 15.f, WithA(HC::Paper, 0.58f), 2);
+		P.Text(FFuelLoc::T(FFuelVehicles::Get(VT).Name), RX + 398.f, RY + 20.f, 15.f, bMe ? WithA(HC::Ink, 0.78f) : WithA(HC::Paper, 0.58f), 2);
 		const bool bFin = GM->ResultFinished.IsValidIndex(i) && GM->ResultFinished[i];
 		if (bFin && GM->ResultTimes.IsValidIndex(i))
 		{
-			P.Text(FFuelText::FormatTime(GM->ResultTimes[i]), RX + RW - 16.f, RY + 18.f, 22.f, HC::Paper, 3, 2);
+			P.Text(FFuelText::FormatTime(GM->ResultTimes[i]), RX + RW - 16.f, RY + 15.f, 24.f, bMe ? HC::Ink : HC::Paper, 5, 2);
 		}
 		else
 		{
-			P.Text(FFuelLoc::T(TEXT("ON TRACK")), RX + RW - 16.f, RY + 22.f, 14.f, HC::Faint, 6, 2);
+			P.Text(FFuelLoc::T(TEXT("ON TRACK")), RX + RW - 16.f, RY + 21.f, 13.f, bMe ? WithA(HC::Ink, 0.72f) : HC::Faint, 6, 2);
 		}
 	}
 
 	// Telemetry panel
-	// ── 运行遥测面板（RUN TELEMETRY）：两列三行六个数据项（检查点/重置/车辆/天气/最佳圈/终点地面材质）──
+	// ── 运行遥测面板（RUN TELEMETRY）：切角暗板 + 左侧细条 + 分隔线；两列三行六项（检查点/重置/车辆/天气/最佳圈/终点地面材质），值用窄体 ──
 	const float TY2 = PY + 552.f, TH2 = 260.f;
-	P.RoundFill(RX, TY2, RW, TH2, 18.f, WithA(HC::Paper, 0.065f), WithA(HC::Paper, 0.025f), true);
-	P.RoundStroke(RX, TY2, RW, TH2, 18.f, 1.1f, WithA(HC::Paper, 0.18f), WithA(HC::Paper, 0.06f));
-	P.Text(Tracked(FFuelLoc::T(TEXT("RUN TELEMETRY"))), RX + 24.f, TY2 + 16.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Tile(RX + 24.f, TY2 + 42.f, RW - 48.f, 1.f, WithA(HC::Paper, 0.10f));
+	P.ChamferFill(RX, TY2, RW, TH2, 20.f, 0, WithA(HC::Paper, 0.075f), WithA(HC::Paper, 0.035f), true);
+	P.Tile(RX, TY2, RW - 20.f, 1.f, WithA(HC::Paper, 0.16f));
+	P.Tile(RX, TY2, 4.f, TH2, WithA(HC::Paper, 0.30f));
+	P.Text(Tracked(FFuelLoc::T(TEXT("RUN TELEMETRY"))), RX + 26.f, TY2 + 16.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Tile(RX + 26.f, TY2 + 42.f, RW - 60.f, 1.f, WithA(HC::Paper, 0.10f));
 	struct FTel { FString Label; FString Value; };
 	const FTel Tel[6] =
 	{
@@ -1210,10 +1219,10 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	for (int32 i = 0; i < 6; ++i)
 	{
 		const int32 Col = i % 2, Row = i / 2;
-		const float CX = RX + 24.f + Col * 356.f;
-		const float CY = TY2 + 58.f + Row * 62.f;
+		const float CX = RX + 26.f + Col * 350.f;
+		const float CY = TY2 + 58.f + Row * 64.f;
 		P.Text(Tel[i].Label, CX, CY, 11.f, WithA(HC::Paper, 0.50f), 6);
-		P.Text(Tel[i].Value, CX, CY + 18.f, 22.f, HC::Paper, 3);
+		P.Text(Tel[i].Value, CX, CY + 18.f, 24.f, HC::Paper, 5);
 	}
 
 	// Footer prompt

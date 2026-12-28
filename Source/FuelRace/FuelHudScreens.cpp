@@ -184,19 +184,28 @@ void AFuelPlayerController::DrawTitleBackdrop(FFuelHudPainter& P, AFuelGameMode*
 //   底部进度面板含：旋转指示环、阶段标题（未到 90% 显示 LOADING，否则 FINALIZING；就绪后显示绿色 READY // ENTERING）、右侧大号百分比、
 //   带高光与 10% 刻度线的进度条及游标、底部资源预加载说明。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawLoading —— P59 Forza 风格资源加载界面（EFuelFlow::Loading，期间输入被锁定）：
+//   标题背景整体压暗 54%；品牌/档案角标；左侧双橙色斜切块 + 窄体巨号 FUEL + 橙色 AFTERBURN + 实心橙横条；按 LoadHudTarget 显示进入目标；
+//   底部切角深墨进度面板（左侧橙条 + 顶部橙细线）：三根脉冲斜切小条（替代旧旋转圆环）+ 阶段说明（LOADING/FINALIZING，就绪后绿色 READY //
+//   ENTERING）+ 44 号窄体大号百分比 + 扁平进度条（轨道/填充/6px 斜切游标/10% 刻度）；底部资源预加载说明。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const float W = P.DW, H = P.DH;
 	const float T = (float)FPlatformTime::Seconds();
 	DrawTitleBackdrop(P, GM);
-	P.Tile(0.f, 0.f, W, H, WithA(HC::Ink, 0.52f)); // dim the backdrop so the loading HUD reads clearly
+	P.Tile(0.f, 0.f, W, H, WithA(HC::Ink, 0.54f)); // dim the backdrop so the loading HUD reads clearly
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
 	const float X = 108.f;
-	P.Text(TEXT("FUEL"), X - 4.f, 148.f, 150.f, HC::Paper, 4, 0, 4.f, 0.55f);
-	P.Text(TEXT("AFTERBURN"), X + 6.f, 314.f, 56.f, HC::Orange, 5, 0, 3.f, 0.55f);
-	P.Tile(X + 6.f, 388.f, 420.f, 3.f, HC::Orange);
+	// ── P59 标题：双橙色斜切块 + 窄体白字 FUEL + 橙色 AFTERBURN + 实心橙横条 ──
+	P.Parallelogram(X - 6.f, 162.f, 18.f, 150.f, 36.f, HC::Orange);
+	P.Parallelogram(X + 24.f, 162.f, 7.f, 150.f, 36.f, HC::Orange);
+	P.Text(TEXT("FUEL"), X + 58.f, 148.f, 150.f, HC::Paper, 5, 0, 4.f, 0.55f);
+	P.Text(TEXT("AFTERBURN"), X + 62.f, 314.f, 58.f, HC::Orange, 5, 0, 3.f, 0.55f);
+	P.Tile(X + 62.f, 388.f, 420.f, 4.f, HC::Orange);
 
 	FString Dest;
 	if (GM->LoadHudTarget == AFuelGameMode::EFuelLoadTarget::Event)
@@ -216,7 +225,7 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		Dest = FFuelLoc::T(TEXT("PREPARING THE DESERT"));
 	}
-	P.Text(Dest, X + 8.f, 410.f, 24.f, HC::Paper, 3, 0, 2.f, 0.6f);
+	P.Text(Dest, X + 64.f, 410.f, 26.f, HC::Paper, 5, 0, 2.f, 0.6f);
 
 	// ── 进度条布局：横跨屏幕宽度减去两侧 108 边距，位于底部；Pct 取 LoadShownProgress（平滑单调进度）──
 	const float BarX = X, BarW = W - 2.f * X, BarY = H - 152.f;
@@ -224,33 +233,37 @@ void AFuelPlayerController::DrawLoading(FFuelHudPainter& P, AFuelGameMode* GM)
 	// P7: the green READY caption only lights up when the strict entry gate reports every async job drained and the
 	// render settle is running (no more "READY" while 60+ compile jobs are still pending).
 	const bool bReady = Pct >= 0.97f && GM->IsEntryResourcesReady();
-	P.Panel(BarX - 26.f, BarY - 78.f, BarW + 52.f, 158.f, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.4f, 5.f, HC::Orange);
+	const FLinearColor AccC = bReady ? HC::Green : HC::Orange;
+	P.Panel(BarX - 28.f, BarY - 82.f, BarW + 56.f, 166.f, WithA(HC::Ink, 0.88f), WithA(HC::Paper, 0.14f), 1.2f, 5.f, AccC);
+	P.Tile(BarX - 23.f, BarY - 82.f, BarW + 46.f, 2.f, WithA(AccC, 0.85f));
 
-	// spinner (left of the stage caption) + caption
-	const float SpX = BarX + 11.f, SpY = BarY - 43.f;
-	P.Ring(SpX, SpY, 10.f, WithA(HC::Paper, 0.16f), 3.f, 20, 0.f, PI * 2.f);
-	const float A0 = T * 5.0f;
-	P.Ring(SpX, SpY, 10.f, bReady ? HC::Green : HC::Orange, 3.2f, 10, A0, A0 + 2.1f);
+	// ── P59 三根脉冲斜切小条（替代旧旋转指示环）+ 阶段说明 ──
+	for (int32 k = 0; k < 3; ++k)
+	{
+		const float Ph = T * 6.f - (float)k * 0.8f;
+		const float A = 0.22f + 0.78f * FMath::Max(0.f, FMath::Sin(Ph));
+		P.Parallelogram(BarX + k * 11.f, BarY - 56.f + (1.f - A) * 8.f, 7.f, 22.f, 4.f, WithA(AccC, 0.30f + 0.70f * A));
+	}
 	const FString Caption = bReady ? FFuelLoc::T(TEXT("READY  //  ENTERING"))
 		: FString::Printf(TEXT("%s  //  %s"), (GM->Flow == EFuelFlow::Loading && GM->LoadShownProgress < 0.90f) ? TEXT("LOADING") : TEXT("FINALIZING"), *GM->LoadStageText);
-	P.Text(Caption, BarX + 30.f, BarY - 53.f, 17.f, bReady ? HC::Green : HC::Paper, 6);
-	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Pct * 100.f)), BarX + BarW, BarY - 62.f, 40.f, bReady ? HC::Green : HC::Orange, 4, 2, 2.f, 0.6f);
+	P.Text(Caption, BarX + 48.f, BarY - 53.f, 17.f, bReady ? HC::Green : HC::Paper, 6, 0, 1.2f, 0.5f);
+	P.Text(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Pct * 100.f)), BarX + BarW, BarY - 68.f, 48.f, AccC, 5, 2, 2.f, 0.6f);
 
-	// progress bar with track, fill, bevel, glint and 10 % ticks
-	// ── 进度条本体：轨道、填充（就绪后变绿）、顶部白色高光条、右端纸白游标、10 个 10% 等分刻度 ──
+	// progress bar with track, fill, slanted head cursor and 10 % ticks
+	// ── 进度条本体：轨道、填充（就绪后变绿）、顶部高光线、右端斜切纸白游标、10 个 10% 等分刻度 ──
 	const float TrackH = 12.f;
 	P.Tile(BarX, BarY, BarW, TrackH, WithA(HC::Paper, 0.10f));
 	if (Pct > 0.001f)
 	{
-		P.Tile(BarX, BarY, BarW * Pct, TrackH, bReady ? HC::Green : HC::Orange);
-		P.Tile(BarX, BarY, BarW * Pct, 3.f, WithA(FLinearColor::White, 0.35f));
-		const float EdgeX = BarX + BarW * Pct;
-		P.Tile(FMath::Max(BarX, EdgeX - 3.f), BarY - 4.f, 6.f, TrackH + 8.f, WithA(HC::Paper, 0.95f));
+		P.Tile(BarX, BarY, BarW * Pct, TrackH, AccC);
+		P.Tile(BarX, BarY, BarW * Pct, 2.f, WithA(FLinearColor::White, 0.35f));
 	}
+	const float EdgeX = BarX + BarW * Pct;
+	P.Parallelogram(FMath::Clamp(EdgeX - 5.f, BarX, BarX + BarW - 8.f), BarY - 6.f, 8.f, TrackH + 12.f, 5.f, WithA(HC::Paper, 0.95f));
 	for (int32 i = 1; i < 10; ++i) P.Tile(BarX + BarW * (float)i * 0.1f - 1.f, BarY - 3.f, 2.f, TrackH + 6.f, WithA(HC::Ink, 0.55f));
 
 	const FString Sub = FFuelLoc::T(TEXT("PRELOADING TEXTURES · MESHES · MATERIALS · AUDIO  //  THE WORLD IS BUILT ONLY WHEN YOU PLAY"));
-	P.Text(Sub, BarX, BarY + 30.f, 13.f, HC::Dim, 6);
+	P.Text(Sub, BarX, BarY + 34.f, 13.f, HC::Dim, 6);
 }
 
 // ----------------------------------------------------------------------------
@@ -303,25 +316,36 @@ void AFuelPlayerController::DrawMenuBackdrop(FFuelHudPainter& P, AFuelGameMode* 
 //   “WORLD LOADS ON DEMAND // NO SCENE DATA UNTIL YOU ENTER”提示胶囊；随后 5 个菜单项（01..05，选中项带高亮底、左右橙块、更亮字体与
 //   对应描述行 Descs[i]）；底部按输入设备绘制按键图例，右下角显示版本署名。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawRoot —— P59 Forza Horizon 风格主菜单：角标/档案；双橙色斜切块 + 窄体巨号 FUEL + 橙色 AFTERBURN + 实心橙横条 + 副标题与中文说明；
+//   无世界时斜切深墨提示条（左侧橙条）；5 个菜单项（01..05）：选中项 = 整行实心品牌橙斜切块 + 深墨反白窄体大字 + 右侧深墨方块 + 块下方描述行，
+//   未选中项 = 纸白 68% 常规体；底部按键图例（手柄/键鼠）与右下角版本署名。行高 74、起始 y=630。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 {
+	// P59：左侧墨色横向渐隐遮罩——保证标题与未选中菜单项在明亮沙景/车身上也清晰可读
+	P.RoundFill(0.f, 0.f, 980.f, P.DH, 0.f, WithA(HC::Ink, 0.60f), WithA(HC::Ink, 0.0f), false);
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
 	const float X = 108.f;
-	P.Text(TEXT("FUEL"), X - 4.f, 168.f, 196.f, HC::Paper, 4, 0, 4.f, 0.55f);
-	P.Text(TEXT("AFTERBURN"), X + 8.f, 392.f, 74.f, HC::Orange, 5, 0, 3.f, 0.55f);
-	P.Tile(X + 8.f, 492.f, 470.f, 3.f, HC::Orange);
-	P.Text(FFuelLoc::T(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE")), X + 8.f, 510.f, 24.f, HC::Paper, 0, 0, 2.f, 0.65f);
-	P.Text(TEXT("原创致敬版  ·  开放地形  ·  极端天气  ·  AI 对手  ·  车辆涂装"), X + 9.f, 548.f, 20.f, HC::Dim, 9, 0, 1.5f);
+	// ── P59 标题：双橙色斜切块 + 窄体白字 FUEL + 橙色 AFTERBURN + 实心橙横条 ──
+	P.Parallelogram(X - 6.f, 184.f, 20.f, 196.f, 46.f, HC::Orange);
+	P.Parallelogram(X + 32.f, 184.f, 8.f, 196.f, 46.f, HC::Orange);
+	P.Text(TEXT("FUEL"), X + 70.f, 168.f, 196.f, HC::Paper, 5, 0, 4.f, 0.55f);
+	P.Text(TEXT("AFTERBURN"), X + 74.f, 392.f, 74.f, HC::Orange, 5, 0, 3.f, 0.55f);
+	P.Tile(X + 74.f, 494.f, 470.f, 4.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("OPEN-WORLD OFF-ROAD RACING TRIBUTE")), X + 74.f, 512.f, 24.f, HC::Paper, 2, 0, 2.f, 0.65f);
+	P.Text(TEXT("原创致敬版  ·  开放地形  ·  极端天气  ·  AI 对手  ·  车辆涂装"), X + 75.f, 550.f, 18.f, HC::Dim, 2, 0, 1.5f);
 	if (!GM->World)
 	{
 		// P5: world-less title screen -- the scene is not loaded until the player commits to play; say so quietly.
 		const FString Hint = FFuelLoc::T(TEXT("WORLD LOADS ON DEMAND  //  NO SCENE DATA UNTIL YOU ENTER"));
-		const float HintW = P.TextW(Hint, 13, 6) + 44.f;
-		P.Panel(X + 9.f, 586.f, HintW, 30.f, WithA(HC::Ink, 0.62f), WithA(HC::Orange, 0.70f), 1.4f, 3.f, HC::Orange);
-		P.Tile(X + 24.f, 598.f, 6.f, 6.f, HC::Orange);
-		P.Text(Hint, X + 38.f, 594.f, 13.f, WithA(HC::Paper, 0.88f), 6);
+		const float HintW = P.TextW(Hint, 13, 6) + 52.f;
+		P.ChamferFill(X + 8.f, 580.f, HintW, 30.f, 10.f, 0, FLinearColor(0.040f, 0.048f, 0.064f, 0.84f), FLinearColor(0.014f, 0.018f, 0.026f, 0.90f), true);
+		P.Tile(X + 8.f, 580.f, 4.f, 30.f, HC::Orange);
+		P.Parallelogram(X + 24.f, 590.f, 8.f, 10.f, 4.f, HC::Orange);
+		P.Text(Hint, X + 42.f, 587.f, 13.f, WithA(HC::Paper, 0.88f), 6);
 	}
 
 	// ── 主菜单 5 个选项各自的描述行（赛事/自由世界/车库/选项/退出桌面）──
@@ -334,25 +358,21 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 		TEXT("EXIT TO DESKTOP")
 	};
 
-	const float StartY = 628.f;
-	const float RowH = 64.f;
-	// ── 菜单行循环：每行高 64，选中项(RootIndex)画高亮底、左侧橙色条、右侧橙色块、编号变橙并显示描述行 ──
+	const float StartY = 630.f;
+	const float RowH = 74.f;
+	// ── 菜单行循环：选中项(RootIndex) = 整行实心品牌橙斜切块（深墨反白窄体大字 + 序号）+ 右侧深墨斜切方块，块下方一行描述；未选中 = 纸白常规体 ──
 	for (int32 i = 0; i < 5; ++i)
 	{
 		const float Y = StartY + i * RowH;
 		const bool bSel = (GM->RootIndex == i);
 		if (bSel)
 		{
-			P.Tile(X - 18.f, Y - 10.f, 640.f, 56.f, WithA(HC::Paper, 0.085f));
-			P.Tile(X - 18.f, Y - 10.f, 5.f, 56.f, HC::Orange);
+			P.Parallelogram(X - 16.f, Y - 12.f, 664.f, 52.f, 14.f, HC::Orange);
+			P.Parallelogram(X + 590.f, Y - 2.f, 12.f, 12.f, 5.f, HC::Ink);
+			P.Text(FFuelLoc::T(Descs[i]), X + 60.f, Y + 46.f, 13.f, WithA(HC::Paper, 0.84f), 2, 0, 1.2f, 0.55f);
 		}
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 4.f, Y + 5.f, 20.f, bSel ? HC::Orange : HC::Faint, 6);
-		P.Text(GM->GetRootLabel(i), X + 56.f, Y - (bSel ? 3.f : 0.f), bSel ? 26.f : 27.f, bSel ? HC::Paper : HC::Dim, bSel ? 3 : 2, 0, 2.f, 0.6f);
-		if (bSel)
-		{
-			P.Tile(X + 618.f, Y - 10.f, 4.f, 56.f, HC::Orange);
-			P.Text(FFuelLoc::T(Descs[i]), X + 58.f, Y + 29.f, 13.f, WithA(HC::Paper, 0.82f), 0, 0, 1.2f, 0.55f);
-		}
+		P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 4.f, Y + 3.f, 18.f, bSel ? WithA(HC::Ink, 0.72f) : WithA(HC::Paper, 0.50f), 6);
+		P.Text(GM->GetRootLabel(i), X + 52.f, Y - 6.f, bSel ? 29.f : 27.f, bSel ? HC::Ink : WithA(HC::Paper, 0.86f), bSel ? 5 : 2, 0, bSel ? 0.f : 1.5f, 0.5f);
 	}
 
 	// Bottom control legend (switches between keyboard keycaps and Xbox glyphs with the active device)
@@ -376,6 +396,13 @@ void AFuelPlayerController::DrawRoot(FFuelHudPainter& P, AFuelGameMode* GM)
 //   详情：顶部强调色条、地区//赛事编号、赛事名大字、自适应字号副标题、最多 4 行自动换行简介、距离/赛段或圈数/金牌目标/奖金四格统计、
 //   个人最佳与奖牌状态、路线小地图子面板（DrawEventRouteMap 标出控制点）、底部按键提示（手柄/键鼠）与对手/氮气说明。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawEvents —— P59 Forza Horizon 风格赛事选择页：顶部双斜切块 + 窄体大标题 SELECT EVENT + 地区与数量说明；
+//   左侧赛事卡片列表（切角面板；选中卡 = 实心纸白整块 + 深墨反白文字 + 左侧 8px 赛事强调色实心条，未选中卡 = 深墨半透明 + 纸白字）：
+//   含 EVENT xx/xx、赛事名（窄体）、天气//副标题、元数据（赛段/圈数·公里·金牌）、最佳成绩与右下三枚奖牌方块（已获实心奖牌色）；
+//   右侧详情面板（右上切角深墨板 + 顶部 5px 强调色整宽条）：赛事名窄体大字、副标题、最多 4 行简介、四个统计格（标签小字 + 窄体大数值）、
+//   个人最佳与奖牌方块、右侧路线小地图子面板（顶部强调细线 + DrawEventRouteMap）、底部按键提示与对手/氮气说明。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
@@ -387,10 +414,12 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	const TCHAR* LocName = (Loc == 1) ? TEXT("PRIME RIDGE") : TEXT("SINAI DESERT");
 	const FLinearColor LocAccent = (Loc == 1) ? HC::Cyan : HC::Orange;
 
-	P.Tile(94.f, 104.f, 6.f, 84.f, LocAccent);
-	P.Text(FFuelLoc::Tf(TEXT("STEP 02 / 02  ·  LOCATION: %s"), *FFuelLoc::T(LocName)), 116.f, 100.f, 15.f, LocAccent, 6);
-	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::Tf(TEXT("%d EVENTS IN THIS REGION  //  A / D SWITCHES REGION  //  ESC GOES BACK TO LOCATION"), Count), 118.f, 194.f, 17.f, HC::Dim, 0);
+	// ── P59 页眉：左侧上下双斜切色块 + 强调色小标题 + 窄体巨号标题 + 等宽说明行 ──
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, LocAccent);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, LocAccent);
+	P.Text(FFuelLoc::Tf(TEXT("STEP 02 / 02  ·  LOCATION: %s"), *FFuelLoc::T(LocName)), 124.f, 96.f, 14.f, LocAccent, 6, 0, 1.2f, 0.5f);
+	P.Text(FFuelLoc::T(TEXT("SELECT EVENT")), 122.f, 118.f, 62.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::Tf(TEXT("%d EVENTS IN THIS REGION  //  A / D SWITCHES REGION  //  ESC GOES BACK TO LOCATION"), Count), 126.f, 194.f, 16.f, HC::Dim, 6);
 
 	// ── 左侧赛事卡片列表几何：宽 656，行高按地区赛事数选 150（4 赛以上紧凑）或 204，间距 14 ──
 	const float CardX = 84.f, CardW = 656.f, CardTop = 228.f, Gap = 14.f;
@@ -402,12 +431,15 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		const FFuelEventDef& Def = FFuelEvents::Get(i);
 		const float Y = CardTop + Slot * (CardH + Gap);
 		const bool bSel = (EI == i);
-		const float AccA = bSel ? 1.f : 0.55f;
-		P.Panel(CardX, Y, CardW, CardH, bSel ? WithA(HC::Ink, 0.88f) : WithA(HC::Ink, 0.58f), bSel ? WithA(Def.Accent, 0.95f) : WithA(HC::Paper, 0.14f), bSel ? 2.2f : 1.2f, bSel ? 6.f : 0.f, Def.Accent);
+		// 选中卡：实心纸白整块 + 左侧 8px 赛事强调色条；未选中：深墨 62% + 发丝边
+		P.Panel(CardX, Y, CardW, CardH, bSel ? WithA(HC::Paper, 0.94f) : WithA(HC::Ink, 0.62f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, bSel ? 8.f : 0.f, bSel ? Def.Accent : FLinearColor::Transparent);
 
-		P.Text(FFuelLoc::Tf(TEXT("EVENT %02d / %02d"), i + 1, FFuelEvents::Count()), CardX + 28.f, Y + (bCompact ? 12.f : 18.f), 12.f, WithA(Def.Accent, AccA), 6);
-		P.Text(FFuelLoc::T(Def.Name), CardX + 28.f, Y + (bCompact ? 28.f : 38.f), bCompact ? 32.f : 40.f, bSel ? HC::Paper : WithA(HC::Paper, 0.72f), 4);
-		P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), CardX + 30.f, Y + (bCompact ? 68.f : 94.f), bCompact ? 15.f : 18.f, WithA(Def.Accent, AccA), 2);
+		const FLinearColor RowAcc = bSel ? LerpC(Def.Accent, HC::Ink, 0.32f) : WithA(Def.Accent, 0.62f);
+		const FLinearColor MainCol = bSel ? HC::Ink : WithA(HC::Paper, 0.72f);
+		const FLinearColor SubCol = bSel ? WithA(HC::Ink, 0.70f) : HC::Dim;
+		P.Text(FFuelLoc::Tf(TEXT("EVENT %02d / %02d"), i + 1, FFuelEvents::Count()), CardX + 30.f, Y + (bCompact ? 12.f : 18.f), 12.f, RowAcc, 6);
+		P.Text(FFuelLoc::T(Def.Name), CardX + 29.f, Y + (bCompact ? 27.f : 36.f), bCompact ? 34.f : 42.f, MainCol, 5);
+		P.Text(FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle)), CardX + 30.f, Y + (bCompact ? 68.f : 94.f), bCompact ? 15.f : 18.f, RowAcc, 6, 0, 1.f, 0.4f);
 
 		const float LenM = FFuelTracks::Get(i).LengthMeters;
 		FString Meta;
@@ -423,94 +455,100 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 		{
 			Meta = FString::Printf(TEXT("%d LAP%s  ·  %.2f KM  ·  GOLD %s"), Def.Laps, Def.Laps > 1 ? TEXT("S") : TEXT(""), LenM / 1000.f, *FFuelText::FormatTime(Def.ParGold));
 		}
-		P.Text(Meta, CardX + 30.f, Y + (bCompact ? 94.f : 128.f), bCompact ? 14.f : 17.f, HC::Dim, 1);
+		P.Text(Meta, CardX + 30.f, Y + (bCompact ? 94.f : 128.f), bCompact ? 14.f : 17.f, SubCol, 2);
 
 		const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(i)) ? GM->Save->BestTimes[i] : -1.f;
 		const FString BestStr = Best > 0.f ? FFuelLoc::Tf(TEXT("BEST  %s"), *FFuelText::FormatTime(Best)) : FFuelLoc::T(TEXT("BEST  --:--.--"));
 		const int32 Medal = (GM->Save && GM->Save->Medals.IsValidIndex(i)) ? GM->Save->Medals[i] : 0;
-		P.Text(BestStr, CardX + 30.f, Y + (bCompact ? 118.f : 164.f), 14.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 6);
+		const FLinearColor BestCol = bSel
+			? (Medal > 0 ? LerpC(MedalColor(Medal), HC::Ink, 0.22f) : WithA(HC::Ink, 0.70f))
+			: (Medal > 0 ? MedalColor(Medal) : HC::Dim);
+		P.Text(BestStr, CardX + 30.f, Y + (bCompact ? 118.f : 164.f), 14.f, BestCol, 5);
 
-		// ── 卡片右下三枚奖牌圆点：Level 从 3(金) 到 1(铜)，Medal>=Level 视为已获得（点亮并加外环）──
+		// ── 卡片右下三枚奖牌方块：Level 从 3(金) 到 1(铜)，Medal>=Level 视为已获得（实心奖牌色斜切块；未获得为低透明暗块）──
 		for (int32 m = 0; m < 3; ++m)
 		{
 			const int32 Level = 3 - m;
 			const bool bEarned = Medal >= Level;
 			const FLinearColor MC = Level == 3 ? HC::Gold : (Level == 2 ? HC::Silver : HC::Bronze);
-			const float MX = CardX + CardW - 120.f + m * 32.f;
-			const float MY = Y + (bCompact ? 118.f : 166.f);
-			P.Disc(MX, MY, 8.f, bEarned ? MC : WithA(HC::Paper, 0.10f));
-			if (bEarned) P.Ring(MX, MY, 12.f, WithA(MC, 0.55f), 1.6f, 20);
+			const float MX = CardX + CardW - 128.f + m * 32.f;
+			const float MY = Y + (bCompact ? 116.f : 164.f);
+			P.Parallelogram(MX, MY, 18.f, 18.f, 6.f, bEarned ? MC : (bSel ? WithA(HC::Ink, 0.14f) : WithA(HC::Paper, 0.12f)));
+			if (bEarned) P.Tile(MX + 4.f, MY + 24.f, 18.f, 2.f, bSel ? WithA(HC::Ink, 0.55f) : WithA(MC, 0.70f));
 		}
 	}
 
 	// ---------------- Detail panel ----------------
 	const FFuelEventDef& Def = FFuelEvents::Get(EI);
-	// ── 右侧赛事详情面板：1056×666 墨色面板 + 顶部赛事强调色条 ──
+	// ── 右侧赛事详情面板：1056×666 切角深墨板 + 顶部 5px 赛事强调色整宽条 ──
 	const float DX = 780.f, DY = 228.f, DW = 1056.f, DH = 666.f;
-	P.Panel(DX, DY, DW, DH, WithA(HC::Ink, 0.82f), WithA(HC::Paper, 0.18f), 1.6f, 0.f);
-	P.Tile(DX, DY, DW, 4.f, Def.Accent);
+	P.Panel(DX, DY, DW, DH, WithA(HC::Ink, 0.86f), WithA(HC::Paper, 0.14f), 1.3f, 0.f);
+	P.Tile(DX, DY, DW - 14.f, 5.f, Def.Accent);
 
-	const float LX = DX + 36.f;
-	P.Text(FFuelLoc::Tf(TEXT("%s  //  EVENT %02d / %02d"), *FFuelLoc::T(LocName), EI + 1, FFuelEvents::Count()), LX, DY + 24.f, 14.f, Def.Accent, 6);
-	P.Text(FFuelLoc::T(Def.Name), LX - 2.f, DY + 44.f, 56.f, HC::Paper, 4);
+	const float LX = DX + 38.f;
+	P.Text(FFuelLoc::Tf(TEXT("%s  //  EVENT %02d / %02d"), *FFuelLoc::T(LocName), EI + 1, FFuelEvents::Count()), LX, DY + 24.f, 14.f, Def.Accent, 6, 0, 1.2f, 0.4f);
+	P.Text(FFuelLoc::T(Def.Name), LX - 2.f, DY + 42.f, 60.f, HC::Paper, 5, 0, 2.5f, 0.5f);
 	{
 		const FString SubStr = FString::Printf(TEXT("%s  //  %s"), *FFuelLoc::T(Def.WeatherName), *FFuelLoc::T(Def.Subtitle));
 		float SubPx = 24.f;
-		if (P.TextW(SubStr, SubPx, 2) > 512.f) SubPx = 19.f;
-		P.Text(SubStr, LX, DY + 122.f, SubPx, Def.Accent, 2);
+		if (P.TextW(SubStr, SubPx, 6) > 512.f) SubPx = 19.f;
+		P.Text(SubStr, LX, DY + 126.f, SubPx, Def.Accent, 6, 0, 1.2f, 0.4f);
 	}
 
 	TArray<FString> Lines;
-	WrapText(P, FFuelLoc::T(Def.Description), 508.f, 18.f, 0, Lines);
-	float TY = DY + 166.f;
+	WrapText(P, FFuelLoc::T(Def.Description), 508.f, 18.f, 2, Lines);
+	float TY = DY + 170.f;
 	for (int32 l = 0; l < Lines.Num() && l < 4; ++l)
 	{
-		P.Text(Lines[l], LX, TY, 18.f, WithA(HC::Paper, 0.82f), 0, 0, 1.f, 0.5f);
+		P.Text(Lines[l], LX, TY, 18.f, WithA(HC::Paper, 0.82f), 2, 0, 1.f, 0.5f);
 		TY += 26.f;
 	}
 
 	const float LenM = FFuelTracks::Get(EI).LengthMeters;
-	const float SX = LX, SY = DY + 286.f;
-	// 函数（lambda）：StatCell —— 绘制一个统计格（12 号标题 + 31 号数值），用于距离/赛段或圈数/金牌目标/奖金 ──
+	const float SX = LX, SY = DY + 296.f;
+	P.Tile(SX, SY - 14.f, 508.f, 1.f, WithA(HC::Paper, 0.12f));
+	// 函数（lambda）：StatCell —— 绘制一个统计格（强调色斜块 + 10.5 号字距标题 + 36 号窄体数值），用于距离/赛段或圈数/金牌目标/奖金 ──
 	auto StatCell = [&](float X, float Y, const FString& Label, const FString& Value, const FLinearColor& ValCol)
 	{
-		P.Text(Label, X, Y, 12.f, HC::Dim, 6);
-		P.Text(Value, X, Y + 20.f, 31.f, ValCol, 4);
+		P.Parallelogram(X, Y + 3.f, 5.f, 11.f, 3.f, Def.Accent);
+		P.Text(Tracked(Label), X + 13.f, Y, 10.5f, WithA(HC::Paper, 0.55f), 6);
+		P.Text(Value, X - 1.f, Y + 18.f, 36.f, ValCol, 5);
 	};
 	StatCell(SX, SY, FFuelLoc::T(TEXT("DISTANCE")), FFuelLoc::Tf(TEXT("%.2f KM"), LenM / 1000.f), HC::Paper);
-	StatCell(SX + 248.f, SY, Def.bOpen ? FFuelLoc::T(TEXT("STAGES")) : FFuelLoc::T(TEXT("LAPS")), Def.bOpen ? FString::Printf(TEXT("%d"), Def.GateControls.Num()) : FString::Printf(TEXT("%d"), Def.Laps), HC::Paper);
+	StatCell(SX + 252.f, SY, Def.bOpen ? FFuelLoc::T(TEXT("STAGES")) : FFuelLoc::T(TEXT("LAPS")), Def.bOpen ? FString::Printf(TEXT("%d"), Def.GateControls.Num()) : FString::Printf(TEXT("%d"), Def.Laps), HC::Paper);
 	StatCell(SX, SY + 92.f, FFuelLoc::T(TEXT("GOLD PAR")), FFuelText::FormatTime(Def.ParGold), Def.Accent);
-	StatCell(SX + 248.f, SY + 92.f, FFuelLoc::T(TEXT("PRIZE MONEY")), FString::Printf(TEXT("+%s"), *FormatInt(FMath::RoundToInt(Def.RewardGold))), HC::Paper);
+	StatCell(SX + 252.f, SY + 92.f, FFuelLoc::T(TEXT("PRIZE MONEY")), FString::Printf(TEXT("+%s"), *FormatInt(FMath::RoundToInt(Def.RewardGold))), HC::Paper);
 
-	const float BY = SY + 194.f;
+	const float BY = SY + 200.f;
 	const float Best = (GM->Save && GM->Save->BestTimes.IsValidIndex(EI)) ? GM->Save->BestTimes[EI] : -1.f;
 	const int32 Medal = (GM->Save && GM->Save->Medals.IsValidIndex(EI)) ? GM->Save->Medals[EI] : 0;
-	P.Line(LX, BY - 10.f, LX + 520.f, BY - 10.f, WithA(HC::Paper, 0.14f), 1.2f);
-	P.Text(FFuelLoc::T(TEXT("PERSONAL BEST")), LX, BY + 4.f, 12.f, HC::Dim, 6);
-	P.Text(Best > 0.f ? FFuelText::FormatTime(Best) : FString(TEXT("--:--.--")), LX, BY + 24.f, 27.f, Best > 0.f ? HC::Paper : HC::Dim, 3);
-	P.Text(FFuelLoc::T(TEXT("MEDAL")), LX + 250.f, BY + 4.f, 12.f, HC::Dim, 6);
-	P.Disc(LX + 268.f, BY + 42.f, 10.f, Medal > 0 ? MedalColor(Medal) : WithA(HC::Paper, 0.12f));
-	P.Text(Medal > 0 ? MedalName(Medal) : FFuelLoc::T(TEXT("NOT EARNED YET")), LX + 288.f, BY + 26.f, 19.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 3);
+	P.Tile(LX, BY - 8.f, 512.f, 1.f, WithA(HC::Paper, 0.14f));
+	P.Text(Tracked(FFuelLoc::T(TEXT("PERSONAL BEST"))), LX, BY + 4.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(Best > 0.f ? FFuelText::FormatTime(Best) : FString(TEXT("--:--.--")), LX - 1.f, BY + 22.f, 32.f, Best > 0.f ? HC::Paper : HC::Dim, 5);
+	P.Text(Tracked(FFuelLoc::T(TEXT("MEDAL"))), LX + 252.f, BY + 4.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Parallelogram(LX + 252.f, BY + 30.f, 20.f, 20.f, 6.f, Medal > 0 ? MedalColor(Medal) : WithA(HC::Paper, 0.12f));
+	P.Text(Medal > 0 ? MedalName(Medal) : FFuelLoc::T(TEXT("NOT EARNED YET")), LX + 284.f, BY + 26.f, 22.f, Medal > 0 ? MedalColor(Medal) : HC::Dim, 5);
 
 	// Route map sub panel (right)
-	// ── 详情面板右侧路线小地图子面板：标题 ROUTE MAP + 赛段数/检查点数 + DrawEventRouteMap ──
-	const float MX = DX + 588.f, MY = DY + 44.f, MW = 432.f, MH = 466.f;
-	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.55f), WithA(HC::Paper, 0.13f), 1.2f);
-	P.Text(FFuelLoc::T(TEXT("ROUTE MAP")), MX + 18.f, MY + 14.f, 12.f, HC::Dim, 6);
-	P.Text(Def.bOpen ? FFuelLoc::Tf(TEXT("%d STAGES"), Def.GateControls.Num()) : FFuelLoc::Tf(TEXT("%d CHECKPOINTS"), Def.ControlMeters.Num() - 1), MX + MW - 18.f, MY + 14.f, 12.f, Def.Accent, 6, 2);
+	// ── 详情面板右侧路线小地图子面板：切角暗板 + 顶部强调细线 + 标题 ROUTE MAP + 赛段数/检查点数 + DrawEventRouteMap ──
+	const float MX = DX + 588.f, MY = DY + 48.f, MW = 432.f, MH = 462.f;
+	P.ChamferFill(MX, MY, MW, MH, 16.f, 0, WithA(HC::Paper, 0.075f), WithA(HC::Paper, 0.035f), true);
+	P.Tile(MX, MY, MW - 16.f, 1.f, WithA(Def.Accent, 0.80f));
+	P.Text(Tracked(FFuelLoc::T(TEXT("ROUTE MAP"))), MX + 18.f, MY + 15.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(Def.bOpen ? FFuelLoc::Tf(TEXT("%d STAGES"), Def.GateControls.Num()) : FFuelLoc::Tf(TEXT("%d CHECKPOINTS"), Def.ControlMeters.Num() - 1), MX + MW - 18.f, MY + 12.f, 13.f, Def.Accent, 5, 2);
 	DrawEventRouteMap(P, EI, MX + 10.f, MY + 40.f, MW - 20.f, MH - 56.f, true, Def.Accent);
 
 	// Prompt bar
 	// ── 详情面板底部提示栏：分隔线 + 按键图例（手柄 D-PAD/LB-RB/A/B 或键鼠 W/S/A/D/T/ENTER/ESC）与右侧说明 ──
 	const float PY = DY + DH - 68.f;
-	P.Line(DX + 1.f, PY - 10.f, DX + DW - 1.f, PY - 10.f, WithA(HC::Paper, 0.12f), 1.2f);
+	P.Tile(DX + 1.f, PY - 10.f, DX + DW - 1.f, 1.f, WithA(HC::Paper, 0.12f));
 	if (bUsingGamepad)
 	{
 		DrawLegend(P, LX, PY + 8.f, { { TEXT("D-PAD"), TEXT("SELECT EVENT") }, { TEXT("LB/RB"), TEXT("REGION") }, { TEXT("A"), TEXT("START EVENT") }, { TEXT("B"), TEXT("BACK") } }, true);
 	}
 	else
 	{
-		DrawLegend(P, LX, PY + 8.f, { { TEXT("W/S"), TEXT("SELECT EVENT") }, { TEXT("A/D"), TEXT("REGION") }, { TEXT("T"), TEXT("EVENT SETUP") }, { TEXT("ENTER"), TEXT("START EVENT") }, { TEXT("ESC"), TEXT("BACK") } });
+		DrawLegend(P, LX, PY + 8.f, { { TEXT("W/S"), TEXT("SELECT EVENT") }, { TEXT("A/D"), TEXT("REGION") }, { TEXT("T"), TEXT("EVENT SETUP") }, { TEXT("ENTER"), TEXT("START EVENT") }, { TEXT("ESC"), TEXT("BACK") } }, true);
 	}
 	P.Text(FFuelLoc::T(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT")), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
 }
@@ -520,15 +558,22 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 //   标签、地区名、统计行、地形列表、分隔线、描述，选中项有强调色边框/左侧竖条与右侧勾选块）；右侧选中地区的大路线预览面板
 //   （地区名、统计、用代表赛事索引 RepEv 调 DrawEventRouteMap）；底部按键图例。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：DrawLocations —— P59 Forza Horizon 风格地点选择页：顶部双斜切块 + 窄体大标题 CHOOSE YOUR TERRAIN + 说明行；
+//   左侧两张地区卡（900×297，间距 24；选中卡 = 实心纸白整块 + 深墨反白文字 + 左侧 8px 地区强调色实心条 + 右侧强调色斜切勾选块；
+//   未选中卡 = 深墨 62% + 纸白字）：大号窄体编号、标签、地区名、统计行、地形列表、分隔线、描述；
+//   右侧选中地区大路线预览面板（切角深墨板 + 顶部 5px 强调色条 + 地区名 + 统计 + DrawEventRouteMap）；底部按键图例。
+// ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	DrawBrand(P);
 	DrawProfile(P, GM);
 
-	P.Tile(94.f, 104.f, 6.f, 84.f, HC::Orange);
-	P.Text(FFuelLoc::T(TEXT("STEP 01 / 02  ·  SELECT LOCATION")), 116.f, 100.f, 15.f, HC::Orange, 6);
-	P.Text(FFuelLoc::T(TEXT("CHOOSE YOUR TERRAIN")), 114.f, 120.f, 58.f, HC::Paper, 4, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(TEXT("TWO OPEN-WORLD THEATRES  //  NEXT: PICK THE TRACK INSIDE THAT REGION")), 118.f, 194.f, 17.f, HC::Dim, 0);
+	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Orange);
+	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Orange);
+	P.Text(FFuelLoc::T(TEXT("STEP 01 / 02  ·  SELECT LOCATION")), 124.f, 96.f, 14.f, HC::Orange, 6, 0, 1.2f, 0.5f);
+	P.Text(FFuelLoc::T(TEXT("CHOOSE YOUR TERRAIN")), 122.f, 118.f, 62.f, HC::Paper, 5, 0, 3.f, 0.6f);
+	P.Text(FFuelLoc::T(TEXT("TWO OPEN-WORLD THEATRES  //  NEXT: PICK THE TRACK INSIDE THAT REGION")), 126.f, 194.f, 16.f, HC::Dim, 6);
 
 	struct FLocCard { const TCHAR* Name; const TCHAR* Tag; const TCHAR* Desc; const TCHAR* Surfaces; const TCHAR* Stat; int32 RepEv; FLinearColor Accent; };
 	// ── 两张地区卡的静态文案表：名称、标签、描述、地形列表、统计、代表赛事索引、强调色 ──
@@ -539,37 +584,46 @@ void AFuelPlayerController::DrawLocations(FFuelHudPainter& P, AFuelGameMode* GM)
 	};
 	const int32 SelLoc = FMath::Clamp(GM->LocationIndex, 0, 1);
 	const float CX = 94.f, CY = 238.f, CW = 900.f, CH = 297.f, Gap = 24.f;
-	// ── 地区卡循环：卡片宽 900、高 297、间距 24，纵向排列；选中卡(LocationIndex)以 90% 墨底、强调色 2.4 边框与 8px 左竖条高亮 ──
+	// ── 地区卡循环：选中卡(LocationIndex) = 实心纸白整块（深墨反白字）+ 左侧 8px 强调色条 + 右上强调色斜切勾选块；未选中卡 = 深墨 62% ──
 	for (int32 L = 0; L < 2; ++L)
 	{
 		const FLocCard& In = Infos[L];
 		const float Y = CY + L * (CH + Gap);
 		const bool bSel = (SelLoc == L);
-		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Ink, 0.90f) : WithA(HC::Ink, 0.58f), bSel ? WithA(In.Accent, 0.95f) : WithA(HC::Paper, 0.13f), bSel ? 2.4f : 1.2f, bSel ? 8.f : 0.f, In.Accent);
-		P.Text(FString::Printf(TEXT("0%d"), L + 1), CX + 34.f, Y + 22.f, 84.f, WithA(In.Accent, bSel ? 1.f : 0.55f), 5);
-		P.Text(FFuelLoc::T(In.Tag), CX + 196.f, Y + 26.f, 14.f, WithA(In.Accent, bSel ? 1.f : 0.6f), 6);
-		P.Text(FFuelLoc::T(In.Name), CX + 194.f, Y + 48.f, 56.f, bSel ? HC::Paper : WithA(HC::Paper, 0.7f), 4);
-		P.Text(FFuelLoc::T(In.Stat), CX + 198.f, Y + 128.f, 20.f, WithA(In.Accent, bSel ? 1.f : 0.65f), 6);
-		P.Text(FFuelLoc::T(In.Surfaces), CX + 198.f, Y + 162.f, 15.f, HC::Dim, 2);
-		P.Line(CX + 30.f, Y + CH - 84.f, CX + CW - 30.f, Y + CH - 84.f, WithA(HC::Paper, 0.12f), 1.2f);
-		P.Text(FFuelLoc::T(In.Desc), CX + 34.f, Y + CH - 68.f, 14.f, WithA(HC::Paper, 0.80f), 0, 0, 1.2f, 0.5f);
+		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Paper, 0.94f) : WithA(HC::Ink, 0.62f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, bSel ? 8.f : 0.f, bSel ? In.Accent : FLinearColor::Transparent);
+		const FLinearColor NumCol = bSel ? LerpC(In.Accent, HC::Ink, 0.18f) : WithA(In.Accent, 0.55f);
+		const FLinearColor TagCol = bSel ? LerpC(In.Accent, HC::Ink, 0.34f) : WithA(In.Accent, 0.62f);
+		const FLinearColor NameCol = bSel ? HC::Ink : WithA(HC::Paper, 0.72f);
+		const FLinearColor StatCol = bSel ? LerpC(In.Accent, HC::Ink, 0.20f) : WithA(In.Accent, 0.80f);
+		const FLinearColor SurfCol = bSel ? WithA(HC::Ink, 0.72f) : HC::Dim;
+		const FLinearColor DescCol = bSel ? WithA(HC::Ink, 0.82f) : WithA(HC::Paper, 0.80f);
+		P.Text(FString::Printf(TEXT("0%d"), L + 1), CX + 36.f, Y + 20.f, 88.f, NumCol, 5);
+		P.Text(FFuelLoc::T(In.Tag), CX + 198.f, Y + 26.f, 14.f, TagCol, 6, 0, 1.2f, 0.4f);
+		P.Text(FFuelLoc::T(In.Name), CX + 196.f, Y + 46.f, 60.f, NameCol, 5, 0, 2.5f, 0.35f);
+		P.Text(FFuelLoc::T(In.Stat), CX + 198.f, Y + 128.f, 20.f, StatCol, 6, 0, 1.f, 0.3f);
+		P.Text(FFuelLoc::T(In.Surfaces), CX + 198.f, Y + 162.f, 15.f, SurfCol, 2);
+		P.Tile(CX + 30.f, Y + CH - 86.f, CW - 60.f, 1.f, bSel ? WithA(HC::Ink, 0.18f) : WithA(HC::Paper, 0.12f));
+		P.Text(FFuelLoc::T(In.Desc), CX + 34.f, Y + CH - 70.f, 14.f, DescCol, 2, 0, 1.2f, 0.35f);
 		if (bSel)
 		{
-			P.Tile(CX + CW - 76.f, Y + 26.f, 46.f, 46.f, In.Accent);
-			P.Disc(CX + CW - 53.f, Y + 49.f, 9.f, HC::Ink);
+			// 选中勾选块：强调色斜切方块 + 深墨双笔画对勾
+			P.Parallelogram(CX + CW - 82.f, Y + 28.f, 46.f, 46.f, 10.f, In.Accent);
+			const float TX = CX + CW - 72.f, TY = Y + 50.f;
+			P.Line(TX, TY, TX + 9.f, TY + 10.f, HC::Ink, 5.f);
+			P.Line(TX + 9.f, TY + 10.f, TX + 26.f, TY - 10.f, HC::Ink, 5.f);
 		}
 	}
 
 	// Right: big live region preview (featured route map)
 	const FLocCard& Cur = Infos[SelLoc];
-	// ── 右侧大预览面板：顶部强调色条、REGION ROUTE PREVIEW 小标题、地区名、统计、DrawEventRouteMap 路线预览 ──
+	// ── 右侧大预览面板：切角深墨板 + 顶部 5px 强调色条 + REGION ROUTE PREVIEW 小标题 + 地区名窄体大字 + 统计 + DrawEventRouteMap ──
 	const float MX = 1032.f, MY = 232.f, MW = 804.f, MH = 624.f;
-	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.72f), WithA(HC::Paper, 0.16f), 1.4f);
-	P.Tile(MX, MY, MW, 4.f, Cur.Accent);
-	P.Text(FFuelLoc::T(TEXT("REGION ROUTE PREVIEW")), MX + 26.f, MY + 22.f, 13.f, HC::Dim, 6);
-	P.Text(FFuelLoc::T(Cur.Name), MX + 26.f, MY + 42.f, 34.f, HC::Paper, 4);
-	P.Text(FFuelLoc::T(Cur.Stat), MX + MW - 26.f, MY + 52.f, 15.f, Cur.Accent, 6, 2);
-	DrawEventRouteMap(P, Cur.RepEv, MX + 16.f, MY + 96.f, MW - 32.f, MH - 120.f, true, Cur.Accent);
+	P.Panel(MX, MY, MW, MH, WithA(HC::Ink, 0.80f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
+	P.Tile(MX, MY, MW - 14.f, 5.f, Cur.Accent);
+	P.Text(Tracked(FFuelLoc::T(TEXT("REGION ROUTE PREVIEW"))), MX + 26.f, MY + 22.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
+	P.Text(FFuelLoc::T(Cur.Name), MX + 24.f, MY + 40.f, 38.f, HC::Paper, 5, 0, 2.f, 0.45f);
+	P.Text(FFuelLoc::T(Cur.Stat), MX + MW - 26.f, MY + 54.f, 15.f, Cur.Accent, 6, 2);
+	DrawEventRouteMap(P, Cur.RepEv, MX + 16.f, MY + 100.f, MW - 32.f, MH - 124.f, true, Cur.Accent);
 
 	// Prompts
 	const float PY = 1012.f;

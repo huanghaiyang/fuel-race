@@ -46,18 +46,17 @@
 // ----------------------------------------------------------------------------
 void AFuelPlayerController::DrawLegend(const FFuelHudPainter& P, float X, float Y, const TArray<FLegendEntry>& Items, bool bLastPrimary) const
 {
-	// P15: one glass pill holding rounded keycaps + labels.
-	// ── 胶囊外框：以 (X,Y) 为内容起点，向左/上各扩 20/10，总宽 = 计算宽度 + 40，高 46，圆角 23（全圆角胶囊）──
+	// P59: Forza 风格扁平斜切底条（无圆角、无柔影）：右上切角深墨平板 + 左侧橙色促销色条 + 顶部发丝线，键帽改为直角小方块。
 	const float Total = LegendWidth(P, Items);
-	P.SoftShadow(X - 20.f, Y - 10.f, Total + 40.f, 46.f, 23.f, 12.f, 0.40f);
-	P.RoundFill(X - 20.f, Y - 10.f, Total + 40.f, 46.f, 23.f, FLinearColor(0.075f, 0.09f, 0.125f, 0.62f), FLinearColor(0.015f, 0.02f, 0.032f, 0.76f), true);
-	P.RoundStroke(X - 20.f, Y - 10.f, Total + 40.f, 46.f, 23.f, 1.2f, WithA(HC::Paper, 0.24f), WithA(HC::Paper, 0.06f));
+	P.ChamferFill(X - 18.f, Y - 9.f, Total + 36.f, 42.f, 12.f, 0, FLinearColor(0.030f, 0.036f, 0.050f, 0.74f), FLinearColor(0.010f, 0.012f, 0.018f, 0.84f), true);
+	P.Tile(X - 18.f, Y - 9.f, 4.f, 42.f, HC::Orange);
+	P.Tile(X - 14.f, Y - 9.f, Total + 32.f, 1.f, WithA(HC::Paper, 0.16f));
 	float CX = X;
 	for (int32 i = 0; i < Items.Num(); ++i)
 	{
 		CX = KeyCap(P, CX, Y, Items[i].Cap);
 		const FString Label = FFuelLoc::T(Items[i].Label);
-		const FLinearColor Col = (bLastPrimary && i == Items.Num() - 1) ? HC::Paper : WithA(HC::Paper, 0.70f);
+		const FLinearColor Col = (bLastPrimary && i == Items.Num() - 1) ? HC::Paper : WithA(HC::Paper, 0.68f);
 		P.Text(Label, CX + 4.f, Y + 6.f, 12.f, Col, 6, 0, 1.f, 0.5f);
 		CX += P.TextW(Label, 12, 6) + 26.f;
 	}

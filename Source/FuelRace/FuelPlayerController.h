@@ -96,8 +96,8 @@ private:
 	void DrawPause(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawResults(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, float X, float Y, float Size, bool bFreeRide);
-	// P44 领航系统路书面板（顶部居中；TopY 为卡片顶部 Y：比赛 138（用时卡下方）、自由驾驶 32）
-	void DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float TopY);
+	// P59 领航系统路书面板：Forza 风格右侧信息柱（X0/Y0 为面板左上角：比赛与自由驾驶都贴在右上天气卡下方右侧）
+	void DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* GM, float X0, float Y0);
 	void DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM);
