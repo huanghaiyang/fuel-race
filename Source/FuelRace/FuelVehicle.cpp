@@ -316,6 +316,8 @@ void AFuelVehicle::ApplyAppearance()
 	UStaticMesh* BodySM = LoadObject<UStaticMesh>(nullptr, *Spec.BodyAsset);
 	if (!BodySM) BodySM = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	BodyMesh->SetStaticMesh(BodySM);
+	// P75：按实际车身网格轮廓构建低多边形 2D 碰撞凸包（供场景碰撞与车车碰撞使用）
+	BuildCollisionHull();
 	// ── 判断是否走了引擎基础形状回退（回退时不做分件装配），并先按调校更新 BodyRoot 高度 ──
 	const bool bBodyFallback = (BodySM && BodySM->GetPathName().Contains(TEXT("/Engine/")));
 	UpdateBodyHeight();

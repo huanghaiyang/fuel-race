@@ -488,6 +488,7 @@ void AFuelGameMode::TogglePause()
 		PauseIndex = 0;
 		if (Player) { Player->SetControlsEnabled(false); Player->SetFrozen(true); }
 		for (AFuelVehicle* AI : AIVehicles) { if (AI) { AI->SetControlsEnabled(false); AI->SetFrozen(true); } }
+		if (World) World->SetSimulationPaused(true); // P75：暂停期间冻结世界模拟（昼夜/自动天气/沙暴/粒子/音频），恢复不再跳变或越等越卡
 		PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
 	}
 	else if (Flow == EFuelFlow::Paused)
@@ -497,6 +498,7 @@ void AFuelGameMode::TogglePause()
 		PauseIndex = 0;
 		if (Player) { Player->SetFrozen(false); Player->SetControlsEnabled(true); }
 		for (AFuelVehicle* AI : AIVehicles) { if (AI) { AI->SetFrozen(false); AI->SetControlsEnabled(true); } }
+		if (World) World->SetSimulationPaused(false);
 		PlayUISound(TEXT("SFX_UIBack"), 0.6f);
 	}
 }

@@ -70,6 +70,7 @@ void AFuelSandboxActor::InitWindField()
 {
 	WindField.Init(32);
 	WindFieldAccum = 0.f;
+	AmbientDtAccum = 0.f;
 }
 
 // ----------------------------------------------------------------------------

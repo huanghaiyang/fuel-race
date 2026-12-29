@@ -250,6 +250,7 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!Host) return;
+	if (Host->IsSimulationPaused()) return; // P75：暂停菜单期间地图模拟（车辙/地形/散布流式/布旗）全部冻结
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);

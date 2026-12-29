@@ -27,6 +27,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "FuelTypes.h"
+#include "FuelCollision2D.h"
 #include "ProceduralMeshComponent.h"
 #include "FuelVehicle.generated.h"
 
@@ -161,6 +162,11 @@ public:
 	FVector GetWheelWorldLocation(int32 Index) const;
 	bool IsWheelGrounded(int32 Index) const { return Index >= 0 && Index < 4 && bWheelContact[Index]; }
 	FVector GetChassisWorldPosM() const { return PosM; }
+	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
+	TArray<FVector2D> CollisionHullLocalCm;
+	void BuildCollisionHull();
+	void GetCollisionHullWorld2D(const FVector& PosCm, const FQuat& InRotQ, FuelCollision2D::FPoly& Out) const;
+	float GetCollisionHullRadiusCm() const;
 	bool IsGroundedAny() const { return NumGrounded > 0; }
 	bool IsBoostingNow() const { return bBoosting; }
 	bool IsAIDriven() const { return bAIControlled; }

@@ -777,7 +777,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 		if (AFuelWorld* W = GM2->World)
 		{
 			const float HalfW = Spec.TrackHalf + 0.10f;
-			const AFuelWorld::FFuelVehicleHit Hit = W->ResolveVehicleCollisions(PosM, VelM, OmegaW, RotQ, HalfW, Spec.FrontAxle, Spec.RearAxle, TuneMass);
+			const AFuelWorld::FFuelVehicleHit Hit = W->ResolveVehicleCollisions(PosM, VelM, OmegaW, RotQ, HalfW, Spec.FrontAxle, Spec.RearAxle, TuneMass,
+				CollisionHullLocalCm.Num() >= 3 ? &CollisionHullLocalCm : nullptr);
 			// ── 静态碰撞命中：计 QaStaticHits、记录最大撞击速度、按冲击大小（>2m/s）设置 0.12..0.42s 镜头抖动；玩家 >1.5m/s 输出 [P25QA] PlayerHit 遥测日志 ──
 			if (Hit.bStaticHit)
 			{
@@ -894,6 +895,15 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		// ── P49：展厅/菜单背景里车辆静止展示，挡泥板仍要随风轻摆（展厅分支不经 UpdateVisuals，这里单独推进）──
 		UpdateMudflaps(Dt);
 		return;
+	}
+
+	// ── P75：暂停菜单期间世界模拟已冻结且本车 bFrozen —— 输入/外观/尘效/音频/镜头等每帧工作全部跳过（暂停页纯渲染）──
+	if (bFrozen)
+	{
+		if (AFuelGameMode* PauseGM = GetWorld() ? GetWorld()->GetAuthGameMode<AFuelGameMode>() : nullptr)
+		{
+			if (PauseGM->World && PauseGM->World->IsSimulationPaused()) return;
+		}
 	}
 
 	// ── 输入来源：AI/自动驾驶走 UpdateAIInput，玩家走 ReadPlayerInput（键盘/手柄写 InThrottle/InBrake/InSteer/PadLookX 等）──

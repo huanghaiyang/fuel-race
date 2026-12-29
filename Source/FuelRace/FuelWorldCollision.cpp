@@ -938,7 +938,7 @@ void AFuelWorld::UpdateKnockables(float Dt)
 //      撞击 >3m/s 时按强度生成 3..7 团尘土。结果填入 FFuelVehicleHit 返回（玩家车命中日志由 AFuelVehicle 侧负责）。
 // ----------------------------------------------------------------------------
 AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, FVector& VelM, FVector& OmegaW, const FQuat& RotQ,
-	float HalfWidthM, float FrontM, float RearM, float MassKg)
+	float HalfWidthM, float FrontM, float RearM, float MassKg, const TArray<FVector2D>* HullLocalCm)
 {
 	FFuelVehicleHit Hit;
 	if (Colliders.Num() == 0) return Hit;
@@ -954,6 +954,24 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 	const float CarZHigh = PosCm.Z + 105.f;
 	const float ReachExtra = FMath::Max(FMath::Abs(FrontM), FMath::Abs(RearM)) * 100.f;
 
+	// P75：优先用由车身网格轮廓生成的低多边形凸包（本地 XY → 世界 XY，cm）做精确碰撞；无凸包时回退旧的 3 圆近似。
+	FuelCollision2D::FPoly HullWorld;
+	bool bUseHull = HullLocalCm && HullLocalCm->Num() >= 3;
+	float HullBoundCm = CarRadiusCm + ReachExtra;
+	if (bUseHull)
+	{
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+		float R2 = 0.f;
+		HullWorld.Reserve(HullLocalCm->Num());
+		for (const FVector2D& L : *HullLocalCm)
+		{
+			HullWorld.Add(FVector2D(PosCm.X + Fwd.X * L.X + Right.X * L.Y, PosCm.Y + Fwd.Y * L.X + Right.Y * L.Y));
+			R2 = FMath::Max(R2, (float)L.SizeSquared());
+		}
+		HullBoundCm = FMath::Sqrt(R2);
+		if (HullBoundCm < 40.f) bUseHull = false;
+	}
+
 	float BestPen = 0.f;
 	FVector BestNormal = FVector::ZeroVector;
 	int32 BestCol = -1;
@@ -966,8 +984,34 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 		if (C.ZMax < CarZLow || C.ZMin > CarZHigh) continue;
 		const float DX = PosCm.X - C.Center.X;
 		const float DY = PosCm.Y - C.Center.Y;
-		const float Reach = C.BoundRadius + CarRadiusCm + ReachExtra;
+		const float Reach = C.BoundRadius + (bUseHull ? HullBoundCm : (CarRadiusCm + ReachExtra));
 		if (DX * DX + DY * DY > Reach * Reach) continue;
+		if (bUseHull)
+		{
+			// ── P75 低多边形轮廓碰撞：圆柱 → 凸多边形 vs 圆；有向盒 → 凸多边形 vs 凸多边形 SAT ──
+			float Pen = 0.f;
+			FVector2D N2(0.f, 0.f);
+			FVector2D Contact2(0.f, 0.f);
+			bool bHit;
+			if (C.bRound)
+			{
+				bHit = FuelCollision2D::PolyVsCircle(HullWorld, FVector2D(C.Center.X, C.Center.Y), C.HalfExt.X, N2, Pen, Contact2);
+			}
+			else
+			{
+				FuelCollision2D::FPoly Box;
+				FuelCollision2D::MakeBoxPoly(FVector2D(C.Center.X, C.Center.Y), C.HalfExt.X, C.HalfExt.Y, C.YawRad, Box);
+				bHit = FuelCollision2D::ConvexOverlap(HullWorld, Box, N2, Pen, Contact2);
+			}
+			if (bHit && Pen > BestPen)
+			{
+				BestPen = Pen;
+				BestNormal = FVector(N2.X, N2.Y, 0.f);
+				BestCol = CI;
+				BestContact = FVector(Contact2.X, Contact2.Y, 0.f);
+			}
+			continue;
+		}
 		for (int32 W = 0; W < 3; ++W)
 		{
 			const FVector Circle = PosCm + Fwd * Offsets[W];

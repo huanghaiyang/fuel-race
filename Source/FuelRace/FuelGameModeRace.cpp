@@ -661,15 +661,36 @@ void AFuelGameMode::UpdateRace(float Dt)
 			if (!B) continue;
 			const FVector PA = A->GetChassisWorldPosM() * 100.f;
 			const FVector PB = B->GetChassisWorldPosM() * 100.f;
-			FVector D = PB - PA; D.Z = 0.f;
-			// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
-	// penetration 50/50 between both cars before applying the velocity impulse. Player<->AI and AI<->AI alike.
-		// ── 硬性重叠分离：每帧任意速度下（含静止重叠）把穿透量 50/50 分摊给两车（单帧最多 45cm/2），防止车辆互相穿模 ──
-		const float Dist0 = D.Size();
-		const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter (no visual overlap)
-		if (Dist0 >= MinD) continue;
-		const FVector Nrm = Dist0 > 1.f ? D / Dist0 : FVector(1.f, 0.f, 0.f);
-		const float Pen = FMath::Min(MinD - Dist0, 45.f) * 0.5f;
+			// P75：优先用两车车身网格轮廓生成的低多边形凸包做 SAT 碰撞；任一车无凸包时回退旧的 2.5m 中心距胶囊
+			FuelCollision2D::FPoly HullA, HullB;
+			A->GetCollisionHullWorld2D(PA, A->GetActorQuat(), HullA);
+			B->GetCollisionHullWorld2D(PB, B->GetActorQuat(), HullB);
+			const bool bHullPair = HullA.Num() >= 3 && HullB.Num() >= 3;
+			FVector Nrm = FVector::ForwardVector;
+			float OverlapCm = 0.f;
+			if (bHullPair)
+			{
+				const float BoundA = A->GetCollisionHullRadiusCm();
+				const float BoundB = B->GetCollisionHullRadiusCm();
+				if (FVector2D::DistSquared(FVector2D(PA.X, PA.Y), FVector2D(PB.X, PB.Y)) >= FMath::Square(BoundA + BoundB)) continue;
+				FVector2D N2(0.f, 0.f), Contact2(0.f, 0.f);
+				if (!FuelCollision2D::ConvexOverlap(HullA, HullB, N2, OverlapCm, Contact2)) continue;
+				// N2 为把 A 推离 B 的方向；此处约定 Nrm 指向 A→B（A 沿 -Nrm、B 沿 +Nrm 分离）
+				Nrm = FVector(-N2.X, -N2.Y, 0.f);
+			}
+			else
+			{
+				FVector D = PB - PA; D.Z = 0.f;
+				// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
+				// penetration 50/50 between both cars before applying the velocity impulse. Player<->AI and AI<->AI alike.
+				// ── 硬性重叠分离：每帧任意速度下（含静止重叠）把穿透量 50/50 分摊给两车，防止车辆互相穿模 ──
+				const float Dist0 = D.Size();
+				const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter (no visual overlap)
+				if (Dist0 >= MinD) continue;
+				Nrm = Dist0 > 1.f ? D / Dist0 : FVector(1.f, 0.f, 0.f);
+				OverlapCm = MinD - Dist0;
+			}
+			const float Pen = FMath::Min(OverlapCm, 45.f) * 0.5f;
 		A->ApplyContactSeparate(-Nrm * Pen * 0.01f);
 		B->ApplyContactSeparate(Nrm * Pen * 0.01f);
 		const float Closing = FVector::DotProduct(A->GetVelocityM() - B->GetVelocityM(), Nrm); // >0: A drives into B
@@ -697,7 +718,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 				const TCHAR* Snd = RelSpeed > 6.f ? TEXT("SFX_Collision_Heavy") : TEXT("SFX_Collision_Light");
 				FuelAudio::Play2D(GetWorld(), Snd, FMath::Clamp(0.35f + RelSpeed * 0.06f, 0.35f, 0.9f), 1.0f, 0.08f);
 			}
-			UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s overlap=%.0fcm -> %.0fcm"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed, MinD - Dist0, FMath::Max(0.f, MinD - (Dist0 + 2.f * Pen)));
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] CAR CONTACT %s vs %s rel=%.1f m/s overlap=%.0fcm (%s)"), *A->GetDriverName(), *B->GetDriverName(), RelSpeed, OverlapCm, bHullPair ? TEXT("hull") : TEXT("capsule"));
 		}
 		}
 	}

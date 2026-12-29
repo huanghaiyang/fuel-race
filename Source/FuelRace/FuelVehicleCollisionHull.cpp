@@ -1,0 +1,219 @@
+// ============================================================================
+// 文件：FuelVehicleCollisionHull.cpp
+// 所属模块：车辆 / 物理（P75 车辆轮廓低多边形碰撞体构建）
+// 文件职责：
+//   - AFuelVehicle::BuildCollisionHull()：
+//       1) 读取当前车身网格（Spec.BodyAsset / BodyMesh 的 LOD0 PositionVertexBuffer）全部顶点；
+//       2) 过滤明显离群点（超出 前后轴 ± 最大悬长 / 半轮距 + 余量）后投影到本地 XY 平面；
+//       3) Andrew monotone chain 求二维凸包（CCW），再迭代删去面积贡献最小的顶点简化到 ≤ 12 个顶点的低多边形轮廓；
+//       4) 相同网格路径的结果缓存到静态表（3 种车型各只算一次；网格缺失/无 CPU 顶点数据时回退到包围盒切角八边形）；
+//       5) 写日志 [FR-HULL] vehicle / verts / hull / bounds，供 QA 核对碰撞体与真实轮廓一致。
+//   - AFuelVehicle::GetCollisionHullWorld2D()：把本地凸包按底盘位置/朝向变换到世界 XY（cm），供场景碰撞与车车碰撞使用。
+//   - AFuelVehicle::GetCollisionHullRadiusCm()：本地凸包相对质心的最大半径（cm），用于碰撞粗筛。
+// ============================================================================
+
+#include "FuelVehicle.h"
+#include "FuelCollision2D.h"
+#include "Algo/Reverse.h"
+#include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
+#include "Rendering/PositionVertexBuffer.h"
+#include "Logging/LogMacros.h"
+
+namespace FuelVehicleHullLocal
+{
+	inline float Cross2D(const FVector2D& O, const FVector2D& A, const FVector2D& B)
+	{
+		return (A.X - O.X) * (B.Y - O.Y) - (A.Y - O.Y) * (B.X - O.X);
+	}
+
+	// 二维凸包（Andrew monotone chain）：输出逆时针（CCW）、无共线冗余点；输入会按 X/Y 排序
+	void BuildConvexHullCCW(TArray<FVector2D>& Pts, TArray<FVector2D>& Out)
+	{
+		Out.Reset();
+		if (Pts.Num() < 3) return;
+		Pts.Sort([](const FVector2D& A, const FVector2D& B)
+		{
+			return A.X != B.X ? A.X < B.X : A.Y < B.Y;
+		});
+		// 去重（0.5cm 内视为同一点，避免共线零边）
+		TArray<FVector2D> Q;
+		Q.Reserve(Pts.Num());
+		for (const FVector2D& P : Pts)
+		{
+			if (Q.Num() == 0 || FVector2D::DistSquared(Q.Last(), P) > 0.25f) Q.Add(P);
+		}
+		if (Q.Num() < 3) return;
+		TArray<FVector2D> H;
+		H.Reserve(Q.Num() * 2);
+		for (int32 I = 0; I < Q.Num(); ++I)
+		{
+			while (H.Num() >= 2 && Cross2D(H[H.Num() - 2], H[H.Num() - 1], Q[I]) <= 0.f) H.Pop();
+			H.Add(Q[I]);
+		}
+		const int32 Lower = H.Num() + 1;
+		for (int32 I = Q.Num() - 2; I >= 0; --I)
+		{
+			while (H.Num() >= Lower && Cross2D(H[H.Num() - 2], H[H.Num() - 1], Q[I]) <= 0.f) H.Pop();
+			H.Add(Q[I]);
+		}
+		if (H.Num() > 1) H.Pop(); // 去掉重复的起点
+		// 统一为 CCW：鞋带面积为负则反转
+		float Area2 = 0.f;
+		for (int32 I = 0; I < H.Num(); ++I)
+		{
+			const FVector2D& A = H[I];
+			const FVector2D& B = H[(I + 1) % H.Num()];
+			Area2 += A.X * B.Y - B.X * A.Y;
+		}
+		if (Area2 < 0.f) Algo::Reverse(H);
+		Out = MoveTemp(H);
+	}
+
+	// 把凸包简化到 ≤ MaxVerts：每轮删掉“删了对轮廓面积影响最小”的顶点（凸包删点仍为凸包且保持 CCW）
+	void SimplifyConvex2D(TArray<FVector2D>& Hull, int32 MaxVerts)
+	{
+		while (Hull.Num() > MaxVerts && Hull.Num() > 4)
+		{
+			int32 BestIdx = -1;
+			float BestArea = TNumericLimits<float>::Max();
+			const int32 N = Hull.Num();
+			for (int32 I = 0; I < N; ++I)
+			{
+				const FVector2D& P = Hull[(I + N - 1) % N];
+				const FVector2D& C = Hull[I];
+				const FVector2D& Q = Hull[(I + 1) % N];
+				const float Tri = FMath::Abs(Cross2D(P, C, Q)) * 0.5f;
+				if (Tri < BestArea) { BestArea = Tri; BestIdx = I; }
+			}
+			if (BestIdx < 0) break;
+			Hull.RemoveAt(BestIdx);
+		}
+	}
+
+	// 回退：由包围盒构造切角八边形（CCW）
+	void MakeChamferOctagon(float HalfX, float HalfY, TArray<FVector2D>& Out)
+	{
+		Out.Reset();
+		const float Cx = FMath::Min(HalfX, HalfY) * 0.38f;
+		const float X = FMath::Max(40.f, HalfX), Y = FMath::Max(30.f, HalfY);
+		Out.Add(FVector2D(-X + Cx, -Y));
+		Out.Add(FVector2D(X - Cx, -Y));
+		Out.Add(FVector2D(X, -Y + Cx));
+		Out.Add(FVector2D(X, Y - Cx));
+		Out.Add(FVector2D(X - Cx, Y));
+		Out.Add(FVector2D(-X + Cx, Y));
+		Out.Add(FVector2D(-X, Y - Cx));
+		Out.Add(FVector2D(-X, -Y + Cx));
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::BuildCollisionHull
+// 作用：在 ApplyAppearance 设定车身网格后调用一次（同网格缓存），按真实车身网格轮廓生成低多边形碰撞凸包。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::BuildCollisionHull()
+{
+	using namespace FuelVehicleHullLocal;
+	CollisionHullLocalCm.Reset();
+	const FVehicleSpec& Spec = GetSpec();
+	UStaticMesh* SM = BodyMesh ? BodyMesh->GetStaticMesh() : nullptr;
+	const bool bFallbackMesh = !SM || SM->GetPathName().Contains(TEXT("/Engine/"));
+	const FString CacheKey = SM ? SM->GetPathName() + FString::Printf(TEXT("|%.0f_%.0f_%.0f"), Spec.FrontAxle * 100.f, Spec.RearAxle * 100.f, Spec.TrackHalf * 100.f) : FString(TEXT("fallback"));
+	static TMap<FString, TArray<FVector2D>> GHullCache;
+	if (const TArray<FVector2D>* Cached = GHullCache.Find(CacheKey))
+	{
+		CollisionHullLocalCm = *Cached;
+		return;
+	}
+
+	// 合理的车身范围（cm）：前后轴外扩 115cm、半轮距外扩 45cm（覆盖后视镜/宽体轮眉）；超出者视为装饰/离群顶点剔除
+	const float XMin = Spec.RearAxle * 100.f - 115.f;
+	const float XMax = Spec.FrontAxle * 100.f + 115.f;
+	const float YMax = Spec.TrackHalf * 100.f + 45.f;
+	int32 UsedVerts = 0;
+	FVector2D MinP(TNumericLimits<float>::Max(), TNumericLimits<float>::Max());
+	FVector2D MaxP(-TNumericLimits<float>::Max(), -TNumericLimits<float>::Max());
+
+	if (!bFallbackMesh)
+	{
+		const FStaticMeshRenderData* RD = SM->GetRenderData();
+		const FPositionVertexBuffer* PB = (RD && RD->LODResources.Num() > 0) ? &RD->LODResources[0].VertexBuffers.PositionVertexBuffer : nullptr;
+		// Cooked Shipping 构建默认剥离 CPU 顶点数据（NumVertices>0 但 Data=null）：此时回退到包围盒切角轮廓
+		if (PB && PB->GetVertexData())
+		{
+			const uint32 NV = PB->GetNumVertices();
+			TArray<FVector2D> Pts;
+			Pts.Reserve(NV);
+			for (uint32 I = 0; I < NV; ++I)
+			{
+				const FVector3f V = PB->VertexPosition(I);
+				if (V.X < XMin || V.X > XMax || FMath::Abs(V.Y) > YMax) continue;
+				Pts.Emplace(V.X, V.Y);
+				MinP.X = FMath::Min(MinP.X, V.X); MinP.Y = FMath::Min(MinP.Y, V.Y);
+				MaxP.X = FMath::Max(MaxP.X, V.X); MaxP.Y = FMath::Max(MaxP.Y, V.Y);
+			}
+			UsedVerts = Pts.Num();
+			BuildConvexHullCCW(Pts, CollisionHullLocalCm);
+			SimplifyConvex2D(CollisionHullLocalCm, 12);
+		}
+	}
+
+	// 回退/兜底：包围盒切角八边形（优先用网格包围盒，否则按轴距/轮距推算）
+	if (CollisionHullLocalCm.Num() < 3)
+	{
+		float HX = (XMax - XMin) * 0.5f;
+		float HY = YMax * 0.92f;
+		if (SM)
+		{
+			const FBoxSphereBounds LB = SM->GetBounds();
+			HX = FMath::Clamp(LB.BoxExtent.X, 150.f, 320.f);
+			HY = FMath::Clamp(LB.BoxExtent.Y, 70.f, 140.f);
+		}
+		MakeChamferOctagon(HX, HY, CollisionHullLocalCm);
+		UE_LOG(LogTemp, Warning, TEXT("[FR-HULL] %s: mesh vertex buffer unavailable (verts=%d), fallback octagon half=%.0fx%.0f hull=%d"),
+			*Spec.Name, UsedVerts, HX, HY, CollisionHullLocalCm.Num());
+	}
+
+	GHullCache.Add(CacheKey, CollisionHullLocalCm);
+	// 轮廓范围日志（本地 cm）：核对碰撞体是否贴合真实车身
+	FVector2D HMin(TNumericLimits<float>::Max(), TNumericLimits<float>::Max());
+	FVector2D HMax(-TNumericLimits<float>::Max(), -TNumericLimits<float>::Max());
+	for (const FVector2D& P : CollisionHullLocalCm)
+	{
+		HMin.X = FMath::Min(HMin.X, P.X); HMin.Y = FMath::Min(HMin.Y, P.Y);
+		HMax.X = FMath::Max(HMax.X, P.X); HMax.Y = FMath::Max(HMax.Y, P.Y);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-HULL] %s: mesh=%s verts=%d hull=%d X=[%.0f,%.0f] Y=[%.0f,%.0f] R=%.0fcm"),
+		*Spec.Name, SM ? *SM->GetName() : TEXT("none"), UsedVerts, CollisionHullLocalCm.Num(),
+		HMin.X, HMax.X, HMin.Y, HMax.Y, GetCollisionHullRadiusCm());
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::GetCollisionHullWorld2D
+// 作用：本地凸包 → 世界 XY 多边形（cm，CCW）。Fwd 为水平前向，Right = Up × Fwd（本地 +Y 方向）。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::GetCollisionHullWorld2D(const FVector& PosCm, const FQuat& InRotQ, FuelCollision2D::FPoly& Out) const
+{
+	Out.Reset();
+	if (CollisionHullLocalCm.Num() < 3) return;
+	FVector Fwd = InRotQ.GetForwardVector();
+	Fwd.Z = 0.f;
+	if (!Fwd.Normalize()) Fwd = FVector::ForwardVector;
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+	for (const FVector2D& L : CollisionHullLocalCm)
+	{
+		Out.Add(FVector2D(PosCm.X + Fwd.X * L.X + Right.X * L.Y, PosCm.Y + Fwd.Y * L.X + Right.Y * L.Y));
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::GetCollisionHullRadiusCm
+// 作用：本地凸包相对质心的最大距离（cm），用于车辆碰撞粗筛。
+// ----------------------------------------------------------------------------
+float AFuelVehicle::GetCollisionHullRadiusCm() const
+{
+	float R2 = 0.f;
+	for (const FVector2D& P : CollisionHullLocalCm) R2 = FMath::Max(R2, (float)P.SizeSquared());
+	return FMath::Sqrt(R2);
+}

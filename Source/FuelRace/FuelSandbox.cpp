@@ -410,7 +410,8 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	// accumulator is full, then ~2 ms of slices per Tick.
 	// ── P66 局部 3D 流体约 10Hz 切片：累计 ≥0.15s 且作业空闲时启动，每帧只推进 2ms 预算（原 11ms 突发）──
 	FluidAccum += Dt;
-	if (FluidJob == EFluidJob::Idle && FluidAccum >= 0.15f)
+	// P75：局部 3D 流体步进间隔 0.15s→0.20s（5Hz→降约 25% 解算开销；尘气体积本身平滑，观感无明显差异）
+	if (FluidJob == EFluidJob::Idle && FluidAccum >= 0.20f)
 	{
 		StartFluidJob(FluidAccum);
 		FluidAccum = 0.f;
@@ -429,7 +430,8 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 	FunnelDtAccum += Dt;
 	// ── P14 性能 LOD：龙卷风未结束且距相机 <2.6km 时每帧推进细丝/薄纱粒子与漏斗壳并重传两个 ISM；更远（或已结束）时按 0.08s≈12Hz 推进且不每帧重传（远距观感相同但省 CPU）──
 	const float TornadoCamDist = FVector2D::Distance(TornadoXY, FVector2D(LastCamLoc.X, LastCamLoc.Y));
-	const bool bTwisterDetail = (TornadoState < 3) && (TornadoCamDist < 260000.f);
+	// P75：龙卷风细节模式距离 2.6km→1.5km（出生点仍 ≥1km，近中距离观感不变；远距 12Hz LOD + 不逐帧重传，省 CPU）
+	const bool bTwisterDetail = (TornadoState < 3) && (TornadoCamDist < 150000.f);
 	if (bTwisterDetail || TwisterDtAccum >= 0.08f)
 	{
 		const float TwDt = TwisterDtAccum;
@@ -454,9 +456,16 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 			if (TwDebrisISM[M] && TwDebrisXf.IsValidIndex(M)) TwDebrisISM[M]->BatchUpdateInstancesTransforms(0, TwDebrisXf[M], true, true, true);
 		}
 	}
-	// ── 环境吹沙条带与飞石 ISM 每帧批量刷新实例变换 ──
-	if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
-	if (StoneISM) StoneISM->BatchUpdateInstancesTransforms(0, StoneXfs, true, true, true);
+	// ── P75：环境吹沙条带/飞石 30Hz 节流更新（1700 条带 + 220 飞石原每帧全量算 + 两次整批上传）；
+	//    30fps 上限下节奏完全一致，高帧率时省 CPU/上传 ──
+	AmbientDtAccum += Dt;
+	if (AmbientDtAccum >= 0.033f)
+	{
+		if (StreakISM) StreakISM->BatchUpdateInstancesTransforms(0, StreakXfs, true, true, true);
+		if (StoneISM) StoneISM->BatchUpdateInstancesTransforms(0, StoneXfs, true, true, true);
+		StepAmbientStorm(AmbientDtAccum, false);
+		AmbientDtAccum = 0.f;
+	}
 	WindFieldAccum += Dt;
 	// ── 阵风稳定流体场 10Hz 步进；StepAmbientStorm 每帧推进环境风暴粒子（bUpload=false 时不自传实例，由上面统一上传）──
 	if (WindFieldAccum >= 0.10f)
@@ -464,7 +473,6 @@ void AFuelSandboxActor::Tick(float DeltaSeconds)
 		StepWindField(WindFieldAccum);
 		WindFieldAccum = 0.f;
 	}
-	StepAmbientStorm(Dt, false);
 	TwisterLastMs = static_cast<float>((FPlatformTime::Seconds() - TT) * 1000.0);
 	TwisterEmaMs = TwisterEmaMs * 0.85f + TwisterLastMs * 0.15f;
 

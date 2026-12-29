@@ -140,6 +140,9 @@ public:
 	// 是否启用 4 小时自动天气日程（默认开启）；IsDynamicWeatherEnabled 读取；SetDayMinutes/SetTimeOfDayHours 配合使用
 	void SetDynamicWeatherEnabled(bool bEnable) { bDynamicWeather = bEnable; }
 	bool IsDynamicWeatherEnabled() const { return bDynamicWeather; }
+	// P75：暂停菜单期间冻结整个世界模拟（昼夜时钟/自动天气/雨雪沙暴/粒子尘效/车辙流式/环境音），恢复时原样继续
+	void SetSimulationPaused(bool bPaused);
+	bool IsSimulationPaused() const { return bSimPaused; }
 	float GetSunElevationDeg() const { return SunElevationDeg; }
 	// 天体方向与光照只读量：太阳高度角（度，夜间为负）、太阳方向（地→日单位向量）、月亮方向、当前太阳颜色
 	FVector GetSunDirection() const { return SunDir; }
@@ -306,11 +309,12 @@ public:
 	//   实心碰撞体：把车推出去并反射速度（法向速度衰减）；可撞飞小道具（路障、路标、旗杆、轮胎堆、路边广告牌、
 	//   小容器等）：直接击飞并停止阻挡车辆。
 	// 参数：PosM/VelM/OmegaW —— 车辆位置(m)/速度(m/s)/角速度(rad/s)（世界系，原地修改）；
-	//   RotQ 车辆朝向四元数；HalfWidthM 半宽；FrontM/RearM 前/后圆相对质心距离；MassKg 质量。
+	//   RotQ 车辆朝向四元数；HalfWidthM 半宽；FrontM/RearM 前/后圆相对质心距离；MassKg 质量；
+	//   HullLocalCm —— P75 可选：车辆本地 XY 低多边形凸包（cm，CCW），非空时用轮廓多边形替代旧 3 圆近似。
 	// 返回：FFuelVehicleHit 本步碰撞摘要。
 	// ----------------------------------------------------------------------------
 	FFuelVehicleHit ResolveVehicleCollisions(FVector& PosM, FVector& VelM, FVector& OmegaW, const FQuat& RotQ,
-		float HalfWidthM, float FrontM, float RearM, float MassKg);
+		float HalfWidthM, float FrontM, float RearM, float MassKg, const TArray<FVector2D>* HullLocalCm = nullptr);
 
 	/** Integrate every knocked prop (gravity, tumbling, ground bounce, friction). Called from Tick. */
 	// 推进所有被撞飞道具的运动（重力、翻滚、落地反弹、摩擦停止），由 Tick 每帧调用；ResetKnockables 复位所有可撞飞物到静止姿态并重新启用碰撞
@@ -833,6 +837,7 @@ private:
 	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)
 	float EnvTimeScale = 1.f;          // P28: Event Setup "TIME SPEED" multiplier (0 = clock frozen)
 	bool bDynamicWeather = true;       // 4-hour auto weather schedule (Clear / Sandstorm / Thunder)
+	bool bSimPaused = false;           // P75: paused via pause menu -> World/SinaiMap/Sandbox tick frozen until resume
 	int32 DayIndex = 0;                // days elapsed since world build (seeds the schedule)
 	int32 WeatherSlotIndex = -1;       // 4-hour block currently loaded (0..5)
 	float SunElevationDeg = 0.f;       // current solar elevation (deg, negative at night)

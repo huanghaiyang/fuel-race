@@ -447,6 +447,16 @@ void AFuelGameMode::AutoDemoPauseFps(float Dt)
 	}
 	const float RawDt = GetWorld() ? GetWorld()->GetDeltaSeconds() : Dt;
 	const float GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	// P75：可配置暂停/恢复观察时长（默认仍 4s / 12s，保持 P67 pausefps 原行为；排查“暂停久等再恢复巨卡”用 -PauseWaitSec= -ResumeWatchSec=）
+	static float PauseWaitSec = -1.f;
+	static float ResumeWatchSec = -1.f;
+	if (PauseWaitSec < 0.f)
+	{
+		PauseWaitSec = 4.f;
+		ResumeWatchSec = 12.f;
+		FParse::Value(FCommandLine::Get(), TEXT("PauseWaitSec="), PauseWaitSec);
+		FParse::Value(FCommandLine::Get(), TEXT("ResumeWatchSec="), ResumeWatchSec);
+	}
 	AutoStageTime += RawDt;
 	AutoStatA += RawDt * 1000.f; AutoStatB += 1.f; AutoPhaseTime += GpuMs;
 	static float SecT = 0.f; static float SecMs = 0.f; static int32 SecN = 0; static float SecGpu = 0.f;
@@ -468,7 +478,7 @@ void AFuelGameMode::AutoDemoPauseFps(float Dt)
 		SecT = 0.f; SecMs = 0.f; SecN = 0; SecGpu = 0.f;
 		return;
 	}
-	if (AutoStage == 3 && AutoStageTime >= 4.f)
+	if (AutoStage == 3 && AutoStageTime >= PauseWaitSec)
 	{
 		const float Avg = AutoStatA / FMath::Max(1.f, AutoStatB);
 		UE_LOG(LogTemp, Display, TEXT("[P67QA] phase=paused t=%.1f avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%.0f"),
@@ -478,7 +488,7 @@ void AFuelGameMode::AutoDemoPauseFps(float Dt)
 		SecT = 0.f; SecMs = 0.f; SecN = 0; SecGpu = 0.f;
 		return;
 	}
-	if (AutoStage == 4 && AutoStageTime >= 12.f)
+	if (AutoStage == 4 && AutoStageTime >= ResumeWatchSec)
 	{
 		const float Avg = AutoStatA / FMath::Max(1.f, AutoStatB);
 		UE_LOG(LogTemp, Display, TEXT("[P67QA] phase=resumed t=%.1f avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%.0f"),

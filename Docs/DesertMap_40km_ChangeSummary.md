@@ -1632,3 +1632,39 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 现象：存档 `saved=1920x1080`、显示模式 `无边框全屏(1)` 时日志为 `res=3840x2160 screenPct=66.7(out=3840x2160)` —— P63 将非窗口模式输出强制为桌面原生 4K，并把内部 3D 封顶在 2560×1440，玩家选的渲染分辨率被忽略。
 - 修复（`Source/FuelRace/FuelGraphics.cpp`）：内部 3D 渲染目标改为严格取玩家在“渲染分辨率”行选中的 `SavedRes`，`r.ScreenPercentage = sqrt(SavedRes 像素 / 输出像素) × 分辨率缩放%`（上限 100%、下限 25%），不再用固定 1440p 上限覆盖；窗口化时输出=所选分辨率仍为 100%×缩放；日志新增 `render=%dx%d` 与 `target` 字段。
 - 实测（真实存档，无边框全屏，桌面 3840×2160）：`screenPct=50.0(out=3840x2160 render=1920x1080) spCVar=50.0` —— 3D 内部 1920×1080，TSR 放大到 4K 输出；选 4K 时 100%，选 1440p 时 66.7%。
+
+## P75 三项：车辆轮廓低模碰撞体 / 暂停久等恢复巨卡修复 / 性能与代码优化
+
+### P75-1 暂停进入菜单久等后恢复巨卡（根因 + 修复）
+- **复现与根因**：暂停菜单只冻结车辆控制（`SetFrozen`），但 `AFuelWorld::Tick`、`AFuelSinaiMap::Tick`、沙暴引擎 `AFuelSandboxActor::Tick` 仍全速运行 —— 昼夜时钟照走（24 现实分钟 = 一天，4 小时一个天气槽），自动天气 `bDynamicWeather` 在暂停期间跨槽位 `PickAutoWeather` 切换天气并进入夜晚。复现命令 `pausefps -StartHour=12.5 -StartWeather=0 -PauseWaitSec=220 -ResumeWatchSec=20`（修复前）：暂停跨过 16:00 → day0 slot16=Sandstorm，`[FR-WIND]` 96→2640cm/s，恢复帧耗 49.71ms(20.1fps) vs baseline 30.61ms(32.7fps)，暂停尾段也从 27ms 涨到 37ms（夜间+沙暴特效常驻）。
+- **修复**：
+  - `FuelWorld.h/.cpp`：新增 `SetSimulationPaused(bool)` / `IsSimulationPaused()` / `bSimPaused`；`AFuelWorld::Tick` 顶部早退；暂停时同步 `Sandstorm->GetEngineActor()->SetActorTickEnabled(!bPaused)`（沙暴 Actor 独立 Tick）；日志 `[FuelRace] World simulation PAUSED/RESUMED at hour=%.2f weather=%d`。
+  - `FuelSinaiMap.cpp::Tick`：`Host->IsSimulationPaused()` 时早退（冻结车辙/近景地形流式/散布流式/布旗/路线标记）。
+  - `FuelVehiclePhysics.cpp::Tick`：`bFrozen && World->IsSimulationPaused()` 时早退（跳过输入/AI、外观、轮尘、音频、镜头、挡泥板等全部每帧工作，暂停页纯渲染）。
+  - `FuelGameModeMenu.cpp::TogglePause`：Racing→Paused 调 `SetSimulationPaused(true)`，Paused→Racing 调 `SetSimulationPaused(false)`。
+  - `FuelAutoDemoMisc.cpp`：`pausefps` 探针新增 `-PauseWaitSec=` / `-ResumeWatchSec=`（默认 4s / 12s，原行为不变）。
+- **修复后实测**（`QA_p75long`，Low 预设 1080p windowed）：
+  - baseline `avg=35.46ms gpu=16.14`；暂停 220s 日志 `PAUSED at hour=12.66 weather=0` → 220s 后 `RESUMED at hour=12.66 weather=0`，期间无 `Auto weather`、无 `Auto weather -> 1`，时钟/天气完全冻结。
+  - 暂停阶段 220s 全程 `avg=20.05ms (49.9fps) gpu=17.48`，无随时间增长（CPU 侧仅 ~2.6ms）；修复前同场景暂停 27.4ms、恢复 49.71ms。
+  - 恢复阶段（`-ResumeWatchSec=20`，起点 12.5 晴天）平均 `avg=36.33ms gpu=27.94`：包含流式散布/PSO 偶发尖峰，稳定段 24–28ms（37–41fps），与 baseline 同量级，不再出现「越等越卡 / 恢复必切沙暴」。
+  - 短验证 `-StartHour=15.8 -PauseWaitSec=40` 仍会在恢复后自然越过 16:00 切沙暴（44ms），反证掉帧来自沙暴切换而非冻结逻辑回归。
+
+### P75-2 按车辆轮廓构建低多边形碰撞体
+- **新增** `Source/FuelRace/FuelCollision2D.h`：`MakeBoxPoly`、`ConvexOverlap`（凸多边形 SAT，推离法向/穿透深度）、`PolyVsCircle`（凸多边形 vs 圆）。
+- **新增** `Source/FuelRace/FuelVehicleCollisionHull.cpp`：`AFuelVehicle::BuildCollisionHull()` 读取车身 `UStaticMesh` LOD0 `PositionVertexBuffer` 顶点（过滤离群 X∈[后轴-115, 前轴+115]cm、|Y|≤轮距半+45cm）→ 投影 XY → Andrew monotone chain 凸包（CCW）→ 迭代删最小面积顶点简化到 ≤12 顶点；按网格路径缓存；无 CPU 顶点时回退包围盒切角八边形。`GetCollisionHullWorld2D` / `GetCollisionHullRadiusCm` 供物理与车车碰撞使用。日志 `[FR-HULL] <车名>: mesh= verts= hull= X=[..] Y=[..] R=cm`。
+- **接线**：`FuelVehicle::ApplyAppearance` 设完 BodyMesh 后调用 `BuildCollisionHull()`；`FuelWorldCollision.cpp::ResolveVehicleCollisions` 增加可选 `HullLocalCm`，有凸包时障碍圆柱→`PolyVsCircle`、障碍 OBB→`ConvexOverlap`（原三圆碰撞保留为无凸包回退）；`FuelGameModeRace.cpp::UpdateRace` 车对车碰撞改为双方凸包 SAT（粗筛半径和），无凸包回退旧 2.5m 胶囊；硬分离上限 45cm 与动量交换/火花/车损/音效不变。
+- **网格 CPU 访问**：新增 `Tools/enable_vehicle_cpu_access.py` 对 `SM_DuneReaper / SM_RidgeBreaker / SM_SandViper` 开启 `allow_cpu_access=True` 并保存（否则 Shipping cook 剥离 CPU 顶点会退化为八边形）。
+- **实测日志**（QA 实跑）：
+  - `[FR-HULL] DUNE REAPER: mesh=SM_DuneReaper verts=241138 hull=12 X=[-242,237] Y=[-121,121] R=250cm`
+  - `[FR-HULL] RIDGE BREAKER: mesh=SM_RidgeBreaker verts=270395 hull=12 X=[-250,254] Y=[-129,129] R=268cm`
+  - `[FR-HULL] SAND VIPER: mesh=SM_SandViper verts=178544 hull=12 X=[-214,231] Y=[-106,106] R=242cm`
+  - 车车碰撞实跑：`CAR CONTACT K. VOLKOV vs M. ADEYEMI rel=3.9 m/s overlap=4cm (hull)` / `overlap=3cm (hull)`，说明碰撞走 hull 分支且无穿模。
+
+### P75-3 性能 / 代码优化（沙暴引擎与暂停帧）
+- **沙暴引擎**（`FuelSandbox.cpp/.h`、`FuelSandboxFluid.cpp`、`FuelSandboxWind.cpp`）：
+  1. 局部 3D 流体步进间隔 0.15s→0.20s（解算频率 −25%），Jacobi 泊松迭代 5→3 次（该阶段 −40%）；实测 fluid 作业 EMA 11–16ms → 11–13ms（体积尘气为软边 raymarch，观感无明显差异）。
+  2. 龙卷风细节模式距离阈值 2.6km→1.5km（出生仍 ≥1km，2.5km 内观感不变）；>1.5km 走 12Hz LOD 且不逐帧重传 ISM；实测 twister EMA 4–7ms → 3–5ms。
+  3. 环境吹沙条带（1700）+ 飞石（220）的逐粒子步进与两次 `BatchUpdateInstancesTransforms` 由每帧改为 30Hz 累加节流（0.033s；30fps 上限下节奏完全一致，高帧率时省 CPU/上传）。
+- **暂停页帧耗**：World/Map/Vehicle/Sandstorm 全冻结后，暂停 220s 帧耗 20.05ms（gpu 17.48ms，CPU ~2.6ms），较修复前 paused 27.4ms 降约 27%。
+- **代码清理**：`FuelSandbox.h` 新增 `AmbientDtAccum` 并在 `InitWindField` 复位；删除重复的每帧 `StepAmbientStorm` 调用（统一到节流块）；`BuildCollisionHull` 增加静态缓存避免多车重复分析 20 万+ 顶点。
+- **现状说明**：本轮未动 P74 已验收的 1080p 清晰度/渲染管线（避免画质回退）；draw call 侧已做 ISM 批量上传节流，HISM 散布（~900 活跃组件）合并/降 draw call 属后续结构性优化项；QA 中观察到的散布流式 `FlushAsyncLoading(1 queued)` 偶发 CPU 尖峰为既有预加载/异步加载遗留问题，与本次冻结/沙暴优化无关。

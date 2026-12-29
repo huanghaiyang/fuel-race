@@ -198,6 +198,7 @@ bool bTornadoDone = false;
 	FuelThirdParty::FFuelStableFluids2D WindField;
 	float WindFieldAccum = 0.f;
 	float WindFieldSpan = 30000.f;
+	float AmbientDtAccum = 0.f;       // P75：环境吹沙条带/飞石 30Hz 节流累加器
 	FVector2D TornadoXY = FVector2D::ZeroVector;
 	float TornadoBaseZ = 0.f;
 	float TornadoPhase = 0.f;

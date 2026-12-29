@@ -420,7 +420,8 @@ bool AFuelSandboxActor::RunFluidJob(float BudgetMs)
 	if (FluidPhase == 4)
 	{
 		// 4b) Jacobi Poisson, 5 iterations.
-		while (FluidIter < 5)
+		// P75：Jacobi 泊松迭代 5→3 次（体积尘气软边 raymarch，3 次压力投影观感几乎一致，省 40% 该阶段 CPU）
+		while (FluidIter < 3)
 		{
 			while (FluidRowIdx < Rows)
 			{

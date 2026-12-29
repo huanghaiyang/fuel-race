@@ -585,6 +585,8 @@ void AFuelWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!bWeatherBuilt) return;
+	if (bSimPaused) return;
+	// P75：暂停菜单期间冻结整个世界模拟（昼夜时钟/自动天气/雨雪沙暴/粒子/尘效/残留物/环境音），恢复后从暂停瞬间原样继续
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	// ── 1) 昼夜时钟与天气日程  2) 天气外观混合写入组件  3) 天气粒子（雨/雪/沙）──
 	UpdateDayCycle(Dt);
@@ -671,6 +673,25 @@ void AFuelWorld::QueueThunder()
 //   4) 雨循环：按 RainAmount（0..1）线性淡入；
 //   5) 龙卷风循环：仅沙暴 + 龙卷风模式>0 且生产模式引擎存在时，按 12m..110m 距离平方衰减 × 龙卷风生长系数驱动。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::SetSimulationPaused
+// 作用：P75 暂停菜单冻结/恢复整个世界模拟。World::Tick 在 bSimPaused 时直接返回；西奈地图 Tick 同步检查该标志；
+//   沙暴引擎 AFuelSandboxActor 自己 Tick（独立于 World Tick），暂停时停掉其 Actor Tick，恢复时重新启用。
+// ----------------------------------------------------------------------------
+void AFuelWorld::SetSimulationPaused(bool bPaused)
+{
+	if (bSimPaused == bPaused) return;
+	bSimPaused = bPaused;
+	if (Sandstorm)
+	{
+		if (AFuelSandboxActor* Eng = Sandstorm->GetEngineActor())
+		{
+			Eng->SetActorTickEnabled(!bPaused);
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FuelRace] World simulation %s at hour=%.2f weather=%d"), bPaused ? TEXT("PAUSED") : TEXT("RESUMED"), TimeOfDayHours, (int32)TargetWeather);
+}
+
 void AFuelWorld::UpdateAmbientAudio(float Dt)
 {
 	UWorld* W = GetWorld();
