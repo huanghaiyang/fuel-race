@@ -190,6 +190,14 @@ protected:
 	double RutDeformLastRebuild = -100.0;
 	bool bRutDeformReady = false;
 	bool bRutDeformDirty = false;
+	// P76-5：车辙变形网格重建复用缓冲（避免每次 14Hz 重建反复分配 7 个 12k 数组；基高只采样一次供两遍循环共用）
+	TArray<float> RutBaseZCm;
+	TArray<float> RutScratchZ;
+	TArray<FVector> RutScratchV;
+	TArray<FVector> RutScratchN;
+	TArray<FVector2D> RutScratchUV;
+	TArray<FLinearColor> RutScratchC;
+	TArray<FProcMeshTangent> RutScratchT;
 	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
 	// 仅非 Shipping 的开发 QA 网格（100m 格线 + A1..S20 标签）；Shipping 构建中不创建
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;

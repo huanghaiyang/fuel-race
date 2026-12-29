@@ -260,24 +260,33 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 {
 	if (!RutDeformMesh || !bRutDeformReady) return;
 	const int32 NV = RD_N * RD_N;
-	TArray<FVector> V; V.SetNumUninitialized(NV);
-	TArray<FVector> N; N.SetNumUninitialized(NV);
-	TArray<FVector2D> UV; UV.SetNumUninitialized(NV);
-	TArray<FLinearColor> C; C.SetNumUninitialized(NV);
-	TArray<FProcMeshTangent> T; T.Init(FProcMeshTangent(1, 0, 0), NV);
-	// 高度网格（cm）先算出来，再用中心差分求法线
-	TArray<float> Z; Z.SetNumUninitialized(NV);
 	const float OX = RutPatchCenter.X - RD_HalfExtentCm;
 	const float OY = RutPatchCenter.Y - RD_HalfExtentCm;
+	// P76-5：复用 scratch 缓冲（保留已有容量，不再每 70ms 分配/释放 7 个 12769 元素数组）
+	RutBaseZCm.SetNumUninitialized(NV);
+	RutScratchV.SetNumUninitialized(NV);
+	RutScratchN.SetNumUninitialized(NV);
+	RutScratchUV.SetNumUninitialized(NV);
+	RutScratchC.SetNumUninitialized(NV);
+	RutScratchT.Init(FProcMeshTangent(1, 0, 0), NV);
+	RutScratchZ.SetNumUninitialized(NV);
+	TArray<float>& DBase = RutBaseZCm;
+	TArray<FVector>& V = RutScratchV;
+	TArray<FVector>& N = RutScratchN;
+	TArray<FVector2D>& UV = RutScratchUV;
+	TArray<FLinearColor>& C = RutScratchC;
+	TArray<FProcMeshTangent>& T = RutScratchT;
+	TArray<float>& Z = RutScratchZ;
+	// 第一遍：每顶点只采样一次地形基高（原实现第二遍又重复采样 2 次 → 4 次/顶点），同时累加车辙偏移得到高度网格
 	for (int32 IY = 0; IY < RD_N; ++IY)
 	{
 		const float Y = OY + IY * RD_CellCm;
 		for (int32 IX = 0; IX < RD_N; ++IX)
 		{
+			const int32 I = IY * RD_N + IX;
 			const float X = OX + IX * RD_CellCm;
-			const float DBase = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(X, Y), SinaiCoarseMeshZCm(X, Y) + 0.4f);
-			const float Delta = RdSample(RutDeltaCm, X, Y);
-			Z[IY * RD_N + IX] = DBase + RD_DatumCm + Delta;
+			DBase[I] = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(X, Y), SinaiCoarseMeshZCm(X, Y) + 0.4f);
+			Z[I] = DBase[I] + RD_DatumCm + RdSample(RutDeltaCm, X, Y);
 		}
 	}
 	for (int32 IY = 0; IY < RD_N; ++IY)
@@ -295,7 +304,7 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 			const float DZdY = (Z[IYP * RD_N + IX] - Z[IYM * RD_N + IX]) / FMath::Max(1.f, (IYP - IYM) * RD_CellCm);
 			N[I] = FVector(-DZdX, -DZdY, 1.f).GetSafeNormal();
 			UV[I] = FVector2D(X / 800.f, Y / 800.f); // 8m 一铺（T_PH_DuneSand 4K 混合沙）
-			const float Delta = Z[I] - (FMath::Max(FFuelTerrain::SinaiMeshHeightCm(X, Y), SinaiCoarseMeshZCm(X, Y) + 0.4f) + RD_DatumCm);
+			const float Delta = Z[I] - (DBase[I] + RD_DatumCm);
 			const float Mag = FMath::Abs(Delta);
 			// Alpha 羽化：|偏移| 0.06..0.5cm 渐显，变形越大越实；无变形处完全透明（直接露出原地形）
 			const float A = FMath::Clamp((Mag - 0.06f) / 0.44f, 0.f, 1.f);
