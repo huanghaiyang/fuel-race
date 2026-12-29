@@ -83,6 +83,27 @@ AFuelWorld::AFuelWorld()
 	// ── P28 物件阴影：动态阴影距离由 200m 提到 320m，让流式散布的中景岩石/树/路标也投射阴影 ──
 	SunLight->SetDynamicShadowDistanceMovableLight(32000.f);
 
+	// ── P70-B 体积云在大地上的动态云影：UE 5.9 机制（DirectionalLightComponent.h:199-235）：
+	//    bCastCloudShadows 开启后，引擎按太阳光方向生成体积云阴影贴图，把云团遮挡投到不透明地表与大气上；
+	//    前提是 bAtmosphereSunLight=true（上面已设置，DirectionalLightComponent.cpp:466 的启用条件）。
+	//    强度取中档偏柔：大块云影扫过沙丘但不压成雷雨天；大气端影调压得更轻，避免蓝天被云影带灰。
+	//    云影贴图围绕相机取 40km 半径（40km 地图够用），分辨率倍率 0.5（基准 512，受 r.VolumetricCloud.ShadowMap.MaxResolution 封顶），
+	//    采样倍率 0.75，配合 FuelGraphics.cpp 里已按低档压过的 ShadowMap.RaySampleMaxCount，Low 档开销可控。
+	//    夜间/低角度太阳直接光本就按 SunUpF 淡出（UpdateWeatherVisuals），地表云影随之被动消失，无需逐帧改代理缓存。
+	SunLight->bCastCloudShadows = true;
+	SunLight->CloudShadowStrength = 0.70f;
+	SunLight->CloudShadowOnSurfaceStrength = 0.70f;
+	SunLight->CloudShadowOnAtmosphereStrength = 0.30f;
+	SunLight->CloudShadowExtent = 40.0f;
+	SunLight->CloudShadowMapResolutionScale = 0.5f;
+	SunLight->CloudShadowRaySampleCountScale = 0.75f;
+	// ── P70-B 接触（屏幕空间）阴影：岩石/车底/道具贴地更实。引擎主开关 r.ContactShadows 已在 FuelGraphics.cpp 全档打开；
+	//    这里给太阳光配屏幕空间接触阴影长度 0.08（屏幕高度比例，引擎默认 UIMax 0.1），投射强度 0.85；
+	//    非投射接触阴影贡献保持引擎默认 0（仅 bCastContactShadow=true 的网格参与，默认即为 true）。──
+	SunLight->ContactShadowLength = 0.08f;
+	SunLight->ContactShadowLengthInWS = false;
+	SunLight->ContactShadowCastingIntensity = 0.85f;
+
 	// Night fill / moon: opposite the sun, no atmosphere coupling, fades in as the sun drops below the horizon.
 	// ── 夜间补光/月光：初始不可见、强度 0，颜色偏冷蓝，不参与大气光照；入夜后由 UpdateDayCycle/UpdateWeatherVisuals 淡入 ──
 	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));

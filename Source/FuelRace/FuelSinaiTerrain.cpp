@@ -34,6 +34,8 @@
 #include "Engine/Texture.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
@@ -42,6 +44,7 @@
 #include "EngineUtils.h"
 #include "Async/ParallelFor.h"
 #include "FuelSinaiInternal.h"
+#include "FuelTypesInternal.h"
 
 
 // =================================================================================================
@@ -578,3 +581,234 @@ void AFuelSinaiMap::BuildSea()
 		MapMIDs.Add(MID);
 	}
 }
+
+// =================================================================================================
+// P70-A 近景高精度地形补丁（NearTerrainMesh）
+// -------------------------------------------------------------------------------------------------
+// 背景：BuildTerrain 只画了 4097² 烘焙高度场的偶数节点（2049² 顶点，19.53m 格距），细场还有一倍
+// 9.77m 细节未被绘制；近景可见三角面与 0.5m 采样解析高度相差几十厘米（P69 车辙马赛克亮片根因）。
+// 本补丁在玩家/相机附近铺一块 81×81 顶点（80 细格，格距 ≈976.56cm）的细网格局部地表，顶点取细场
+// 真实节点，顶点数据与 BuildTerrain 完全同构（位置/中心差分法线/UV0 平面米制/UV1..3 层权重/顶点色/切线+X）；
+// 外圈 8 格（≈78.1m）把高度平滑混合回粗网格 SinaiCoarseGridCmImpl，法线按混合后高度重算，边缘与粗基底无缝。
+// 跟随：中心对齐细网格节点；玩家/相机偏离上次中心超过 2 细格（≈19.53m）才重建；首次 CreateMeshSection，
+// 之后 UpdateMeshSection；行并行 ParallelFor，预热单例后采样只读。重建单帧目标 ≤8ms。
+// 物理/逻辑：补丁内圈矩形（羽化带以内）FFuelTerrain::SinaiMeshHeightCm / HeightCm 返回细网格插值
+// SinaiGridCmImpl，矩形外保持粗网格行为不变（见 FuelTypes.cpp）；粗基底在补丁区由 MPC_FuelWind 的补丁标量
+// 驱动的 WPO 整体下沉，避免与细面 z-fighting / 穿插。
+// =================================================================================================
+namespace
+{
+	// 烘焙高度场细网格：4097² 节点（4096 格），与 SinaiGridCmImpl 同对角
+	constexpr int32 P70_FineCells = 4096;
+	// 补丁下沉余量（cm）：实测 coarse−fine 最大可达数米，800cm 留足余量保证粗基底在整个下沉矩形内低于细面
+	constexpr float P70_SinkDepthCm = 800.f;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::InitNearTerrainPatch
+// 作用：绑定 MPC_FuelWind（复用其补丁下沉标量；缺失则每帧重试）；初始未激活，物理矩形等价于现状。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::InitNearTerrainPatch()
+{
+	if (!NearPatchMPC)
+	{
+		// UE 5.9 单材质最多引用 2 个 MPC（地形已占 MPC_FuelWind / MPC_FuelWet），下沉标量复用 MPC_FuelWind。
+		NearPatchMPC = LoadObject<UMaterialParameterCollection>(nullptr,
+			TEXT("/Game/FuelRace/Materials/MPC_FuelWind.MPC_FuelWind"));
+	}
+	if (NearPatchMPC && !NearPatchMPCInst && GetWorld())
+	{
+		NearPatchMPCInst = GetWorld()->GetParameterCollectionInstance(NearPatchMPC);
+	}
+	bNearPatchReady = false;
+	NearPatchCenter = FVector2D(1e9f, 1e9f);
+	// 未激活：半宽清 0，SinaiPatchContains 恒 false，全图保持原粗网格高度行为
+	FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::UpdateNearTerrainPatch
+// 作用：每帧跟随玩家（无 pawn 时取相机）；偏离阈值 2 细格才重建；离开西奈范围则隐藏补丁并复位下沉/物理矩形。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
+{
+	(void)Dt;
+	UWorld* Wld = GetWorld();
+	if (!Wld || !NearTerrainMesh) return;
+	if (!bNearPatchReady) InitNearTerrainPatch();
+
+	FVector Target = FVector::ZeroVector;
+	if (APawn* P = UGameplayStatics::GetPlayerPawn(Wld, 0)) Target = P->GetActorLocation();
+	else if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(Wld, 0)) Target = Cam->GetCameraLocation();
+
+	// 不在西奈地图范围（菜单/主世界回退）：隐藏补丁、关闭下沉与物理矩形
+	if (!FFuelTerrain::IsSinaiX(Target.X))
+	{
+		NearTerrainMesh->SetVisibility(false);
+		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
+		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
+		return;
+	}
+
+	NearPatchTarget = FVector2D(Target.X, Target.Y);
+	const float Half = FuelConst::SinaiHalfCm;
+	const float StepFine = 2.f * Half / static_cast<float>(P70_FineCells);
+	if (bNearPatchReady)
+	{
+		// 偏离阈值 2 细格（≈19.53m）才重建；中心始终对齐细网格节点
+		if (FVector2D::DistSquared(NearPatchTarget, NearPatchCenter) > FMath::Square(2.f * StepFine))
+		{
+			RebuildNearTerrainPatch();
+		}
+	}
+	else
+	{
+		RebuildNearTerrainPatch();
+	}
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::RebuildNearTerrainPatch
+// 作用：按 NearPatchTarget 对齐细网格节点重建 81×81 细网格补丁；写 MPC 下沉矩形与物理高度矩形。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::RebuildNearTerrainPatch()
+{
+	const double T0 = FPlatformTime::Seconds();
+	UWorld* Wld = GetWorld();
+	if (!Wld || !NearTerrainMesh) return;
+
+	const int32 NV = NearPatchVerts;
+	const int32 NC = NV - 1;
+	const int32 HalfCells = NC / 2;
+	const float Half = FuelConst::SinaiHalfCm;
+	const float OX = FuelConst::SinaiOriginXCm;
+	const float StepFine = 2.f * Half / static_cast<float>(P70_FineCells);
+	const float XMin = OX - Half;
+	const float YMin = -Half;
+
+	// 目标点对齐到细网格节点，再把补丁中心放到该节点（越界夹到场内）
+	const int32 CI = FMath::Clamp(FMath::RoundToInt((NearPatchTarget.X - XMin) / StepFine), HalfCells, P70_FineCells - HalfCells);
+	const int32 CJ = FMath::Clamp(FMath::RoundToInt((NearPatchTarget.Y - YMin) / StepFine), HalfCells, P70_FineCells - HalfCells);
+	const float CenterX = XMin + CI * StepFine;
+	const float CenterY = YMin + CJ * StepFine;
+	NearPatchCenter = FVector2D(CenterX, CenterY);
+
+	// 预热懒加载单例（赛道库/高度场/路线几何），之后并行采样只读常量（与 BuildTerrain 的 WarmW 段一致）
+	{
+		float WarmW[7];
+		FFuelTerrain::SinaiLayerWeightsAt(OX, 0.f, WarmW);
+		FFuelTerrain::SinaiColorAt(OX, 0.f);
+		FFuelTerrain::SinaiGripAt(OX, 0.f);
+	}
+
+	// 高度网格：外圈羽化带内把细高度平滑混合到粗网格高度（Z = Lerp(Coarse, Fine, w)）；法线随后按混合后 Z 重算
+	TArray<float> Zs;
+	Zs.SetNumUninitialized(NV * NV);
+	ParallelFor(NV, [&](int32 IY)
+	{
+		const float Y = YMin + (CJ - HalfCells + IY) * StepFine;
+		float* Row = &Zs[IY * NV];
+		for (int32 IX = 0; IX < NV; ++IX)
+		{
+			const float X = XMin + (CI - HalfCells + IX) * StepFine;
+			const float Fine = SinaiGridCmImpl(X, Y);
+			const float Coarse = SinaiCoarseGridCmImpl(X, Y);
+			const int32 FEdge = FMath::Min(FMath::Min(IX, NV - 1 - IX), FMath::Min(IY, NV - 1 - IY));
+			const float W = FuelSinaiLocal::SS(0.f, static_cast<float>(NearPatchFeatherCells), static_cast<float>(FEdge));
+			Row[IX] = FMath::Lerp(Coarse, Fine, W);
+		}
+	});
+
+	TArray<FVector> Verts, Normals;
+	TArray<FVector2D> UV0, UV1, UV2, UV3;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+	Verts.SetNumUninitialized(NV * NV); Normals.SetNumUninitialized(NV * NV);
+	UV0.SetNumUninitialized(NV * NV); UV1.SetNumUninitialized(NV * NV);
+	UV2.SetNumUninitialized(NV * NV); UV3.SetNumUninitialized(NV * NV);
+	Colors.SetNumUninitialized(NV * NV); Tangents.SetNumUninitialized(NV * NV);
+
+	const FProcMeshTangent FlatTan(FVector(1.f, 0.f, 0.f), false);
+	ParallelFor(NV, [&](int32 IY)
+	{
+		const float Y = YMin + (CJ - HalfCells + IY) * StepFine;
+		const int32 IYM = FMath::Max(IY - 1, 0), IYP = FMath::Min(IY + 1, NV - 1);
+		for (int32 IX = 0; IX < NV; ++IX)
+		{
+			const float X = XMin + (CI - HalfCells + IX) * StepFine;
+			const int32 LI = IY * NV + IX;
+			Verts[LI] = FVector(X, Y, Zs[LI]);
+			// 与 BuildTerrain 完全一致的融合采样：7 层权重 W[0..6] + 基础色 C；Alpha = 碎石权重 W[6]
+			float W[7];
+			FLinearColor C;
+			FFuelTerrain::SinaiVertexAt(X, Y, W, C);
+			C.A = FMath::Clamp(W[6], 0.f, 1.f);
+			Colors[LI] = C;
+			UV0[LI] = FVector2D(X / 4200.f, Y / 4200.f);
+			UV1[LI] = FVector2D(W[0], W[1]);
+			UV2[LI] = FVector2D(W[2], W[3]);
+			UV3[LI] = FVector2D(W[4], W[5]);
+			Tangents[LI] = FlatTan;
+			const int32 IXL = FMath::Max(IX - 1, 0), IXR = FMath::Min(IX + 1, NV - 1);
+			const float DZx = (Zs[IY * NV + IXR] - Zs[IY * NV + IXL]) / (StepFine * static_cast<float>(IXR - IXL));
+			const float DZy = (Zs[IYP * NV + IX] - Zs[IYM * NV + IX]) / (StepFine * static_cast<float>(IYP - IYM));
+			Normals[LI] = FVector(-DZx, -DZy, 1.f).GetSafeNormal();
+		}
+	});
+
+	// 三角剖分与 BuildTerrain 一致：A(i,j)、B(i+1,j)、C(i,j+1)、D(i+1,j+1)，三角 (A,C,B)+(B,C,D)
+	TArray<int32> Tris;
+	Tris.Reserve(NC * NC * 6);
+	for (int32 IY = 0; IY < NC; ++IY)
+	{
+		for (int32 IX = 0; IX < NC; ++IX)
+		{
+			const int32 A = IY * NV + IX, B = A + 1, C = A + NV, D = C + 1;
+			Tris.Add(A); Tris.Add(C); Tris.Add(B);
+			Tris.Add(B); Tris.Add(C); Tris.Add(D);
+		}
+	}
+
+	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
+	if (!bNearPatchReady)
+	{
+		NearTerrainMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false, false);
+		if (TerrainMat)
+		{
+			// 近景细面用 MID 并置 NearPatchMask=1：材质 WPO 下沉链对补丁自身归零，细面不下沉。
+			UMaterialInstanceDynamic* PatchMID = UMaterialInstanceDynamic::Create(TerrainMat, this);
+			PatchMID->SetScalarParameterValue(TEXT("NearPatchMask"), 1.f);
+			NearTerrainMesh->SetMaterial(0, PatchMID);
+			MapMIDs.Add(PatchMID);
+		}
+		bNearPatchReady = true;
+	}
+	else
+	{
+		NearTerrainMesh->UpdateMeshSection_LinearColor(0, Verts, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false);
+	}
+
+	// 物理高度矩形：内圈（羽化带以内）返回细网格插值；羽化带与补丁外保持粗网格
+	const float PhysHalf = static_cast<float>(HalfCells - NearPatchFeatherCells) * StepFine;
+	FuelTypesLocal::SinaiPatchSetRect(CenterX, CenterY, PhysHalf, true);
+
+	// 写 MPC 下沉矩形：粗基底在补丁区内整体下沉，避免与细面 z-fighting / 穿插
+	if (NearPatchMPCInst)
+	{
+		// SinkHalf = (HalfCells − 羽化 − 3) 格；SinkFeather = 3 格；下沉退出点落在内圈边界（PhysHalf）
+		const float SinkHalf = static_cast<float>(HalfCells - NearPatchFeatherCells - 3) * StepFine;
+		const float SinkFeather = 3.f * StepFine;
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCX"), CenterX);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCY"), CenterY);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkHalf"), SinkHalf);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkFeather"), SinkFeather);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkDepth"), P70_SinkDepthCm);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 1.f);
+	}
+
+	const double T1 = FPlatformTime::Seconds();
+	UE_LOG(LogTemp, Display, TEXT("[FR-TERPATCH] rebuild center=(%.0f,%.0f) fineStep=%.2fcm physHalf=%.1fm verts=%d time=%.2fms"),
+		CenterX, CenterY, StepFine, PhysHalf * 0.01f, NV * NV, (T1 - T0) * 1000.0);
+}
+

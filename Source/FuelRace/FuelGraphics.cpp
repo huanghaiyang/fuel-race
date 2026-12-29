@@ -534,12 +534,19 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		{ TEXT("r.Tonemapper.Quality"), 3.f, 5.f },
 		{ TEXT("r.BloomQuality"), 3.f, 5.f },
 		{ TEXT("r.SceneColorFringeQuality"), 0.f, 1.f },
-		{ TEXT("r.ContactShadows"), 0.f, 1.f },
+		// P70-B: contact (screen-space) shadows enabled at LOW too. Engine default is 1 (ConsoleManager.cpp:4216) and no
+		// scalability tier disables it (BaseScalability.ini has no ContactShadow entry); the pass is one depth-reprojection
+		// mask for the single active directional light, so the cost is bounded. Light-side length/intensity live on SunLight.
+		{ TEXT("r.ContactShadows"), 1.f, 1.f },
 		{ TEXT("r.DepthOfFieldQuality"), 1.f, 2.f },
 		// ── P69 强化天空观感：引擎 BaseScalability.ini 在最低可缩放档（Low）把 r.VolumetricCloud 设为 0（体积云整体消失 → 天空一片
 		//    死灰平色）；这里在可缩放组之后全档强开体积云，并按档位限制单像素最多步进/阴影/环境遮蔽采样数：低档用少步进+最大距离
 		//    提前收满（视觉上云团轮廓不变，GPU 开销可控），高档给足步进让云缘/自阴影更细腻。──
 		{ TEXT("r.VolumetricCloud"), 1.f, 1.f },
+		// P70-B: master switch for the volumetric-cloud shadow map (cloud shadows onto opaque surfaces + atmosphere).
+		// Engine default 1 (VolumetricCloudRendering.cpp:171); set explicitly at every tier so a scalability/INI pass can't
+		// turn it off at LOW. The per-light enable + strengths live on the SunLight component (FuelWorld.cpp constructor).
+		{ TEXT("r.VolumetricCloud.ShadowMap"), 1.f, 1.f },
 		{ TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"), 28.f, 15.f },
 		{ TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), 220.f, 512.f },
 		{ TEXT("r.VolumetricCloud.Shadow.ViewRaySampleMaxCount"), 32.f, 80.f },

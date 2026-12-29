@@ -163,6 +163,12 @@ AFuelSinaiMap::AFuelSinaiMap()
 	RutDeformMesh->bUseAsyncCooking = false;
 	RutDeformMesh->SetTranslucentSortPriority(-95);
 	RutDeformMesh->SetVisibility(false);
+	// ── P70-A 近景高精度地形补丁：跟随玩家的 4097² 细网格局部地表（无碰撞、Movable、不同步烘焙）──
+	NearTerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NearTerrainMesh"));
+	NearTerrainMesh->SetupAttachment(SceneRoot);
+	NearTerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	NearTerrainMesh->SetMobility(EComponentMobility::Movable);
+	NearTerrainMesh->bUseAsyncCooking = false;
 #if !UE_BUILD_SHIPPING
 	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
 	// ── 仅非 Shipping：开发 QA 网格（格线 + A1..S20 标签），默认隐藏，首次显示时懒构建 ──
@@ -246,6 +252,8 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);
+	// P70-A：近景高精度地形补丁跟随玩家/相机（偏离 2 细格 ≈19.5m 才重建）
+	UpdateNearTerrainPatch(Dt);
 	// P68-6：真实地形修改车辙（车轮接地写入高度偏移场 → 重建局部变形地表网格）
 	UpdateRutDeform(Dt);
 	UpdateClothFlags(Dt);

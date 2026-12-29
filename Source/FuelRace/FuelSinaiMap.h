@@ -143,6 +143,16 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInterface> RouteRutsMaster;
 	// ── P68-6 可变形地表车辙（真实地形修改）：0.5m 格 113×113 顶点局部地表网格 + 高度偏移场 ──
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutDeformMesh;
+	// ── P70-A 近景高精度地形补丁：跟随玩家/相机的 4097² 细网格局部地表（81×81 顶点，约 9.77m 格距），
+	//    外圈 8 格（≈78m）平滑羽化回 19.5m 粗基底；材质 M_SinaiTerrain；下沉矩形由 MPC_FuelWind 的补丁标量驱动 ──
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> NearTerrainMesh;
+	// P70-A 补丁下沉参数集合（复用 MPC_FuelWind：地形 2/2 MPC 占用，无法再挂第三个集合）及其实例
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> NearPatchMPC;
+	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> NearPatchMPCInst;
+	// P70-A 补丁就绪标志、当前中心（细网格节点对齐）与重建目标点（cm）
+	bool bNearPatchReady = false;
+	FVector2D NearPatchCenter = FVector2D(1e9f, 1e9f);
+	FVector2D NearPatchTarget = FVector2D(1e9f, 1e9f);
 	// 变形地表 MID（M_SinaiGroundBlend + T_PH_DuneSand 混合沙贴图，顶点 Alpha 控制只在车辙处显现）
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RutDeformMID;
 	// 车辙高度偏移场：键 = (ix<<32)|iy（0.5m 单元），值 = 相对原地表高度偏移 cm（负=压出轮沟，正=挤起沙唇）
@@ -183,6 +193,13 @@ protected:
 
 	// ──【构建阶段函数】地形 4×4 分块（BuildTerrain）、走廊细化网格（BuildCorridorMesh）、地平线陆地（BuildHorizonLand）、红海（BuildSea）──
 	void BuildTerrain();
+	// P70-A 近景高精度地形补丁：初始化 MPC 绑定；每帧跟随玩家/相机；偏离阈值后重建细网格补丁并写 MPC
+	void InitNearTerrainPatch();
+	void UpdateNearTerrainPatch(float Dt);
+	void RebuildNearTerrainPatch();
+	// P70-A 补丁网格常量：81×81 顶点（80 细格，格距 = 2·SinaiHalfCm/4096 ≈ 976.56cm），外圈 8 格（≈78m）羽化到粗基底
+	static constexpr int32 NearPatchVerts = 81;
+	static constexpr int32 NearPatchFeatherCells = 8;
 	// 为当前赛事构建 ±100m 走廊细化网格（≤2.5m 精度）
 	void BuildCorridorMesh();
 	// 构建 40km 边缘到地平线的低精度沙漠裙边

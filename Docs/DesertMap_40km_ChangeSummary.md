@@ -1538,3 +1538,26 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `FuelWorld.cpp` 云层 4.2→3.1km 底高、5.5→4.6km 厚、追踪 32→38km：常速视角即可看到大片云团压在远山上方。
   - `FuelWorldAtmosphere.cpp`：晴天 Rayleigh 散射色改饱和蓝 (0.055,0.20,1.0)、RayleighScale 1.35→1.65、MieScale 0.5→0.25、MieAnisotropy 0.84、HeightFogContribution 0.65；白天 SkyLuminanceFactor (0.52,0.64,1.0) 压高光去饱和，金色时刻/夜晚/阴雨渐回中性；云量参数晴 -0.28→-0.34、密度 0.0075→0.016、纯白云色；沙暴/雷雨/暴雪云量密度同步加厚，雷雨云 Albedo 0.36→0.18（暗板岩积雨云）。
 - **QA（photo / AutoPreset=low / 1080p）**：晴天 11:00 天空由灰平 (144,162,169)/(134,155,162) 变为通透钴蓝+成团立体积云 (81,124,165)/(63,111,157)；帧率 51–57fps（P68 基线 48–55fps），体积云开启后性能反升。16:42 金色时刻：橙红晚霞云层 + 可见太阳与暖色内散射。`Screenshots\QA_p69f`、`Screenshots\QA_p69gold2`、`Screenshots\QA_p69th2`。雷雨档在低画质下云层压暗验证受闪电帧干扰，未做进一步目视确认。
+---
+
+## P70（2026-12-29）：近景高精度地形 · 真实地形车辙恢复 · 体积云云影与接触阴影
+
+- **起点问题**：渲染地形只用 2049² 顶点（64 块 ProceduralMesh，格距 19.53m）对 4097² 烘焙高度场做偶数节点采样，丢掉一半 9.77m 细节（实测 SinaiGridCmImpl vs SinaiCoarseGridCmImpl 在 30 万随机点 |差|：均值 6.9cm / p50 0.39cm / p90 22cm / p99 73cm）；近景沙坡只剩平涂条带（QA_p69f SS08/SS10 左侧坡面可见低模条带）；208ecbf 为压住车辙马赛克把真实地形车辙整体停用。
+- **P70-1 近景高精度地形补丁（NearTerrainMesh，跟随玩家）**：`FuelSinaiTerrain.cpp` 新增 `Init/Update/RebuildNearTerrainPatch` + `FuelSinaiMap.h/.cpp` 成员 `NearTerrainMesh/NearPatchMPC/NearPatchMPCInst`，Tick 调用：
+  - 81×81 = 6561 顶点（80 细格、格距 976.5625cm=9.765625m，跨度 781.25m / 半幅 390.625m），顶点落 4097² 细网格真实节点、三角与 `SinaiGridCmImpl` 同对角 (A,C,B)+(B,C,D)；顶点数据与 BuildTerrain 同构（细网格中心差分法线、UV0=世界平面/4200、UV1..3=7 层权重、顶点色+Alpha=W[6]、切线+X）；材质 `M_SinaiTerrain`（MID 置 `NearPatchMask=1`）。
+  - 外圈 8 格（78.125m）顶点 Z 以 smoothstep 从细高度混合回 `SinaiCoarseGridCmImpl` 并对混合后高度重算法线，边缘与粗基底无缝；中心对齐细网格节点，玩家偏离 >2 细格（19.53m）才重建（首次 CreateMeshSection_LinearColor，之后 UpdateMeshSection_LinearColor，行 ParallelFor，预热 SinaiVertexAt 单例）。日志 `[FR-TERPATCH] rebuild center=... time=4.2~10.6ms`。
+  - **粗基底挖空**：新增幂等脚本 `Tools/build_terrain_patch_sink.py`（UE python commandlet 实测 0 error/0 warning）向 `MPC_FuelWind` 追加 6 个标量（`PatchCX/PatchCY/SinkHalf/SinkFeather/SinkDepth/Enabled`）并在 `M_SinaiTerrain` 保留全部原节点的前提下追加 WPO 下沉 Custom 节点（TAG=FR_TerrainPatch：WorldPosition(排除材质偏移) 相对补丁中心切比雪夫半径 → smoothstep(SinkHalf,SinkHalf+SinkFeather) × Enabled × (1−NearPatchMask) → −Z×(0,0,SinkDepth) → MP_WORLD_POSITION_OFFSET，默认 `NearPatchMask=0`）。**UE 5.9 单材质最多引用 2 个 MPC**（新建 MPC_FuelTerrainPatch 会直接编译失败、母材质回退默认材质），故并入 MPC_FuelWind。C++ 常量：SinkHalf=283.203m、SinkFeather=29.297m、SinkDepth=800cm；下沉退出点落在物理细高度矩形边界（PhysHalf=312.5m，+1 粗格 19.5m 仍在羽化带内）。
+- **P70-2 物理/逻辑口径一致**：`FuelTypes.cpp` 的 `SinaiMeshHeightCm` 与 `HeightCm` Sinai 分支：补丁**内圈矩形**（PhysHalf=312.5m）内返回细网格插值 `SinaiGridCmImpl`，矩形外**完全沿用原粗网格行为**；补丁矩形状态为 `FuelTypesInternal.h` 的全局原子状态 `SinaiPatchSetRect/SinaiPatchActive/SinaiPatchContains`（relaxed，工作线程只读）。全图摆件/散布/预建车辙/沙盒在补丁外零行为变化；未激活（加载期/非西奈地图）等价现状。
+- **P70-3 恢复真实地形车辙**：删除 `FuelSinaiRutDeform.cpp::InitRutDeform` 顶部 208ecbf 的 `SetVisibility(false)+bRutDeformReady=false;return;` 早退并启用原实现（113×113、0.5m 格、56m 窗口、14Hz 节流不变）。因近景可见面已是同对角线 9.77m 细网格，RutDeformMesh 以 0.5m 采样 `max(SinaiMeshHeightCm, SinaiCoarseMeshZCm+0.4)+RD_DatumCm(2.6cm)` 精确落在可见面之上，P69 的“车尾马赛克亮片”根因消除。行驶 QA（`QA_p70drive\PERF_drive1..4.png`）车后未见亮片/穿插。
+- **P70-4 体积云地表动态云影 + 接触阴影接地感**：
+  - `FuelWorld.cpp` 太阳光：`bCastCloudShadows=true`、`CloudShadowStrength=0.70`、`CloudShadowOnSurfaceStrength=0.70`、`CloudShadowOnAtmosphereStrength=0.30`、`CloudShadowExtent=40km`、`CloudShadowMapResolutionScale=0.5`、`CloudShadowRaySampleCountScale=0.75`（`bAtmosphereSunLight` 已为 true）；`FuelGraphics.cpp` QCVars 全档追加 `r.VolumetricCloud.ShadowMap=1`（位于 P69 全档体积云强开块内，防 Low 被可缩放组关掉）。夜间靠太阳直射光淡出被动消失。
+  - 接触阴影：`FuelGraphics.cpp` QCVars `r.ContactShadows` Lo 0→1（Hi 仍 1）；太阳光 `ContactShadowLength=0.08`、`ContactShadowLengthInWS=false`、`ContactShadowCastingIntensity=0.85`（屏幕空间近距自阴影，岩石/车前轮接地感）。
+  - 未改 P69 的天空蓝/云层/雾参数与 P3 调色；`FuelWorldAtmosphere.cpp` 未改。
+- **验证**：
+  - `build.ps1` → Result: Succeeded（首次即过）。
+  - `qa_zen -Mode photo -Tag p70 -Extra "-StartHour=11 -StartWeather=0 -AutoPreset=low"`：12 张 `Screenshots\QA_p70`；`[FR-TERPATCH]` 每机位 1 次（4.2–10.6ms）、`[FR-RUTDEF] init` 正常，无渲染/WPO 报错。
+  - P69→P70 同机位（11:00 晴 Low）差异（640×360 平均绝对差 / 变化>30 像素占比）：SS08_Maze 19.6 / 39.8%、SS10_City 20.1 / 44.7%、SS10_FinishLine 28.9 / 63.8%、SS07_Mountain 11.4 / 13.3%、SS05_Wadi 10.2 / 3.8%；SS02/SS03 基本不变（1.2%/0.8%，平坦沙地）。目视：SS08 坡面由平涂条带变为真实侵蚀沟+沙脊+细沙纹，SS05 远山沙丘脊线清晰、背风面有阴影，SS10 左坡呈背光/云影立体感；云影出现在 SS09/SS10 等 3–4 张（亮部金暖、云影区偏冷，层次明显）。`Screenshots\QA_p70\SS02_Dunes.png`、`SS08_Maze.png`、`SS10_City.png`、`SS05_Wadi.png`。
+  - `qa_zen -Mode perf`（1080p 低档，SS2 行驶 34s）：`PERF avg=24.14 ms (41.4 fps) gpu=17.09 ms cpu=7.06 ms frames=1425`；复测（FR_PERF_SHOTS=1）`PERF avg=25.89 ms (38.6 fps) gpu=17.29 ms cpu=8.60 ms`；`FR_PROBE_CVARS=r.VolumetricCloud.ShadowMap=0` 时 gpu=17.57ms（云影贴图成本≈噪声级）。photo 帧率 39–58fps（P69 46–58），下降 4–6fps 来自云影采样/接触阴影/地形 WPO，仍高于默认 30fps 上限。
+  - 雷雨档 `QA_p70th`（StartWeather=2）：湿润地面+雨丝+车灯正常，云影未压黑场景，无报错。
+- **未改 / 约束遵守**：未改 `ScatterPerAsset.ini`（含用户手改 `[SM_FH_QuiverTree02]`）、未改 `Tools/upgrade_terrain_material.py`、未改 Config；临时文件均在 `.tmp\p70\`。
+- **涉及文件**：`Source\FuelRace\FuelSinaiTerrain.cpp`、`FuelSinaiMap.h/.cpp`、`FuelSinaiRutDeform.cpp`、`FuelTypes.cpp`、`FuelTypesInternal.h`、`FuelGraphics.cpp`、`FuelWorld.cpp`；新增 `Tools\build_terrain_patch_sink.py`；资产 `Content\FuelRace\Materials\M_SinaiTerrain.uasset`（追加 WPO 下沉链）、`MPC_FuelWind.uasset`（追加 6 标量）。

@@ -73,15 +73,8 @@ namespace
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::InitRutDeform()
 {
-	// ── P69 紧急关闭（用户："车辆尾部动态车辙痕迹，目前全是马赛克亮片"）──
-	// 根因：RutDeformMesh 以 0.5m 格采样解析高度 SinaiMeshHeightCm，而场景里的 64 块地形粗网格顶点距约 19.5m（线性插值），
-	// 两者高度在格点之间相差几十厘米：本应是"贴地低洼车辙"的叠加网格有的地方钻进地形、有的地方高出地面 → 三角片忽隐忽现/
-	// 深度冲突，看上去就是车尾一串马赛克亮片；叠加层的独立受光法线与半透明排序进一步放大闪烁。
-	// 在改用"直接对原地形粗网格顶点做真实下陷（采样同一套插值高度）"的方案前，先停用这块叠加网格，恢复原来的车辙外观。
-	RutDeformMesh->SetVisibility(false);
-	bRutDeformReady = false;
-	return;
-#if 0
+	// P70-A 恢复真实地形修改车辙：近景可见面已是 9.77m 细网格（NearTerrainMesh，与 SinaiGridCmImpl 同对角），
+	// 叠加网格采样 SinaiMeshHeightCm（补丁内圈返回细高度）+ 2.6cm datum 即精确贴合可见细面，P69 的马赛克亮片根因消除。
 	if (!RutDeformMesh) return;
 	RutDeltaCm.Reset();
 	RutPatchCenter = FVector2D(1e9f, 1e9f);
@@ -124,7 +117,6 @@ void AFuelSinaiMap::InitRutDeform()
 	RutDeformMesh->SetVisibility(false);
 	bRutDeformReady = true;
 	UE_LOG(LogTemp, Display, TEXT("[FR-RUTDEF] init: grid %dx%d cell=%.0fcm span=%.0fm mat=%d"), RD_N, RD_N, RD_CellCm, RD_HalfExtentCm * 2.f * 0.01f, RutDeformMID ? 1 : 0);
-#endif
 }
 
 // ----------------------------------------------------------------------------
@@ -145,8 +137,7 @@ void AFuelSinaiMap::ResetRutDeform()
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::UpdateRutDeform(float Dt)
 {
-	// P69：叠加变形网格已停用（见 InitRutDeform 说明）
-#if 0
+	// P70-A：叠加变形网格已随近景细面恢复（见 InitRutDeform 说明）；14Hz 节流不变。
 	if (!RutDeformMesh || !Host) return;
 	if (!bRutDeformReady || RutPatchCenter.X > 1e8f)
 	{
@@ -247,7 +238,6 @@ void AFuelSinaiMap::UpdateRutDeform(float Dt)
 		bRutDeformDirty = false;
 		RebuildRutPatch(Dt);
 	}
-#endif
 }
 
 // ----------------------------------------------------------------------------
