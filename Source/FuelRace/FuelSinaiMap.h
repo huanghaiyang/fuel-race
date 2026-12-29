@@ -31,6 +31,8 @@ class UHierarchicalInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UTextRenderComponent;
+class UTexture;
+class UStaticMesh;
 
 /** Samples one Sinai event's rally ribbon (open route) by stage and metres travelled into that stage. */
 // ============================================================================
@@ -211,6 +213,12 @@ protected:
 	// P48：FH 散布网格常驻引用——初始化时把全部散射网格钉住（加载界面已异步预取全部游戏包），
 	// 行驶中 AcquireSlot 再 LoadObject 时直接命中内存，不再同步读几十 MB 的全精度 Nanite 网格包造成卡顿
 	UPROPERTY() TArray<TObjectPtr<UObject>> FHScatterKeepAlive;
+	// P76：散布组件工厂的同步 LoadObject 缓存——网格名→UStaticMesh、TexName→_alpha 贴图探测结果（缺失也缓存）、植被母材质只查一次；
+	// 避免流式生成每个新 HISM 槽时重复 LoadObject / 触发 FlushAsyncLoading（槽创建耗时与流式尖峰）
+	UPROPERTY() TMap<FString, TObjectPtr<UStaticMesh>> ScatterMeshCache;
+	UPROPERTY() TMap<FString, TObjectPtr<UTexture>> ScatterAlphaTexCache;
+	TSet<FString> ScatterAlphaProbed;
+	UPROPERTY() TObjectPtr<UMaterialInterface> FoliageMaster;
 	// 宿主 AFuelWorld（共享道具工厂、碰撞注册、光照/天气/沙暴服务）
 	UPROPERTY() TObjectPtr<AFuelWorld> Host;
 

@@ -313,7 +313,15 @@ void AFuelSinaiMap::BuildDecor()
 // ----------------------------------------------------------------------------
 UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterComponent(const TCHAR* MeshName, int32 TexCount, bool bFoliage, float CullCm, bool bCastShadow, const TCHAR* TexBaseOverride)
 {
-	UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
+	// ── P76：网格走缓存 TMap（缓存命中直接用对象指针，避免每个新槽重复 LoadObject/包查找 + 触发 FlushAsyncLoading）──
+	const FString MeshKey(MeshName);
+	UStaticMesh* SM = nullptr;
+	if (TObjectPtr<UStaticMesh>* CachedSM = ScatterMeshCache.Find(MeshKey)) SM = CachedSM->Get();
+	if (!SM)
+	{
+		SM = LoadObject<UStaticMesh>(nullptr, FuelSinaiLocal::MeshPath(MeshName));
+		if (SM) ScatterMeshCache.Add(MeshKey, SM);
+	}
 	// ── 网格缺失：打印告警并返回 ──
 	if (!SM)
 	{
@@ -323,7 +331,8 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	// ── 母材质懒加载：地面/通用 PBR 母材质 M_SinaiGround，植被 M_SinaiFoliage（P28：大树叶片槽也走它，见下方 alpha 探测）──
 	if (!GroundMaster) GroundMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
 	// P28: FoliageMaster is also used for the leaf slots of the big trees (see the per-slot alpha probe below).
-	UMaterialInterface* FoliageMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	// P76：FoliageMaster 缓存到成员，只在首次加载（原实现每个槽 LoadObject 一次）
+	if (!FoliageMaster) FoliageMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiFoliage.M_SinaiFoliage"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!FoliageMaster && !GroundMaster) return nullptr;
 
 	// ── 创建 HISM（P55：所有属性先设好、最后一次性 RegisterComponent——旧顺序是“先注册再逐个 SetXxx”，每次 Set 都会标记渲染状态脏，
@@ -359,7 +368,23 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 		// Without the cut-out mask the cards drew as opaque black quads, so distant trees looked bare ("只渲染树干
 		// 不渲染叶片").  Any slot with an alpha map is routed through the masked two-sided foliage master.
 		// ── P28 叶片槽判定：该槽贴图存在 _alpha 蒙版 → 说明是叶片卡（黑底镂空图集），必须走带 alpha 裁剪的双面植被母材质；否则会画成不透明黑片（远景树“没叶子”）──
-		const bool bLeafSlot = FoliageMaster && LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s_alpha.%s_alpha"), *TexName, *TexName), nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
+		// P76：_alpha 探测结果按 TexName 缓存（不存在也缓存），新槽创建不再逐槽 LoadObject 探测缺失贴图（会走包查找/FlushAsyncLoading 路径）
+		bool bLeafSlot = false;
+		if (FoliageMaster)
+		{
+			if (ScatterAlphaProbed.Contains(TexName))
+			{
+				TObjectPtr<UTexture>* FoundAlpha = ScatterAlphaTexCache.Find(TexName);
+				bLeafSlot = FoundAlpha && FoundAlpha->Get() != nullptr;
+			}
+			else
+			{
+				UTexture* AlphaTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Textures/%s_alpha.%s_alpha"), *TexName, *TexName), nullptr, LOAD_NoWarn | LOAD_Quiet);
+				ScatterAlphaProbed.Add(TexName);
+				if (AlphaTex) ScatterAlphaTexCache.Add(TexName, AlphaTex);
+				bLeafSlot = AlphaTex != nullptr;
+			}
+		}
 		UMaterialInstanceDynamic* MID = nullptr;
 		// ── 植被通道：MIDCache 键 fhf|<TexName>，缓存命中直接复用，否则新建 MID 并绑定 Tex/NormalTex/AlphaTex/RoughTex(ARM) ──
 		if (FoliageMaster && (bFoliage || bLeafSlot))
