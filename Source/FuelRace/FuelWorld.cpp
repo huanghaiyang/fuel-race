@@ -142,9 +142,9 @@ AFuelWorld::AFuelWorld()
 	CloudLayer = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("CloudLayer"));
 	CloudLayer->SetupAttachment(SceneRoot);
 	CloudLayer->SetMobility(EComponentMobility::Movable);
-	CloudLayer->LayerBottomAltitude = 4.2f;      // km - keeps the deck well above the 1.2 km dunes / 2 km mesas
-	CloudLayer->LayerHeight = 5.5f;              // km
-	CloudLayer->TracingMaxDistance = 32.f;       // km - clouds only exist in the top band of the sky; saves samples
+	CloudLayer->LayerBottomAltitude = 3.1f;      // P69：4.2 → 3.1 km（云底仍在 1.2km 沙丘之上，但常速视角仰角 15–30° 就能看到大片云团压在远山上方，而不是只在头顶）
+	CloudLayer->LayerHeight = 4.6f;              // P69：5.5 → 4.6 km（更紧凑的云层厚度，云体更密实有体积）
+	CloudLayer->TracingMaxDistance = 38.f;       // P69：32 → 38 km（超远云带贴地平线）
 	CloudLayer->TracingStartMaxDistance = 250.f;
 	CloudLayer->ShadowTracingDistance = 2.5f;    // km - short shadow rays (gives the self-shadowed cloud relief)
 	CloudLayer->bUsePerSampleAtmosphericLightTransmittance = true; // orange / red clouds at sunset + blue night clouds

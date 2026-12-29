@@ -536,6 +536,15 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		{ TEXT("r.SceneColorFringeQuality"), 0.f, 1.f },
 		{ TEXT("r.ContactShadows"), 0.f, 1.f },
 		{ TEXT("r.DepthOfFieldQuality"), 1.f, 2.f },
+		// ── P69 强化天空观感：引擎 BaseScalability.ini 在最低可缩放档（Low）把 r.VolumetricCloud 设为 0（体积云整体消失 → 天空一片
+		//    死灰平色）；这里在可缩放组之后全档强开体积云，并按档位限制单像素最多步进/阴影/环境遮蔽采样数：低档用少步进+最大距离
+		//    提前收满（视觉上云团轮廓不变，GPU 开销可控），高档给足步进让云缘/自阴影更细腻。──
+		{ TEXT("r.VolumetricCloud"), 1.f, 1.f },
+		{ TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"), 28.f, 15.f },
+		{ TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), 220.f, 512.f },
+		{ TEXT("r.VolumetricCloud.Shadow.ViewRaySampleMaxCount"), 32.f, 80.f },
+		{ TEXT("r.VolumetricCloud.ShadowMap.RaySampleMaxCount"), 64.f, 128.f },
+		{ TEXT("r.VolumetricCloud.SkyAO.TraceSampleCount"), 6.f, 10.f },
 	};
 	const bool bHi3A = Base >= 2;
 	for (const FQCVar& Q : QCVars)

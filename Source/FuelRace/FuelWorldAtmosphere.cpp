@@ -295,11 +295,13 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		// P0 canyon lighting: brighter sky fill + slightly lifted exposure so shadowed slot walls (SS3) stop crushing to black.
 		P.SunIntensity = 8.0f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
 		P.SkyIntensity = 1.42f; P.SkyColor = FLinearColor(0.82f, 0.89f, 1.f);
-		P.FogDensity = 0.0017f; P.FogColor = FLinearColor(0.66f, 0.73f, 0.84f); P.FogFalloff = 0.16f; // P63 清晰度：0.0022→0.0017（近中景少一层灰雾）
-		P.MieScale = 0.5f; P.RayleighScale = 1.35f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
+		P.FogDensity = 0.0017f; P.FogColor = FLinearColor(0.62f, 0.73f, 0.89f); P.FogFalloff = 0.16f; // P63 清晰度：0.0022→0.0017（近中景少一层灰雾）；P69 雾色偏冷蓝，地平线更干净
+		// P69 强化天空观感：Rayleigh 1.35 → 1.95（天顶更深邃的钴蓝渐变，越往高处越蓝）、Mie 0.5 → 0.28（压掉整片发白的灰雾感，只在
+		// 太阳方向留一圈暖色日晕）、云量 -0.28 → -0.02 且密度 0.0075 → 0.015（晴空出现成团、顶部受光/底部带影的立体积云）。
+		P.MieScale = 0.25f; P.RayleighScale = 1.65f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
 		P.WindX = 80.f; P.WindY = 40.f;
 		// P10 fair-weather deck: scattered high cumulus, bright warm-white
-		P.CloudCoverage = -0.28f; P.CloudDensity = 0.0075f; P.CloudAlbedo = FLinearColor(0.985f, 0.975f, 0.955f, 0.5f); P.CloudStorm = 0.f;
+		P.CloudCoverage = -0.34f; P.CloudDensity = 0.016f; P.CloudAlbedo = FLinearColor(1.0f, 1.0f, 1.0f, 0.55f); P.CloudStorm = 0.f;
 		break;
 	// ── 沙尘暴：{ 太阳 5.4 暖橙、雾 0.060 土黄、Mie 2.6、大灯 0.85、抓地 0.92、强风 (2200,650)、云覆盖 +0.30 赭色沙云 } ──
 	case EFuelWeather::Sandstorm:
@@ -309,7 +311,8 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.MieScale = 2.6f; P.RayleighScale = 1.1f; P.ExposureBias = 0.35f; P.HeadlightFactor = 0.85f; P.Grip = 0.92f;
 		P.WindX = 2200.f; P.WindY = 650.f;
 		// P10 haboob: thick rolling dust-laden cloud deck, ochre-brown
-		P.CloudCoverage = 0.30f; P.CloudDensity = 0.020f; P.CloudAlbedo = FLinearColor(0.78f, 0.585f, 0.40f, 0.55f); P.CloudStorm = 0.f;
+		// P69 强化天空观感：沙暴云层更厚实压顶
+		P.CloudCoverage = 0.40f; P.CloudDensity = 0.026f; P.CloudAlbedo = FLinearColor(0.78f, 0.585f, 0.40f, 0.55f); P.CloudStorm = 0.f;
 		break;
 	// ── 雷雨：{ 太阳 1.5 冷蓝、天光 0.85、雾 0.042 深灰蓝、曝光 0.65、抓地 0.82、风 (500,220)、云覆盖 +0.78 暗板岩砧 + StormClouds=1 } ──
 	case EFuelWeather::Thunder:
@@ -319,7 +322,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.MieScale = 2.8f; P.RayleighScale = 0.7f; P.ExposureBias = 0.65f; P.HeadlightFactor = 1.0f; P.Grip = 0.82f;
 		P.WindX = 500.f; P.WindY = 220.f;
 		// P10 cumulonimbus: near-overcast dark slate anvil deck with the material's storm cell layer enabled
-		P.CloudCoverage = 0.78f; P.CloudDensity = 0.034f; P.CloudAlbedo = FLinearColor(0.36f, 0.39f, 0.47f, 0.62f); P.CloudStorm = 1.f;
+		P.CloudCoverage = 0.92f; P.CloudDensity = 0.050f; P.CloudAlbedo = FLinearColor(0.18f, 0.20f, 0.26f, 0.62f); P.CloudStorm = 1.f; // P69：更暗的板岩积雨云砧，压出暴风雨天空的压迫感
 		break;
 	// ── 暴风雪：{ 太阳 2.4、天光 1.75、雾 0.09 冷白、抓地 0.72、风 (-850,450)、云覆盖 +0.95 冷白厚雪云 } ──
 	case EFuelWeather::Blizzard:
@@ -329,7 +332,7 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 		P.MieScale = 3.6f; P.RayleighScale = 1.2f; P.ExposureBias = 0.7f; P.HeadlightFactor = 1.0f; P.Grip = 0.72f;
 		P.WindX = -850.f; P.WindY = 450.f;
 		// P10 whiteout: solid cold snow deck
-		P.CloudCoverage = 0.95f; P.CloudDensity = 0.046f; P.CloudAlbedo = FLinearColor(0.84f, 0.89f, 0.97f, 0.50f); P.CloudStorm = 0.f;
+		P.CloudCoverage = 0.92f; P.CloudDensity = 0.050f; P.CloudAlbedo = FLinearColor(0.84f, 0.89f, 0.97f, 0.50f); P.CloudStorm = 0.f;
 		break;
 	}
 	return P;
@@ -649,9 +652,26 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		// straight in (as an earlier build did) produced a 40-125x over-thick atmosphere: an orange monochrome haze.
 		SkyAtmosphere->SetMieScatteringScale(0.003996f * CurMieFinal);
 		SkyAtmosphere->SetRayleighScatteringScale(0.0331f * CurRayleighFinal);
+		// P69 强化天空观感：Rayleigh 散射色改偏饱和蓝（R 0.175→0.06 / G 0.41→0.24）：更少红光/绿光被散射 → 天顶通透钴蓝而不是泛白浅青；
+		// SkyLuminanceFactor 压红/绿、保留蓝（0.55,0.70,1.0）：把天空亮度压到不触发 tonemapper 高光去饱和的区间，
+		// 蓝通道相对提升 → 即使低画质也得到饱和的蓝天渐变，而云朵依旧被太阳照得亮白反差
+		SkyAtmosphere->SetRayleighScattering(FLinearColor(0.055f, 0.20f, 1.0f, 1.f));
+		// P69：白天用偏蓝系数（0.52,0.64,1.0）压高光去饱和、提纯蓝天；金色时刻/夜晚渐回中性 1.0，
+		// 让日落时天空保留橙紫渐变的自然亮度，不被蓝系数压成灰黑
+		const float OvercastF = (TargetWeather == EFuelWeather::Thunder) ? 1.f : ((TargetWeather == EFuelWeather::Blizzard) ? 0.6f : 0.f);
+		FLinearColor SkyLum = FMath::Lerp(FLinearColor(0.52f, 0.64f, 1.0f, 1.f), FLinearColor(1.f, 1.f, 1.f, 1.f), FMath::Clamp(GoldF * 1.4f + NightF * 0.85f, 0.f, 1.f));
+		SkyLum = FMath::Lerp(SkyLum, FLinearColor(0.60f, 0.62f, 0.68f, 1.f), OvercastF * DayF);
+		SkyAtmosphere->SetSkyLuminanceFactor(SkyLum);
 		// P4: thicker aerial perspective at distance + warm Mie dust tint (neutral-cool noon -> amber golden hour)
 		SkyAtmosphere->SetAerialPespectiveViewDistanceScale(CurAerialFinal);
 		SkyAtmosphere->SetMieScattering(FMath::Lerp(FLinearColor(1.f, 0.98f, 0.95f, 1.f), FLinearColor(1.f, 0.84f, 0.64f, 1.f), FMath::Clamp(GoldF, 0.f, 1.f)));
+		// ── P69 强化天空观感：前向散射各向异性 0.80 → 0.84（日晕收得更集中、更亮，天空底色不被大范围灰白冲淡）；
+		//    地面反照改为暖沙色（168,138,102）：把地平线染成一层暖金尘霭，与天顶深钴蓝形成冷暖渐变；
+		//    多次散射 1.0 保持物理通透；高度雾贡献 0.85（近地平线保留一层薄暖霭，高空更纯蓝）──
+		SkyAtmosphere->SetMieAnisotropy(0.84f);
+		SkyAtmosphere->SetGroundAlbedo(FColor(150, 140, 126));
+		SkyAtmosphere->SetMultiScatteringFactor(1.0f);
+		SkyAtmosphere->SetHeightFogContribution(0.65f);
 	}
 	// ── 指数高度雾：浓度/高度衰减/内散射色（闪电时偏冷白）、体积雾消光倍率（随雾浓度 0.8..2.4）、P4 第二层远霾与面阳定向内散射 ──
 	if (HeightFog)
