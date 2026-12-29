@@ -669,9 +669,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float VeilRate; float Inten; float Size; };
 	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
 	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f, TotalVeil = 0.f;
-	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+	for (const TWeakObjectPtr<AFuelVehicle>& VP : GetCachedVehicles(0.f))
 	{
-		AFuelVehicle* V = *It;
+		AFuelVehicle* V = VP.Get();
 		if (!V) continue;
 		const float Spd = V->GetVelocityM().Size(); // m/s
 		// ── 车速低于约 11km/h 或后轴双轮离地：不发射尾流 ──

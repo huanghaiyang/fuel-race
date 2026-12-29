@@ -581,6 +581,39 @@ void AFuelWorld::ShowRoute(int32 EventIdx)
 //   上限每帧 4 批）-> 轮尘拖尾 -> 车轮砂石抛射 -> 尘烟池/信号弹池 -> 被撞飞道具 -> 被撞断树 -> 被碾飞碎石 ->
 //   屏幕沙粒（沙暴吹打镜头）。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GetCachedVehicles / GetCachedPlayerVehicle（P76-2）
+// 作用：缓存场景内全部 AFuelVehicle 的 weak 指针（0.5s 刷新一次）。原 Tick/环境音/轮尘/雨滴/车辙各自每帧做一次
+//   TActorIterator<AFuelVehicle> 全场景扫描，改为共享同一份缓存，避免每帧多次遍历所有 Actor。
+// ----------------------------------------------------------------------------
+const TArray<TWeakObjectPtr<AFuelVehicle>>& AFuelWorld::GetCachedVehicles(float Dt)
+{
+	VehicleCacheTimer -= Dt;
+	if (VehicleCacheTimer <= 0.f || VehicleCache.Num() == 0)
+	{
+		VehicleCacheTimer = 0.5f;
+		VehicleCache.Reset();
+		if (UWorld* W = GetWorld())
+		{
+			for (TActorIterator<AFuelVehicle> It(W); It; ++It)
+			{
+				if (IsValid(*It)) VehicleCache.Add(*It);
+			}
+		}
+	}
+	return VehicleCache;
+}
+
+AFuelVehicle* AFuelWorld::GetCachedPlayerVehicle(float Dt)
+{
+	for (const TWeakObjectPtr<AFuelVehicle>& VP : GetCachedVehicles(Dt))
+	{
+		AFuelVehicle* V = VP.Get();
+		if (V && !V->IsAIDriven()) return V;
+	}
+	return nullptr;
+}
+
 void AFuelWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -607,10 +640,10 @@ void AFuelWorld::Tick(float DeltaSeconds)
 		}
 		Sandstorm->UpdateEngine(Dt, CamPos, CamFwd, FVector(CurWindX, CurWindY, 0.f), TargetWeather == EFuelWeather::Sandstorm);
 		// Aerodynamic push + tornado vortex pull on every vehicle (zero when calm).
-		for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+		for (const TWeakObjectPtr<AFuelVehicle>& VP : GetCachedVehicles(Dt))
 		{
 			// ── 把风场计算出的加速度（cm/s² 换算后的 m/s²）施加给车辆 ──
-			It->SetWindAccelM(Sandstorm->GetVehicleWindAccelM(It->GetActorLocation()));
+			if (AFuelVehicle* V = VP.Get()) V->SetWindAccelM(Sandstorm->GetVehicleWindAccelM(V->GetActorLocation()));
 		}
 	}
 
@@ -712,10 +745,7 @@ void AFuelWorld::UpdateAmbientAudio(float Dt)
 
 	// 玩家车速（自由驾驶/比赛时高速风噪叠加）
 	float SpeedFrac = 0.f;
-	for (TActorIterator<AFuelVehicle> It(W); It; ++It)
-	{
-		if (!It->IsAIDriven()) { SpeedFrac = FMath::Clamp(It->GetSpeedKmh() / 260.f, 0.f, 1.2f); break; }
-	}
+	if (AFuelVehicle* PV = GetCachedPlayerVehicle(Dt)) SpeedFrac = FMath::Clamp(PV->GetSpeedKmh() / 260.f, 0.f, 1.2f);
 
 	// 2) 沙漠风底层
 	const float WindN = FMath::Clamp(CurWindStrength / 1.15f, 0.f, 1.4f);

@@ -96,6 +96,13 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 
+// P76-2：骸骨诊断日志默认关闭（每槽/每格同步写日志拖慢流式生成）；需要 QA 时设环境变量 FR_BONE_LOG=1
+static bool FuelBoneVerboseLog()
+{
+	static const bool bOn = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_BONE_LOG")).IsEmpty();
+	return bOn;
+}
+
 namespace
 {
 	// ---- streaming grid / radii (cm) --------------------------------------------------------------------------
@@ -1370,7 +1377,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				UE_LOG(LogTemp, Display, TEXT("[FR-BONE] QA ring around focus (%.1f,%.1f)m in cell(%d,%d)"), LastFocus.X * 0.01f, LastFocus.Y * 0.01f, CX, CY);
 			}
 			// 仅在真的放下骸骨时打印（正常密度约每 7~8 格一条），便于 QA 统计稀疏度
-			if (BonePlaced > 0)
+			if (BonePlaced > 0 && FuelBoneVerboseLog())
 			{
 				UE_LOG(LogTemp, Display, TEXT("[FR-BONE] cell(%d,%d) tier=%d placed=%d first=(%.1f,%.1f)m focus=(%.1f,%.1f)m mul=%.1f qa=%d"), CX, CY, (int32)Tier, BonePlaced, FirstBoneX * 0.01f, FirstBoneY * 0.01f, LastFocus.X * 0.01f, LastFocus.Y * 0.01f, GBoneMul, GBoneQa ? 1 : 0);
 			}
@@ -1588,8 +1595,8 @@ int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 D
 	UHierarchicalInstancedStaticMeshComponent* H = Map->CreateFHScatterComponent(DI.D->Mesh, DI.D->TexCount, DI.D->bFoliage, CullCm, DI.bCastShadow, DI.D->TexBase);
 	AccumSlotSec += FPlatformTime::Seconds() - TSlot0;
 	++NumNewSlots;
-	// P47 骸骨槽诊断日志：确认 HISM 建立成功、网格/材质槽/绘制距离正常
-	if (FCString::Strstr(DI.D->Mesh, TEXT("Bone")))
+	// P47 骸骨槽诊断日志（P76-2：仅 FR_BONE_LOG=1 时输出）
+	if (FuelBoneVerboseLog() && FCString::Strstr(DI.D->Mesh, TEXT("Bone")))
 	{
 		UE_LOG(LogTemp, Display, TEXT("[FR-BONE] slot def=%d mesh=%s ok=%d sm=%d mats=%d cull=%.0f"), DefId, DI.D->Mesh, H ? 1 : 0, (H && H->GetStaticMesh()) ? 1 : 0, H ? H->GetNumMaterials() : -1, CullCm);
 	}
@@ -1636,7 +1643,7 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		const double TAdd0 = FPlatformTime::Seconds();
 		// ── 写入实例（记录耗时），新槽登记到格子；累加格子与全局活实例数 ──
 		H->AddInstances(Xf, false, true, false);
-		if (FCString::Strstr(Defs[DefId].D->Mesh, TEXT("Bone")))
+		if (FuelBoneVerboseLog() && FCString::Strstr(Defs[DefId].D->Mesh, TEXT("Bone")))
 		{
 			const FTransform& T0 = Xf[0];
 			UMaterialInterface* M0 = H->GetMaterial(0);

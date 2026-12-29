@@ -420,11 +420,11 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
 		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL, 1.f));
-		// P72-B QA 遥测：0.5s 节流打印地面反照率/收敛后 tint/三段尘色，便于核对日出/正午/黄昏与四类天气下不偏蓝绿
+		// P72-B QA 遥测：P76-2 起 2s 节流打印地面反照率/收敛后 tint/三段尘色，便于核对日出/正午/黄昏与四类天气下不偏蓝绿
 		{
 			static float ColorLogTimer = 0.f;
 			ColorLogTimer += Dt;
-			if (ColorLogTimer >= 0.5f)
+			if (ColorLogTimer >= 2.f)
 			{
 				ColorLogTimer = 0.f;
 				UE_LOG(LogTemp, Display, TEXT("[FR-RUTCOLOR] ground=(%.3f,%.3f,%.3f) sunTint=(%.3f,%.3f,%.3f) base=(%.3f,%.3f,%.3f) sun=(%.3f,%.3f,%.3f) shade=(%.3f,%.3f,%.3f) day=%.2f storm=%.2f rain=%.2f"),

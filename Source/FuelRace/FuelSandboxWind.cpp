@@ -229,7 +229,16 @@ void AFuelSandboxActor::RollSandTo(const FVector2D& NewCenter)
 	const double T2 = FPlatformTime::Seconds();
 	RollCellsMs = static_cast<float>((T1 - T0) * 1000.0);
 	RollBaseMs = static_cast<float>((T2 - T1) * 1000.0);
-	UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] roll_sand shift=(%d,%d) cells=%.2fms base=%.2fms"), SX, SY, RollCellsMs, RollBaseMs);
+	// P76-2：roll_sand 格心平移事件日志按 1s 节流，避免高速行驶时每 ~0.5s 同步刷盘
+	{
+		static double LastRollLogSec = 0.0;
+		const double RollNowSec = FPlatformTime::Seconds();
+		if (RollNowSec - LastRollLogSec >= 1.0)
+		{
+			LastRollLogSec = RollNowSec;
+			UE_LOG(LogTemp, Display, TEXT("[FR-SANDBOX] roll_sand shift=(%d,%d) cells=%.2fms base=%.2fms"), SX, SY, RollCellsMs, RollBaseMs);
+		}
+	}
 }
 
 // ----------------------------------------------------------------------------

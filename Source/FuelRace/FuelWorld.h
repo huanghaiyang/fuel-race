@@ -121,6 +121,11 @@ public:
 	float GetFogDensityNow() const { return CurFogDensity; }
 	int32 GetActiveRouteView() const { return ActiveRouteView; }
 
+	// P76-2：每帧多处的车辆遍历统一走缓存（0.5s 刷新一次），避免每帧多次 TActorIterator 全场景扫描；
+	// 失效的 weak 指针由调用方用 Get() 判空跳过。
+	const TArray<TWeakObjectPtr<AFuelVehicle>>& GetCachedVehicles(float Dt);
+	AFuelVehicle* GetCachedPlayerVehicle(float Dt);
+
 	// ---- Dynamic 24h day/night cycle + weather timetable (reference design: UE Day Sequence + Simple Day/Night Cycle:
 	// a 24h clock drives an astronomical sun/moon trajectory; sun elevation picks the look (night / twilight / golden /
 	// day) and a deterministic 4-hour weather schedule blends clear / sandstorm / thunder through the existing weather rig).
@@ -953,4 +958,7 @@ private:
 	int32 ActiveRouteView = -1;
 	// P67-2：上次已实际重建路线视图（道路印痕/走廊/标记）的赛事下标（-2=尚未构建）；同赛事重复 ShowRoute 不再重建，避免菜单来回切导致卡顿
 	int32 LastRouteBuiltFor = -2;
+	// P76-2：车辆遍历缓存（非 UPROPERTY，只存 weak 指针；每 0.5s 重建一次）
+	TArray<TWeakObjectPtr<AFuelVehicle>> VehicleCache;
+	float VehicleCacheTimer = 0.f;
 };

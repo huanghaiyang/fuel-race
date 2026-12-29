@@ -210,10 +210,9 @@ void AFuelWorld::UpdateRainFX(float Dt)
 		float AirTimeNow = 0.f;
 		if (Dt > 1e-4f)
 		{
-			for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+			// P76-2：走 AFuelWorld 车辆缓存（原每帧 TActorIterator 全场景扫描）
+			if (AFuelVehicle* V = GetCachedPlayerVehicle(Dt))
 			{
-				AFuelVehicle* V = *It;
-				if (!V || V->IsAIDriven()) continue;
 				bHaveVeh = true;
 				const FVector Vm = V->GetVelocityM();
 				SpeedKmh = V->GetSpeedKmh();
@@ -236,7 +235,6 @@ void AFuelWorld::UpdateRainFX(float Dt)
 					RainLandKick = FMath::Clamp(0.35f + RainAirTimePrev * 1.1f, 0.35f, 1.f);
 				}
 				RainAirTimePrev = AirTimeNow;
-				break;
 			}
 		}
 		// 平滑（保留一部分瞬时感）：tau≈0.12s

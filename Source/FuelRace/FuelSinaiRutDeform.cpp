@@ -317,10 +317,10 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 		Tint = RutDeformNeutralWarm(Tint);
 		RutDeformMID->SetVectorParameterValue(TEXT("Tint"), Tint);
 		RutDeformMID->SetVectorParameterValue(TEXT("FarColor"), FLinearColor(Cc.R, Cc.G, Cc.B, 1.f));
-		// P72-B QA 遥测：1s 节流打印贴合色与 Tint，核对不同地表/时刻下车辙不偏蓝绿
+		// P72-B QA 遥测：P76-2 起 5s 节流打印贴合色与 Tint，核对不同地表/时刻下车辙不偏蓝绿
 		static float DefColorLogTimer = 0.f;
 		DefColorLogTimer += Dt;
-		if (DefColorLogTimer >= 1.f)
+		if (DefColorLogTimer >= 5.f)
 		{
 			DefColorLogTimer = 0.f;
 			UE_LOG(LogTemp, Display, TEXT("[FR-RUTCOLOR] rutdef ground=(%.3f,%.3f,%.3f) tint=(%.3f,%.3f,%.3f) far=(%.3f,%.3f,%.3f)"),

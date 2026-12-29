@@ -353,9 +353,9 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 	// trenches; salt -> pale compressed crust; gravel/rock -> medium grey-brown scuffs. Off-road ruts are stamped too
 	// (within 12 m of the road edge) so rooster tails leave a trail across the verge.
 	// ── 只处理玩家车辆（AI 车不铺车辙）──
-	for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+	for (const TWeakObjectPtr<AFuelVehicle>& VP : Host->GetCachedVehicles(0.f))
 	{
-		AFuelVehicle* Veh = *It;
+		AFuelVehicle* Veh = VP.Get();
 		if (!Veh || Veh->IsAIDriven()) continue;
 		// ── P46：打滑 → 车辙更深（甩尾/打滑把沙刨开）──
 		const float SlipK = 1.f + 0.45f * FMath::Clamp(FMath::Abs(Veh->SlipAmount) / 4.f, 0.f, 1.f);
