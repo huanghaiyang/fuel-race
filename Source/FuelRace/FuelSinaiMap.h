@@ -79,6 +79,8 @@ public:
 	// 构造函数（AFuelSinaiMap）：创建场景根与全部 ProceduralMesh 子组件（道路带、车辙环、印痕、海面、地表叠加、红丝带、非 Shipping 的 QA 网格），均关闭碰撞；析构函数释放流式散布状态
 	// Tick：地图每帧更新（实时车辙、布料旗帜、红丝带、QA 标签 LOD、流式散布）
 	virtual void Tick(float DeltaSeconds) override;
+	// P71-B 清场：退出赛事/销毁场景时清空 tile 队列与缓存、复位 MPC 下沉标量与物理高度矩形，保证新世界从头激活
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Builds the whole map. Host must be the AFuelWorld that owns this map (shared prop / collider services). */
 	// 一次性同步构建整张西奈地图（旧路径/自动化用）：地形 → 走廊 → 远景 → 海 → 道路 → 叠加层 → 摆件 → 装饰；-BuildDevGrid 时再建 QA 网格
@@ -143,16 +145,37 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInterface> RouteRutsMaster;
 	// ── P68-6 可变形地表车辙（真实地形修改）：0.5m 格 113×113 顶点局部地表网格 + 高度偏移场 ──
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutDeformMesh;
-	// ── P70-A 近景高精度地形补丁：跟随玩家/相机的 4097² 细网格局部地表（81×81 顶点，约 9.77m 格距），
-	//    外圈 8 格（≈78m）平滑羽化回 19.5m 粗基底；材质 M_SinaiTerrain；下沉矩形由 MPC_FuelWind 的补丁标量驱动 ──
+	// ── P71 高精度地形流式 tile 网格：跟随玩家/相机的 4097² 细网格局部地表（9.765625m 格距），
+	//    ±2.5km 覆盖区按 32 细格（33×33 顶点，312.5m 见方）分 tile 流式增删；外圈 8 格（≈78.1m）平滑羽化回
+	//    19.5m 粗基底；材质 M_SinaiTerrain；下沉矩形由 MPC_FuelWind 的补丁标量驱动 ──
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> NearTerrainMesh;
-	// P70-A 补丁下沉参数集合（复用 MPC_FuelWind：地形 2/2 MPC 占用，无法再挂第三个集合）及其实例
+	// P71 下沉参数集合（复用 MPC_FuelWind：地形 2/2 MPC 占用，无法再挂第三个集合）及其实例
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> NearPatchMPC;
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> NearPatchMPCInst;
-	// P70-A 补丁就绪标志、当前中心（细网格节点对齐）与重建目标点（cm）
-	bool bNearPatchReady = false;
-	FVector2D NearPatchCenter = FVector2D(1e9f, 1e9f);
-	FVector2D NearPatchTarget = FVector2D(1e9f, 1e9f);
+	// P71 tile 状态：key = (TX<<16)|TY，SectionIndex 为 NearTerrainMesh 的 section 下标
+	struct FTerrainTileState
+	{
+		int32 SectionIndex = -1;
+		int32 TX = 0;
+		int32 TY = 0;
+		bool bActive = false;
+	};
+	// 注：纯 C++ 状态表（无 UPROPERTY 反射，避免内嵌非 USTRUCT 进入 GC 跟踪；UObject 引用由独立 UPROPERTY 成员持有）
+	TMap<uint32, FTerrainTileState> Tiles;
+	// 回收的 section 下标复用栈；下一个新 section 下标
+	TArray<int32> FreeTileSections;
+	int32 NextTileSection = 0;
+	// 当前流式窗口中心（细网格节点对齐，世界 cm）与细网格节点下标；<0 表示尚未激活
+	FVector2D TileCenter = FVector2D(1e9f, 1e9f);
+	int32 CenterNodeI = -1;
+	int32 CenterNodeJ = -1;
+	// 内圈 tile 是否就绪（就绪后才启用物理细高度矩形与 MPC 下沉，避免“已挖空但细面未就绪”的空洞帧）
+	bool bSinkEnabled = false;
+	// 待建 tile 队列（按距中心由近到远排序）
+	TArray<uint32> TileQueue;
+	// tile 材质 MID（NearPatchMask=1），全组件各 section 共用；是否已挂到组件
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TileTerrainMID;
+	bool bTileMatReady = false;
 	// 变形地表 MID（M_SinaiGroundBlend + T_PH_DuneSand 混合沙贴图，顶点 Alpha 控制只在车辙处显现）
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RutDeformMID;
 	// 车辙高度偏移场：键 = (ix<<32)|iy（0.5m 单元），值 = 相对原地表高度偏移 cm（负=压出轮沟，正=挤起沙唇）
@@ -193,13 +216,20 @@ protected:
 
 	// ──【构建阶段函数】地形 4×4 分块（BuildTerrain）、走廊细化网格（BuildCorridorMesh）、地平线陆地（BuildHorizonLand）、红海（BuildSea）──
 	void BuildTerrain();
-	// P70-A 近景高精度地形补丁：初始化 MPC 绑定；每帧跟随玩家/相机；偏离阈值后重建细网格补丁并写 MPC
+	// P71 高精度地形流式 tile：初始化 MPC 绑定；每帧跟随玩家/相机流式增删 tile；重建/清空单个 tile；EndPlay 清场
 	void InitNearTerrainPatch();
 	void UpdateNearTerrainPatch(float Dt);
-	void RebuildNearTerrainPatch();
-	// P70-A 补丁网格常量：81×81 顶点（80 细格，格距 = 2·SinaiHalfCm/4096 ≈ 976.56cm），外圈 8 格（≈78m）羽化到粗基底
-	static constexpr int32 NearPatchVerts = 81;
-	static constexpr int32 NearPatchFeatherCells = 8;
+	void RebuildTile(uint32 TileKey);
+	void ClearTile(FTerrainTileState& Tile);
+	// P71 流式地形常量（细网格节点数 4097²，格距 = 2·SinaiHalfCm/4096 ≈ 976.5625cm = 9.765625m）
+	static constexpr int32 P71_FineCells = 4096;       // 烘焙细场细格数
+	static constexpr int32 P71_TileCells = 32;         // 每 tile 细格数（33×33 顶点，312.5m 见方）
+	static constexpr int32 P71_CoverCells = 256;       // 覆盖半幅（细格）= 2500.0m
+	static constexpr int32 P71_FeatherCells = 8;       // 外圈羽化细格 = 78.125m
+	static constexpr int32 P71_InnerReadyCells = 31;  // 内圈就绪半径（细格）≈302.7m，其内 tile 齐备后才启用下沉/物理矩形
+	static constexpr int32 P71_BuildPerFrame = 2;     // 驾驶中每帧新建 tile 预算（≈2–3ms）
+	static constexpr float P71_PhysHalfCm = 160000.f; // 物理细高度矩形半宽 1.6km（覆盖远层散布卸载半径 1.54km）
+	static constexpr float P71_SinkDepthCm = 1000.f;  // 粗基底下沉深度（cm）
 	// 为当前赛事构建 ±100m 走廊细化网格（≤2.5m 精度）
 	void BuildCorridorMesh();
 	// 构建 40km 边缘到地平线的低精度沙漠裙边

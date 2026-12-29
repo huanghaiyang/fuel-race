@@ -1561,3 +1561,36 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - 雷雨档 `QA_p70th`（StartWeather=2）：湿润地面+雨丝+车灯正常，云影未压黑场景，无报错。
 - **未改 / 约束遵守**：未改 `ScatterPerAsset.ini`（含用户手改 `[SM_FH_QuiverTree02]`）、未改 `Tools/upgrade_terrain_material.py`、未改 Config；临时文件均在 `.tmp\p70\`。
 - **涉及文件**：`Source\FuelRace\FuelSinaiTerrain.cpp`、`FuelSinaiMap.h/.cpp`、`FuelSinaiRutDeform.cpp`、`FuelTypes.cpp`、`FuelTypesInternal.h`、`FuelGraphics.cpp`、`FuelWorld.cpp`；新增 `Tools\build_terrain_patch_sink.py`；资产 `Content\FuelRace\Materials\M_SinaiTerrain.uasset`（追加 WPO 下沉链）、`MPC_FuelWind.uasset`（追加 6 标量）。
+
+---
+
+## P71 — 高精度地形渲染距离扩展至 ±2.5km（分块流式）+ 退出赛事销毁场景 / 重进重建
+
+### P71-A 高精地形扩距（分块流式）
+- **现状**：P70 的 `NearTerrainMesh` 为单块 81×81 固定 9.77m 补丁，仅覆盖玩家周围 ±390.6m；更远处退回 64×257² 粗网格（19.53m 格距），远/中景沙丘丢失细 DEM 的侵蚀沟与沙脊细节。
+- **改动**（`FuelSinaiMap.h/.cpp`、`FuelSinaiTerrain.cpp`、`FuelSinaiRuts.cpp`、`FuelTypes.cpp`、`FuelTypesInternal.h`）：
+  - 网格常量：`P71_TileCells=32`（每 tile 33×33=1089 顶点，312.5m）；`P71_CoverCells=256`（覆盖 ±2500m，最多 16×16=256 tile，278,784 顶点 / ~52.4 万三角形，~30–40MB）；`P71_FeatherCells=8`（78.125m 外圈羽化）；`P71_InnerReadyCells=31`；`P71_BuildPerFrame=2`；`P71_PhysHalfCm=160000`（1.6km 物理/贴合高度范围，覆盖远层散布卸载半径 1540m）；`P71_SinkDepthCm=1000`，派生 SinkHalf=2392.58m，SinkFeather=3 细格。
+  - `InitNearTerrainPatch / UpdateNearTerrainPatch / RebuildTile / ClearTile / EndPlay`：tile 以 UProceduralMeshComponent section 方式挂到 `NearTerrainMesh`（回收栈复用 + 共用同一 MID `NearPatchMask=1`）；首建/瞬移走全量同步重建，移动时逐帧 2 tile 流式构建/回收（tile 落在覆盖窗外则 Clear 回栈）；外圈用 `P71_BlendHeight` 全局一致法线与粗网格高度过渡；WPO 下沉链继续用 `MPC_FuelWind` 的 PatchCX/PatchCY/SinkHalf/SinkFeather/SinkDepth/Enabled 六标量（与 P70 材质一致，无需改材质）。
+  - 车辙：`FuelSinaiRuts.cpp` 静态车辙与横穿车辙改用 `SinaiGridCmImpl` 细高度，在 1.6km 内与渲染细网格一致。
+  - `EndPlay` 清 tile 列表/回收栈、复位 MPC 六标量、`SinaiPatchSetRect(0,0,0,false)`、`NearPatchMPCInst=nullptr`。
+  - 日志：`[FR-TERPATCH] full rebuild ms=.. tiles=.. verts=.. half=.. physHalf=.. sinkHalf=..` 与 `[FR-TERPATCH] stream: built=.. queued=.. active=..`。
+- **未改**：`FuelSinaiOverlay.cpp` 引导线、`FuelSinaiProps.cpp` 龙门仍按粗高度（在 1.6km 外/羽化带差异可见但可接受）。
+
+### P71-B 退出赛事销毁场景 + 重进重建
+- **问题**：此前 Pause「放弃回赛事页」/ Results 返回 / 自由驾驶 ESC 只调用 `ReturnToMenu`，仅切 UI 页，世界 Actor（玩家车、AI 车、`AFuelWorld`、地图 Actor、运行时注册的 ISM/ProcMesh 组件、MID、MPC 标量、环境循环音频）留在内存，反复进出赛事会叠加内存与 GPU 占用。
+- **改动**：
+  - `FuelGameMode.h/.cpp`：新增 `DestroyRaceScene()` 与 `ExitEventToMenu(EFuelPage)`（先销毁场景再 `ReturnToMenu`）；三个出口（`FuelGameModeMenu.cpp` PauseIndex==3 放弃、Results 确认/返回；`FuelPlayerInput.cpp` FreeRide ESC）改调 `ExitEventToMenu`；`ReturnToMenu` 语义不变。
+  - `DestroyRaceScene()`：PC `UnPossess()` + `SetViewTarget(PC)`（防野指针视角）→ 玩家车/AI 车 `StopAllAudio()`→`Destroy()` → QA 独立 Actor（SandboxActor/OverviewCam/SprayCam）Destroy → `World->Destroy()` → 重置赛事/倒计时/结算/自由驾驶/加载管线/门控状态（`LoadHandle.Reset()` 等）→ `GEngine->ForceGarbageCollection(true)`（帧末安全点 GC）→ 下一帧 `post-GC` 指标日志。
+  - `AFuelWorld::EndPlay`（`bEndPlayed` 重入守卫）：停 4 条环境循环音频并 `SetSound(nullptr)`/音量归零；复位 `MPC_FuelWind`（WindPhase/WindStrength/WindLight/WindDir）与 `MPC_FuelWet`（Wetness/VegWetness）；`Sandstorm->Teardown()`（`FuelSandstorm.h/.cpp`，强制销毁懒生成的 `AFuelSandboxActor`）；`SinaiMap->Destroy()`/`PrimeMap->Destroy()`；逐一 `UnregisterComponent+DestroyComponent` 运行时 NewObject 注册组件（PropComponents、GritISMs、GrainISM、ScreenSandISM、RainISM/SnowISM/DustISM/DustPuffISM/FlarePuffISM、RainStreakISM/RainCurtainISM/RainSplashISM/DustVeilISM）；清空粒子/砾石/碰撞/哈希网格等大数组与 MID/材质/MPC 引用；`bWeatherBuilt=false`。
+  - `FuelVehicle::StopAllAudio()`：9 个循环音频组件停止/清 Sound/音量归零。
+  - 重进重建：入口 `BeginLoading→TickLoading→RunBuildStep(0..11)→FinishLoading→StartEvent/StartFreeRide` 未变；新 World 成员为空，`PrimeMap/SinaiMap` 成员判断自动重建，`Sandstorm` 组件步 10 重建；静态只读表（Tracks/Events/Vehicles）跨重建保留。
+  - QA 巡游 `-AutoDemo -AutoMode=exit`（别名 `exittour`，内部编号 34，`AutoDemoExitTour`）：无世界启动→进赛事→行驶→暂停放弃→`EXIT_01`→重进→`EXIT_02`→`FinishRaceForPlayer`→Results 确认→`EXIT_03`→自由驾驶→`ExitEventToMenu(Root)`→`EXIT_04`；日志 `[FR-EXITQA] ExitTour start / Scene destroyed: actors %d->%d, objs %d->%d, mem %.1f->%.1f MB, %.1f ms / after abandon|results|free-ride ESC / post-GC`。
+
+### 集成修复
+- 首轮编译修复：`UObject/UObjectArray.h` include；`TMap` 迭代用 `RemoveCurrent()`；`GetNumActors()` 不存在 → `TActorIterator` 计数（`EngineUtils.h`）。
+- **GC 崩溃修复**：在 `DestroyRaceScene` 中同步 `CollectGarbage(...)` 会打断当帧 tick 队列，导致下一条 Screenshot 请求时 `EngineBaseTypes.h:525 ExecuteTick PURE_VIRTUAL` 崩溃（`LowLevelFatalError Pure virtual not implemented`）。改为 `GEngine->ForceGarbageCollection(true)`（帧末安全点执行），并加下一帧 `post-GC` 统计日志；修复后 exit 巡游完整通过。
+
+### QA（UE 5.9 编辑器实跑，low 预设，-StartHour=11 -StartWeather=0）
+- `-Mode exit`（`Screenshots\QA_p71exit`）：4 张（EXIT_01 选赛事页无世界 / EXIT_02 重进赛事正常驾驶 41FPS / EXIT_03 结算返回 / EXIT_04 标题页）；三次 `Scene destroyed: actors 22->15, objs 68339, mem ~6.3–7.1GB, 18–22ms`，三次 `world=0 player=0 ai=0 sandbox=0`，三次 `[FR-TERPATCH] full rebuild 328–441ms tiles=256 verts=278784`；无 Fatal、无 Pure virtual。
+- `-Mode photo`（`Screenshots\QA_p71`，12 张）：SS01–SS10 画面正常，远景沙丘细网格延伸至 2.5km，无 tile 接缝/破面；帧率 42–54fps（P70 39–58）。
+- `-Mode perf`（`QA_p71perf`）：`PERF avg=26.91 ms (37.2 fps) gpu=17.88 cpu=9.03`（P70 基线 24.14ms/41.4fps gpu=17.09 cpu=7.06）→ 约 +2.8ms（主要为流式 tile 管理与 256 section 的 CPU 开销）；stream 日志显示行驶中 queued 3–11 后很快归 0（`P71_BuildPerFrame=2` 可调）。

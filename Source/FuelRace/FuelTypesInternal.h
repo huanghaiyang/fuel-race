@@ -1222,8 +1222,8 @@ inline 	float SinaiCoarseGridCmImpl(float X, float Y)
 	}
 
 	// ----------------------------------------------------------------------------
-	// P70-A 近景高精度地形补丁：补丁矩形（中心 XY + 半宽 cm + 激活标志）
-	//   由 AFuelSinaiMap 在游戏线程写入（InitNearTerrainPatch / RebuildNearTerrainPatch），
+	// P71 高精度地形流式细面：细高度矩形（中心 XY + 半宽 cm + 激活标志）
+	//   由 AFuelSinaiMap 在游戏线程写入（InitNearTerrainPatch / UpdateNearTerrainPatch），
 	//   物理、散布、沙盒等工作线程并发读取；高度场本身预热后即不可变，共享的只有矩形状态。
 	//   relaxed 序即可：丢失一帧矩形归属不会造成穿模/UB，只是一帧内高度口径略偏。
 	//   未激活时（加载期 / 地图未建）HalfCm<=0，SinaiPatchContains 恒 false → 全图保持原粗网格行为。

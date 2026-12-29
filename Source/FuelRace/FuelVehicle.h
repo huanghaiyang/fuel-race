@@ -87,6 +87,8 @@ public:
 	void SetPadInput(float InPadThrottle, float InPadBrake, float InPadSteer, bool bInPadHandbrake, bool bInPadBoost);
 	// 重置动态状态（速度、角速度、悬挂、变速箱、氮气、滞空/打滑等），用于开赛/复位 ──
 	void ResetVehicleState();
+	// P71-2: 退出赛事销毁场景前停止全部 9 个循环音频组件（Stop + 清 Sound/音量），防止车辆 Actor 销毁后残留发声与野指针 ──
+	void StopAllAudio();
 	// 设置 AI/进度判定当前目标控制点下标 ──
 	void SetTargetControl(int32 InControlIdx);
 	// 拾取氮气补充 ──

@@ -249,7 +249,8 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	{
 		if (WasInputKeyJustPressed(EKeys::Escape) || F.bStart)
 		{
-			GM->ReturnToMenu(EFuelPage::Root);
+			// P71-2：自由驾驶 ESC/Start 回主菜单——先销毁场景再回菜单 ──
+			GM->ExitEventToMenu(EFuelPage::Root);
 			UpdatePadFeedback(Dt);
 			return;
 		}

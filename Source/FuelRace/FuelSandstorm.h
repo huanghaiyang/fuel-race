@@ -75,6 +75,9 @@ public:
 	void SetTornadoMode(int32 Mode);
 	int32 GetTornadoMode() const { return TornadoMode; }
 
+	// P71-2: 退出赛事销毁场景时强制销毁懒生成的沙暴引擎 Actor（不等淡出），并清掉宿主/状态引用；组件本身随宿主世界销毁 ──
+	void Teardown();
+
 private:
 	// ── 宿主世界与懒生成的沙暴引擎 Actor（仅沙暴激活期间存在）──
 	UPROPERTY() TObjectPtr<AFuelWorld> OwnerWorld;

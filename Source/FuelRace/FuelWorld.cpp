@@ -199,6 +199,122 @@ void AFuelWorld::BeginPlay()
 	if (!bManualBuild) BuildWorld();
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::EndPlay（P71-2）—— 退出赛事销毁场景时的世界清场：
+//   1) 停掉 4 条环境循环音频（Stop + 清 Sound/音量），避免世界销毁后残留发声；
+//   2) 复位风/湿 MPC 标量到默认（仅本世界写入的 WindPhase/WindStrength/WindLight/WindDir 与 Wetness/VegWetness；
+//      Sinai 近场补丁标量由 AFuelSinaiMap::EndPlay 负责，这里不碰）；
+//   3) 沙暴组件强制销毁懒生成的独立引擎 Actor；
+//   4) 销毁两个独立地图 Actor（SinaiMap/PrimeMap，非组件子对象，必须显式 Destroy；其自身 EndPlay 清场）；
+//   5) 显式注销/销毁运行时 NewObject 注册的道具组件与粒子 HISM/ISM；
+//   6) 清空全部大数组（粒子池、碰撞/可撞飞/树木/碎石/可碾压批次与网格索引）与 MID 缓存，解引用材质/MPC 指针。
+// 说明：半构建状态（RunBuildStep 未跑完，部分成员仍为空）与重复调用均安全——每步都判空；引擎随后回收本 Actor
+//   的默认子对象与剩余组件。本工程无 FTimerHandle、无后台线程（沙盒流体/风场为游戏线程帧预算切片，随引擎 Actor 销毁复位）。
+// ----------------------------------------------------------------------------
+void AFuelWorld::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (bEndPlayed) return;
+	bEndPlayed = true;
+
+	// 1) 环境循环音频：停止播放并清引用，防止销毁后声道残留发声
+	auto HushAmbient = [](UAudioComponent* C)
+	{
+		if (!C) return;
+		if (C->IsPlaying()) C->Stop();
+		C->SetSound(nullptr);
+		C->SetVolumeMultiplier(0.f);
+	};
+	HushAmbient(AmbWindAudio);
+	HushAmbient(AmbSandstormAudio);
+	HushAmbient(AmbRainAudio);
+	HushAmbient(AmbTornadoAudio);
+
+	// 2) 复位风/湿 MPC 标量到默认值（MPC 实例随世界销毁，但先复位避免残留标量影响下一世界或全局预览）
+	if (WindMPCInst)
+	{
+		WindMPCInst->SetScalarParameterValue(TEXT("WindPhase"), 0.f);
+		WindMPCInst->SetScalarParameterValue(TEXT("WindStrength"), 0.f);
+		WindMPCInst->SetScalarParameterValue(TEXT("WindLight"), 1.f);
+		WindMPCInst->SetVectorParameterValue(TEXT("WindDir"), FLinearColor(1.f, 0.f, 0.f, 0.f));
+	}
+	if (WetMPCInst)
+	{
+		WetMPCInst->SetScalarParameterValue(TEXT("Wetness"), 0.f);
+		WetMPCInst->SetScalarParameterValue(TEXT("VegWetness"), 0.f);
+	}
+
+	// 3) 沙暴引擎组件：强制销毁懒生成的独立引擎 Actor（不等淡出）
+	if (Sandstorm)
+	{
+		Sandstorm->Teardown();
+	}
+
+	// 4) 销毁独立地图 Actor（非组件子对象；其 EndPlay 由各自类负责地形/散布/贴花清场）
+	if (SinaiMap) { SinaiMap->Destroy(); SinaiMap = nullptr; }
+	if (PrimeMap) { PrimeMap->Destroy(); PrimeMap = nullptr; }
+
+	// 5) 显式注销并销毁运行时注册的道具静态网格组件
+	auto TeardownSM = [](UStaticMeshComponent* Comp)
+	{
+		if (!Comp) return;
+		if (Comp->IsRegistered()) Comp->UnregisterComponent();
+		Comp->DestroyComponent();
+	};
+	auto TeardownISM = [](UInstancedStaticMeshComponent* ISM)
+	{
+		if (!ISM) return;
+		if (ISM->IsRegistered()) ISM->UnregisterComponent();
+		ISM->DestroyComponent();
+	};
+	for (UStaticMeshComponent* Comp : PropComponents) TeardownSM(Comp);
+	PropComponents.Reset();
+
+	for (UInstancedStaticMeshComponent* ISM : GritISMs) TeardownISM(ISM);
+	GritISMs.Reset();
+	TeardownISM(GrainISM);
+	TeardownISM(ScreenSandISM);
+	TeardownISM(RainISM);
+	TeardownISM(SnowISM);
+	TeardownISM(DustISM);
+	TeardownISM(DustPuffISM);
+	TeardownISM(FlarePuffISM);
+	TeardownISM(RainStreakISM);
+	TeardownISM(RainCurtainISM);
+	TeardownISM(RainSplashISM);
+	TeardownISM(DustVeilISM);
+	if (Sandstorm) { Sandstorm->UnregisterComponent(); Sandstorm->DestroyComponent(); Sandstorm = nullptr; }
+
+	// 6) 清空大数组：粒子池 / 变换缓存 / 碰撞注册表 / 可撞飞 / 树木 / 碎石 / 可碾压批次与网格索引 / 信号弹位置
+	FlarePositions.Reset();
+	GritPools.Reset(); GritXfs.Reset(); GritCursor.Reset();
+	GrainPool.Reset(); GrainXfs.Reset();
+	ScreenSandPool.Reset(); ScreenSandXfs.Reset();
+	RainParts.Reset(); SnowParts.Reset(); SandParts.Reset();
+	RainTransforms.Reset(); SnowTransforms.Reset(); SandTransforms.Reset();
+	RainStreaks.Reset(); RainStreakXfs.Reset();
+	RainSplashPool.Reset(); RainSplashXfs.Reset();
+	DustVeilPool.Reset(); DustVeilXfs.Reset();
+	DustPool.Reset(); FlarePool.Reset();
+	DustPoolTransforms.Reset(); FlarePoolTransforms.Reset();
+	DustEddies.Reset();
+	Colliders.Reset(); Knockables.Reset(); DynColliderFreeList.Reset();
+	CrushBatches.Reset(); CrushGrid.Reset();
+	TreeKnocks.Reset(); FlyingRocks.Reset(); DeferredTreeFree.Reset();
+
+	// 7) 解引用 MID / 材质 / MPC 缓存（默认子对象光照组件由引擎随 Actor 回收，这里只释放动态创建的引用）
+	PaletteMIDs.Reset(); ParticleMIDs.Reset(); GritMIDs.Reset(); MIDCache.Reset();
+	CloudMID = nullptr; HeatHazeMID = nullptr; StarMID = nullptr; CelestialMID = nullptr;
+	GrainMID = nullptr; DustPuffMID = nullptr; RainStreakMID = nullptr; RainCurtainMID = nullptr;
+	RainSplashMID = nullptr; RainScreenMID = nullptr; DustVeilMID = nullptr; ScreenSandMID = nullptr;
+	WindMPCInst = nullptr; WetMPCInst = nullptr; WindMPC = nullptr; WetMPC = nullptr;
+	ParamMaster = nullptr; ParticleMaster = nullptr; BuildingPBRMaster = nullptr; SignMaster = nullptr;
+	CloudMat = nullptr; HeatHazeMat = nullptr; StarMat = nullptr; CelestialMat = nullptr;
+	ThunderSound = nullptr; ThunderFarSound = nullptr;
+
+	bWeatherBuilt = false;
+	Super::EndPlay(EndPlayReason);
+}
+
 // 转发给 PrimeMap：获取全部自由探索燃料缓存点世界坐标（PrimeMap 为空时返回静态空数组）
 const TArray<FVector>& AFuelWorld::GetCachePositions() const
 {

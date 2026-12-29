@@ -29,7 +29,7 @@
 // ----------------------------------------------------------------------------
 float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
 {
-	// P70-A：近景补丁矩形内返回细网格插值（与可见的 9.77m 细面一致）；矩形外保持粗网格行为不变。
+	// P71：细高度矩形内返回细网格插值（与可见的 9.77m 流式细面一致）；矩形外保持粗网格行为不变。
 	if (FuelTypesLocal::SinaiPatchActive() && FuelTypesLocal::SinaiPatchContains(X, Y))
 	{
 		return SinaiGridCmImpl(X, Y);
@@ -117,7 +117,7 @@ float FFuelTerrain::HeightCm(float X, float Y)
 	// 2049-vertex coarse triangle mesh that BuildTerrain actually draws, not the finer bilinear field).
 	if (IsSinaiX(X))
 	{
-		// P70-A：补丁矩形内用细网格插值，与近景可见细面保持一致；矩形外仍是原粗网格三角面高度。
+		// P71：细高度矩形内用细网格插值，与可见流式细面保持一致；矩形外仍是原粗网格三角面高度。
 		if (FuelTypesLocal::SinaiPatchActive() && FuelTypesLocal::SinaiPatchContains(X, Y))
 		{
 			return SinaiGridCmImpl(X, Y);

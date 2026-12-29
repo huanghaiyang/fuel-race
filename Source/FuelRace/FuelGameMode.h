@@ -253,6 +253,10 @@ public:
 	void StartEvent(int32 EventIdx);
 	void StartFreeRide();
 	void ReturnToMenu(EFuelPage InPage);
+	// P71-2: 退出赛事/自由驾驶回菜单时的场景销毁：停玩家/AI 车音频、脱离控制器视角、销毁车辆/世界/沙盒/QA 相机并清运行态与加载管线；
+	//   不触碰菜单本身。DestroyRaceScene 只做销毁；ExitEventToMenu = 销毁 + ReturnToMenu 切到目标页 ──
+	void DestroyRaceScene();
+	void ExitEventToMenu(EFuelPage InPage);
 	void TogglePause();
 	void ResetPlayerToTrack();
 	void CycleFreeRideWeather();
@@ -419,6 +423,7 @@ void AutoDemoTree(float Dt);
 	void AutoDemoGates(float Dt); // P56: 检查点拱门巡检（AutoMode 31）
 	void AutoDemoBump(float Dt);  // P58: 地形突起弹飞巡检（AutoMode 32 bump）
 	void AutoDemoPauseFps(float Dt); // P67: 暂停菜单→恢复掉帧复现探针（AutoMode 33 pausefps）
+	void AutoDemoExitTour(float Dt); // P71-2: 退出赛事销毁场景 + 重建 QA 巡游（AutoMode 34 exit）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

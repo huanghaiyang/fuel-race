@@ -424,3 +424,161 @@ void AFuelGameMode::AutoDemoHud(float Dt)
 	else if (AutoStageTime >= 0.5f) { ExitAutoDemo(); }
 	return;
 }
+
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoExitTour（AutoMode=34 exit / exittour）—— P71-2 退出赛事销毁场景 + 再次进入重建 QA 巡游。
+// 走真实交互路径（MenuInput / TogglePause / ExitEventToMenu / FinishRaceForPlayer / BeginLoading），不用直接构造世界：
+//   S0  启动校验：无世界（标题纯 2D）；
+//   S1  菜单逐级进赛事：Root→Locations→Events→EventEnv→START，触发 Loading；
+//   S2  等待第一次构建完成（倒计时武装）；
+//   S3  开赛行驶 2.5s → 暂停；
+//   S4  暂停页选“放弃回赛事页”（PauseIndex=3）→ 校验 World/Player/AI/Sandbox 已销毁，截 EXIT_01_EventsNoWorld；
+//   S5  再次进入同一赛事（Events→EventEnv→START）触发重建；
+//   S6  等待第二次重建完成；
+//   S7  重建后行驶 2.5s，截 EXIT_02_ReenterDrive；
+//   S8  结算路径：FinishRaceForPlayer 进结算 → 确认返回 → 校验销毁，截 EXIT_03_ResultsBack；
+//   S9  Events→Locations→Root，RootIndex=1 进自由驾驶加载；
+//   S10 等待 FreeRide 就绪；
+//   S11 自由驾驶 1.5s → 走与 ESC 完全相同的 ExitEventToMenu(Root) → 校验销毁，截 EXIT_04_FreeRideBack；
+//   S12 退出进程。
+// 每个等待阶段带 40s 超时安全阀，超时记录日志后退出，避免加载/门控异常时挂死。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoExitTour(float Dt)
+{
+	// ── 超时安全阀：非收尾阶段等待超过 40s 直接退出（避免加载/门控异常时挂死）──
+	if (AutoStage > 0 && AutoStage < 12 && AutoStageTime > 40.f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] ExitTour timeout at stage=%d flow=%d world=%d player=%d"), AutoStage, (int32)Flow, World ? 1 : 0, Player ? 1 : 0);
+		ExitAutoDemo();
+		return;
+	}
+
+	switch (AutoStage)
+	{
+	case 0:
+	{
+		UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] ExitTour start: world=%d player=%d ai=%d flow=%d"), World ? 1 : 0, Player ? 1 : 0, AIVehicles.Num(), (int32)Flow);
+		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0; AutoPhase = 0;
+		Page = EFuelPage::Root; RootIndex = 0; EventIndex = 0;
+		return;
+	}
+	case 1: // Root→Locations→Events→EventEnv→START 触发 Loading
+	{
+		AutoStageTime += Dt;
+		switch (AutoShotIdx)
+		{
+		case 0: if (AutoStageTime >= 1.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		case 1: if (AutoStageTime >= 2.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		case 2: if (AutoStageTime >= 3.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		case 3: if (AutoStageTime >= 4.2f) { EnvRow = 7; MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		}
+		if (Flow == EFuelFlow::Loading) { AutoStage = 2; AutoStageTime = 0.f; AutoShotIdx = 0; }
+		return;
+	}
+	case 2: // 等待第一次构建完成（倒计时武装）
+	{
+		if (Flow == EFuelFlow::Countdown && IsCountdownArmed()) { AutoStage = 3; AutoStageTime = 0.f; AutoPhase = 0; }
+		return;
+	}
+	case 3: // 开赛行驶 2.5s → 暂停
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		if (AutoPhase == 0) { if (Player) Player->SetAutoPilot(true); AutoPhase = 1; }
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 2.5f) { TogglePause(); AutoStage = 4; AutoStageTime = 0.f; AutoShotIdx = 0; }
+		return;
+	}
+	case 4: // 暂停页放弃 → 销毁场景并校验
+	{
+		if (Flow != EFuelFlow::Paused) return;
+		PauseIndex = 3;
+		MenuInput(0, 0, true, false); // 走暂停页“放弃回赛事页”真实出口 → ExitEventToMenu(Events)
+		UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] after abandon: world=%d player=%d ai=%d sandbox=%d flow=%d page=%d"),
+			World ? 1 : 0, Player ? 1 : 0, AIVehicles.Num(), SandboxActor ? 1 : 0, (int32)Flow, (int32)Page);
+		TakeShot(TEXT("EXIT_01_EventsNoWorld"));
+		AutoStage = 5; AutoStageTime = 0.f; AutoShotIdx = 0;
+		return;
+	}
+	case 5: // 再次进入同一赛事
+	{
+		AutoStageTime += Dt;
+		switch (AutoShotIdx)
+		{
+		case 0: if (AutoStageTime >= 1.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break; // Events→EventEnv
+		case 1: if (AutoStageTime >= 2.2f) { EnvRow = 7; MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		}
+		if (Flow == EFuelFlow::Loading) { AutoStage = 6; AutoStageTime = 0.f; AutoShotIdx = 0; }
+		return;
+	}
+	case 6: // 等待第二次重建完成
+	{
+		if (Flow == EFuelFlow::Countdown && IsCountdownArmed()) { AutoStage = 7; AutoStageTime = 0.f; AutoPhase = 0; }
+		return;
+	}
+	case 7: // 重建后行驶 2.5s → 截图
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		if (AutoPhase == 0) { if (Player) Player->SetAutoPilot(true); AutoPhase = 1; }
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 2.5f)
+		{
+			TakeShot(TEXT("EXIT_02_ReenterDrive"));
+			AutoStage = 8; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	case 8: // 结算路径：FinishRaceForPlayer → 确认返回销毁
+	{
+		if (Flow != EFuelFlow::Results)
+		{
+			FinishRaceForPlayer();
+			return;
+		}
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 1.0f)
+		{
+			MenuInput(0, 0, true, false); // 结算页确认 → ExitEventToMenu(Events)
+			UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] after results: world=%d player=%d ai=%d sandbox=%d flow=%d page=%d"),
+				World ? 1 : 0, Player ? 1 : 0, AIVehicles.Num(), SandboxActor ? 1 : 0, (int32)Flow, (int32)Page);
+			TakeShot(TEXT("EXIT_03_ResultsBack"));
+			AutoStage = 9; AutoStageTime = 0.f; AutoShotIdx = 0;
+		}
+		return;
+	}
+	case 9: // Events→Locations→Root，RootIndex=1 进自由驾驶加载
+	{
+		AutoStageTime += Dt;
+		switch (AutoShotIdx)
+		{
+		case 0: if (AutoStageTime >= 0.8f) { MenuInput(0, 0, false, true); AutoShotIdx++; } break; // Events→Locations
+		case 1: if (AutoStageTime >= 1.6f) { MenuInput(0, 0, false, true); AutoShotIdx++; } break; // Locations→Root
+		case 2: if (AutoStageTime >= 2.4f) { RootIndex = 1; MenuInput(0, 0, true, false); AutoShotIdx++; } break;
+		}
+		if (Flow == EFuelFlow::Loading) { AutoStage = 10; AutoStageTime = 0.f; AutoShotIdx = 0; }
+		return;
+	}
+	case 10: // 等待 FreeRide 就绪
+	{
+		if (Flow == EFuelFlow::FreeRide && World && Player) { AutoStage = 11; AutoStageTime = 0.f; AutoPhase = 0; }
+		return;
+	}
+	case 11: // 自由驾驶 1.5s → 走与 ESC 完全相同的出口销毁
+	{
+		if (Flow != EFuelFlow::FreeRide) return;
+		if (AutoPhase == 0) { if (Player) Player->SetAutoPilot(true); AutoPhase = 1; }
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 1.5f)
+		{
+			ExitEventToMenu(EFuelPage::Root); // 与 FreeRide ESC/Start 完全相同的出口函数
+			UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] after free-ride ESC: world=%d player=%d ai=%d sandbox=%d flow=%d page=%d"),
+				World ? 1 : 0, Player ? 1 : 0, AIVehicles.Num(), SandboxActor ? 1 : 0, (int32)Flow, (int32)Page);
+			TakeShot(TEXT("EXIT_04_FreeRideBack"));
+			AutoStage = 12; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	default:
+		ExitAutoDemo();
+		return;
+	}
+}

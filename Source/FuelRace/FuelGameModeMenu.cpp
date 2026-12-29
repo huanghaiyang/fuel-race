@@ -316,7 +316,8 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			else
 			{
 				RootIndex = 0;
-				ReturnToMenu(EFuelPage::Events);
+				// P71-2：放弃赛事回赛事页——先销毁整套比赛场景（世界/车辆/AI/沙盒/粒子/音频），再回菜单 ──
+				ExitEventToMenu(EFuelPage::Events);
 			}
 		}
 		else if (bBack)
@@ -423,7 +424,8 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 		{
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 			RootIndex = bBack ? 0 : 0;
-			ReturnToMenu(EFuelPage::Events);
+			// P71-2：结算页确认/返回同样销毁场景后回赛事页 ──
+			ExitEventToMenu(EFuelPage::Events);
 		}
 		break;
 	}

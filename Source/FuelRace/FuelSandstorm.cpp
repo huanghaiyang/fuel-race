@@ -40,6 +40,21 @@ void UFuelSandstormComponent::Build(AFuelWorld* InOwnerActor)
 	UE_LOG(LogTemp, Display, TEXT("[FuelRace] Sandstorm engine ready (hybrid layered: wind+sand bed / 3D fluid volume / rotating funnel / streaks+stones)"));
 }
 
+// 函数：UFuelSandstormComponent::Teardown（P71-2）—— 退出赛事销毁场景时强制销毁懒生成的沙暴引擎 Actor：
+//   不等淡出、不等 StormAlpha 归零，直接 Destroy() 并置空引用；清掉宿主世界引用与锁存状态。组件本身随宿主世界销毁。
+void UFuelSandstormComponent::Teardown()
+{
+	if (EngineActor)
+	{
+		EngineActor->Destroy();
+		EngineActor = nullptr;
+	}
+	OwnerWorld = nullptr;
+	bBuilt = false;
+	bStormLatched = false;
+	StormAlpha = 0.f;
+}
+
 // 函数：UFuelSandstormComponent::GetActiveTornadoCount —— 引擎存在且为正式模式（IsProduction）时返回 1，否则 0 ──
 int32 UFuelSandstormComponent::GetActiveTornadoCount() const
 {

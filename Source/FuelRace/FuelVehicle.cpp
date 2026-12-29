@@ -250,6 +250,32 @@ void AFuelVehicle::SetupAudio()
 }
 
 // ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::StopAllAudio（P71-2）—— 退出赛事销毁场景前的车辆音频清理：
+//   遍历全部 9 个循环音频组件，Stop() 清掉 ActiveSound、SetSound(nullptr)、音量归零，避免 Actor 销毁后
+//   残留发声或指向已销毁组件的野指针。组件本身随 Actor 销毁由引擎回收，这里只做停止与解引用。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::StopAllAudio()
+{
+	bAudioReady = false;
+	auto Hush = [](UAudioComponent* C)
+	{
+		if (!C) return;
+		if (C->IsPlaying()) C->Stop();
+		C->SetSound(nullptr);
+		C->SetVolumeMultiplier(0.f);
+	};
+	Hush(EngineAudio);
+	Hush(EngineLowAudio);
+	Hush(EngineMidAudio);
+	Hush(EngineHighAudio);
+	Hush(EngineGritAudio);
+	Hush(WindAudio);
+	Hush(BoostAudio);
+	Hush(TireAudio);
+	Hush(SkidAudio);
+}
+
+// ----------------------------------------------------------------------------
 // 函数：AFuelVehicle::MakeParamMaterial
 // 作用：以 M_FuelParam 为母材质创建参数化 MID：BaseColor=Color、Metallic、Roughness、EmissiveColor=Color、
 //   EmissiveStrength=Emissive；母材质缺失返回 nullptr；ParamSet 预留给材质参数集变体（当前未使用）。

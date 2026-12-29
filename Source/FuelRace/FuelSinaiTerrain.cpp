@@ -583,30 +583,57 @@ void AFuelSinaiMap::BuildSea()
 }
 
 // =================================================================================================
-// P70-A 近景高精度地形补丁（NearTerrainMesh）
+// P71 高精度地形流式 tile 网格（NearTerrainMesh）
 // -------------------------------------------------------------------------------------------------
 // 背景：BuildTerrain 只画了 4097² 烘焙高度场的偶数节点（2049² 顶点，19.53m 格距），细场还有一倍
-// 9.77m 细节未被绘制；近景可见三角面与 0.5m 采样解析高度相差几十厘米（P69 车辙马赛克亮片根因）。
-// 本补丁在玩家/相机附近铺一块 81×81 顶点（80 细格，格距 ≈976.56cm）的细网格局部地表，顶点取细场
-// 真实节点，顶点数据与 BuildTerrain 完全同构（位置/中心差分法线/UV0 平面米制/UV1..3 层权重/顶点色/切线+X）；
-// 外圈 8 格（≈78.1m）把高度平滑混合回粗网格 SinaiCoarseGridCmImpl，法线按混合后高度重算，边缘与粗基底无缝。
-// 跟随：中心对齐细网格节点；玩家/相机偏离上次中心超过 2 细格（≈19.53m）才重建；首次 CreateMeshSection，
-// 之后 UpdateMeshSection；行并行 ParallelFor，预热单例后采样只读。重建单帧目标 ≤8ms。
-// 物理/逻辑：补丁内圈矩形（羽化带以内）FFuelTerrain::SinaiMeshHeightCm / HeightCm 返回细网格插值
-// SinaiGridCmImpl，矩形外保持粗网格行为不变（见 FuelTypes.cpp）；粗基底在补丁区由 MPC_FuelWind 的补丁标量
-// 驱动的 WPO 整体下沉，避免与细面 z-fighting / 穿插。
+// 9.77m 细节未被绘制。P70-A 只在车周围铺了 ±390.6m 的单块补丁；P71 把高精度细面流式扩展到
+// ±2.50km 覆盖区：每 32 个细格（33×33 顶点，312.5m 见方）为一个 tile，只构建进入范围的 tile，
+// 离开范围 + 1 tile 滞回环后清空回收；每个 tile 一个 PMC section（ClearMeshSection 原地清空占位，
+// 不移动其它 section 下标，已核对 UE 5.9 ProceduralMeshComponent 源码）。
+// 顶点数据与 BuildTerrain / P70 补丁完全同构：位置取细场真实节点，UV0 平面米制（÷4200），
+// UV1..3 打包 7 层权重，顶点色 + Alpha=W[6]，切线 +X；法线由“全局混合高度场”中心差分得到，
+// 相邻 tile 共享节点采样同一公式，法线完全一致，无接缝明暗线。
+// 外圈 8 细格（≈78.1m）把高度平滑混合回粗网格 SinaiCoarseGridCmImpl，与粗基底无缝衔接。
+// 流式策略：驾驶中每帧最多建 P71_BuildPerFrame 个 tile（按距中心由近到远）；首建 / 瞬移（位移 >1 tile）
+// 同帧一次性补齐（仅发生一次）。内圈 ±302.7m 的 tile 全部就绪后，才启用物理细高度矩形与 MPC 下沉，
+// 避免出现“粗基底已挖空但细面尚未就绪”的空洞帧。
+// 物理/逻辑：内圈矩形内 FFuelTerrain::SinaiMeshHeightCm / HeightCm 返回细网格插值 SinaiGridCmImpl，
+// 矩形外保持粗网格行为不变（见 FuelTypes.cpp）；粗基底在覆盖区内由 MPC_FuelWind 补丁标量驱动的
+// WPO 整体下沉，避免与细面 z-fighting / 穿插。
 // =================================================================================================
 namespace
 {
-	// 烘焙高度场细网格：4097² 节点（4096 格），与 SinaiGridCmImpl 同对角
-	constexpr int32 P70_FineCells = 4096;
-	// 补丁下沉余量（cm）：实测 coarse−fine 最大可达数米，800cm 留足余量保证粗基底在整个下沉矩形内低于细面
-	constexpr float P70_SinkDepthCm = 800.f;
+	// 由 tile 下标打包 / 解包键（TX、TY 均在 0..128 内，16 位足够）
+	FORCEINLINE uint32 P71_PackKey(int32 TX, int32 TY)
+	{
+		return (static_cast<uint32>(static_cast<uint16>(TX)) << 16) | static_cast<uint16>(TY);
+	}
+	FORCEINLINE void P71_UnpackKey(uint32 Key, int32& TX, int32& TY)
+	{
+		TX = static_cast<int32>(Key >> 16);
+		TY = static_cast<int32>(Key & 0xFFFF);
+	}
+
+	// 混合高度：以当前流式窗口中心为准，外圈羽化带内细→粗平滑过渡。
+	// 供 tile 顶点位置与全局中心差分法线共用——同一世界节点在任何 tile 上算出的高度/法线都一致。
+	// 参数：CX/CY=窗口中心（cm），StepFine=细格距（cm），FeatherCells/CoverCells 为羽化/覆盖半幅细格数。
+	float P71_BlendHeight(float X, float Y, float CX, float CY, float StepFine, int32 FeatherCells, int32 CoverCells)
+	{
+		const float Fine = SinaiGridCmImpl(X, Y);
+		const float Coarse = SinaiCoarseGridCmImpl(X, Y);
+		const float D = FMath::Max(FMath::Abs(X - CX), FMath::Abs(Y - CY)) / StepFine;
+		const float W = FuelSinaiLocal::SS(0.f, static_cast<float>(FeatherCells), static_cast<float>(CoverCells) - D);
+		return FMath::Lerp(Coarse, Fine, W);
+	}
+
+	// 懒加载单例预热只做一次（进程级静态；高度场/赛道库预热后即只读常量，可并行采样）
+	bool bP71Warmed = false;
 }
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelSinaiMap::InitNearTerrainPatch
-// 作用：绑定 MPC_FuelWind（复用其补丁下沉标量；缺失则每帧重试）；初始未激活，物理矩形等价于现状。
+// 作用：绑定 MPC_FuelWind 实例（缺失则每帧重试）；复位流式状态与物理矩形。新世界重新进入时会再次
+//   调用本函数，从 GetWorld() 重新取 ParameterCollectionInstance。
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::InitNearTerrainPatch()
 {
@@ -620,124 +647,80 @@ void AFuelSinaiMap::InitNearTerrainPatch()
 	{
 		NearPatchMPCInst = GetWorld()->GetParameterCollectionInstance(NearPatchMPC);
 	}
-	bNearPatchReady = false;
-	NearPatchCenter = FVector2D(1e9f, 1e9f);
+	bSinkEnabled = false;
+	CenterNodeI = CenterNodeJ = -1;
+	TileCenter = FVector2D(1e9f, 1e9f);
 	// 未激活：半宽清 0，SinaiPatchContains 恒 false，全图保持原粗网格高度行为
 	FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
 }
 
 // ----------------------------------------------------------------------------
-// 函数：AFuelSinaiMap::UpdateNearTerrainPatch
-// 作用：每帧跟随玩家（无 pawn 时取相机）；偏离阈值 2 细格才重建；离开西奈范围则隐藏补丁并复位下沉/物理矩形。
+// 函数：AFuelSinaiMap::RebuildTile
+// 作用：构建指定 tile 的细网格并写入 NearTerrainMesh 的对应 section；首次创建 section 槽，
+//   复用回收槽或取下一个新下标。顶点/法线/UV/颜色/切线按 P71 约定生成，三角剖分与 BuildTerrain 同对角。
 // ----------------------------------------------------------------------------
-void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
+void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 {
-	(void)Dt;
-	UWorld* Wld = GetWorld();
-	if (!Wld || !NearTerrainMesh) return;
-	if (!bNearPatchReady) InitNearTerrainPatch();
+	int32 TX, TY;
+	P71_UnpackKey(TileKey, TX, TY);
+	FTerrainTileState& Tile = Tiles.FindOrAdd(TileKey);
+	Tile.TX = TX;
+	Tile.TY = TY;
 
-	FVector Target = FVector::ZeroVector;
-	if (APawn* P = UGameplayStatics::GetPlayerPawn(Wld, 0)) Target = P->GetActorLocation();
-	else if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(Wld, 0)) Target = Cam->GetCameraLocation();
-
-	// 不在西奈地图范围（菜单/主世界回退）：隐藏补丁、关闭下沉与物理矩形
-	if (!FFuelTerrain::IsSinaiX(Target.X))
-	{
-		NearTerrainMesh->SetVisibility(false);
-		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
-		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
-		return;
-	}
-
-	NearPatchTarget = FVector2D(Target.X, Target.Y);
-	const float Half = FuelConst::SinaiHalfCm;
-	const float StepFine = 2.f * Half / static_cast<float>(P70_FineCells);
-	if (bNearPatchReady)
-	{
-		// 偏离阈值 2 细格（≈19.53m）才重建；中心始终对齐细网格节点
-		if (FVector2D::DistSquared(NearPatchTarget, NearPatchCenter) > FMath::Square(2.f * StepFine))
-		{
-			RebuildNearTerrainPatch();
-		}
-	}
-	else
-	{
-		RebuildNearTerrainPatch();
-	}
-}
-
-// ----------------------------------------------------------------------------
-// 函数：AFuelSinaiMap::RebuildNearTerrainPatch
-// 作用：按 NearPatchTarget 对齐细网格节点重建 81×81 细网格补丁；写 MPC 下沉矩形与物理高度矩形。
-// ----------------------------------------------------------------------------
-void AFuelSinaiMap::RebuildNearTerrainPatch()
-{
-	const double T0 = FPlatformTime::Seconds();
-	UWorld* Wld = GetWorld();
-	if (!Wld || !NearTerrainMesh) return;
-
-	const int32 NV = NearPatchVerts;
-	const int32 NC = NV - 1;
-	const int32 HalfCells = NC / 2;
 	const float Half = FuelConst::SinaiHalfCm;
 	const float OX = FuelConst::SinaiOriginXCm;
-	const float StepFine = 2.f * Half / static_cast<float>(P70_FineCells);
+	const float StepFine = 2.f * Half / static_cast<float>(P71_FineCells);
 	const float XMin = OX - Half;
 	const float YMin = -Half;
 
-	// 目标点对齐到细网格节点，再把补丁中心放到该节点（越界夹到场内）
-	const int32 CI = FMath::Clamp(FMath::RoundToInt((NearPatchTarget.X - XMin) / StepFine), HalfCells, P70_FineCells - HalfCells);
-	const int32 CJ = FMath::Clamp(FMath::RoundToInt((NearPatchTarget.Y - YMin) / StepFine), HalfCells, P70_FineCells - HalfCells);
-	const float CenterX = XMin + CI * StepFine;
-	const float CenterY = YMin + CJ * StepFine;
-	NearPatchCenter = FVector2D(CenterX, CenterY);
-
 	// 预热懒加载单例（赛道库/高度场/路线几何），之后并行采样只读常量（与 BuildTerrain 的 WarmW 段一致）
+	if (!bP71Warmed)
 	{
 		float WarmW[7];
 		FFuelTerrain::SinaiLayerWeightsAt(OX, 0.f, WarmW);
 		FFuelTerrain::SinaiColorAt(OX, 0.f);
 		FFuelTerrain::SinaiGripAt(OX, 0.f);
+		bP71Warmed = true;
 	}
 
-	// 高度网格：外圈羽化带内把细高度平滑混合到粗网格高度（Z = Lerp(Coarse, Fine, w)）；法线随后按混合后 Z 重算
-	TArray<float> Zs;
-	Zs.SetNumUninitialized(NV * NV);
-	ParallelFor(NV, [&](int32 IY)
+	// section 槽分配：优先回收栈，否则取下一个新下标
+	if (Tile.SectionIndex < 0)
 	{
-		const float Y = YMin + (CJ - HalfCells + IY) * StepFine;
-		float* Row = &Zs[IY * NV];
-		for (int32 IX = 0; IX < NV; ++IX)
-		{
-			const float X = XMin + (CI - HalfCells + IX) * StepFine;
-			const float Fine = SinaiGridCmImpl(X, Y);
-			const float Coarse = SinaiCoarseGridCmImpl(X, Y);
-			const int32 FEdge = FMath::Min(FMath::Min(IX, NV - 1 - IX), FMath::Min(IY, NV - 1 - IY));
-			const float W = FuelSinaiLocal::SS(0.f, static_cast<float>(NearPatchFeatherCells), static_cast<float>(FEdge));
-			Row[IX] = FMath::Lerp(Coarse, Fine, W);
-		}
-	});
+		if (FreeTileSections.Num()) Tile.SectionIndex = FreeTileSections.Pop();
+		else Tile.SectionIndex = NextTileSection++;
+	}
+
+	constexpr int32 NV = P71_TileCells + 1; // 33×33 顶点
+	const int32 IX0 = FMath::Clamp(TX * P71_TileCells, 0, P71_FineCells);
+	const int32 IY0 = FMath::Clamp(TY * P71_TileCells, 0, P71_FineCells);
 
 	TArray<FVector> Verts, Normals;
 	TArray<FVector2D> UV0, UV1, UV2, UV3;
 	TArray<FLinearColor> Colors;
 	TArray<FProcMeshTangent> Tangents;
-	Verts.SetNumUninitialized(NV * NV); Normals.SetNumUninitialized(NV * NV);
+	Verts.SetNumUninitialized(NV * NV);
+	Normals.SetNumUninitialized(NV * NV);
 	UV0.SetNumUninitialized(NV * NV); UV1.SetNumUninitialized(NV * NV);
 	UV2.SetNumUninitialized(NV * NV); UV3.SetNumUninitialized(NV * NV);
-	Colors.SetNumUninitialized(NV * NV); Tangents.SetNumUninitialized(NV * NV);
+	Colors.SetNumUninitialized(NV * NV);
+	Tangents.SetNumUninitialized(NV * NV);
 
 	const FProcMeshTangent FlatTan(FVector(1.f, 0.f, 0.f), false);
+	const float CX = TileCenter.X;
+	const float CY = TileCenter.Y;
+
+	// 行并行：高度取全局混合高度场；法线由同一混合高度场 ±1 细格中心差分（跨 tile 边界也一致）
 	ParallelFor(NV, [&](int32 IY)
 	{
-		const float Y = YMin + (CJ - HalfCells + IY) * StepFine;
-		const int32 IYM = FMath::Max(IY - 1, 0), IYP = FMath::Min(IY + 1, NV - 1);
+		const int32 GIY = IY0 + IY;
+		const float Y = YMin + GIY * StepFine;
 		for (int32 IX = 0; IX < NV; ++IX)
 		{
-			const float X = XMin + (CI - HalfCells + IX) * StepFine;
+			const int32 GIX = IX0 + IX;
+			const float X = XMin + GIX * StepFine;
 			const int32 LI = IY * NV + IX;
-			Verts[LI] = FVector(X, Y, Zs[LI]);
+			Verts[LI] = FVector(X, Y, P71_BlendHeight(X, Y, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells));
+
 			// 与 BuildTerrain 完全一致的融合采样：7 层权重 W[0..6] + 基础色 C；Alpha = 碎石权重 W[6]
 			float W[7];
 			FLinearColor C;
@@ -749,19 +732,24 @@ void AFuelSinaiMap::RebuildNearTerrainPatch()
 			UV2[LI] = FVector2D(W[2], W[3]);
 			UV3[LI] = FVector2D(W[4], W[5]);
 			Tangents[LI] = FlatTan;
-			const int32 IXL = FMath::Max(IX - 1, 0), IXR = FMath::Min(IX + 1, NV - 1);
-			const float DZx = (Zs[IY * NV + IXR] - Zs[IY * NV + IXL]) / (StepFine * static_cast<float>(IXR - IXL));
-			const float DZy = (Zs[IYP * NV + IX] - Zs[IYM * NV + IX]) / (StepFine * static_cast<float>(IYP - IYM));
+
+			// 法线：全局混合高度中心差分（±1 细格），边界顶点不做 tile 内单边差分，避免接缝明暗线
+			const float ZL = P71_BlendHeight(X - StepFine, Y, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells);
+			const float ZR = P71_BlendHeight(X + StepFine, Y, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells);
+			const float ZD = P71_BlendHeight(X, Y - StepFine, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells);
+			const float ZU = P71_BlendHeight(X, Y + StepFine, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells);
+			const float DZx = (ZR - ZL) / (2.f * StepFine);
+			const float DZy = (ZU - ZD) / (2.f * StepFine);
 			Normals[LI] = FVector(-DZx, -DZy, 1.f).GetSafeNormal();
 		}
 	});
 
 	// 三角剖分与 BuildTerrain 一致：A(i,j)、B(i+1,j)、C(i,j+1)、D(i+1,j+1)，三角 (A,C,B)+(B,C,D)
 	TArray<int32> Tris;
-	Tris.Reserve(NC * NC * 6);
-	for (int32 IY = 0; IY < NC; ++IY)
+	Tris.Reserve(P71_TileCells * P71_TileCells * 6);
+	for (int32 IY = 0; IY < P71_TileCells; ++IY)
 	{
-		for (int32 IX = 0; IX < NC; ++IX)
+		for (int32 IX = 0; IX < P71_TileCells; ++IX)
 		{
 			const int32 A = IY * NV + IX, B = A + 1, C = A + NV, D = C + 1;
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
@@ -769,46 +757,264 @@ void AFuelSinaiMap::RebuildNearTerrainPatch()
 		}
 	}
 
-	UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr,
-		TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
-	if (!bNearPatchReady)
+	// 材质 MID（NearPatchMask=1：材质 WPO 下沉链对细面自身归零，细面不下沉）；全组件各 section 共用
+	if (!bTileMatReady)
 	{
-		NearTerrainMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false, false);
+		UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr,
+			TEXT("/Game/FuelRace/Materials/M_SinaiTerrain.M_SinaiTerrain"));
 		if (TerrainMat)
 		{
-			// 近景细面用 MID 并置 NearPatchMask=1：材质 WPO 下沉链对补丁自身归零，细面不下沉。
-			UMaterialInstanceDynamic* PatchMID = UMaterialInstanceDynamic::Create(TerrainMat, this);
-			PatchMID->SetScalarParameterValue(TEXT("NearPatchMask"), 1.f);
-			NearTerrainMesh->SetMaterial(0, PatchMID);
-			MapMIDs.Add(PatchMID);
+			TileTerrainMID = UMaterialInstanceDynamic::Create(TerrainMat, this);
+			TileTerrainMID->SetScalarParameterValue(TEXT("NearPatchMask"), 1.f);
+			MapMIDs.Add(TileTerrainMID);
+			bTileMatReady = true;
 		}
-		bNearPatchReady = true;
+	}
+
+	NearTerrainMesh->CreateMeshSection_LinearColor(Tile.SectionIndex, Verts, Tris, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false, false);
+	// 每个 section 取自身材质槽（UE PMC：section i 材质 = GetMaterial(i)），把共用 MID 挂到本 section 槽
+	if (TileTerrainMID) NearTerrainMesh->SetMaterial(Tile.SectionIndex, TileTerrainMID);
+	Tile.bActive = true;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::ClearTile
+// 作用：清空单个 tile 的 section（原地 Reset，占位保留，其它 section 下标不动），回收 section 槽。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::ClearTile(FTerrainTileState& Tile)
+{
+	if (Tile.SectionIndex >= 0)
+	{
+		if (NearTerrainMesh) NearTerrainMesh->ClearMeshSection(Tile.SectionIndex);
+		FreeTileSections.Add(Tile.SectionIndex);
+		Tile.SectionIndex = -1;
+	}
+	Tile.bActive = false;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::UpdateNearTerrainPatch
+// 作用：每帧跟随玩家（无 pawn 时取相机）：对齐细网格节点 → 收集覆盖区所需 tile → 卸载滞回环外 tile →
+//   按预算补建 tile → 内圈就绪后写物理高度矩形与 MPC 下沉标量；离开西奈范围则隐藏并复位。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
+{
+	(void)Dt;
+	UWorld* Wld = GetWorld();
+	if (!Wld || !NearTerrainMesh) return;
+	if (!NearPatchMPCInst) InitNearTerrainPatch();
+
+	FVector Target = FVector::ZeroVector;
+	if (APawn* P = UGameplayStatics::GetPlayerPawn(Wld, 0)) Target = P->GetActorLocation();
+	else if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(Wld, 0)) Target = Cam->GetCameraLocation();
+
+	// 不在西奈地图范围（菜单/主世界回退）：隐藏细面、关闭下沉与物理矩形；已建 tile 保留避免反复重建
+	if (!FFuelTerrain::IsSinaiX(Target.X))
+	{
+		NearTerrainMesh->SetVisibility(false);
+		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
+		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
+		bSinkEnabled = false;
+		return;
+	}
+
+	const float Half = FuelConst::SinaiHalfCm;
+	const float OX = FuelConst::SinaiOriginXCm;
+	const float StepFine = 2.f * Half / static_cast<float>(P71_FineCells);
+	const float XMin = OX - Half;
+	const float YMin = -Half;
+	// 目标点对齐到细网格节点，越界夹到场内（覆盖半幅之内）
+	const int32 CI = FMath::Clamp(FMath::RoundToInt((Target.X - XMin) / StepFine), P71_CoverCells, P71_FineCells - P71_CoverCells);
+	const int32 CJ = FMath::Clamp(FMath::RoundToInt((Target.Y - YMin) / StepFine), P71_CoverCells, P71_FineCells - P71_CoverCells);
+	const FVector2D NewCenter(XMin + CI * StepFine, YMin + CJ * StepFine);
+
+	const bool bFirst = CenterNodeI < 0;
+	// 位移 >1 个 tile 视为瞬移/重定位：同帧一次性补齐覆盖区（仅发生一次）
+	const bool bJump = !bFirst && (FMath::Abs(CI - CenterNodeI) > P71_TileCells || FMath::Abs(CJ - CenterNodeJ) > P71_TileCells);
+	CenterNodeI = CI;
+	CenterNodeJ = CJ;
+	TileCenter = NewCenter;
+
+	const int32 CTX = CI / P71_TileCells;
+	const int32 CTY = CJ / P71_TileCells;
+	const int32 MaxTile = P71_FineCells / P71_TileCells;
+	constexpr int32 HalfTiles = P71_CoverCells / P71_TileCells;
+
+	// 收集覆盖区内需要的 tile（tile 中心 Chebyshev 距离 ≤ 覆盖半幅）
+	TArray<uint32> Needed;
+	for (int32 TY = CTY - HalfTiles; TY <= CTY + HalfTiles - 1; ++TY)
+	{
+		for (int32 TX = CTX - HalfTiles; TX <= CTX + HalfTiles - 1; ++TX)
+		{
+			if (TX < 0 || TX > MaxTile || TY < 0 || TY > MaxTile) continue;
+			const int32 NCX = TX * P71_TileCells + P71_TileCells / 2;
+			const int32 NCY = TY * P71_TileCells + P71_TileCells / 2;
+			if (FMath::Max(FMath::Abs(NCX - CI), FMath::Abs(NCY - CJ)) <= P71_CoverCells)
+			{
+				Needed.Add(P71_PackKey(TX, TY));
+			}
+		}
+	}
+
+	// 卸载：超出覆盖半径 + 1 tile 滞回环的已建 tile 清空回收（滞回环避免边缘反复增删）
+	const int32 KeepCells = P71_CoverCells + P71_TileCells;
+	for (auto It = Tiles.CreateIterator(); It; ++It)
+	{
+		FTerrainTileState& Tile = It.Value();
+		if (!Tile.bActive) continue;
+		int32 TX, TY;
+		P71_UnpackKey(It.Key(), TX, TY);
+		const int32 NCX = TX * P71_TileCells + P71_TileCells / 2;
+		const int32 NCY = TY * P71_TileCells + P71_TileCells / 2;
+		if (FMath::Max(FMath::Abs(NCX - CI), FMath::Abs(NCY - CJ)) > KeepCells)
+		{
+			ClearTile(Tile);
+			It.RemoveCurrent();
+		}
+	}
+
+	// 待建 tile：覆盖区内缺失者，按距中心 Chebyshev 距离升序（先近后远）
+	struct FQueuedTile { uint32 Key; int32 Dist; };
+	TArray<FQueuedTile> Sorted;
+	for (uint32 Key : Needed)
+	{
+		if (Tiles.Contains(Key)) continue;
+		int32 TX, TY;
+		P71_UnpackKey(Key, TX, TY);
+		const int32 NCX = TX * P71_TileCells + P71_TileCells / 2;
+		const int32 NCY = TY * P71_TileCells + P71_TileCells / 2;
+		Sorted.Add({ Key, FMath::Max(FMath::Abs(NCX - CI), FMath::Abs(NCY - CJ)) });
+	}
+	Sorted.Sort([](const FQueuedTile& A, const FQueuedTile& B) { return A.Dist < B.Dist; });
+
+	if (bFirst || bJump)
+	{
+		// 首建 / 瞬移：同帧补齐整个覆盖区（仅发生一次；目标 <300ms）
+		const double FullT0 = FPlatformTime::Seconds();
+		for (const FQueuedTile& Q : Sorted) RebuildTile(Q.Key);
+		TileQueue.Reset();
+		const double FullMs = (FPlatformTime::Seconds() - FullT0) * 1000.0;
+		int32 ActiveNow = 0;
+		for (const auto& It : Tiles) if (It.Value.bActive) ++ActiveNow;
+		UE_LOG(LogTemp, Display,
+			TEXT("[FR-TERPATCH] full rebuild ms=%.1f tiles=%d verts=%d half=%.1fm physHalf=%.0fm sinkHalf=%.1fm"),
+			FullMs, ActiveNow, ActiveNow * (P71_TileCells + 1) * (P71_TileCells + 1),
+			P71_CoverCells * StepFine * 0.01f, P71_PhysHalfCm * 0.01f,
+			static_cast<float>(P71_CoverCells - P71_FeatherCells - 3) * StepFine * 0.01f);
 	}
 	else
 	{
-		NearTerrainMesh->UpdateMeshSection_LinearColor(0, Verts, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false);
+		// 驾驶中：每帧预算内补建近圈 tile，剩余留到下一帧
+		int32 Built = 0;
+		int32 Idx = 0;
+		for (; Idx < Sorted.Num() && Built < P71_BuildPerFrame; ++Idx, ++Built)
+		{
+			RebuildTile(Sorted[Idx].Key);
+		}
+		TileQueue.Reset();
+		for (; Idx < Sorted.Num(); ++Idx) TileQueue.Add(Sorted[Idx].Key);
 	}
 
-	// 物理高度矩形：内圈（羽化带以内）返回细网格插值；羽化带与补丁外保持粗网格
-	const float PhysHalf = static_cast<float>(HalfCells - NearPatchFeatherCells) * StepFine;
-	FuelTypesLocal::SinaiPatchSetRect(CenterX, CenterY, PhysHalf, true);
-
-	// 写 MPC 下沉矩形：粗基底在补丁区内整体下沉，避免与细面 z-fighting / 穿插
-	if (NearPatchMPCInst)
+	// 内圈就绪判定：InnerReadyCells 半径内所有需要的 tile 均已激活，才启用下沉与物理细高度矩形
+	bool bInnerReady = true;
+	for (uint32 Key : Needed)
 	{
-		// SinkHalf = (HalfCells − 羽化 − 3) 格；SinkFeather = 3 格；下沉退出点落在内圈边界（PhysHalf）
-		const float SinkHalf = static_cast<float>(HalfCells - NearPatchFeatherCells - 3) * StepFine;
-		const float SinkFeather = 3.f * StepFine;
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCX"), CenterX);
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCY"), CenterY);
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkHalf"), SinkHalf);
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkFeather"), SinkFeather);
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkDepth"), P70_SinkDepthCm);
-		NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 1.f);
+		int32 TX, TY;
+		P71_UnpackKey(Key, TX, TY);
+		const int32 NCX = TX * P71_TileCells + P71_TileCells / 2;
+		const int32 NCY = TY * P71_TileCells + P71_TileCells / 2;
+		if (FMath::Max(FMath::Abs(NCX - CI), FMath::Abs(NCY - CJ)) > P71_InnerReadyCells) continue;
+		const FTerrainTileState* Tile = Tiles.Find(Key);
+		if (!Tile || !Tile->bActive) { bInnerReady = false; break; }
+	}
+	bSinkEnabled = bInnerReady;
+
+	if (bInnerReady)
+	{
+		// 物理高度矩形：内圈返回细网格插值；矩形外保持粗网格
+		FuelTypesLocal::SinaiPatchSetRect(NewCenter.X, NewCenter.Y, P71_PhysHalfCm, true);
+		if (NearPatchMPCInst)
+		{
+			// SinkHalf = (覆盖 − 羽化 − 3) 细格；SinkFeather = 3 细格；下沉退出点落在内圈边界之外
+			const float SinkHalf = static_cast<float>(P71_CoverCells - P71_FeatherCells - 3) * StepFine;
+			const float SinkFeather = 3.f * StepFine;
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCX"), NewCenter.X);
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCY"), NewCenter.Y);
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkHalf"), SinkHalf);
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkFeather"), SinkFeather);
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkDepth"), P71_SinkDepthCm);
+			NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 1.f);
+		}
+		NearTerrainMesh->SetVisibility(true);
+	}
+	else
+	{
+		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
+		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
+		NearTerrainMesh->SetVisibility(false);
 	}
 
-	const double T1 = FPlatformTime::Seconds();
-	UE_LOG(LogTemp, Display, TEXT("[FR-TERPATCH] rebuild center=(%.0f,%.0f) fineStep=%.2fcm physHalf=%.1fm verts=%d time=%.2fms"),
-		CenterX, CenterY, StepFine, PhysHalf * 0.01f, NV * NV, (T1 - T0) * 1000.0);
+	// 低频流式状态日志（2s 一条），供 QA 核对
+	static double LastP71Log = 0.0;
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastP71Log >= 2.0)
+	{
+		LastP71Log = Now;
+		int32 Active = 0;
+		for (const auto& It : Tiles) if (It.Value.bActive) ++Active;
+		const float SinkHalfM = static_cast<float>(P71_CoverCells - P71_FeatherCells - 3) * StepFine * 0.01f;
+		UE_LOG(LogTemp, Display,
+			TEXT("[FR-TERPATCH] stream: built=%d queued=%d active=%d half=%.1fm physHalf=%.0fm sinkHalf=%.1fm sinkDepth=%.0fcm"),
+			Active, TileQueue.Num(), Active, P71_CoverCells * StepFine * 0.01f, P71_PhysHalfCm * 0.01f, SinkHalfM, P71_SinkDepthCm);
+	}
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::EndPlay
+// 作用：P71-B 清场：退出赛事 / 销毁场景时清空 tile 队列与已建缓存、清空 NearTerrainMesh 全部 section、
+//   复位 MPC_FuelWind 下沉标量与物理高度矩形、释放 MPC 实例引用。新世界新建 AFuelSinaiMap 后，
+//   InitNearTerrainPatch 会从新 GetWorld() 重新绑定 ParameterCollectionInstance，从头走流式激活流程。
+// ----------------------------------------------------------------------------
+void AFuelSinaiMap::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	Super::EndPlay(EndPlayReason);
+
+	// 清空待建队列与已建 tile（section 一并清空，避免跨场景残留）
+	TileQueue.Reset();
+	for (auto& It : Tiles)
+	{
+		if (It.Value.SectionIndex >= 0 && NearTerrainMesh)
+		{
+			NearTerrainMesh->ClearMeshSection(It.Value.SectionIndex);
+		}
+	}
+	Tiles.Reset();
+	FreeTileSections.Reset();
+	NextTileSection = 0;
+
+	if (NearTerrainMesh)
+	{
+		NearTerrainMesh->ClearAllMeshSections();
+		NearTerrainMesh->SetVisibility(false);
+	}
+
+	// 复位物理高度矩形（未激活，全图恢复粗网格高度行为）
+	FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
+
+	// 复位 MPC 下沉标量（Enabled=0 后其余标量不生效；全部写 0 保证干净）
+	if (NearPatchMPCInst)
+	{
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCX"), 0.f);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("PatchCY"), 0.f);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkHalf"), 0.f);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkFeather"), 0.f);
+		NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkDepth"), 0.f);
+	}
+	NearPatchMPCInst = nullptr;
+	TileTerrainMID = nullptr;
+	bTileMatReady = false;
+	bSinkEnabled = false;
+	CenterNodeI = CenterNodeJ = -1;
+	TileCenter = FVector2D(1e9f, 1e9f);
+}

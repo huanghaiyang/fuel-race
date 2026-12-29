@@ -15,7 +15,7 @@
 //       再乘每条印痕自身的强度系数（0.70..1.05），并叠加沿程缓慢起伏（深浅不一）；
 //     * 顶点色：轮沟最暗（压实沙）、沙唇最亮（挤起的松散沙），与材质 M_RouteRuts 的 rim/core 剖面一致。
 //   - 旧版（P22）要点保留：每条印痕写为一个网格分段并套用 M_RouteRuts 材质（缺失回退 M_TireTrack），
-//     随路线视图显隐、切换赛事时重建；顶点高度 = max(SinaiMeshHeightCm, SinaiCoarseMeshZCm + 0.4) + 断面抬升。
+//     随路线视图显隐、切换赛事时重建；顶点高度 = max(SinaiGridCmImpl 细网格, SinaiCoarseMeshZCm + 0.4) + 断面抬升（P71 改细高度贴地）。
 // ============================================================================
 
 #include "FuelSinaiMap.h"
@@ -221,8 +221,9 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					const float Off = LatCm + (T * 2.f - 1.f) * HalfW;
 					const float QX = P.X + Rt.X * Off, QY = P.Y + Rt.Y * Off;
 					// P26: hug the rendered terrain mesh (+0.9 cm only) -> the scar reads as pressed into the sand.
-					// ── 贴地：取渲染网格高度与粗网格高度+0.4cm 的较大值，沟底仅再抬高 0.9cm；沙唇/沙脊按断面抬升 + 断面坡度倾斜法线 ──
-					const float ZMesh = FFuelTerrain::SinaiMeshHeightCm(QX, QY);
+					// ── 贴地：P71 改取细网格 SinaiGridCmImpl（可见细面同高度，±2.5km 内不被细面埋住/不浮起），
+					//    另与粗网格高度+0.4cm 取大值兜底；沟底仅再抬高 0.9cm；沙唇/沙脊按断面抬升 + 断面坡度倾斜法线 ──
+					const float ZMesh = SinaiGridCmImpl(QX, QY);
 					const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
 					const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.9f;
 					const float Lift = RutLiftU[J] * H;
@@ -331,7 +332,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						const float T = RutT[J];
 						const float Off = (T * 2.f - 1.f) * HalfW;
 						const float QX = QC.X + XP.X * Off, QY = QC.Y + XP.Y * Off;
-						const float ZMesh = FFuelTerrain::SinaiMeshHeightCm(QX, QY);
+						const float ZMesh = SinaiGridCmImpl(QX, QY);
 						const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
 						const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.9f;
 						Verts.Add(FVector(QX, QY, ZBase + RutLiftU[J] * H));

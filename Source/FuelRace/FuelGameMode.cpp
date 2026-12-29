@@ -63,6 +63,11 @@
 #include "ContentStreaming.h"
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
+#include "UObject/UObjectArray.h"
+#include "UObject/GarbageCollection.h"
+#include "TimerManager.h"
+#include "EngineUtils.h"
+#include "HAL/PlatformMemory.h"
 
 // 函数：GetWeatherGrip / GetHeadlightFactor / GetWindVector —— 转发给世界（天气抓地力、车灯亮度倍率、风向量 cm/s），无世界时返回安全默认值 ──
 float AFuelGameMode::GetWeatherGrip() const { return World ? World->GetWeatherGrip() : 1.f; }
@@ -136,6 +141,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("gates")) AutoMode = 31; // P56: checkpoint gate arch tour (anchor placement / grounded legs / no smoke)
 		else if (ModeStr == TEXT("bump")) AutoMode = 32; // P58: terrain-pimple launch probe (teleport along route, floor the throttle, report air/maxVz/upG/probe telemetry)
 		else if (ModeStr == TEXT("pausefps")) AutoMode = 33; // P67: pause-menu -> resume FPS regression probe (baseline / paused / resumed frame-time buckets)
+		else if (ModeStr == TEXT("exit") || ModeStr == TEXT("exittour")) AutoMode = 34; // P71-2: exit-event scene destroy + rebuild QA tour
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -249,7 +255,7 @@ void AFuelGameMode::BeginPlay()
 	Page = EFuelPage::Root;
 	RootIndex = 0;
 	// ── P5：交互启动（含 boot 模式 16）不构建世界，标题/菜单为纯 2D；其余自动巡游保留旧式立即构建以维持固定时间线 ──
-	if (bAutoDemo && AutoMode != 16)
+	if (bAutoDemo && AutoMode != 16 && AutoMode != 34)
 	{
 		BuildWorldImmediate();
 	}
@@ -793,6 +799,148 @@ int32 AFuelGameMode::GetCheckpointTotal() const
 //   车库页同步存档选车/色并 ConfigureShowroom(true) 旋转展示；赛事/地点页对齐 EventIndex（地点页按 LocationEventAt 选该地区首场）并配展车；
 //   其他页面普通展厅配置。
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// 函数：AFuelGameMode::DestroyRaceScene（P71-2）—— 退出赛事/自由驾驶回菜单时销毁整套已构建的比赛场景：
+//   1) 记录销毁前指标（Actor 数 / UObject 数 / 物理内存 MB / 时刻）；
+//   2) 控制器脱离被销毁车辆（UnPossess + 视角切回控制器自身），避免野指针视角；
+//   3) 玩家车：先 StopAllAudio 停循环音频再 Destroy；
+//   4) 全部 AI 车：StopAllAudio 后 Destroy，清空数组；
+//   5) 销毁 QA 专用沙盒 Actor / 全景相机 / 抛射特写相机；
+//   6) 销毁 AFuelWorld（其 EndPlay 清世界内地图 Actor/引擎 Actor/组件/粒子池/MPC/音频）；
+//   7) 复位赛事运行态、结算态、自由驾驶/冲刺态、门控状态与 P5 加载管线，保证再次进入从干净状态重建。
+// 说明：重复调用安全（各引用判空）；半加载状态下调用也能把残留 World/Player/句柄清掉。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::DestroyRaceScene()
+{
+	// ── 销毁前指标快照 ──
+	const double T0 = FPlatformTime::Seconds();
+	auto CountWorldActors = [this]() { int32 N = 0; if (UWorld* W = GetWorld()) { for (TActorIterator<AActor> It(W); It; ++It) ++N; } return N; };
+	const int32 PreActors = CountWorldActors();
+	const int32 PreObjects = GUObjectArray.GetObjectArrayNum();
+	const float PreMemMB = FPlatformMemory::GetStats().UsedPhysical / 1048576.f;
+
+	// 1) 控制器：脱离被销毁车辆，视角切回控制器自身，防止残留指向已销毁 Pawn 的 ViewTarget ──
+	if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+	{
+		if (PC->GetPawn()) PC->UnPossess();
+		PC->SetViewTarget(PC);
+	}
+
+	// 2) 玩家车：先停音频再销毁 ──
+	if (Player)
+	{
+		Player->StopAllAudio();
+		Player->Destroy();
+		Player = nullptr;
+	}
+
+	// 3) AI 车：逐台停音频并销毁，清空数组 ──
+	for (AFuelVehicle* AI : AIVehicles)
+	{
+		if (!AI) continue;
+		AI->StopAllAudio();
+		AI->Destroy();
+	}
+	AIVehicles.Reset();
+
+	// 4) QA 专用独立 Actor：沙盒引擎 / 全景相机 / 抛射特写相机 ──
+	if (SandboxActor) { SandboxActor->Destroy(); SandboxActor = nullptr; }
+	if (OverviewCam) { OverviewCam->Destroy(); OverviewCam = nullptr; }
+	if (SprayCam) { SprayCam->Destroy(); SprayCam = nullptr; }
+
+	// 5) 世界 Actor：EndPlay 内销毁地图 Actor/引擎 Actor、清组件/粒子池/MPC/音频 ──
+	if (World)
+	{
+		World->Destroy();
+		World = nullptr;
+	}
+
+	// 6) 复位赛事运行态 ──
+	CountdownTime = 0.f;
+	CountdownInt = 3;
+	RaceTime = 0.f;
+	GoFlash = 0.f;
+	WrongWayTime = 0.f;
+	WrongWaySfxTimer = 0.f;
+	FreeRideCaches = 0;
+	FreeRideWeatherIdx = 0;
+	Copilot = FFuelCopilotState();
+	LastAnnouncedWeather = EFuelWeather::Clear;
+	BannerTime = 0.f;
+	BannerDuration = 0.f;
+	BannerTitle.Reset();
+	BannerSub.Reset();
+	LastCountdownBeep = 0;
+	RaceElapsedForAI = 0.f;
+
+	// 7) 复位结算 / 分段 / 冲刺态 ──
+	LastResultTime = 0.f;
+	LastResultPlace = 1;
+	LastResultMedal = 0;
+	LastResultReward = 0.f;
+	LastResultPrevBest = -1.f;
+	bLastNewBest = false;
+	ResultNames.Reset(); ResultTimes.Reset(); ResultFinished.Reset();
+	ResultVehicles.Reset(); ResultIsPlayer.Reset();
+	LastStageSplits.Reset(); LastStageDeltas.Reset();
+	LastResultNewBests = 0;
+	LastResultLocalRank = 0;
+	bSprintActive = false;
+	SprintTimeLeft = 0.f;
+	SprintStartCaches = 0;
+	StageStartRaceTime = 0.f;
+	CarContactCooldown = 0.f;
+
+	// 8) 复位门控与 P5 加载管线 ──
+	ResetEntryGate();
+	bCountdownArmed = false;
+	bEntryResourcesReady = false;
+	LoadTarget = EFuelLoadTarget::None;
+	LoadPhase = EFuelLoadPhase::None;
+	LoadWorldStep = 0;
+	LoadProgress = 0.f;
+	LoadShownProgress = 0.f;
+	LoadAssetTotal = 0;
+	LoadAssetLoaded = 0;
+	LoadReadyFrames = 0;
+	LoadStageText.Reset();
+	LoadHandle.Reset();
+	LoadHudTarget = EFuelLoadTarget::None;
+	bAutoPadActive = false;
+
+	// P71: 在帧末安全点请求一次完整 GC，立即回收待删除的 Actor/Component/MID/纹理引用（InTick 中同步 CollectGarbage 会打断 tick 队列，必须用 ForceGarbageCollection）
+	if (GEngine) GEngine->ForceGarbageCollection(true);
+
+	// ── 销毁后指标与耗时日志 ──
+	const int32 PostActors = CountWorldActors();
+	const int32 PostObjects = GUObjectArray.GetObjectArrayNum();
+	const float PostMemMB = FPlatformMemory::GetStats().UsedPhysical / 1048576.f;
+	const double ElapsedMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+	UE_LOG(LogTemp, Display,
+		TEXT("[FR-EXITQA] Scene destroyed: actors %d->%d, objs %d->%d, mem %.1f->%.1f MB, %.1f ms"),
+		PreActors, PostActors, PreObjects, PostObjects, PreMemMB, PostMemMB, ElapsedMs);
+	// P71: 下一帧（帧末 GC 之后）再打一条回收后指标，确认内存/对象数确实回落
+	if (UWorld* TW = GetWorld())
+	{
+		TW->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, PreActors, PreObjects, PreMemMB]()
+		{
+			UWorld* W2 = GetWorld();
+			if (!W2) return;
+			int32 N = 0;
+			for (TActorIterator<AActor> It(W2); It; ++It) ++N;
+			UE_LOG(LogTemp, Display, TEXT("[FR-EXITQA] post-GC: actors=%d objs=%d mem=%.1f MB (pre: actors=%d objs=%d mem=%.1f MB)"),
+				N, GUObjectArray.GetObjectArrayNum(), FPlatformMemory::GetStats().UsedPhysical / 1048576.f, PreActors, PreObjects, PreMemMB);
+		}));
+	}
+}
+
+// 函数：AFuelGameMode::ExitEventToMenu（P71-2）—— 退出赛事/自由驾驶回菜单的统一出口：先销毁场景，再走原有 ReturnToMenu 切页/配置菜单 ──
+void AFuelGameMode::ExitEventToMenu(EFuelPage InPage)
+{
+	DestroyRaceScene();
+	ReturnToMenu(InPage);
+}
+
 void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 {
 	Flow = EFuelFlow::Menu;

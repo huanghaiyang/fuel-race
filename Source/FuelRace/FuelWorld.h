@@ -72,6 +72,9 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	// P71-2: 退出赛事销毁场景时的世界清场（停音频/复位 MPC/销毁独立地图 Actor 与沙暴引擎/清空粒子池与碰撞注册表/解引用 MID）；
+	//   半构建状态（RunBuildStep 未跑完）与重复调用均安全，不崩、不泄漏野指针 ──
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// 一次性同步构建整个世界（非分步模式；编辑器/旧流程用）。分步模式见 RunBuildStep
 	void BuildWorld();
@@ -939,6 +942,8 @@ private:
 	// ──【杂项】上一帧相机位置（判断相机移动/传送）、世界是否已构建完成、粒子累计时间、当前激活路线视图 ──
 	FVector LastCamPos = FVector::ZeroVector;
 	bool bWeatherBuilt = false;
+	// P71-2: EndPlay 重入守卫（Destroy 路径可能重复进入）；true 后清场逻辑只跑一次 ──
+	bool bEndPlayed = false;
 	float ParticleTime = 0.f;
 	int32 ActiveRouteView = -1;
 	// P67-2：上次已实际重建路线视图（道路印痕/走廊/标记）的赛事下标（-2=尚未构建）；同赛事重复 ShowRoute 不再重建，避免菜单来回切导致卡顿
