@@ -2038,6 +2038,9 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 	// slot pool is still cold.  Any remainder is caught up over the next GCatchUpFrames frames with a doubled budget.
 	// ── P55 传送/首次同步：在这一帧把整个可见气泡生成完（先近层全部、再远层全部，均按距离由近到远），用墙钟上限兜底；
 	//    本局首次同步（HISM 槽池还是空的）上限放宽到 0.60s，其余传送 0.25s；没同步完的由后续 GCatchUpFrames 帧以 ×2 预算追赶 ──
+	// P76-3：本帧散布流式的硬时间预算与单格平均耗时预估（用于“起下一格之前”先判断剩余预算能否吸收大半格）
+	const double BudgetSec = (double)S.BudgetMs * 0.001;
+	const double AvgCellSec = S.CellsGen > 0 ? (S.AccumGenSec / S.CellsGen) : 0.0;
 	int32 FirstBudget = 0;
 	if (bTeleport)
 	{
@@ -2060,29 +2063,34 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 	else
 	{
 		// P26: view guarantee — every cell inside the guaranteed view radius (5.5 m + 0.5 x speed, up to 140 m) is
-		// generated in the same frame (max 3 cells — hitch guard), so nothing pops in right ahead of the camera.
-		// The outer ring (preload) then runs on the per-frame budget.
-		// ── P26 视野保证半径 ForceR：5.5m + 0.5×速度（夹 ≤140m）；每帧最多 3 个同步格（防卡顿），其余在时间预算内完成 ──
+		// generated in the same frame, so nothing pops in right ahead of the camera.
+		// P76-3：同步格上限 3→2，并在生成 1 格后按墙钟提前收手——同步格也计入 4ms 硬预算，削掉多格同帧的 CPU 尖峰。
+		//   最靠近相机的那 1 格始终生成（视野保证不破），后续格仅在已用时间 < 预算×0.75 时才生成。
 		const float ForceR = FMath::Clamp(5500.f + Spd * 0.50f, 5500.f, 14000.f);
 		int32 SyncGen = 0;
+		constexpr int32 MaxSyncCells = 2;
 		for (; FirstBudget < Need.Num(); ++FirstBudget)
 		{
 			if (Need[FirstBudget].Dist > ForceR) break;
-			if (SyncGen >= 3) break; // at most 3 synchronous cells per frame (hitch guard); the rest finishes on budget below
+			if (SyncGen >= MaxSyncCells) break;
+			if (SyncGen >= 1 && (FPlatformTime::Seconds() - TFrame0) >= BudgetSec * 0.75) break;
 			GenOne(Need[FirstBudget]);
 			++SyncGen;
 		}
 	}
 	// ── 时间预算：从帧起点累计到 BudgetMs 后停止生成，余下留到后续帧（传送后的追赶帧预算 ×2）──
-	double BudgetSec = (double)S.BudgetMs * 0.001;
+	double BudgetEffSec = BudgetSec;
 	if (!bTeleport && S.CatchUpFrames > 0)
 	{
 		--S.CatchUpFrames;
-		BudgetSec *= 2.0;
+		BudgetEffSec *= 2.0;
 	}
 	for (int32 I = FirstBudget; I < Need.Num(); ++I)
 	{
-		if (FPlatformTime::Seconds() - TFrame0 >= BudgetSec) break;
+		const double Elapsed = FPlatformTime::Seconds() - TFrame0;
+		if (Elapsed >= BudgetEffSec) break;
+		// P76-3：起新格前按历史平均单格耗时预留 75% 的余量，避免“4ms 检查通过 → 再跑一个 3ms 格”的越界尖峰
+		if (AvgCellSec > 0.0 && Elapsed + AvgCellSec * 0.75 >= BudgetEffSec) break;
 		GenOne(Need[I]);
 	}
 
