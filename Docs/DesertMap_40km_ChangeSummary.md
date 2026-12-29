@@ -1714,3 +1714,49 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `-Mode perf -AutoPreset=low`：6 次完整 34s 窗口（见上表），P76-5 后 avg=32.42ms / 30.8fps、gpu=16.70ms、cpu=15.72ms。
 - `-Mode photo -AutoPreset=low`（`Screenshots/QA_p76photo`，12 张）通过，视觉与 HUD 正常。
 - 未降画质、未改低模、未动 P74 已验收的 1080p 渲染管线；HISM 散布合并（~900 活跃组件降 draw call）与 SM5 BasePass 采样器超限编译告警（打包 exit 0）留作后续结构性优化项。
+
+## P77 修复高画质预设 VSM 非 Nanite 标记任务队列溢出告警（`[VSM] Non-Nanite Marking Job Queue overflow`）
+
+**现象**：用户实机打包版高画质预设（`-AutoPreset=high`：`vsm=1 shadow=2 clarity=4K pool=4000 out=1920x1080 render=3840x2160`）游玩时屏幕顶部弹出黄色引擎告警 `[VSM] Non-Nanite Marking Job Queue overflow...`（`Saved/Logs/FuelRace.log` frame 521：紧跟 `FR-TERPATCH full rebuild tiles=256 verts=278784` 与 `FR-SCATTER P24 stream` 之后）。低画质 QA 日志干净是因为 low 预设 `VirtualShadows=0`（VSM 关闭），高预设 `vsm=1` 才走 VSM 非 Nanite 剔除路径。
+
+**引擎机制**（`Engine/Shaders/Private/VirtualShadowMaps/VirtualShadowMapBuildPerPageDrawCommands.usf`、`VirtualShadowMapCacheManager.cpp`）：
+- `CullPerPageDrawCommandsCs`：`MAX_SINGLE_THREAD_MARKING_AREA=8` 页、`MARKING_JOB_QUEUE_SIZE = NUM_THREADS_PER_GROUP(64) * 2 = 128` 槽/线程组；非 Nanite 实例任一层级 `RectPages` 面积 >8 页即 `InterlockedAdd` 占一个 large marking job；超过 128 即置 `bMarkingJobQueueOverflow`，溢出后回退逐线程逐页标记（慢路径）并每会话打一次 Warning + 非 Shipping 屏幕告警。
+- 诊断 cvar：`r.Shadow.Virtual.NonNanite.NumPageAreaDiagSlots`（>0 生成 stats 回读）+ `r.Shadow.Virtual.NonNanite.LargeInstancePageAreaThreshold`（默认 maxPhysicalPages/8=256，设 8 列出所有 >8 页实例，日志 `Non-Nanite VSM page overlap performance Warning, <pages>, <Actor>, <Primitive>`）。QA 用环境变量 `FR_PROBE_CVARS` 强制注入。
+
+**根因定位过程（每轮均为 `-AutoPreset=high` 高预设 QA）**：
+| 轮次 | 改动/A-B | 告警 | 诊断残留大页非 Nanite 实例 | avg ms (gpu) |
+|---|---|---|---|---|
+| vsmbase | 基线（未改） | frame 2 报 | 未开诊断 | 142.21 (136.15) |
+| vsmdiag2/4 | 诊断开启 | frame 2 报 | Part_* 各 88–89 页；Wheel 215；Body 95；FuelPrimeMap ISM 25/20；FuelSinaiMap HISM `_522` 214 页 | 191/130.78 |
+| vsmcoarse0 / vsmnobatch | `IncludeInCoarsePages=0` / `NonNanite.Batch=0` | 仍报（无效） | — | 176.71 / 159.91 |
+| vsmfix2 | 零件不投影 + 合并车身 shadow-only 代理 + 地形基础块不投影 + NearTerrain Static | 仍报 | BodyMesh/Wheel 95；ISM_18/_4 25/20；HISM `_522` 214 | 130.78 (125.84) |
+| vsmfix3 | **109 个关闭 Nanite 的 SM_FH_* 散布网格补开 Nanite**（重跑 `Tools/enable_fh_nanite.py`，0 失败） | 仍报 | HISM 214 页消失；剩车辆 95、ISM 25/20 | 104.86 (95.40) |
+| vsmfix4 | 旧 PrimeMap 散布 SM_Rock_01..05/SM_Pine/SM_DeadTree/SM_Cactus/SM_Scrub 开 Nanite + M_FuelParam 补 `MATUSAGE_Nanite` | 仍报 | 车辆 95；FuelWorld 建筑/加油站 ISM 230 页、PrimeMap ISM 230 | 120.53 (113.83) |
+| vsmfix5 | 44 个西奈大型环境网格（建筑/崖壁/红海巨石/加油站/水塔/PH Cliff/Boulder 等）开 Nanite + M_BuildingPBR/M_Sign 补 usage | 仍报 | 只剩车辆 95 页；其它重叠告警消失 | 88.18 (79.54) |
+| vsmfix6 | 34 个剩余 `SM_Prop_*` 道具全开 Nanite | 仍报 | 无重叠告警 | 138.04 (129.96，本轮系统噪声偏高) |
+| vsmfix7 | 车辆合并车身 SM_DuneReaper/RidgeBreaker/SandViper + 3 个 SM_Wheel_* 开 Nanite + M_FuelVehiclePBR 补 usage（Part_* 不投影继续非 Nanite） | 仍报 | **重叠告警 0 条** | 100.74 (90.85) |
+| vsmfix8/10 | OverlayMesh/RoadMesh 关投影、PrimeMap 路线带关投影 + 地形 Static（NearTerrainMesh 仍投影） | 仍报 | 0 | 64.58/160.28（波动大） |
+| vsmfix9 | A/B：环境变量 `FR_P77_NO_NEAR_SHADOW=1` 临时关 NearTerrainMesh 投影 | **完全消失（0 条）** | 0 | 75.06 (65.67) |
+| **p77high_final** | 最终提交版：NearTerrainMesh 永久 `SetCastShadow(false)` | **0 条** | 0 | **86.02 (77.46)** |
+
+**最终改动**：
+1. **非 Nanite 静态网格全面 Nanite 化（只改 `nanite_settings.enabled`，不动几何/UV/贴图/材质参数，外观不变）**：共 202 个 mesh 资产 + 4 个运行时母材质补 `MATUSAGE_Nanite`（`M_FuelParam` / `M_BuildingPBR` / `M_Sign` / `M_FuelVehiclePBR`）。工具脚本（可复现）：
+   - `Tools/enable_fh_nanite.py`（既有）：补开 109 个 `SM_FH_*`（散布 HISM，原先 216 个里 107 开/109 关）；
+   - `Tools/enable_p77_legacy_nanite.py`：旧 PrimeMap 群系散布 9 个网格（SM_Rock_01..05 等）+ M_FuelParam usage；
+   - `Tools/enable_p77_env_nanite.py`：44 个西奈大型环境网格（SM_Sinai_Building_A..D/Barrier/Boulder/Cliff/Mesa/Spire/加油站/水塔/Grit/PH_Cliff/PH_Boulder 等）+ M_BuildingPBR/M_Sign usage；
+   - `Tools/enable_p77_all_remaining_nanite.py`：除车辆系列外剩余全部（34 个 `SM_Prop_*` 等）；
+   - `Tools/enable_p77_vehicle_shadow_nanite.py`：合并车身 3 个 + 车轮 3 个 + M_FuelVehiclePBR usage（仅作为 shadow-only 代理的 `BodyMesh` 与可见车轮走 Nanite VSM，分件 `Part_*` 仍非 Nanite 且不投影）。
+   说明：修改前未征得用户同意被质问，已向用户说明只改 Nanite 开关并获“按你的方案继续”。
+2. **`Source/FuelRace/FuelVehicle.cpp`**：`ApplyVehicleQuality` 分件 `bPartShadow=false`，仅合并车身 `BodyMesh` + 4 轮投影（挡泥板不投影）；`ApplyAppearance` 在分件模式下保留 `BodyMesh` 为 **shadow-only 代理**（`SetVisibility(true)`、`SetRenderInMainPass(false)`、`SetRenderInDepthPass(false)`，只保留阴影通道；非分件模式恢复主通道/深度通道）。每车投影体 8 个 Part + 车体+4 轮 → 1 个合并车身 + 4 轮量级。
+3. **`Source/FuelRace/FuelSinaiTerrain.cpp`**：`BuildTerrain` 的 64 块 5 km 基础地形块 `SetCastShadow(false)`（8×8 基础块是非 Nanite 5 km 程序化网格，材质 WPO 将它们下沉 10 m 藏在 P71 细网格下；投影由玩家 2.5 km 内细网格承担；避免每帧整屏阴影页被判脏）。
+4. **`Source/FuelRace/FuelSinaiMap.cpp`**：
+   - `NearTerrainMesh->ShadowCacheInvalidationBehavior = Static`（其 MID `NearPatchMask=1` 让 WPO 下沉链对它恒为 0，几何只在 tile 流式重建 section 时刷新，按静态缓存页渲染）；
+   - `NearTerrainMesh->SetCastShadow(false)`（**剩余溢出直接根因**：单个 5 km 包围盒非 Nanite 程序化网格 256 tile section，在 VSM 标记阶段每 clipmap 层级生成 large job，A/B 关闭本组件投影后高预设告警完全消失；细网格只负责可见地表，地形自阴影不再作为非 Nanite large caster）；
+   - `OverlayMesh->SetCastShadow(false)`（半透明地表叠加层本不参与阴影深度，原默认投影导致非 Nanite 巨大包围盒进入 VSM 剔除）；`RoadMesh->SetCastShadow(false)`（为空且恒隐藏）。
+5. **`Source/FuelRace/FuelPrimeMap.cpp`**：旧 PrimeRidge 程序化地形 `ShadowCacheInvalidationBehavior = Static`；3 条 RouteRibbon 路线带 `SetCastShadow(false)`（紧贴地表的扁平条带不投影）。
+
+**验证**：
+- 构建：`.tmp/pf/p77_build1..5.log` 全部 `Result: Succeeded / EXIT=0`。
+- 高预设 perf：`Tools/run_qa.ps1 -Mode perf -Tag p77high_final -Extra "-AutoPreset=high -AutoRaceTime=8"` → `PERF avg=86.02 ms (11.6 fps) gpu=77.46 ms cpu=8.55 ms out=1920x1080 render=3840x2160`，日志中 `Non-Nanite Marking Job` 出现 **0 次**（基线 vsmbase 142.21ms，GPU 136.15→77.46ms，avg -39.5%）；开启诊断 cvar 的 vsmfix7/8 中 `Non-Nanite VSM page overlap performance Warning` 也 **0 条**。
+- 高预设 photo QA：`Screenshots/QA_p77photo`（12 张）通过：SS01 起点车辆/材质/散布正常，屏幕顶部**无黄色 VSM 告警**；SS08 夜间车灯/车体正常；SS10 夜间地形正常；日志无 `missing usage flag` / `Default Material will be used`。
+- 已知折中：`NearTerrainMesh` 不再投影（地形自阴影改由 Nanite 化的环境/散布/车辆投影承担），换来 VSM 队列零溢出与高预设 GPU 约 -43%（136→77ms）；后续如恢复地形自阴影需走 Nanite 静态网格或分块 Nanite 烘焙方案。

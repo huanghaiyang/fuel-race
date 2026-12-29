@@ -191,6 +191,11 @@ void AFuelSinaiMap::BuildTerrain()
 		ChunkComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		ChunkComp->SetMobility(EComponentMobility::Movable);
 		ChunkComp->bUseAsyncCooking = false;
+		// ── P77 VSM 溢出修复：8×8 基础块每块 5 km，非 Nanite + 材质 WPO 下沉会把整张阴影页每帧判脏
+		//    （单个 cull group 内大量 >8 页的 large marking job → 队列溢出回退单线程）。
+		//    跑图时覆盖玩家 2.5 km 半径的 P71 细网格 NearTerrainMesh 在地表之上正确投影，基础面已被 WPO 沉到其下 10 m，
+		//    因此基础块只做远景背景、不再参与投影。──
+		ChunkComp->SetCastShadow(false);
 		// ── 写入网格段（位置/三角形/法线/4 套 UV/顶点色/切线；不同步碰撞与烘焙）──
 		ChunkComp->CreateMeshSection_LinearColor(0, D.Verts, D.Tris, D.Normals, D.UV0, D.UV1, D.UV2, D.UV3, D.Colors, D.Tangents, false, false);
 		ChunkComp->SetMaterial(0, TerrainMat);

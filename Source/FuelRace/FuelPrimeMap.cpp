@@ -99,6 +99,8 @@ AFuelPrimeMap::AFuelPrimeMap()
 	TerrainMesh->SetMobility(EComponentMobility::Movable);
 	// ── 地形网格：不做异步碰撞烘焙（地形无物理碰撞），路线带与信号柱只做视觉/手动碰撞 ──
 	TerrainMesh->bUseAsyncCooking = false;
+	// P77 VSM 溢出修复：旧 PrimeRidge 地形是 2km 单 primitive 程序化网格，交给 VSM 静态页缓存，避免每帧按 Movable 重判脏
+	TerrainMesh->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
 
 	const TCHAR* RibbonNames[3] = { TEXT("RouteRibbon0"), TEXT("RouteRibbon1"), TEXT("RouteRibbon2") };
 	for (int32 I = 0; I < 3; ++I)
@@ -107,6 +109,8 @@ AFuelPrimeMap::AFuelPrimeMap()
 		R->SetupAttachment(SceneRoot);
 		R->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		R->SetMobility(EComponentMobility::Movable);
+		// P77 VSM 溢出修复：路线带是紧贴地表的扁平条带，不投影（原本默认投影会作为非 Nanite 巨大程序化网格挤占 VSM marking 队列）
+		R->SetCastShadow(false);
 		RouteMeshes.Add(R);
 	}
 

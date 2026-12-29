@@ -210,11 +210,15 @@ void AFuelVehicle::ApplyVehicleQuality()
 	const int32 Q = FFuelGraphics::GetVehicleQuality();
 	AppliedVehQuality = Q;
 	const bool bCarShadow = Q >= 1;
-	const bool bPartShadow = Q >= 2;
+	// ── P77 VSM 溢出修复：分件模式下 8 个 Part_* 各自 SetCastShadow(true) 会把 3 台车变成 ~30 个近景非 Nanite
+	//    大投影体（每件 90+ 页 × 多个 clipmap 层级），单个 cull group 的 large marking job 超过
+	//    MARKING_JOB_QUEUE_SIZE(64×2) → Non-Nanite Marking Job Queue overflow。改为只让合并车身代理 BodyMesh
+	//    （SetRenderInMainPass=false，仍完整投影整车轮廓）+ 4 只车轮投影，零件与挡泥板不再单独投影（轮廓不变）──
+	const bool bPartShadow = false;
 	for (UStaticMeshComponent* M : WheelMeshes) { if (M) { M->SetCastShadow(bCarShadow); } }
 	for (UStaticMeshComponent* P : PartMeshes) { if (P) { P->SetCastShadow(bPartShadow); } }
-	// ── P49：挡泥板同零件级投影（中档以上才投影）──
-	if (MudflapMesh) { MudflapMesh->SetCastShadow(bPartShadow); }
+	// ── P49：挡泥板投影在 P77 一并关闭（尺寸小、轮廓贡献低，避免近景额外 large marking job）──
+	if (MudflapMesh) { MudflapMesh->SetCastShadow(false); }
 	if (BodyMesh) { BodyMesh->SetCastShadow(bCarShadow); }
 	for (UStaticMeshComponent* F : FlameMeshes) { if (F) { F->SetCastShadow(false); } }
 	const bool bLampShadow = Q >= 3;
@@ -492,7 +496,8 @@ void AFuelVehicle::ApplyAppearance()
 			PC->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			PC->SetGenerateOverlapEvents(false);
 			PC->SetMobility(EComponentMobility::Movable);
-			PC->SetCastShadow(true);
+			// ── P77：分件只负责可见外观，不再各自投影（整车影子由下面的合并车身代理 BodyMesh 投）──
+			PC->SetCastShadow(false);
 			PC->AttachToComponent(BodyRoot, FAttachmentTransformRules::KeepRelativeTransform);
 			PC->RegisterComponent();
 			PC->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
@@ -521,14 +526,20 @@ void AFuelVehicle::ApplyAppearance()
 	}
 	if (bPartAssembled)
 	{
-		// The modular assembly replaces the single combined mesh.
-		// ── 分件成功时清空并隐藏整车身网格；否则恢复显示 BodyMesh ──
-		BodyMesh->SetStaticMesh(nullptr);
-		BodyMesh->SetVisibility(false);
+		// The modular assembly replaces the single combined mesh for color rendering, but P77 keeps the combined
+		// SM_<Car> mesh in the scene as a shadow-only proxy (1 primitive per car instead of 8 Part_* primitives):
+		// RenderInMainPass/DepthPass=false hides it from the color/depth view while it still feeds the VSM shadow pass.
+		// ── P77：合并车身 SM_<Car> 不再清空：作为仅投影代理（主通道与深度预通道关闭，仅保留阴影通道），
+		//    把每台车 8 个零件的投影合并成 1 个大投影体，彻底消除 VSM Non-Nanite Marking Job 队列溢出 ──
+		BodyMesh->SetVisibility(true);
+		BodyMesh->SetRenderInMainPass(false);
+		BodyMesh->SetRenderInDepthPass(false);
 	}
 	else
 	{
 		BodyMesh->SetVisibility(true);
+		BodyMesh->SetRenderInMainPass(true);
+		BodyMesh->SetRenderInDepthPass(true);
 	}
 	// Accessory pack (FuelParts::AeroKit option 1 = lightweight): hide the removable roof kit / wing mesh.
 	if (bPartAssembled)

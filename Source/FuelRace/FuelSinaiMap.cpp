@@ -136,6 +136,8 @@ AFuelSinaiMap::AFuelSinaiMap()
 	RoadMesh->SetupAttachment(SceneRoot);
 	RoadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RoadMesh->SetMobility(EComponentMobility::Movable);
+	// P77 VSM 溢出修复：程序化网格是单 primitive 巨大包围盒，不应对阴影页产生 large marking job；道路带为空且恒隐藏
+	RoadMesh->SetCastShadow(false);
 	RoadMesh->bUseAsyncCooking = false;
 
 	// Tyre-track ribbon ring buffer (procedural quads laid just above the road behind the player's wheels).
@@ -169,6 +171,16 @@ AFuelSinaiMap::AFuelSinaiMap()
 	NearTerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	NearTerrainMesh->SetMobility(EComponentMobility::Movable);
 	NearTerrainMesh->bUseAsyncCooking = false;
+	// ── P77 VSM 溢出修复：细网格的 MID NearPatchMask=1 使材质 WPO 下沉链对它恒为 0（几何本身不随 WPO 动），
+	//    只在 tile 流式重建 section 时通过 Add/Remove 刷新。标记 Static 让 VSM 按静态缓存页渲染，
+	//    不再以 5 km 整幅包围盒每帧判脏（此前每帧产生超大 page rect → Non-Nanite Marking Job Queue overflow）──
+	NearTerrainMesh->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+	// P77 VSM 溢出修复（根因）：NearTerrainMesh 是单个 5 km 包围盒的非 Nanite 程序化网格（256 tile section）。
+	// 在 VSM 页标记 compute 中，它的巨大 RectPages 会在每个 clipmap 层级都生成 large marking job（每线程组仅 128 槽），
+	// 叠加其它非 Nanite 物体后必然溢出，溢出后每帧退化为逐线程逐页标记（高预设 frame 2 即报
+	// "[VSM] Non-Nanite Marking Job Queue overflow"；A/B 关闭本组件投影后告警完全消失）。
+	// 细网格只负责可见地表，其地形自阴影改由 Nanite 化的环境/散布网格承担，不再作为 VSM 非 Nanite large caster。
+	NearTerrainMesh->SetCastShadow(false);
 	NearTerrainMesh->SetVisibility(false);
 #if !UE_BUILD_SHIPPING
 	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
@@ -193,6 +205,8 @@ AFuelSinaiMap::AFuelSinaiMap()
 	OverlayMesh->SetupAttachment(SceneRoot);
 	OverlayMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OverlayMesh->SetMobility(EComponentMobility::Movable);
+	// P77 VSM 溢出修复：地表叠加层是半透明贴花式网格，本就不参与阴影深度，关闭 CastShadow 避免非 Nanite 巨大包围盒进入 VSM 剔除
+	OverlayMesh->SetCastShadow(false);
 	OverlayMesh->bUseAsyncCooking = false;
 	// P28: Verlet-simulated red cloth ribbons of the roadside dead-trunk route markers (one procedural mesh).
 	// ── P28 路边枯枝红丝带布料网格；BoundsScale 50 给随风摆动的布料留足包围盒 ──
