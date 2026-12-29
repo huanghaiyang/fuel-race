@@ -5,7 +5,7 @@
 //   实现 AFuelPlayerController 的赛时 HUD 绘制函数，全部通过 FFuelHudPainter 以 1920×1080 设计坐标直接画到 UCanvas（无贴图 UI）：
 //   - DrawMinimap：左下角玻璃小地图：卡片内细线内框与点阵底纹，把赛道采样点包围盒（自由模式含 12 个燃料缓存）等比映射进卡片，
 //     留 7% 呼吸边距；路线先画墨色粗描边再画路况（已行驶为赛事强调色、未行驶为暗纸白）；比赛模式标出下一个检查点脉冲菱形、
-//     三名 AI 车辆彩点（青/金/红）与起点菱形；自由模式标出已收集(绿)/未收集(橙脉冲)燃料缓存及最近缓存高亮；玩家为带方向箭头，
+//     各 AI 车辆按车漆独立着色的位置/朝向箭头（P72）与起点菱形；自由模式标出已收集(绿)/未收集(橙脉冲)燃料缓存及最近缓存高亮；玩家为带方向箭头，
 //     右上角有指北菱形；
 //   - DrawSpeedo：右下角速度仪表盘玻璃卡：顶部地面材质标签 + 可选 FPS/帧耗时读数；270° 圆形表盘（0..300 km/h，每 10 刻度、
 //     每 20 主刻度、每 60 标数字、外侧 86%+ 红色危险区）、渐变值弧与发光指针头、大号数字速度与 KM/H、档位数字(倒车显示 R)与当前档位
@@ -264,15 +264,36 @@ void AFuelPlayerController::DrawMinimap(FFuelHudPainter& P, AFuelGameMode* GM, f
 		P.Ring(CPt.X, CPt.Y, 8.f + Pulse * 4.f, WithA(Def.Accent, 0.90f), 2.2f, 20);
 		P.Diamond(CPt.X, CPt.Y, 4.6f, HC::Paper);
 
-		// AI dots with a thin white ring
-		const FLinearColor AICols[3] = { HC::Cyan, HC::Gold, HC::Red };
-		// ── 比赛模式：下一个检查点（开放赛段按 GetNextControlForSeq 取门序号）以强调色脉冲菱形+光晕标示；AI 车辆为青/金/红圆点；起点为纸白菱形 ──
-		for (int32 i = 0; i < GM->AIVehicles.Num() && i < 3; ++i)
+		// ── P72：对手车辆标记——每辆一个独立颜色（车漆规格色，越界回退编号色板），圆点 + 沿车头朝向的小箭头；实时位置/朝向 ──
+		static const FLinearColor FallbackOppCols[8] = {
+			HC::Cyan, HC::Gold, HC::Red, HC::Green,
+			FLinearColor(0.62f, 0.45f, 0.95f, 1.f), // 紫
+			FLinearColor(1.00f, 0.55f, 0.75f, 1.f), // 粉
+			HC::Silver, HC::Orange
+		};
+		int32 OppIdx = 0;
+		for (AFuelVehicle* AI : GM->AIVehicles)
 		{
-			if (!GM->AIVehicles[i]) continue;
-			const FVector2D P2 = MP(GM->AIVehicles[i]->GetActorLocation());
+			if (!AI) continue;
+			FLinearColor Col = FallbackOppCols[OppIdx % 8];
+			const FVehicleSpec& Sp = AI->GetSpec();
+			if (Sp.Colors.IsValidIndex(AI->GetColorIndex())) Col = Sp.Colors[AI->GetColorIndex()];
+			Col.A = 1.f;
+			const FVector2D P2 = MP(AI->GetActorLocation());
+			const FVector Fwd = AI->GetForward2D();
+			FVector2D Fd(Fwd.X, -Fwd.Y);
+			if (!Fd.Normalize()) Fd = FVector2D(1.f, 0.f);
+			const FVector2D Rt(-Fd.Y, Fd.X);
 			P.Disc(P2.X, P2.Y, 5.4f, WithA(HC::Ink, 0.85f), 16);
-			P.Disc(P2.X, P2.Y, 4.0f, AICols[i], 14);
+			P.Disc(P2.X, P2.Y, 4.0f, Col, 14);
+			// ── 车头朝向小三角箭头（与玩家箭头同构，色随车漆）──
+			TArray<FVector2D> Arr;
+			Arr.Add(P2 + Fd * 7.0f);
+			Arr.Add(P2 - Fd * 4.2f + Rt * 3.8f);
+			Arr.Add(P2 - Fd * 1.4f);
+			Arr.Add(P2 - Fd * 4.2f - Rt * 3.8f);
+			P.Poly(Arr, Col);
+			++OppIdx;
 		}
 		// start marker
 		const FVector2D S2 = MP(FFuelTracks::ControlPosCm(GM->SelectedEvent, 0));
@@ -689,9 +710,9 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 	// 赛事名 + 副标题名牌条（斜切暗条 + 左侧强调色块）
 	P.Text(FFuelLoc::T(Def.Name), CX, CY + 190.f, 38.f, HC::Paper, 5, 1, 2.5f, 0.80f);
 	FString SubLine;
-	if (Def.bOpen) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d STAGES  //  %d AI RIVALS"), *FFuelLoc::T(Def.Subtitle), Def.GateControls.Num(), 3);
-	else if (FFuelLoc::IsZh()) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d 圈  //  %d 名 AI 对手"), *FFuelLoc::T(Def.Subtitle), Def.Laps, 3);
-	else SubLine = FString::Printf(TEXT("%s  //  %d LAPS  //  %d AI RIVALS"), *Def.Subtitle, Def.Laps, 3);
+	if (Def.bOpen) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d STAGES  //  %d AI RIVALS"), *FFuelLoc::T(Def.Subtitle), Def.GateControls.Num(), GM->GetAICount());
+	else if (FFuelLoc::IsZh()) SubLine = FFuelLoc::Tf(TEXT("%s  //  %d 圈  //  %d 名 AI 对手"), *FFuelLoc::T(Def.Subtitle), Def.Laps, GM->GetAICount());
+	else SubLine = FString::Printf(TEXT("%s  //  %d LAPS  //  %d AI RIVALS"), *Def.Subtitle, Def.Laps, GM->GetAICount());
 	{
 		const float SW = P.TextW(SubLine, 14.f, 6) + 52.f;
 		P.ChamferFill(CX - SW * 0.5f, CY + 244.f, SW, 30.f, 10.f, 0, FLinearColor(0.040f, 0.048f, 0.064f, 0.82f), FLinearColor(0.014f, 0.018f, 0.026f, 0.88f), true);
@@ -780,14 +801,24 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		// ── P59 顶部赛段进度轨：扁平直角轨道 + 强调色填充 + 刻度节点（起终点为斜切方块，已通过节点叠强调色菱形）──
 		const int32 Stages = FMath::Max(1, Def.GateControls.Num());
-		const float RFrac = bCountdown ? 0.f : FMath::Clamp((float)Pl->RaceSeq / (float)Stages, 0.f, 1.f);
+		// ── P72：进度轨 1Hz 缓存：每 1.0s 刷新一次；检查点序号变化或流程切换时立即刷新，保证平滑且准确 ──
+		const double NowSec = FPlatformTime::Seconds();
+		const int32 CurSeq = bCountdown ? 0 : Pl->RaceSeq;
+		const bool bProgressStale = (NowSec - HudRaceProgressStamp >= 1.0) || (CurSeq != HudRaceProgressSeq);
+		if (bProgressStale)
+		{
+			HudRaceProgressStamp = NowSec;
+			HudRaceProgressSeq = CurSeq;
+			HudRaceProgressFrac = bCountdown ? 0.f : FMath::Clamp((float)CurSeq / (float)Stages, 0.f, 1.f);
+		}
+		const float RFrac = HudRaceProgressFrac;
 		const float RY = 12.f, RX0 = 52.f, RX1 = P.DW - 52.f;
 		P.Tile(RX0, RY, RX1 - RX0, 4.f, WithA(HC::Paper, 0.18f));
 		P.Tile(RX0, RY, (RX1 - RX0) * RFrac, 4.f, Accent);
 		for (int32 Sg = 0; Sg <= Stages; ++Sg)
 		{
 			const float SXp = RX0 + (RX1 - RX0) * ((float)Sg / (float)Stages);
-			const bool bDone = (Sg <= Pl->RaceSeq && !bCountdown);
+			const bool bDone = (Sg <= HudRaceProgressSeq && !bCountdown);
 			if (Sg == 0 || Sg == Stages)
 			{
 				P.Parallelogram(SXp - 5.f, RY - 3.f, 10.f, 10.f, 4.f, bDone ? HC::Paper : WithA(HC::Paper, 0.72f));
@@ -828,7 +859,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Parallelogram(X0, Y0, 130.f, H0, 18.f, WithA(Accent, 0.96f));
 		P.Text(PlaceStr, X0 + 18.f, Y0 + 8.f, 58.f, HC::Paper, 5, 0, 2.2f, 0.55f);
 		const float PlaceW = P.TextW(PlaceStr, 58.f, 5);
-		P.Text(TEXT("/4"), X0 + 18.f + PlaceW + 6.f, Y0 + 42.f, 17.f, WithA(HC::Paper, 0.86f), 3, 0, 1.2f, 0.5f);
+		P.Text(FString::Printf(TEXT("/%d"), GM->GetDriversTotal()), X0 + 18.f + PlaceW + 6.f, Y0 + 42.f, 17.f, WithA(HC::Paper, 0.86f), 3, 0, 1.2f, 0.5f);
 		P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), X0 + 20.f, Y0 + 72.f, 9.f, WithA(HC::Paper, 0.86f), 6, 0, 1.f, 0.5f);
 		// 右侧文字块
 		const float TX = X0 + 150.f;
@@ -1123,7 +1154,7 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	// position + medal thresholds side by side
 	// ── 名次（窄体 52 号强调色 P# / 4）+ 右侧金/银/铜三档目标行（达成 = 实心奖牌色整行 + 深墨字；未达成 = 暗行 + 左侧奖牌色细条 + TARGET）──
 	P.Text(Tracked(FFuelLoc::T(TEXT("POSITION"))), LX, PY + 412.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, 4), LX - 2.f, PY + 428.f, 52.f, Accent, 5);
+	P.Text(FString::Printf(TEXT("P%d / %d"), GM->LastResultPlace, GM->GetDriversTotal()), LX - 2.f, PY + 428.f, 52.f, Accent, 5);
 	P.Text(FFuelLoc::T(TEXT("CHEQUERED FLAG")), LX + 2.f, PY + 492.f, 11.f, WithA(HC::Paper, 0.42f), 6, 0, 0.f);
 
 	const float TX = LX + 270.f, TW = 410.f;
@@ -1175,26 +1206,33 @@ void AFuelPlayerController::DrawResults(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Text(FFuelLoc::T(TEXT("TIME")), RX + RW - 14.f, HY, 11.f, HC::Faint, 6, 2);
 	P.Tile(RX, HY + 26.f, RW, 1.f, WithA(HC::Paper, 0.14f));
 
-	for (int32 i = 0; i < GM->ResultNames.Num() && i < 4; ++i)
+	// P72: 名次表支持 2..16 车手——行高/字号按车手数自适应缩放，全部车手都显示（不再截断到 4 行）
+	const int32 StandRows = GM->ResultNames.Num();
+	const float StandAvailH = (PY + 548.f) - (HY + 38.f);
+	const float StandPitch = StandRows > 6 ? FMath::Max(20.f, StandAvailH / StandRows) : 68.f;
+	const float StandRowH = FMath::Min(60.f, StandPitch - 4.f);
+	const float StandS = FMath::Clamp(StandRowH / 60.f, 0.40f, 1.f);
+	const float StandTy = (StandRowH - 60.f * StandS) * 0.5f;
+	for (int32 i = 0; i < StandRows; ++i)
 	{
-		const float RY = HY + 38.f + i * 68.f;
+		const float RY = HY + 38.f + i * StandPitch;
 		const bool bMe = GM->ResultIsPlayer.IsValidIndex(i) && GM->ResultIsPlayer[i] != 0;
-		if (bMe) P.Parallelogram(RX, RY, RW, 60.f, 10.f, WithA(Accent, 0.94f));
-		else P.Tile(RX, RY, RW, 60.f, WithA(HC::Paper, 0.065f));
+		if (bMe) P.Parallelogram(RX, RY, RW, StandRowH, 10.f * StandS, WithA(Accent, 0.94f));
+		else P.Tile(RX, RY, RW, StandRowH, WithA(HC::Paper, 0.065f));
 		const FLinearColor PosCol = bMe ? HC::Ink : (i == 0 ? HC::Gold : (i == 1 ? HC::Silver : (i == 2 ? HC::Bronze : HC::Dim)));
-		P.Text(FString::Printf(TEXT("P%d"), i + 1), RX + 18.f, RY + 13.f, 28.f, PosCol, 5);
+		P.Text(FString::Printf(TEXT("P%d"), i + 1), RX + 18.f, RY + StandTy + 13.f * StandS, 28.f * StandS, PosCol, 5);
 		const FString Driver = FFuelLoc::T(GM->ResultNames[i]);
-		P.Text(Driver, RX + 86.f, RY + 15.f, 24.f, bMe ? HC::Ink : WithA(HC::Paper, 0.86f), bMe ? 5 : 4);
+		P.Text(Driver, RX + 86.f, RY + StandTy + 15.f * StandS, 24.f * StandS, bMe ? HC::Ink : WithA(HC::Paper, 0.86f), bMe ? 5 : 4);
 		const int32 VT = GM->ResultVehicles.IsValidIndex(i) ? FMath::Clamp(GM->ResultVehicles[i], 0, FFuelVehicles::Count() - 1) : 0;
-		P.Text(FFuelLoc::T(FFuelVehicles::Get(VT).Name), RX + 398.f, RY + 20.f, 15.f, bMe ? WithA(HC::Ink, 0.78f) : WithA(HC::Paper, 0.58f), 2);
+		P.Text(FFuelLoc::T(FFuelVehicles::Get(VT).Name), RX + 398.f, RY + StandTy + 20.f * StandS, 15.f * StandS, bMe ? WithA(HC::Ink, 0.78f) : WithA(HC::Paper, 0.58f), 2);
 		const bool bFin = GM->ResultFinished.IsValidIndex(i) && GM->ResultFinished[i];
 		if (bFin && GM->ResultTimes.IsValidIndex(i))
 		{
-			P.Text(FFuelText::FormatTime(GM->ResultTimes[i]), RX + RW - 16.f, RY + 15.f, 24.f, bMe ? HC::Ink : HC::Paper, 5, 2);
+			P.Text(FFuelText::FormatTime(GM->ResultTimes[i]), RX + RW - 16.f, RY + StandTy + 15.f * StandS, 24.f * StandS, bMe ? HC::Ink : HC::Paper, 5, 2);
 		}
 		else
 		{
-			P.Text(FFuelLoc::T(TEXT("ON TRACK")), RX + RW - 16.f, RY + 21.f, 13.f, bMe ? WithA(HC::Ink, 0.72f) : HC::Faint, 6, 2);
+			P.Text(FFuelLoc::T(TEXT("ON TRACK")), RX + RW - 16.f, RY + StandTy + 21.f * StandS, 13.f * StandS, bMe ? WithA(HC::Ink, 0.72f) : HC::Faint, 6, 2);
 		}
 	}
 

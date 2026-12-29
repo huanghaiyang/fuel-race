@@ -62,7 +62,7 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Parallelogram(86.f, 102.f, 14.f, 36.f, 9.f, HC::Orange);
 	P.Parallelogram(104.f, 102.f, 6.f, 36.f, 9.f, HC::Orange);
 	P.Text(FFuelLoc::T(TEXT("GARAGE")), 122.f, 96.f, 68.f, HC::Paper, 5, 0, 3.f, 0.6f);
-	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   ENTER SAVE")), 126.f, 176.f, 17.f, HC::Dim, 6);
+	P.Text(FFuelLoc::T(bUsingGamepad ? TEXT("CHOOSE YOUR MACHINE  //  D-PAD UP/DOWN VEHICLE   D-PAD LEFT/RIGHT PAINT   A SAVE") : TEXT("CHOOSE YOUR MACHINE  //  W/S VEHICLE   A/D PAINT   TAB FINISH   ENTER SAVE")), 126.f, 176.f, 17.f, HC::Dim, 6);
 
 	const int32 VC = FFuelVehicles::Count();
 	// ── 车辆卡：选中车 = 整卡实心品牌橙（深墨反白字 + 底部深墨细条），未选中 = 深墨 58% ──
@@ -89,7 +89,10 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Panel(PX, PY, PW, PH, WithA(HC::Ink, 0.84f), WithA(HC::Paper, 0.14f), 1.2f, 0.f);
 	P.Tile(PX, PY, PW - 14.f, 2.f, HC::Orange);
 	P.Text(Tracked(FFuelLoc::T(TEXT("LIVERY"))), PX + 26.f, PY + 20.f, 10.5f, WithA(HC::Paper, 0.55f), 6, 0, 0.f);
-	P.Text(FFuelLoc::Tf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 18.f, 13.f, HC::Dim, 6, 2);
+	// ── P72：质感名（金属/哑光/清漆/珠光/霓虹/缎面）显示在右上；Tab 循环切换 ──
+	const int32 FinishIdx = GM->Save ? FuelPaint::ClampFinish(GM->Save->SelectedFinish) : 0;
+	P.Text(FuelPaint::FinishName(FinishIdx), PX + PW - 24.f, PY + 18.f, 13.f, HC::Gold, 6, 2);
+	P.Text(FFuelLoc::Tf(TEXT("%d COLORS"), Sp.Colors.Num()), PX + PW - 24.f, PY + 40.f, 11.f, HC::Dim, 6, 2);
 	const FString ColorName = FFuelLoc::T(Sp.ColorNames.IsValidIndex(CI) ? Sp.ColorNames[CI] : FString(TEXT("CUSTOM")));
 	P.Text(ColorName, PX + 25.f, PY + 40.f, 32.f, HC::Paper, 5, 0, 1.5f, 0.4f);
 	const int32 ColCount = Sp.Colors.Num();
@@ -485,6 +488,8 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	// P28 (user: "环境菜单支持调整时间流速"): day-cycle speed — PAUSED / 1x / 2x / 4x / 8x / 16x / 32x
 	const float TimeScaleV = Env.bCustom ? Env.TimeScale : 1.f;
 	Rows.Add({ TEXT("TIME SPEED"), FuelEnv::TimeScaleName(TimeScaleV), FFuelLoc::T(TEXT("A/D  PAUSE - SLOW - FAST")), false });
+	// ── P72：车手数量行（总车手 2..16，1 玩家 + N-1 AI）──
+	Rows.Add({ TEXT("DRIVERS"), FFuelLoc::Tf(TEXT("%d / %d"), GM->GetDriversTotal(), FuelConst::MaxDrivers), FFuelLoc::T(TEXT("A/D  GRID SIZE")), false });
 	Rows.Add({ TEXT("RESET ENVIRONMENT"), Env.bCustom ? FFuelLoc::T(TEXT("BACK TO EVENT SIGNATURE")) : FFuelLoc::T(TEXT("ALREADY ON EVENT SIGNATURE")), FFuelLoc::T(TEXT("ENTER  RESET")), false });
 	Rows.Add({ TEXT("START RACE"), FFuelLoc::T(TEXT("CONFIRM & LAUNCH")), FFuelLoc::T(TEXT("ENTER  START")), true });
 
@@ -496,7 +501,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Y = Top + r * RowH;
 		const bool bSel = (r == Sel);
 		const bool bAction = Rows[r].bAction;
-		const FLinearColor Accent = bAction ? HC::Green : (r == 6 ? HC::Silver : HC::Gold);
+		const FLinearColor Accent = bAction ? HC::Green : (r == 7 ? HC::Silver : HC::Gold);
 		if (bSel)
 		{
 			P.Parallelogram(RX + 14.f, Y, RW - 28.f, RowH - 10.f, 18.f, WithA(Accent, 0.96f));

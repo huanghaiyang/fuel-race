@@ -224,6 +224,7 @@ void AFuelGameMode::MenuInput(int32 DX, int32 DY, bool bConfirm, bool bBack)
 			{
 				Save->SelectedVehicle = GarageVehicle;
 				Save->SelectedColor = GarageColor;
+				Save->SelectedFinish = FuelPaint::ClampFinish(Save->SelectedFinish);
 			}
 			SaveProfile();
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
@@ -569,6 +570,16 @@ void AFuelGameMode::MenuAuxKey(int32 Key)
 			PartsSlot = 0;
 			Page = EFuelPage::Parts;
 			PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
+		}
+		// ── P72：Tab(Key 2) 循环车漆质感（金属/哑光/清漆/珠光/霓虹/缎面），实时刷新展厅并保存 ──
+		else if (Key == 2 && Save)
+		{
+			const int32 FC = FuelPaint::FinishCount();
+			Save->SelectedFinish = FuelPaint::ClampFinish((Save->SelectedFinish + 1) % FC);
+			ConfigureShowroom(true);
+			SaveProfile();
+			PlayUISound(TEXT("SFX_UIMove"), 0.6f);
+			UE_LOG(LogTemp, Display, TEXT("[FR-P72] Garage finish=%d %s"), Save->SelectedFinish, *FuelPaint::FinishName(Save->SelectedFinish));
 		}
 		break;
 	case EFuelPage::Tune:

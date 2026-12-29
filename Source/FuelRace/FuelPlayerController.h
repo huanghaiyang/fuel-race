@@ -111,6 +111,10 @@ private:
 	float PrevAirTime = 0.f;
 	float PrevFwdSpeed = 0.f;
 	float LastCheckpointFlash = 0.f;
+	// ── P72：顶部赛事进度轨 1Hz 缓存——进度比例/检查点序号/上次刷新时刻；进度轨不每帧重算，每秒刷新一次（序号跳变立即刷新）──
+	float HudRaceProgressFrac = 0.f;
+	int32 HudRaceProgressSeq = -1;
+	double HudRaceProgressStamp = -100.0;
 };
 
 UCLASS()

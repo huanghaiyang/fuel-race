@@ -127,6 +127,7 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowSfxVolume: return FFuelLoc::T(TEXT("SFX VOLUME"));
 	case RowReflex: return FFuelLoc::T(TEXT("NVIDIA REFLEX"));
 	case RowNoiseGrain: return FFuelLoc::T(TEXT("SCREEN NOISE GRAIN"));
+	case RowRacingLine: return FFuelLoc::T(TEXT("RACING LINE GUIDE"));
 	case RowReset: return FFuelLoc::T(TEXT("RESET TO DEFAULTS"));
 	default: return FFuelLoc::T(TEXT(""));
 	}
@@ -167,6 +168,7 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowSfxVolume: return FFuelLoc::T(TEXT("GAMEPLAY + UI SOUND EFFECTS LEVEL  //  APPLIES INSTANTLY WHILE YOU DRIVE"));
 	case RowReflex: return FFuelLoc::T(TEXT("NVIDIA REFLEX LOW-LATENCY MODE  //  OFF · ON · ON + BOOST (MAX CLOCK BOOST WHILE QUEUE IS SHORT)"));
 	case RowNoiseGrain: return FFuelLoc::T(TEXT("TONEMAPPER DITHER GRAIN OVER THE WHOLE FRAME  //  r.Tonemapper.GrainQuantization  //  OFF BY DEFAULT FOR A CLEAN IMAGE"));
+	case RowRacingLine: return FFuelLoc::T(TEXT("GROUND RIBBON ALONG THE ROUTE  //  YELLOW GENTLE BENDS · RED SHARP BENDS  //  HUGS THE TERRAIN"));
 	default: return FFuelLoc::T(TEXT("RESTORE HIGH PRESET, 4K TEXTURE CLARITY, 100% SCALE, NATIVE BORDERLESS, VSYNC ON, FULL GI + REFLECTIONS + VSM + TSR"));
 	}
 }
@@ -228,6 +230,7 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 		}
 	}
 	case RowNoiseGrain: return OnOffName(S->NoiseGrain ? 1 : 0);
+	case RowRacingLine: return OnOffName(S->RacingLine ? 1 : 0);
 	case RowReset: return FFuelLoc::T(TEXT("PRESS CONFIRM"));
 	default: return TEXT("");
 	}
@@ -273,6 +276,7 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowSfxVolume: return FMath::Clamp(S->SfxVolume * 0.875f + 0.125f, 0.125f, 1.f);
 	case RowReflex: return (FMath::Clamp(S->ReflexMode, 0, 2) + 1) / 3.f;
 	case RowNoiseGrain: return S->NoiseGrain ? 1.f : 0.25f;
+	case RowRacingLine: return S->RacingLine ? 1.f : 0.25f;
 	default: return -1.f;
 	}
 }
@@ -330,6 +334,7 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 		return FString::Printf(TEXT("UReflexBlueprintLibrary::SetReflexMode(%s)"), S->ReflexMode == 0 ? TEXT("Disabled") : (S->ReflexMode == 1 ? TEXT("Enabled") : TEXT("EnabledPlusBoost")));
 	}
 	case RowNoiseGrain: return FString::Printf(TEXT("r.Tonemapper.GrainQuantization %d   r.FilmGrain %d"), S->NoiseGrain ? 1 : 0, S->NoiseGrain ? 1 : 0);
+	case RowRacingLine: return S->RacingLine ? TEXT("racing line ON") : TEXT("racing line OFF");
 	default: return TEXT("");
 	}
 }

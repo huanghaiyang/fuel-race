@@ -1,0 +1,47 @@
+{
+ "slug": "pickup-truck",
+ "triangles": 33909,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "pickup-truck.glb",
+   "bytes": 1531636
+  },
+  "blend": {
+   "name": "pickup-truck.blend",
+   "bytes": 1336377
+  },
+  "fbx": {
+   "name": "pickup-truck.fbx",
+   "bytes": 2949388
+  },
+  "obj": {
+   "name": "pickup-truck-obj.zip",
+   "bytes": 1376664
+  },
+  "usdz": {
+   "name": "pickup-truck.usdz",
+   "bytes": 2401091
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "2.260 x 5.276 x 1.970",
+  "triangles": 33909,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-09-26",
+  "real_size": "pickup truck (double cab), approx. 5.5 x 2.0 x 1.9 m (L x W x H), wheel diameter 0.80 m",
+  "notes": "front faces -Y; tailgate is a separate object with origin on its lower hinge edge (rotate around local X by about 90 degrees to fold it down flush with the bed floor); 4 wheels are separate objects with origin on the axle (rotate around local X to roll); open bed with wooden floor; opaque tinted windows, no interior; no brand, no text",
+  "set": "Cozy Vehicles Kit"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

@@ -76,6 +76,8 @@ namespace FFuelGraphics
 		RowReflex,
 		// ── P67-3 屏幕噪点开关（r.Tonemapper.GrainQuantization，默认关）──
 		RowNoiseGrain,
+		// ── P72 赛道地面引导线开关（贴地中心线；缓弯黄、急弯红）──
+		RowRacingLine,
 		RowReset,
 		// ── 枚举结束标记（行总数）──
 		RowCount
@@ -137,6 +139,9 @@ namespace FFuelGraphics
 	// 函数：GetVehicleQuality / GetVehicleFxScale —— P27：读取 Apply() 推送后生效的车辆画质档（0 LOW..3 ULTRA 缓存值）与车轮烟尘/碎石特效倍率（HIGH 档 = 1.0，低档递减）──
 	int32 GetVehicleQuality();
 	float GetVehicleFxScale();
+	/** P72: cached racing-line guide toggle (1 = on), pushed by Apply(); read by the Sinai map overlay. */
+	// 函数：GetRacingLineEnabled —— P72：读取 Apply() 推送后生效的地面引导线开关缓存（1=开/0=关），由西奈地图叠加层每帧读取 ──
+	int32 GetRacingLineEnabled();
 
 	// 函数：PresetName / PresetDesc / QualityName / OnOffName / WindowModeName / FrameLimitName / ResolutionName / ResolutionScaleName —— 各类预设、画质等级(LOW..EPIC)、开关、窗口模式、帧率上限、分辨率、缩放百分比的本地化显示名 ──
 	FString PresetName(int32 P);        // LOW / MEDIUM / HIGH / ULTRA / CUSTOM

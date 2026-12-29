@@ -550,7 +550,9 @@ void AFuelPlayerController::DrawEvents(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		DrawLegend(P, LX, PY + 8.f, { { TEXT("W/S"), TEXT("SELECT EVENT") }, { TEXT("A/D"), TEXT("REGION") }, { TEXT("T"), TEXT("EVENT SETUP") }, { TEXT("ENTER"), TEXT("START EVENT") }, { TEXT("ESC"), TEXT("BACK") } }, true);
 	}
-	P.Text(FFuelLoc::T(TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT")), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
+	// ── P72：对手数随赛事车手设置（总车手 - 1）动态显示 ──
+	const int32 Rivals = GM ? GM->GetAICount() : 3;
+	P.Text(FFuelLoc::Tf(TEXT("%d AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT"), Rivals), DX + DW - 28.f, PY + 15.f, 13.f, HC::Dim, 6, 2);
 }
 
 // ----------------------------------------------------------------------------

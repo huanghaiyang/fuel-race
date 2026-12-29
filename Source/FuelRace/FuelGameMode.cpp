@@ -191,6 +191,16 @@ void AFuelGameMode::BeginPlay()
 	Save->SelectedVehicle = FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1);
 	GarageVehicle = Save->SelectedVehicle;
 	GarageColor = FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1);
+	// ── P72：旧档兼容：质感下标与车手数量夹到合法范围（缺字段时取默认值 0 金属 / 4 车手）──
+	Save->SelectedFinish = FuelPaint::ClampFinish(Save->SelectedFinish);
+	Save->DriversTotal = FMath::Clamp(Save->DriversTotal, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+	// ── P72 QA: -StartDrivers=N（2..16）/ -StartFinish=0..5 仅自动巡游生效，用于验证 16 车同场与车漆质感，不影响交互存档 ──
+	if (bAutoDemo)
+	{
+		int32 QADrivers = 0, QAFinish = -1;
+		if (FParse::Value(Cmd, TEXT("StartDrivers="), QADrivers)) Save->DriversTotal = FMath::Clamp(QADrivers, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+		if (FParse::Value(Cmd, TEXT("StartFinish="), QAFinish)) Save->SelectedFinish = FuelPaint::ClampFinish(QAFinish);
+	}
 	// P16: make sure the persisted tuning sliders / part options exist and are in range.
 	FuelTune::NormalizeTuningArrays(Save->VehicleTune, Save->VehicleParts, FFuelVehicles::Count());
 
@@ -294,7 +304,7 @@ void AFuelGameMode::SpawnShowcaseActors()
 	Player = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(ShowPos.X, ShowPos.Y, 20000.f), FRotator::ZeroRotator, Sp);
 	if (Player)
 	{
-		Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent);
+		Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
 		Player->PlaceAtWorld(ShowPos, Forward, true);
 		Player->SetShowroomMode(true, false);
 		Player->SetControlsEnabled(false);
@@ -678,27 +688,108 @@ void AFuelGameMode::FinishLoading()
 	}
 }
 
-// 函数：SpawnAIVehicles —— 生成 3 台 AI 车辆：按 GDriverVehicles/GDriverNames/GDriverSkill 配置，设为 AI 控制、隐藏、冻结、禁用 Tick，
+// 函数：GetDriversTotal / GetAICount —— P72：赛事总车手数（玩家 + AI，夹 2..16；无存档回退默认 4）；AI 车数 = 总车手 - 1 ──
+int32 AFuelGameMode::GetDriversTotal() const
+{
+	if (!Save) return FuelConst::DefaultDrivers;
+	return FMath::Clamp(Save->DriversTotal, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+}
+
+int32 AFuelGameMode::GetAICount() const
+{
+	return FMath::Max(0, GetDriversTotal() - 1);
+}
+
+// 函数：BuildAIDriverPlan —— P72：按 AI 车数生成去重分配计划。(车型, 车漆, 质感) 组合互不相同；同时排除玩家当前组合。
+//   组合池 = 车型数 × 每车颜色数 × 质感数（3 车 × 8 色 × 6 质感 = 144，远超 15 名 AI）；耗尽时按编制表兜底循环 ──
+void AFuelGameMode::BuildAIDriverPlan()
+{
+	AIDriverPlan.Reset();
+	const int32 AI = GetAICount();
+	const int32 VCount = FFuelVehicles::Count();
+	if (AI <= 0 || VCount <= 0) return;
+
+	TSet<int32> Used;
+	// 玩家组合不参与 AI 分配（车型×100000 + 颜色×1000 + 质感）──
+	const int32 PlayerFinish = Save ? FuelPaint::ClampFinish(Save->SelectedFinish) : 0;
+	Used.Add(GarageVehicle * 100000 + GarageColor * 1000 + PlayerFinish);
+
+	for (int32 i = 0; i < AI; ++i)
+	{
+		FAIDriverPlan Entry;
+		bool bFound = false;
+		for (int32 v = 0; v < VCount && !bFound; ++v)
+		{
+			const FVehicleSpec& Spec = FFuelVehicles::Get(v);
+			for (int32 c = 0; c < Spec.Colors.Num() && !bFound; ++c)
+			{
+				for (int32 f = 0; f < FuelPaint::FinishCount() && !bFound; ++f)
+				{
+					const int32 Key = v * 100000 + c * 1000 + f;
+					if (Used.Contains(Key)) continue;
+					Entry.Vehicle = v;
+					Entry.Color = c;
+					Entry.Finish = f;
+					bFound = true;
+				}
+			}
+		}
+		if (!bFound)
+		{
+			// 组合耗尽兜底：按编制表车型循环，颜色/质感循环取模 ──
+			Entry.Vehicle = GDriverVehicles[i % GDriverRosterCount];
+			Entry.Color = i % FFuelVehicles::Get(Entry.Vehicle).Colors.Num();
+			Entry.Finish = i % FuelPaint::FinishCount();
+		}
+		const int32 RosterIdx = i % GDriverRosterCount;
+		Entry.Name = GDriverNames[RosterIdx];
+		Entry.Skill = GDriverSkill[RosterIdx];
+		Used.Add(Entry.Vehicle * 100000 + Entry.Color * 1000 + Entry.Finish);
+		AIDriverPlan.Add(Entry);
+	}
+}
+
+// 函数：GetGridSlotTransform —— P72：参数化多排发车格。3 列（左右 ±2.35m、中列 0），每排后移 7.2m、首排后 1.2m；
+//   槽位 0 = 玩家首发位，AI 按槽位 1..N-1 依次落位；EventIdx 决定起终点参考线 ──
+FTransform AFuelGameMode::GetGridSlotTransform(int32 Slot, int32 EventIdx) const
+{
+	const FVector CP0 = FFuelTracks::ControlPosCm(EventIdx, 0);
+	const FVector D0 = FFuelTracks::ControlDir(EventIdx, 0);
+	const FVector R0(-D0.Y, D0.X, 0.f);
+	constexpr int32 Cols = 3;
+	const int32 Row = FMath::Max(0, Slot) / Cols;
+	const int32 Col = FMath::Max(0, Slot) % Cols;
+	const float Lateral = (Col - (Cols - 1) / 2) * 235.f;
+	const FVector Pos = CP0 - D0 * (120.f + Row * 720.f) + R0 * Lateral;
+	return FTransform(D0.Rotation(), Pos, FVector(1.f));
+}
+
+// 函数：SpawnAIVehicles —— P72：按总车手数生成 AI 车辆（去重计划见 BuildAIDriverPlan）。设为 AI 控制、隐藏、冻结、禁用 Tick，
 //   并排放在展厅位置附近（不显示），待开赛时再由比赛逻辑激活 ──
 void AFuelGameMode::SpawnAIVehicles()
 {
 	if (!GetWorld()) return;
+	BuildAIDriverPlan();
 	FActorSpawnParameters Sp;
 	Sp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	for (int32 i = 0; i < 3; ++i)
+	const FVector ShowPos = GetShowcasePos();
+	const FVector Forward = GetShowcaseForward();
+	for (int32 i = 0; i < AIDriverPlan.Num(); ++i)
 	{
+		const FAIDriverPlan& Entry = AIDriverPlan[i];
 		AFuelVehicle* V = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(0.f, 0.f, 20000.f), FRotator::ZeroRotator, Sp);
 		if (!V) continue;
 		V->SetAIControlled(true);
-		V->ConfigureVehicle(GDriverVehicles[i], i % 3, true, GDriverNames[i], GDriverSkill[i], SelectedEvent);
+		V->ConfigureVehicle(Entry.Vehicle, Entry.Color, true, Entry.Name, Entry.Skill, SelectedEvent, Entry.Finish);
 		V->SetShowroomMode(false);
 		V->SetControlsEnabled(false);
 		V->SetFrozen(true);
 		V->SetActorHiddenInGame(true);
 		V->SetActorTickEnabled(false);
-		V->PlaceAtWorld(GetShowcasePos() + FVector(i * 900.f, -1500.f, 0.f), GetShowcaseForward(), false);
+		V->PlaceAtWorld(ShowPos + FVector(i * 900.f, -1500.f, 0.f), Forward, false);
 		AIVehicles.Add(V);
 	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-P72] AI vehicles spawned=%d (total drivers=%d)"), AIVehicles.Num(), GetDriversTotal());
 }
 
 // 函数：GetShowcasePos / GetShowcaseForward —— 展厅展位：由赛事 0 的起点位置沿其右方向偏移 27m、前向 1.5m 得到，朝向为起点方向 ──
@@ -733,7 +824,7 @@ void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 	Player->SetAutoPilot(false);
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
-	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent);
+	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
 	// P16: live-preview the saved tuning sliders + part pack (aero kit hides the roof kit / wing mesh).
 	ApplyGarageSetupToShowroom();
 	Player->PlaceAtWorld(GetShowcasePos(), GetShowcaseForward(), true);
@@ -842,6 +933,8 @@ void AFuelGameMode::DestroyRaceScene()
 		AI->Destroy();
 	}
 	AIVehicles.Reset();
+	// P72：AI 分配计划随场景一并清空；再次进入赛事时 SpawnAIVehicles 重建 ──
+	AIDriverPlan.Reset();
 
 	// 4) QA 专用独立 Actor：沙盒引擎 / 全景相机 / 抛射特写相机 ──
 	if (SandboxActor) { SandboxActor->Destroy(); SandboxActor = nullptr; }

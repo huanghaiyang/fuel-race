@@ -186,7 +186,7 @@ public:
 	// ── P16：当前选中的调校滑杆 / 零件槽 / 赛前环境设置行（0 时段、1 天气、2 云量、3 风力、4 龙卷风、5 时间流速、6 重置、7 开始）──
 	int32 TuneSlider = 0;            // selected tuning slider (FuelTune::ESlider)
 	int32 PartsSlot = 0;             // selected part slot (FuelParts::ESlot)
-	int32 EnvRow = 0;                // selected row on the Event Setup screen (0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 RESET, 6 START)
+	int32 EnvRow = 0;                // selected row on the Event Setup screen (0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 DRIVERS, 7 RESET, 8 START)
 	/** Decoded physical tuning of Vehicle from the saved sliders (+ equipped aero pack). */
 	// 函数组：调校接口 —— GetTuningFor 由存档滑杆(+已装备空气动力套件)解码出该车物理调校；ApplyGarageSetupToShowroom 把调校/套件/升级
 	//   实时推到展厅车辆；AdjustTuneSlider 调节选中滑杆 ±Delta；ApplyTunePreset 应用/循环预设；ResetGarageTuning 恢复原厂(全部 0.5)──
@@ -208,13 +208,13 @@ public:
 	void ConfirmPartSlot(int32 Slot);
 	/** P16: pre-event environment override (reads the saved Event Setup values). */
 	// 函数组：赛前环境设置 —— BuildEventEnv 读取存档得到最终生效环境（自定义覆盖或赛事签名）；GetEventDefaultHour 返回赛事签名发车小时
-	//   （西奈拉力 08:24 清晨，其余为日出/正午/黄金时刻）；EnvRowCount=8 行；AdjustEnvRow 左右调节（首次编辑切换到自定义覆盖）；
-	//   ConfirmEnvRow 确认（0..5 循环取值、6 重置回签名、7 开始比赛）；ApplyEventEnvPreview 把设置推送到世界做实时预览/倒计时前生效 ──
+	//   （西奈拉力 08:24 清晨，其余为日出/正午/黄金时刻）；EnvRowCount=9 行；AdjustEnvRow 左右调节（首次编辑切换到自定义覆盖）；
+	//   ConfirmEnvRow 确认（0..6 循环取值、7 重置回签名、8 开始比赛）；ApplyEventEnvPreview 把设置推送到世界做实时预览/倒计时前生效 ──
 	FFuelEventEnv BuildEventEnv() const;
 	/** Event's signature start hour (08:24 morning for the Sinai rally, sunrise / noon / golden hour for the others). */
 	float GetEventDefaultHour(int32 EventIdx) const;
-	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 RESET, 7 START. */
-	static int32 EnvRowCount() { return 8; }
+	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 DRIVERS, 7 RESET, 8 START. */
+	static int32 EnvRowCount() { return 9; }
 	/** Left/right on a row (Dir = -1 / +1). First edit switches the setup to the custom override. */
 	void AdjustEnvRow(int32 Row, int32 Dir);
 	/** Confirm on a row: cycle the value (rows 0..5), reset to the event signature (row 6) or start the event (row 7). */
@@ -242,6 +242,16 @@ public:
 	UPROPERTY() TObjectPtr<AFuelWorld> World;
 	UPROPERTY() TObjectPtr<AFuelVehicle> Player;
 	UPROPERTY() TArray<TObjectPtr<AFuelVehicle>> AIVehicles;
+	// ── P72：AI 车手分配计划（车型/车漆/质感/名字/技能），SpawnAIVehicles 构建、StartEvent 复用；退出场景时随车辆一并清空 ──
+	struct FAIDriverPlan
+	{
+		int32 Vehicle = 0;
+		int32 Color = 0;
+		int32 Finish = 0;
+		FString Name;
+		float Skill = 1.f;
+	};
+	TArray<FAIDriverPlan> AIDriverPlan;
 	UPROPERTY() TObjectPtr<UFuelSaveGame> Save;
 	UPROPERTY() TMap<FString, TObjectPtr<USoundBase>> SoundCache;
 
@@ -273,6 +283,9 @@ public:
 	int32 GetCheckpointTotal() const;
 	void BuildStandings(TArray<AFuelVehicle*>& Out) const;
 	int32 GetPlayerPlace() const;
+	// ── P72：赛事总车手数（玩家 + AI，夹 2..16）；AI 车数 = 总车手 - 1 ──
+	int32 GetDriversTotal() const;
+	int32 GetAICount() const;
 	bool GetNearestCacheInfo(FVector& OutPos, float& OutDistM) const;
 	FString GetRootLabel(int32 Index) const;
 	FString GetPauseLabel(int32 Index) const;
@@ -388,6 +401,10 @@ private:
 	void OpenOptions(bool bFromPause);
 	void ApplyGraphicsFromOptions(bool bDisplayRow);
 	void SpawnAIVehicles();
+	// ── P72：按总车手数生成去重的 AI 分配计划（车型/车漆/质感组合互不相同），存入 AIDriverPlan ──
+	void BuildAIDriverPlan();
+	// ── P72：按发车格序号（0=首发位）计算参数化网格位姿（多排发车格，最多 16 车）──
+	FTransform GetGridSlotTransform(int32 Slot, int32 EventIdx) const;
 	void ConfigureShowroom(bool bGarageOrbit);
 	void UpdateRace(float Dt);
 	void UpdateFreeRide(float Dt);

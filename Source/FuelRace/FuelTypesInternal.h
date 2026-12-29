@@ -627,8 +627,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Dune.RestLength = 0.43f; Dune.WheelRadius = 0.46f; Dune.FrontAxle = 1.55f; Dune.RearAxle = -1.50f; Dune.TrackHalf = 0.92f;
 		Dune.BoostCapacity = 100.f; Dune.RollInertia = 1900.f; Dune.PitchInertia = 3200.f; Dune.YawInertia = 2400.f;
 		Dune.StatAccel = TEXT("8.8"); Dune.StatSpeed = TEXT("300"); Dune.StatGrip = TEXT("8.6"); Dune.StatHandling = TEXT("8.4");
-		Dune.Colors = { FLinearColor(1.0f, 0.19f, 0.018f), FLinearColor(0.015f, 0.48f, 0.72f), FLinearColor(0.42f, 0.86f, 0.045f), FLinearColor(0.76f, 0.79f, 0.84f) };
-		Dune.ColorNames = { TEXT("SOLAR ORANGE"), TEXT("ION CYAN"), TEXT("ACID LIME"), TEXT("GHOST WHITE") };
+		// ── P72 色板扩充：前 4 色对应烘焙图集 BC_0..3；后 4 色为自定义车漆（参数化材质兜底，不依赖烘焙图集）──
+		Dune.Colors = { FLinearColor(1.0f, 0.19f, 0.018f), FLinearColor(0.015f, 0.48f, 0.72f), FLinearColor(0.42f, 0.86f, 0.045f), FLinearColor(0.76f, 0.79f, 0.84f),
+			FLinearColor(0.10f, 0.24f, 0.62f), FLinearColor(0.55f, 0.16f, 0.55f), FLinearColor(0.82f, 0.55f, 0.10f), FLinearColor(0.16f, 0.30f, 0.20f) };
+		Dune.ColorNames = { TEXT("SOLAR ORANGE"), TEXT("ION CYAN"), TEXT("ACID LIME"), TEXT("GHOST WHITE"),
+			TEXT("RALLY NAVY"), TEXT("PLUM VIOLET"), TEXT("DESERT GOLD"), TEXT("OLIVE BRONZE") };
 		V.Add(Dune);
 
 		// ── 车辆 1：RIDGE BREAKER（拉力 4x4：最重最稳、抓地最高、极速 303km/h）──
@@ -643,8 +646,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Ridge.RestLength = 0.47f; Ridge.WheelRadius = 0.50f; Ridge.FrontAxle = 1.62f; Ridge.RearAxle = -1.58f; Ridge.TrackHalf = 0.98f;
 		Ridge.BoostCapacity = 110.f; Ridge.RollInertia = 2500.f; Ridge.PitchInertia = 3900.f; Ridge.YawInertia = 2900.f;
 		Ridge.StatAccel = TEXT("7.9"); Ridge.StatSpeed = TEXT("303"); Ridge.StatGrip = TEXT("9.3"); Ridge.StatHandling = TEXT("7.7");
-		Ridge.Colors = { FLinearColor(0.55f, 0.025f, 0.018f), FLinearColor(0.02f, 0.13f, 0.62f), FLinearColor(0.045f, 0.05f, 0.06f), FLinearColor(0.62f, 0.37f, 0.14f) };
-		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM YELLOW") };
+		// ── P72 色板扩充：前 4 色对应烘焙图集 BC_0..3；后 4 色为自定义车漆（参数化材质兜底）──
+		Ridge.Colors = { FLinearColor(0.55f, 0.025f, 0.018f), FLinearColor(0.02f, 0.13f, 0.62f), FLinearColor(0.045f, 0.05f, 0.06f), FLinearColor(0.62f, 0.37f, 0.14f),
+			FLinearColor(0.12f, 0.38f, 0.34f), FLinearColor(0.72f, 0.72f, 0.70f), FLinearColor(0.36f, 0.18f, 0.08f), FLinearColor(0.30f, 0.30f, 0.36f) };
+		Ridge.ColorNames = { TEXT("HEMATITE RED"), TEXT("COBALT STRIKE"), TEXT("OBSIDIAN"), TEXT("SANDSTORM YELLOW"),
+			TEXT("FOREST TEAL"), TEXT("STONE SILVER"), TEXT("RUST BROWN"), TEXT("SLATE GRAPHITE") };
 		V.Add(Ridge);
 
 		// ── 车辆 2：SAND VIPER（轻量沙丘越野车：最轻、操控最灵活、氮气容量最小但加速最强）──
@@ -659,8 +665,11 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Viper.RestLength = 0.40f; Viper.WheelRadius = 0.44f; Viper.FrontAxle = 1.35f; Viper.RearAxle = -1.30f; Viper.TrackHalf = 0.86f;
 		Viper.BoostCapacity = 88.f; Viper.RollInertia = 1300.f; Viper.PitchInertia = 2100.f; Viper.YawInertia = 1600.f;
 		Viper.StatAccel = TEXT("9.6"); Viper.StatSpeed = TEXT("297"); Viper.StatGrip = TEXT("8.2"); Viper.StatHandling = TEXT("9.5");
-		Viper.Colors = { FLinearColor(0.95f, 0.62f, 0.015f), FLinearColor(0.66f, 0.035f, 0.36f), FLinearColor(0.025f, 0.46f, 0.34f), FLinearColor(0.72f, 0.75f, 0.80f) };
-		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT WHITE") };
+		// ── P72 色板扩充：前 4 色对应烘焙图集 BC_0..3；后 4 色为自定义车漆（参数化材质兜底）──
+		Viper.Colors = { FLinearColor(0.95f, 0.62f, 0.015f), FLinearColor(0.66f, 0.035f, 0.36f), FLinearColor(0.025f, 0.46f, 0.34f), FLinearColor(0.72f, 0.75f, 0.80f),
+			FLinearColor(0.16f, 0.16f, 0.20f), FLinearColor(0.48f, 0.10f, 0.10f), FLinearColor(0.20f, 0.42f, 0.62f), FLinearColor(0.50f, 0.42f, 0.18f) };
+		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT WHITE"),
+			TEXT("MIDNIGHT BLUE"), TEXT("RACING CRIMSON"), TEXT("GLACIER CYAN"), TEXT("BRONZE SAND") };
 		V.Add(Viper);
 
 		return V;

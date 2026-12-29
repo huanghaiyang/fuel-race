@@ -1,0 +1,47 @@
+{
+ "slug": "dune-buggy",
+ "triangles": 13945,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "dune-buggy.glb",
+   "bytes": 1126404
+  },
+  "blend": {
+   "name": "dune-buggy.blend",
+   "bytes": 986440
+  },
+  "fbx": {
+   "name": "dune-buggy.fbx",
+   "bytes": 2045372
+  },
+  "obj": {
+   "name": "dune-buggy-obj.zip",
+   "bytes": 1175700
+  },
+  "usdz": {
+   "name": "dune-buggy.usdz",
+   "bytes": 1835144
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "2.020 x 3.276 x 1.510",
+  "triangles": 13945,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-10-19",
+  "real_size": "dune buggy (beach buggy), approx. 3.3 x 1.9 x 1.5 m (L x W x H incl. roll bar), wheel diameter 0.60 m front, 0.72 m rear",
+  "notes": "front faces -Y; 4 wheels are separate objects with origin on the hub (rotate around local X to roll); steering wheel (dune-buggy_steering_wheel) is a separate object with origin at its hub, it turns around the steering column axis; open tube frame, exposed rear engine; no brand, no text",
+  "set": "Cozy Cars Kit"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

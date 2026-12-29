@@ -1,0 +1,47 @@
+{
+ "slug": "monster-truck",
+ "triangles": 19973,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "monster-truck.glb",
+   "bytes": 1277496
+  },
+  "blend": {
+   "name": "monster-truck.blend",
+   "bytes": 1063640
+  },
+  "fbx": {
+   "name": "monster-truck.fbx",
+   "bytes": 2328332
+  },
+  "obj": {
+   "name": "monster-truck-obj.zip",
+   "bytes": 1208711
+  },
+  "usdz": {
+   "name": "monster-truck.usdz",
+   "bytes": 1897029
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "2.920 x 4.580 x 2.635",
+  "triangles": 19973,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-10-19",
+  "real_size": "monster truck, approx. 4.5 x 2.9 x 2.6 m (L x W x H incl. light bar), tire diameter 1.6 m",
+  "notes": "front faces -Y; 4 giant wheels are separate objects with origin on the hub (rotate around local X to roll); visible suspension with coil springs, shocks and solid axles; hollow cabin with transparent windows; no brand, no text, no flames",
+  "set": "Cozy Cars Kit"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

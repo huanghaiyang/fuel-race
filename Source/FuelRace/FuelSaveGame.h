@@ -21,6 +21,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
+#include "FuelTypes.h"
 #include "FuelSaveGame.generated.h"
 
 UCLASS()
@@ -32,6 +33,9 @@ public:
 	// ── 【生涯进度】所选车辆索引（0..2）、涂装颜色索引、当前积分 ──
 	UPROPERTY() int32 SelectedVehicle = 0;
 	UPROPERTY() int32 SelectedColor = 0;
+	// ── P72：所选车漆质感下标（FuelPaint::FinishCount，0=原厂金属基线）；赛事总车手数（2..16，1 玩家 + N-1 AI）──
+	UPROPERTY() int32 SelectedFinish = 0;
+	UPROPERTY() int32 DriversTotal = FuelConst::DefaultDrivers;
 	// ── 积分、各赛事最佳用时（秒）、奖牌（0/1/2 = 无/铜/银/金）、收集物位掩码、自由探索累计里程（米） ──
 	UPROPERTY() int32 Credits = 0;
 	UPROPERTY() TArray<float> BestTimes;
@@ -85,6 +89,8 @@ public:
 	int32 bReflexAvailable = 0;
 	// ── P67-3 屏幕噪点（Tonemapper 抖动颗粒 r.Tonemapper.GrainQuantization）：0 = 关（默认，画面干净） / 1 = 开 ──
 	UPROPERTY() int32 NoiseGrain = 0;
+	// ── P72 赛道地面引导线（racing line）开关：0 = 关 / 1 = 开（默认开；缓弯黄、急弯红，贴地铺在路线中心线）──
+	UPROPERTY() int32 RacingLine = 1;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
 	// ── 画面配置版本号：< 4 表示该档位早于高级渲染项（GI/反射/VSM/AA）出现，读档时需按预设迁移 ──
 	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)

@@ -82,6 +82,18 @@ namespace
 		static const float D[FuelConst::SinaiStageCount] = { 7.0f, 11.0f, 4.0f, 4.5f, 6.5f, 2.5f, 4.0f, 10.0f, 5.0f, 1.5f };
 		return D[FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)];
 	}
+
+	// P72-B 冷暖收敛（与车轮沙尘 / RutDeform 同一规则）：路线印痕顶点色蓝通道不超过红通道、绿通道不超过红通道×1.06，
+	// 盐碱近白壳等 B≥G≥R 的地表不会把车辙染成微蓝白；暖沙/砾石/红岩的地面反照率色相保留。
+	constexpr float kRutGreenCap = 1.06f;
+	inline FLinearColor RutNeutralWarm(const FLinearColor& In)
+	{
+		FLinearColor Out = In;
+		Out.B = FMath::Min(Out.B, Out.R);
+		Out.G = FMath::Min(Out.G, Out.R * kRutGreenCap);
+		Out.A = 1.f;
+		return Out;
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -251,7 +263,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					default: Shade = 0.80f; EdgeFade = 0.55f; break;  // 最外缘
 					}
 					Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
-					const FLinearColor C = FFuelTerrain::ColorAt(QX, QY);
+					const FLinearColor C = RutNeutralWarm(FFuelTerrain::ColorAt(QX, QY));
 					Colors.Add(FLinearColor(C.R * Shade, C.G * Shade, C.B * Shade, Wa * EdgeFade));
 					Tangents.Add(FProcMeshTangent(Dir.X, Dir.Y, Dir.Z));
 				}
@@ -353,7 +365,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						default: Shade = 0.80f; EdgeFade = 0.55f; break;
 						}
 						Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
-						const FLinearColor C = FFuelTerrain::ColorAt(QX, QY);
+						const FLinearColor C = RutNeutralWarm(FFuelTerrain::ColorAt(QX, QY));
 						Colors.Add(FLinearColor(C.R * Shade, C.G * Shade, C.B * Shade, Wa * EdgeFade));
 						Tangents.Add(FProcMeshTangent(XD.X, XD.Y, 0.f));
 					}

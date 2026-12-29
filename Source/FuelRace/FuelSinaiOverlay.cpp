@@ -51,6 +51,15 @@
 #include "EngineUtils.h"
 #include "Async/ParallelFor.h"
 #include "FuelSinaiInternal.h"
+#include "FuelGraphics.h"
+
+// P72: racing-line guide ribbon section index on OverlayMesh (-1 until BuildOverlays builds it).
+// ── P72：地面引导线在 OverlayMesh 上的分段下标（BuildOverlays 建好前为 -1）──
+namespace
+{
+	int32 GLineSection = -1;
+	bool GLineLastVisible = false;
+}
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelSinaiMap::BuildOverlays
@@ -317,6 +326,78 @@ void AFuelSinaiMap::BuildOverlays()
 		AddSidewalk(9, 4.f, L10 - 4.f, HW10 + 2.6f, 4.2f, 5.0f);
 		// P3: SS1 is a desert stage now - its paved kerb walk is removed (paving stays on the SS10 city boulevard only).
 	}
+	// ── P72：地面引导线（racing line）—— 沿当前赛事路线中心线铺一条贴地窄带；顶点色按弯道强度：直道浅灰、缓弯金、急弯红 ──
+	//    复用 OverlayMesh 最后一个 MeshSection，材质复用 M_DevGrid（顶点色半透明）；不投影、不碰撞；显隐由 UpdateDevGridLabels 每帧同步。
+	{
+		const int32 LineEv = FFuelTracks::IsSinaiEvent(FFuelTracks::GetActiveEvent()) ? FFuelTracks::GetActiveEvent() : 0;
+		FFuelSinaiRouteSampler LineRS; LineRS.Init(LineEv);
+		TArray<FVector> LV; TArray<FVector> LN; TArray<int32> LT; TArray<FVector2D> LUV;
+		TArray<FLinearColor> LCol; TArray<FProcMeshTangent> LTang;
+		const float HalfWidthCm = 70.f;            // 带宽 1.4 m
+		const float RowStepM = 8.f;
+		const FLinearColor Neutral(0.86f, 0.89f, 0.90f, 0.50f);
+		const FLinearColor Gentle(1.00f, 0.78f, 0.28f, 0.90f);
+		const FLinearColor Orange(1.00f, 0.50f, 0.10f, 0.90f);
+		const FLinearColor Sharp(1.00f, 0.17f, 0.09f, 0.90f);
+		for (int32 Stage = 0; Stage < LineRS.NumStages; ++Stage)
+		{
+			const float StageLen = FMath::Max(1.f, LineRS.StageLen(Stage));
+			const int32 Count = FMath::Clamp(FMath::CeilToInt(StageLen / RowStepM) + 1, 2, 4000);
+			const int32 RowBase = LV.Num() / 2;
+			for (int32 I = 0; I < Count; ++I)
+			{
+				const float AtM = StageLen * static_cast<float>(I) / static_cast<float>(Count - 1);
+				FVector D;
+				const FVector P = LineRS.PosAt(Stage, AtM, &D, 0.f);
+				D = FVector(D.X, D.Y, 0.f).GetSafeNormal();
+				const FVector R(-D.Y, D.X, 0.f);
+				// ── 弯道强度：前后各 75m 切向夹角；t=0 直道 … t=1 急弯 ──
+				FVector D0, D1;
+				LineRS.PosAt(Stage, FMath::Max(0.f, AtM - 75.f), &D0, 0.f);
+				LineRS.PosAt(Stage, FMath::Min(StageLen, AtM + 75.f), &D1, 0.f);
+				D0 = FVector(D0.X, D0.Y, 0.f).GetSafeNormal();
+				D1 = FVector(D1.X, D1.Y, 0.f).GetSafeNormal();
+				const float Angle = FMath::Acos(FMath::Clamp(D0.Dot(D1), -1.f, 1.f));
+				const float t = FMath::Clamp(Angle / 1.05f, 0.f, 1.f);
+				FLinearColor Col = Neutral;
+				if (t > 0.08f)
+				{
+					if (t < 0.5f) Col = FLinearColor::LerpUsingHSV(Gentle, Orange, t * 2.f);
+					else Col = FLinearColor::LerpUsingHSV(Orange, Sharp, (t - 0.5f) * 2.f);
+				}
+				// ── 起终点各 30m 羽化，避免线端硬切 ──
+				const float EdgeFade = FMath::SmoothStep(0.f, 30.f, FMath::Min(AtM, StageLen - AtM));
+				Col.A *= EdgeFade;
+				for (int32 Side = -1; Side <= 1; Side += 2)
+				{
+					const FVector Q = P + R * (Side * HalfWidthCm);
+					const float Z = SinaiSheetZCm(Q.X, Q.Y, D, R, 60.f, HalfWidthCm) + 4.0f;
+					LV.Add(FVector(Q.X, Q.Y, Z));
+					LN.Add(FVector::UpVector);
+					LUV.Add(FVector2D(0.f, Side < 0 ? 0.f : 1.f));
+					LCol.Add(Col);
+					LTang.Add(FProcMeshTangent(D.X, D.Y, D.Z));
+				}
+			}
+			for (int32 I = 0; I < Count - 1; ++I)
+			{
+				const int32 A = RowBase + I * 2, B = A + 1, C = A + 2, Dd = C + 1;
+				LT.Add(A); LT.Add(B); LT.Add(C);
+				LT.Add(B); LT.Add(Dd); LT.Add(C);
+			}
+		}
+		if (LV.Num() >= 4)
+		{
+			OverlayMesh->CreateMeshSection_LinearColor(Section, LV, LT, LN, LUV, LCol, LTang, false, false);
+			if (UMaterialInterface* LineMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_DevGrid.M_DevGrid"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+				OverlayMesh->SetMaterial(Section, LineMat);
+			GLineSection = Section;
+			GLineLastVisible = (FFuelGraphics::GetRacingLineEnabled() != 0);
+			OverlayMesh->SetMeshSectionVisible(GLineSection, GLineLastVisible);
+			++Section;
+			UE_LOG(LogTemp, Display, TEXT("[FR-P72] racing line built: event=%d verts=%d tris=%d"), LineEv, LV.Num(), LT.Num());
+		}
+	}
 	// ── 打印重建结果：Section 数与是否使用了独立的羽化混合母材质 ──
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Overlays rebuilt P1: %d sections, feathered blend master=%d"), Section, (GroundBlendMaster && GroundBlendMaster != GroundMaster) ? 1 : 0);
 }
@@ -492,6 +573,17 @@ void AFuelSinaiMap::BuildDevGrid()
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::UpdateDevGridLabels()
 {
+	// ── P72：地面引导线显隐同步（全构建，不依赖开发网格标签）：选项开关关闭、或路线视图整体隐藏（菜单/自由驾驶）时整条线隐藏 ──
+	if (GLineSection >= 0 && OverlayMesh)
+	{
+		const bool bRouteVisible = (!RutsMesh || RutsMesh->IsVisible());
+		const bool bWant = FFuelGraphics::GetRacingLineEnabled() != 0 && bRouteVisible;
+		if (bWant != GLineLastVisible)
+		{
+			GLineLastVisible = bWant;
+			OverlayMesh->SetMeshSectionVisible(GLineSection, bWant);
+		}
+	}
 #if !UE_BUILD_SHIPPING
 	const int32 Num = DevGridLabels.Num();
 	if (Num == 0 || DevGridLabelOn.Num() != Num) return;

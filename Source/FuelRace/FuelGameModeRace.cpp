@@ -147,17 +147,11 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	World->SetCachesVisible(false);
 	World->ResetKnockables();
 
-	// Grid slots: AI1=0, AI2=1, PLAYER=2, AI3=3
-	const FVector CP0 = FFuelTracks::ControlPosCm(SelectedEvent, 0);
+	// ── P72：发车格由 GameMode 参数化排布（3 列多排，槽位 0=玩家，AI 按 1..N-1）；D0 供 PlaceOnGround 朝向使用 ──
 	const FVector D0 = FFuelTracks::ControlDir(SelectedEvent, 0);
-	const FVector R0(-D0.Y, D0.X, 0.f);
-	// 函数（lambda）：GridPos —— 由赛事起点位置/方向算发车格：两列（左右 ±2.35m）两排（每排后移 7.2m，首排后 1.2m）；槽位 AI1=0、AI2=1、玩家=2、AI3=3 ──
 	auto GridPos = [&](int32 Slot) -> FVector
 	{
-		const int32 Row = Slot / 2;
-		const int32 Col = Slot % 2;
-		const float Lateral = (Col == 0) ? -235.f : 235.f;
-		return CP0 - D0 * (120.f + Row * 720.f) + R0 * Lateral;
+		return GetGridSlotTransform(Slot, SelectedEvent).GetLocation();
 	};
 
 	// Player
@@ -169,7 +163,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetAutoPilot(bAutoDemo);
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
-	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent);
+	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
 	if (Save)
 	{
 		FFuelGraphics::EnsureValid(Save);
@@ -196,21 +190,21 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetControlsEnabled(false);
 
 	// AI opponents
-	// ── AI 对手：按难度倍率缩放技巧值，逐车配置、放到各自发车格（0/1/3）、重置比赛状态并设首目标控制点，全部锁定控制 ──
+	// ── P72：按去重分配计划（BuildAIDriverPlan）逐车配置；槽位 i+1（玩家占槽位 0）；技巧值按难度倍率缩放；重置比赛状态并设首目标控制点，全部锁定控制 ──
 	const float DiffSkill = GetDifficultyScale();
-	const int32 AISlots[3] = { 0, 1, 3 };
-	for (int32 i = 0; i < AIVehicles.Num() && i < 3; ++i)
+	for (int32 i = 0; i < AIVehicles.Num() && i < AIDriverPlan.Num(); ++i)
 	{
 		AFuelVehicle* AI = AIVehicles[i];
 		if (!AI) continue;
+		const FAIDriverPlan& Plan = AIDriverPlan[i];
 		AI->SetActorHiddenInGame(false);
 		AI->SetActorTickEnabled(true);
 		AI->SetShowroomMode(false);
 		AI->SetAutoPilot(false);
 		AI->SetAIControlled(true);
 		AI->SetFrozen(false);
-		AI->ConfigureVehicle(GDriverVehicles[i], (i + SelectedEvent) % 3, true, GDriverNames[i], GDriverSkill[i] * DiffSkill, SelectedEvent);
-		const FVector AStart = GridPos(AISlots[i]);
+		AI->ConfigureVehicle(Plan.Vehicle, Plan.Color, true, Plan.Name, Plan.Skill * DiffSkill, SelectedEvent, Plan.Finish);
+		const FVector AStart = GridPos(i + 1);
 		AI->PlaceOnGround(AStart.X, AStart.Y, D0, true);
 		AI->RaceLap = 0; AI->RaceSeq = 0; AI->bRaceFinished = false; AI->FinishTime = -1.f;
 		AI->RaceProgress = 0.f; AI->CheckpointCount = 0; AI->Resets = 0;
@@ -274,7 +268,7 @@ void AFuelGameMode::StartFreeRide()
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
 	Player->SetShowroomMode(false);
-	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, 0);
+	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, 0, Save ? Save->SelectedFinish : 0);
 	if (Save)
 	{
 		FFuelGraphics::EnsureValid(Save);

@@ -496,6 +496,38 @@ namespace FFuelVehicles
 	}
 }
 
+namespace FuelPaint
+{
+	// ── P72 质感表：0 原厂金属（P65 基线，参数与既有 PBR 调用完全一致）/ 1 哑光 / 2 清漆 / 3 珠光 / 4 霓虹 / 5 缎面 ──
+	// 说明：珠光无独立清漆层材质，用中等金属度 + 微自发光近似；霓虹在参数化兜底路径给出强自发光，PBR 路径保持低金属高粗糙。
+	static const FFinishEntry Finishes[] =
+	{
+		{ TEXT("METALLIC"),   1.00f, 0.15f, 0.50f, 0.07f, 0.58f, 0.26f, 0.02f }, // 0 原厂金属（基线，参数化兜底路径与既有车漆槽一致）
+		{ TEXT("MATTE"),     0.25f, 0.04f, 1.15f, 0.55f, 0.10f, 0.78f, 0.00f }, // 1 哑光：低金属、高粗糙
+		{ TEXT("CLEARCOAT"), 0.90f, 0.12f, 0.28f, 0.04f, 0.55f, 0.12f, 0.00f }, // 2 清漆：低粗糙高光
+		{ TEXT("PEARL"),      0.70f, 0.20f, 0.45f, 0.08f, 0.45f, 0.30f, 0.06f }, // 3 珠光：中等金属 + 微自发光
+		{ TEXT("NEON"),       0.15f, 0.00f, 0.70f, 0.35f, 0.05f, 0.35f, 1.60f }, // 4 霓虹：强自发光（兜底路径）
+		{ TEXT("SATIN"),      0.55f, 0.10f, 0.80f, 0.30f, 0.35f, 0.45f, 0.00f }, // 5 缎面：半光泽
+	};
+
+	int32 FinishCount() { return sizeof(Finishes) / sizeof(Finishes[0]); }
+
+	int32 ClampFinish(int32 Index)
+	{
+		return FMath::Clamp(Index, 0, FinishCount() - 1);
+	}
+
+	const FFinishEntry& GetFinish(int32 Index)
+	{
+		return Finishes[ClampFinish(Index)];
+	}
+
+	FString FinishName(int32 Index)
+	{
+		return FFuelLoc::T(GetFinish(Index).Name);
+	}
+}
+
 namespace FFuelText
 {
 	// 天气的本地化显示名（晴天/沙尘暴/雷雨/暴风雪）

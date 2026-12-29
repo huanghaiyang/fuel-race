@@ -63,3 +63,5 @@ Desktop.ini
 .DS_Store
 *.swp
 *~
+# P72-D 待接入车辆包（仅导入网格/贴图，材质未绑定、面数未达高模标准，未接入车辆表；本地保留不入库）
+Content/FuelRace/Vehicles/Pack/

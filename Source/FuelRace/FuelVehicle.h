@@ -50,8 +50,8 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	// 配置车辆：车型、颜色序号、是否 AI、车手名、AI 技能、所属赛事；随后调用 ApplyAppearance ──
-	void ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx);
+	// 配置车辆：车型、颜色序号、是否 AI、车手名、AI 技能、所属赛事、P72 车漆质感下标；随后调用 ApplyAppearance ──
+	void ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx, int32 InFinish = 0);
 	// 应用外观：按车型装配模块化零件（SM_<Car>_<Slot>）或回退为整车身网格，并给车漆/车轮创建参数化 MID 上色 ──
 	void ApplyAppearance();
 	/** P27: apply the vehicle-only quality tier (FFuelGraphics::GetVehicleQuality) to the car components. */
@@ -167,6 +167,9 @@ public:
 	FString GetDriverName() const { return DriverName; }
 	int32 GetVehicleType() const { return VehicleType; }
 	int32 GetColorIndex() const { return ColorIndex; }
+	/** P72: paint finish index (FuelPaint::FinishCount). */
+	// P72：车漆质感下标（FuelPaint::FinishCount）
+	int32 GetFinishIndex() const { return FinishIndex; }
 	int32 GetCameraMode() const { return CameraMode; }
 	/** P23: current forward gear 1..6 (0 = reverse / neutral while stopped). */
 	// P23：当前前进档 1..6（0=倒档/静止空档）；GetGearRatio 返回档内归一化转速 0..1（HUD/音频用）；GetLookYawDeg 返回右摇杆环视偏航角（度）──
@@ -279,6 +282,8 @@ private:
 	// ── 配置状态：车型、颜色、AI/自动驾驶、控制启用、冻结、展厅/车库环绕、镜头对齐、音频就绪、技能、车手名、赛事/目标控制点/镜头模式、平滑镜头距离 ──
 	int32 VehicleType = 0;
 	int32 ColorIndex = 0;
+	// ── P72：车漆质感下标（0=原厂金属基线，见 FuelPaint::FinishCount）──
+	int32 FinishIndex = 0;
 	bool bAIControlled = false;
 	bool bAutoPilot = false;
 	bool bControlsEnabled = false;

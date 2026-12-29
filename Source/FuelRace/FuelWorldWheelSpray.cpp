@@ -72,6 +72,20 @@ namespace FuelSprayLocal
 	// ── 沙粒条带池槽位数（每粒为 2 三角面的 Plane）；P35：1200→2000 让云内沙粒飞溅明显可见（“加入粒子效果”）──
 	const int32 GrainCount = 2000;
 	const float HiddenZ = -50000.f;
+
+	// P72-B 冷暖收敛（根因见 FuelWorldAtmosphere.cpp 天气太阳色标定）：
+	//   雷雨太阳色 (0.55,0.68,0.95)、暴雪 (0.78,0.88,1.0) 与蓝调时刻天光偏冷，直接乘进沙尘受光色会把
+	//   尘团/沙粒/尘幕染成蓝/绿；地面色相归一化在浅色盐碱地 B≥G≥R 时也会放大微冷白相。
+	// 规则：输出色蓝通道不超过红通道、绿通道不超过红通道×1.06，切断冷色染入沙尘/车辙的链路；暖中性变化与整体亮度保留。
+	constexpr float kSprayGreenCap = 1.06f;
+	inline FLinearColor NeutralWarm(const FLinearColor& In)
+	{
+		FLinearColor Out = In;
+		Out.B = FMath::Min(Out.B, Out.R);
+		Out.G = FMath::Min(Out.G, Out.R * kSprayGreenCap);
+		Out.A = 1.f;
+		return Out;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -359,8 +373,9 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const FLinearColor G = GroundCol;
 		const float Lum = FMath::Max(0.06f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const float Lift = FMath::Clamp(1.02f / FMath::Max(Lum, 0.22f), 0.62f, 1.75f);
-		const FLinearColor Mix = FMath::Lerp(G, FLinearColor(1.0f, 0.88f, 0.70f), 0.12f) * Lift;
-		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.40f);
+		// P72-B：地面色相与太阳 tint 均过冷暖收敛，沙粒条带不继承冷蓝/偏绿相
+		const FLinearColor Mix = NeutralWarm(FMath::Lerp(G, FLinearColor(1.0f, 0.88f, 0.70f), 0.12f) * Lift);
+		const FLinearColor SunTint = NeutralWarm(FMath::Lerp(FLinearColor::White, CurSunColor, 0.40f));
 		const float L = DayL * StormL;
 		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
 		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor)); // P35: 0.16..0.42→0.30..0.62 沙粒更醒目
@@ -381,10 +396,12 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const FLinearColor G = GroundCol;
 		const float Lum = FMath::Max(0.05f, 0.30f * G.R + 0.59f * G.G + 0.11f * G.B);
 		const FLinearColor Gn(FMath::Clamp(G.R / Lum, 0.f, 2.2f), FMath::Clamp(G.G / Lum, 0.f, 2.2f), FMath::Clamp(G.B / Lum, 0.f, 2.2f), 1.f);
-		const FLinearColor GnS(
+		FLinearColor GnS(
 			FMath::Clamp(Gn.R + (Gn.R - 1.f) * 0.35f, 0.20f, 1.80f),
 			FMath::Clamp(Gn.G + (Gn.G - 1.f) * 0.35f, 0.20f, 1.80f),
 			FMath::Clamp(Gn.B + (Gn.B - 1.f) * 0.35f, 0.20f, 1.80f), 1.f);
+		// P72-B：色相饱和度放大后再过冷暖收敛——盐碱/浅色地 B≥G≥R 时，微蓝白相不再被放大进 Base/Sun/Shade 三段
+		GnS = NeutralWarm(GnS);
 		const float Day = FMath::Lerp(0.20f, 1.0f, CurDayFactor);
 		const float Storm = FMath::Clamp(1.06f - 0.30f * CurCloudStorm, 0.58f, 1.06f);
 		// P47b：雷雨时尘团/尘幕不是自发光体 → 随雨量压暗（否则阴雨天里一片亮金尘云很违和）
@@ -398,11 +415,25 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		DustPuffMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(Ld.X, Ld.Y, Ld.Z, 0.f));
 		const float SunL = FMath::Lerp(0.42f, 1.0f, CurDayFactor) * FMath::Lerp(1.f, 0.55f, FMath::Clamp(RainAmount, 0.f, 1.f));
 		const float ShadeL = FMath::Lerp(0.55f, 1.0f, CurDayFactor);
-		const FLinearColor SunTint = FMath::Lerp(FLinearColor::White, CurSunColor, 0.35f);
+		const FLinearColor SunTint = NeutralWarm(FMath::Lerp(FLinearColor::White, CurSunColor, 0.35f));
 		const FLinearColor SunC = FMath::Lerp(GnS, FLinearColor::White, 0.18f);
 		DustPuffMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL, 1.f));
 		const FLinearColor ShdC = FMath::Lerp(GnS, FLinearColor::White, 0.05f);
 		DustPuffMID->SetVectorParameterValue(TEXT("ShadeColor"), FLinearColor(ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL, 1.f));
+		// P72-B QA 遥测：0.5s 节流打印地面反照率/收敛后 tint/三段尘色，便于核对日出/正午/黄昏与四类天气下不偏蓝绿
+		{
+			static float ColorLogTimer = 0.f;
+			ColorLogTimer += Dt;
+			if (ColorLogTimer >= 0.5f)
+			{
+				ColorLogTimer = 0.f;
+				UE_LOG(LogTemp, Display, TEXT("[FR-RUTCOLOR] ground=(%.3f,%.3f,%.3f) sunTint=(%.3f,%.3f,%.3f) base=(%.3f,%.3f,%.3f) sun=(%.3f,%.3f,%.3f) shade=(%.3f,%.3f,%.3f) day=%.2f storm=%.2f rain=%.2f"),
+					G.R, G.G, G.B, SunTint.R, SunTint.G, SunTint.B, Base.R, Base.G, Base.B,
+					SunC.R * SunTint.R * 0.52f * SunL, SunC.G * SunTint.G * 0.52f * SunL, SunC.B * SunTint.B * 0.52f * SunL,
+					ShdC.R * 0.115f * ShadeL, ShdC.G * 0.115f * ShadeL, ShdC.B * 0.115f * ShadeL,
+					CurDayFactor, CurCloudStorm, RainAmount);
+			}
+		}
 		// ── P61（用户：“降低车辆尾部沙尘的透明度”）：尘团材质全局 Opacity ×0.78（与粒子端 TailDustOpacityK=0.72 叠加，约 -44%），
 		//    尾部尘云更通透，透过尘幕仍能看清车尾和路面 ──
 		DustPuffMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.62f, 1.0f, CurDayFactor) * 0.78f);

@@ -34,6 +34,10 @@
 // ── P27：全局生效中的“仅车辆”画质档缓存（默认 2=HIGH）；Apply() 写入，车辆与车轮特效系统每帧读取 ──
 static int32 GVehicleQuality = 2;
 
+// P72: live racing-line guide toggle (1 = on, default). Apply() writes it; the Sinai map overlay reads it every tick.
+// ── P72：全局生效中的地面引导线开关缓存（默认 1=开）；Apply() 写入，西奈地图叠加层每帧读取 ──
+static int32 GRacingLine = 1;
+
 // 函数：GetVehicleQuality —— 返回夹取到 0..3 的车辆画质档 ──
 int32 FFuelGraphics::GetVehicleQuality()
 {
@@ -51,6 +55,12 @@ float FFuelGraphics::GetVehicleFxScale()
 	case 2: return 1.0f;
 	default: return 1.25f;
 	}
+}
+
+// 函数：GetRacingLineEnabled —— 返回 Apply() 推送后的引导线开关缓存（1=开 / 0=关）；未跑过 Apply 时默认开 ──
+int32 FFuelGraphics::GetRacingLineEnabled()
+{
+	return GRacingLine != 0 ? 1 : 0;
 }
 
 // 函数：Resolutions —— 静态分辨率候选表（720p/900p/1080p/1440p/3440×1440 超宽/4K），供选项界面与 Apply() 使用 ──
@@ -95,10 +105,11 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->VSync = 1;
 	S->ReflexMode = 1; // P65: RTX Reflex low latency ON by default (OFF / ON / ON+BOOST)
 	S->NoiseGrain = 0; // P67-3: screen noise (tonemapper grain quantization) OFF by default
+	S->RacingLine = 1; // P72: on-track racing line guide ON by default
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
 	// Language and P1 driving options are preferences, not graphics: a defaults reset leaves them untouched.
-	S->GraphicsVersion = 8;
+	S->GraphicsVersion = 9;
 }
 
 // ----------------------------------------------------------------------------
@@ -178,8 +189,16 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->GraphicsVersion = 8;
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 9)
+	{
+		// ── P72：旧档升级到 v9 —— 补地面引导线开关，默认开启 ──
+		S->RacingLine = 1;
+		S->GraphicsVersion = 9;
+		bUpgraded = true;
+	}
 	S->ReflexMode = FMath::Clamp(S->ReflexMode, 0, 2);
 	S->NoiseGrain = S->NoiseGrain ? 1 : 0;
+	S->RacingLine = S->RacingLine ? 1 : 0;
 	S->FOV = FMath::Clamp(S->FOV, 70.f, 100.f);
 	S->SteerSensitivity = FMath::Clamp(S->SteerSensitivity, 0.6f, 1.4f);
 	S->GamepadDeadzone = FMath::Clamp(S->GamepadDeadzone, 0.08f, 0.28f);
@@ -327,6 +346,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 
 	// ── P27：把仅车辆画质档发布给车辆与车轮特效系统读取 ──
 	GVehicleQuality = FMath::Clamp(S->VehicleQuality, 0, 3); // P27: publish the vehicle-only tier to the vehicle / wheel-FX systems
+	// ── P72：把地面引导线开关发布给西奈地图叠加层读取 ──
+	GRacingLine = S->RacingLine ? 1 : 0;
 	// ── P62：同步主音量 / 音效音量到 FuelAudio 全局混音（所有音效/循环组件实时按新增益输出）──
 	FuelAudio::SetMix(S->MasterVolume, S->SfxVolume);
 	// ── P65：NVIDIA Reflex 低延迟（OFF / ON / ON+BOOST）下发到引擎 Reflex 插件并记录可用性日志 ──
@@ -884,6 +905,14 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		S->NoiseGrain = Old ? 0 : 1;
 		return S->NoiseGrain != Old;
 	}
+	case RowRacingLine:
+	{
+		// P72：地面引导线开关（默认开）；即时发布到全局缓存，叠加层下一帧即按新值显隐
+		const int32 Old = S->RacingLine ? 1 : 0;
+		S->RacingLine = Old ? 0 : 1;
+		GRacingLine = S->RacingLine;
+		return S->RacingLine != Old;
+	}
 	default:
 		return false;
 	}
@@ -895,12 +924,12 @@ bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowReset;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowRacingLine || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
 	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowRacingLine;
 }

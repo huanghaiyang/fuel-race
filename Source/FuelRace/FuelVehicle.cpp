@@ -372,8 +372,11 @@ void AFuelVehicle::ApplyAppearance()
 	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Ridge"))) WheelKey = TEXT("Ridge");
 	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Viper"))) WheelKey = TEXT("Viper");
 
-	// ── 涂装序号 0..3；有车型键时加载 T_Car<Car>_BC_<涂装> + 共用 _N/_ORM/_E 组成 BodyPBR ──
-	const int32 LiveryIdx = FMath::Clamp(ColorIndex, 0, 3);
+	// ── P72：质感参数（0=原厂金属基线，参数与 P65 完全一致）；涂装序号 0..7，图集缺失时 BuildPBR 返回 nullptr 自动回退参数化材质 ──
+	const FuelPaint::FFinishEntry& Finish = FuelPaint::GetFinish(FinishIndex);
+	constexpr int32 MaxLiveryAtlas = 7;
+	// ── 涂装序号；有车型键时加载 T_Car<Car>_BC_<涂装> + 共用 _N/_ORM/_E 组成 BodyPBR（图集缺失回退兜底路径）──
+	const int32 LiveryIdx = FMath::Clamp(ColorIndex, 0, MaxLiveryAtlas);
 	UMaterialInstanceDynamic* BodyPBR = nullptr;
 	if (CarKey.Len() > 0)
 	{
@@ -382,7 +385,7 @@ void AFuelVehicle::ApplyAppearance()
 			TexPath(FString::Printf(TEXT("T_Car%s_N"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_ORM"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)),
-			/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.15f, /*RoughnessScale*/ 0.50f, /*RoughnessMin*/ 0.07f);
+			Finish.MetallicScale, Finish.MetallicAdd, Finish.RoughnessScale, Finish.RoughnessMin);
 	}
 
 	// ── 材质槽分配：有 BodyPBR 则所有槽统一用它；无槽（引擎立方体）用单个参数化车漆；否则逐槽按部件名匹配材质 ──
@@ -437,15 +440,15 @@ void AFuelVehicle::ApplyAppearance()
 			{
 				MID = MakeParamMaterial(FLinearColor(0.022f, 0.024f, 0.027f), 0.25f, 0.62f, 0.f);
 			}
-			// ── 车漆/车身：Paint 色、金属 0.58、粗糙 0.26、微自发光 0.02；其它兜底槽：Paint 色略粗糙 0.28；仍失败则裸建 MID 只设 BaseColor ──
+			// ── 车漆/车身：Paint 色 + P72 质感参数（金属/粗糙/自发光）；其它兜底槽：Paint 色略粗糙；仍失败则裸建 MID 只设 BaseColor ──
 			else if (Key.Contains(TEXT("paint")) || Key.Contains(TEXT("body")))
 			{
-				MID = MakeParamMaterial(Paint, 0.58f, 0.26f, 0.02f);
+				MID = MakeParamMaterial(Paint, Finish.ParamMetallic, Finish.ParamRoughness, Finish.ParamEmissive);
 				PaintMIDs.Add(MID);
 			}
 			else
 			{
-				MID = MakeParamMaterial(Paint, 0.58f, 0.28f, 0.015f);
+				MID = MakeParamMaterial(Paint, Finish.ParamMetallic, FMath::Clamp(Finish.ParamRoughness + 0.02f, 0.f, 1.f), Finish.ParamEmissive * 0.75f);
 				PaintMIDs.Add(MID);
 			}
 			if (!MID)
@@ -627,11 +630,12 @@ void AFuelVehicle::ApplyAppearance()
 // 作用：配置车辆身份与初始状态：清空风阻加速度；夹紧车型/颜色/技能(0.75..1.08)/赛事序号；写 AI 与车手名；车损清零；
 //   MaxBoost=规格氮气容量×(1+0.12×氮气升级等级) 并回满；ResetVehicleState → ApplyAppearance → UpdateHeadlights。
 // ----------------------------------------------------------------------------
-void AFuelVehicle::ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx)
+void AFuelVehicle::ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, bool bInAI, const FString& InDriverName, float InSkill, int32 InEventIdx, int32 InFinish)
 {
 	WindAccelM = FVector::ZeroVector;
 	VehicleType = FMath::Clamp(InVehicleType, 0, FFuelVehicles::Count() - 1);
 	ColorIndex = FMath::Clamp(InColorIndex, 0, FFuelVehicles::Get(VehicleType).Colors.Num() - 1);
+	FinishIndex = FuelPaint::ClampFinish(InFinish);
 	bAIControlled = bInAI;
 	DriverName = InDriverName;
 	// ── 写入车手技能系数（夹 0.75..1.08，AI 难度）──

@@ -1594,3 +1594,36 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `-Mode exit`（`Screenshots\QA_p71exit`）：4 张（EXIT_01 选赛事页无世界 / EXIT_02 重进赛事正常驾驶 41FPS / EXIT_03 结算返回 / EXIT_04 标题页）；三次 `Scene destroyed: actors 22->15, objs 68339, mem ~6.3–7.1GB, 18–22ms`，三次 `world=0 player=0 ai=0 sandbox=0`，三次 `[FR-TERPATCH] full rebuild 328–441ms tiles=256 verts=278784`；无 Fatal、无 Pure virtual。
 - `-Mode photo`（`Screenshots\QA_p71`，12 张）：SS01–SS10 画面正常，远景沙丘细网格延伸至 2.5km，无 tile 接缝/破面；帧率 42–54fps（P70 39–58）。
 - `-Mode perf`（`QA_p71perf`）：`PERF avg=26.91 ms (37.2 fps) gpu=17.88 cpu=9.03`（P70 基线 24.14ms/41.4fps gpu=17.09 cpu=7.06）→ 约 +2.8ms（主要为流式 tile 管理与 256 section 的 CPU 开销）；stream 日志显示行驶中 queued 3–11 后很快归 0（`P71_BuildPerFrame=2` 可调）。
+---
+
+## P72 — 导航引导线 / 小地图对手标记 / 1Hz 进度条 / 车辙尾尘偏色修复 / 16 车手与去重 / 车漆质感与贴图扩充 / 开源高模车辆调研（导入未接入）
+
+### P72-A 导航引导线 + 小地图对手分色标记 + 顶部进度条 1Hz（`FuelHudRace.cpp`、`FuelSinaiOverlay.cpp`、`FuelGraphics.*`、`FuelGraphicsText.cpp`、`FuelPlayerController.h`、`FuelSaveGame.h`）
+- **路线导航引导线（racing line）**：`AFuelSinaiMap::BuildOverlays()` 复用 `OverlayMesh` 追加一个 MeshSection（不新增组件/资源），材质复用 `M_DevGrid`（顶点色半透明），沿全部赛段中心线 8m/行采样、宽 1.4m、`SinaiSheetZCm + 4cm` 贴地（起终点各 30m 羽化）；每行用前后 75m 切向夹角算弯道强度 t∈[0,1]：直道浅灰 → 缓弯金 → 中段橙 → 急弯红（HSV 两段插值）。日志 `[FR-P72] racing line built: event=%d verts=%d tris=%d`（Event0：14718 顶点 / 44094 三角形）。显隐：`UpdateDevGridLabels()` 每帧比对开关与路线视图（菜单/自由驾驶隐藏），仅状态变化才 `SetMeshSectionVisible`。
+- **选项开关**：`FFuelGraphics` 新增 `RowRacingLine` + `GetRacingLineEnabled()`，存档 `RacingLine`（默认 1，EnsureValid v9 旧档补默认值），选项页自动出现「RACING LINE GUIDE」行，左右/确认切换即时生效并持久化；`ResetDefaults` 版本号同步 v9。
+- **小地图对手分色标记**：`DrawMinimap` 遍历全部 `GM->AIVehicles`（去掉前 3 辆上限）：墨色圆底 + 车漆色圆点（`GetSpec().Colors[GetColorIndex()]`，越界回退 8 色编号板）+ 沿 `GetForward2D()` 的朝向小三角；玩家箭头不变。
+- **顶部进度条 1Hz**：`AFuelPlayerController` 新增 `HudRaceProgressFrac / HudRaceProgressSeq / HudRaceProgressStamp`，`FPlatformTime::Seconds()` 间隔 ≥1s 或检查点序号/流程变化才重算，其余帧读缓存。
+- **名次/HUD 随车手数自适应（Organizer 合并）**：`FuelHudRace.cpp` 左上名次块 `TEXT("/4")` → `Printf("/%d", GM->GetDriversTotal())`；赛事副标题「%d AI RIVALS」硬编码 3 → `GM->GetAICount()`；结算页 `P%d / 4` → `GM->GetDriversTotal()`；结算名次表去掉 `i < 4` 截断，按车手数自适应行高/字号（2..16 全显示）。
+
+### P72-B 引导车辙 / 车尾沙尘偏蓝绿修复（`FuelWorldWheelSpray.cpp`、`FuelSinaiRuts.cpp`、`FuelSinaiRutDeform.cpp`）
+- **根因**（代码证据）：① 天气太阳色被原样乘进沙尘受光色——雷雨太阳色 `(0.55,0.68,0.95)`、暴雪 `(0.78,0.88,1.0)`（`FuelWorldAtmosphere.cpp:319/329`）经 `SunTint = Lerp(White, CurSunColor, 0.35/0.40)` 继承，再乘进尘团/沙粒/尘幕 BaseColor、SunColor；② 盐碱壳地面色 `(0.87,0.89,0.90)`（B≥G≥R）地面色相归一化无冷暖约束，微冷白相放大进 Base/Sun/Shade 三段；③ 动态车辙 Tint 的 B 通道除数最小（0.29），冷/浅地表 B 被放大、FarColor 用未收敛反照率。材质侧（M_SoftPuffBall/M_DustVeil/M_SandTwister）为 Unlit 暖中性、湿润链只压暗不染色、T_TwisterPuff 实测 RGB (0.865,0.805,0.724) 暖沙——已排除。
+- **修复**：`FuelWorldWheelSpray.cpp` 新增 `NeutralWarm` 收敛（B≤R、G≤R×1.06）作用于沙粒 Mix/SunTint、尘团 GnS/SunTint，0.5s 节流 `[FR-RUTCOLOR]` 遥测；`FuelSinaiRuts.cpp` 新增 `RutNeutralWarm`（主路线+横穿印痕 VC 采样后收敛）；`FuelSinaiRutDeform.cpp` 新增 `RutDeformNeutralWarm`（Cc 先收敛再反算 Tint，Tint 二次收敛，1s 节流 `[FR-RUTCOLOR] rutdef`）。
+- **实测（QA 日志）**：日出 06:55 晴天 `[FR-RUTCOLOR] ground=(0.722,0.533,0.315) sunTint=(1.000,0.912,0.855) base=(1.060,0.987,0.904) sun=(0.466,0.304,0.156) shade=(0.118,0.080,0.038)`——全通道 B≤R、G≤R，无蓝/绿偏向；正午 11:07 `base=(1.060,0.987,0.904) sun=(0.679,0.473,0.249)`。
+- Tools：`Tools/inspect_rut_dust_materials.py`（只读材质巡检，交 Organizer 运行）。
+
+### P72-C 车手数量 2..16 + 组合去重 + 车漆质感/贴图扩充（`FuelTypes.h/.cpp`、`FuelTypesData.cpp`、`FuelTypesInternal.h`、`FuelGameMode*.h/.cpp`、`FuelGameModeLocal.h`、`FuelGameModeMenu/Env/Race/Garage.cpp`、`FuelHudGarage.cpp`、`FuelHudScreens.cpp`、`FuelSaveGame.h`、`FuelVehicle.h/.cpp`、`FuelLocTable.h`、`FuelAutoDemoMenu.cpp`）
+- **车手数量**：存档新增 `DriversTotal`（夹 2..16，默认 4，旧档缺字段=4 兼容 P71 基线 1 玩家 + 3 AI）；`GetDriversTotal()/GetAICount()`；赛前 EventEnv 页新增「DRIVERS」行（A/D 循环，2..16），RESET/START 行号顺延（7/8，AutoDemo 巡游同步）；独立保存不污染环境自定义种子。
+- **去重分配**：`BuildAIDriverPlan()`：`(车型×100000 + 颜色×1000 + 质感)` 进 `TSet`，并排除玩家当前组合；组合池 3 车 × 8 色 × 6 质感 = 144，远超 15 AI；编制表扩到 15 名（`FuelGameModeLocal.h` `GDriverRosterCount=15`）；发车格参数化 3 列多排（`GetGridSlotTransform`，每排后移 7.2m，16 车最多第 6 排）；`DestroyRaceScene` 清计划。日志 `[FR-P72] AI vehicles spawned=<N> (total drivers=<N>)`。
+- **车漆质感**：`FuelPaint` 6 种质感 `METALLIC(基线)/MATTE/CLEARCOAT/PEARL/NEON/SATIN`；质感 0 参数与 P65 基线逐值一致（MetallicScale 1.0 / Add 0.15 / RoughnessScale 0.50 / Min 0.07；兜底车漆槽 0.58/0.26/0.02），不改 albedo，不破坏 P67 不变黑；车库 Tab 循环质感并实时预览 + `SelectedFinish` 存档。
+- **颜色/贴图**：3 车各扩到 8 色（前 4 为原烘焙图集，后 4 为自定义车漆）；`Tools/build_p72_livery_variants.py` 生成 12 张 4096² `T_Car<Key>_BC_4..7` 图集，已由 `Tools/import_p72_livery.py` 导入 `/Game/FuelRace/Textures`（12 个 uasset，14:42）；图集缺失自动走参数化车漆兜底。
+
+### P72-D 开源车辆资源（最高优先级项，部分完成）
+- **已下载并导入（网格+贴图，未绑定材质/未接入车辆表）**：Grab3D CC0-1.0 五款：`dune-buggy`(13,945 面)、`rally-car`(19,726)、`1990s-off-roader`(19,817)、`monster-truck`(19,973)、`pickup-truck`(33,909)，均 2048px BC/N/ORM；源文件 `RawAssets/VehiclePack/<slug>/`（glb/fbx/manifest/LICENSE），UE 资产 `Content/FuelRace/Vehicles/Pack/<Short>/`（`SM_Pack_*`、`SM_PackWheel_*`、`Textures/T_Pack*_BC/_N/_ORM`），清单 `RawAssets/VehiclePack/LICENSES.md`、规格 `.tmp/p72/D/vehiclepack_specs.md/.json`。
+- **未完成项**：① 材质绑定未完成（UE 5.9 Python 无 `set_texture_parameter_value`，MIC 创建中断，网格未挂 PBR 材质）；② 面数 1.4–3.4 万未达 5 万+ 高模目标；③ vinish.dev 写实高模车（115k–176k 面、CC BY 4.0：Boxy Off-Roader / Luxury SUV / Muscle Coupe / Grand Tourer 等）因源站限流（0.5–15 B/s）网络受阻未取到（仅残留不完整 Boxy Off-Roader 544KB/5MB）；Sketchfab 需 OAuth 无凭据；Poly Haven 无裸车；CarConcept(213k 面) 含商标贴图未采用；Kenney/Quaternius 风格化低模按要求未采用。按用户收尾指令停止下载，游戏保持现有 3 款车 + 已完成的 24 色板/6 质感车漆；`Content/FuelRace/Vehicles/Pack/` 暂不入库（.gitignore）。
+
+### 集成编译与 QA（UE 5.9，low 预设）
+- 编译修复：`FuelGameMode.cpp` `FFuelVehicleSpec` → `FVehicleSpec`。新增 QA 钩子 `-StartDrivers=N` / `-StartFinish=N`（仅自动巡游生效）。
+- `-Mode photo`（`Screenshots/QA_p72`，4 车手，12 张）：引导线贴地可见（SS01 浅金直道、SS05 金色弯道），HUD 正常，帧率 47–49fps（P71 42–54）。
+- `-Mode photo -StartHour=6.8 -StartDrivers=16`（`Screenshots/QA_p72rise`，日出 12 张）：HUD 显示 `P9 /16`，`AI vehicles spawned=15 (total drivers=16)`；小地图出现多个彩色对手标记；06:55 日出画面车辙/沙尘无蓝绿偏色，RUTCOLOR 全暖通道；SS02 弯道引导线亮黄醒目。
+- `-Mode perf`：默认 4 车手 `avg=26.07 ms (38.4 fps) gpu=18.00 cpu=8.07`（P71 基线 26.91/37.2，无回归）；`-StartDrivers=16` `avg=35.77 ms (28.0 fps) gpu=17.50 cpu=18.26`（15 台 AI + 16 标记的 CPU 开销，属可选高档位）。
+- `-Mode exit`（`Screenshots/QA_p72exit`，4 张）：三次 `Scene destroyed: actors 22->15, 23–26ms`、三次 `world=0 player=0 ai=0 sandbox=0`，无 Fatal/Pure virtual（P71 销毁重进回归通过）。

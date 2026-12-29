@@ -65,6 +65,18 @@ namespace
 		static const float S[FuelConst::SinaiStageCount] = { 0.85f, 1.00f, 0.40f, 0.48f, 0.90f, 0.12f, 0.42f, 1.00f, 0.55f, 0.00f };
 		return S[FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)];
 	}
+
+	// P72-B 冷暖收敛（与车轮沙尘同一规则）：车辙 Tint / FarColor 蓝通道不超过红通道、绿通道不超过红通道×1.06，
+	// 避免盐碱/冷色地表叠加 T_PH_DuneSand 贴图后偏蓝偏绿；暖中性变化与整体亮度保留。
+	constexpr float kRutDefGreenCap = 1.06f;
+	inline FLinearColor RutDeformNeutralWarm(const FLinearColor& In)
+	{
+		FLinearColor Out = In;
+		Out.B = FMath::Min(Out.B, Out.R);
+		Out.G = FMath::Min(Out.G, Out.R * kRutDefGreenCap);
+		Out.A = 1.f;
+		return Out;
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -295,13 +307,25 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 	// 贴合色：按窗口中心的地表色 / 新 T_PH_DuneSand 线性均值（≈0.58,0.46,0.29）反算 Tint，让压实沙面贴近周围地面颜色
 	if (RutDeformMID)
 	{
-		const FLinearColor Cc = FFuelTerrain::ColorAt(RutPatchCenter.X, RutPatchCenter.Y);
-		const FLinearColor Tint(
+		// P72-B：地面反照率先过冷暖收敛（盐碱地 B≥G≥R 的微冷白相剔除），再反算 Tint / FarColor
+		const FLinearColor Cc = RutDeformNeutralWarm(FFuelTerrain::ColorAt(RutPatchCenter.X, RutPatchCenter.Y));
+		FLinearColor Tint(
 			FMath::Clamp(Cc.R / 0.58f, 0.55f, 1.85f),
 			FMath::Clamp(Cc.G / 0.46f, 0.55f, 1.85f),
 			FMath::Clamp(Cc.B / 0.29f, 0.55f, 1.85f), 1.f);
+		// Tint 反算按固定贴图均值（0.58,0.46,0.29），B 通道除数最小易被放大 → 再过一次冷暖收敛压回冷通道
+		Tint = RutDeformNeutralWarm(Tint);
 		RutDeformMID->SetVectorParameterValue(TEXT("Tint"), Tint);
 		RutDeformMID->SetVectorParameterValue(TEXT("FarColor"), FLinearColor(Cc.R, Cc.G, Cc.B, 1.f));
+		// P72-B QA 遥测：1s 节流打印贴合色与 Tint，核对不同地表/时刻下车辙不偏蓝绿
+		static float DefColorLogTimer = 0.f;
+		DefColorLogTimer += Dt;
+		if (DefColorLogTimer >= 1.f)
+		{
+			DefColorLogTimer = 0.f;
+			UE_LOG(LogTemp, Display, TEXT("[FR-RUTCOLOR] rutdef ground=(%.3f,%.3f,%.3f) tint=(%.3f,%.3f,%.3f) far=(%.3f,%.3f,%.3f)"),
+				Cc.R, Cc.G, Cc.B, Tint.R, Tint.G, Tint.B, Cc.R, Cc.G, Cc.B);
+		}
 	}
 	RutDeformMesh->SetVisibility(true);
 }

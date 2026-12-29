@@ -167,6 +167,13 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 			Save->EnvTimeScale = FuelEnv::TimeScaleStep(Next);
 		}
 		break;
+	// ── P72：行 6 = DRIVERS：总车手数 2..16 循环（1 玩家 + N-1 AI），不触碰环境自定义种子 ──
+	case 6:
+		Save->DriversTotal = FMath::Clamp(Save->DriversTotal + Dir, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+		SaveProfile();
+		PlayUISound(TEXT("SFX_UIMove"), 0.55f);
+		UE_LOG(LogTemp, Display, TEXT("[FR-P72] Drivers total=%d (AI=%d)"), Save->DriversTotal, GetAICount());
+		return;
 	default:
 		return;
 	}
@@ -184,12 +191,12 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 void AFuelGameMode::ConfirmEnvRow(int32 Row)
 {
 	if (!Save) return;
-	if (Row >= 0 && Row <= 5)
+	if (Row >= 0 && Row <= 6)
 	{
 		AdjustEnvRow(Row, 1);
 	}
-	// ── 行 6 = RESET：回到赛事签名的时间与天气，保存并弹 ENVIRONMENT RESET 横幅 ──
-	else if (Row == 6)
+	// ── 行 7 = RESET：回到赛事签名的时间与天气，保存并弹 ENVIRONMENT RESET 横幅 ──
+	else if (Row == 7)
 	{
 		// RESET: back to the event's signature time + weather
 		Save->bEnvCustom = false;
@@ -202,8 +209,8 @@ void AFuelGameMode::ConfirmEnvRow(int32 Row)
 		PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 		ShowBanner(FFuelLoc::T(TEXT("ENVIRONMENT RESET")), FFuelLoc::T(TEXT("EVENT SIGNATURE TIME & WEATHER RESTORED")), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
 	}
-	// ── 行 7 = START：提交设置并进入赛事（世界未加载时走 P5 加载管线）──
-	else if (Row == 7)
+	// ── 行 8 = START：提交设置并进入赛事（世界未加载时走 P5 加载管线）──
+	else if (Row == 8)
 	{
 		// START: commit the setup and enter the event (through the loading pipeline when no world exists yet)
 		SaveProfile();

@@ -242,6 +242,10 @@ namespace FuelConst
 	constexpr int32 SinaiTerrainCells = 2048;     // 2049^2 verts (~19.5 m cells == Content/Data/SinaiHeight.bin nodes)
 	constexpr float SinaiThresholdXCm = 160000.f; // world X above this belongs to the Sinai map
 	constexpr int32 SinaiStageCount = 10;
+	// ── P72 赛事车手规模：总车手上限 16（1 玩家 + 最多 15 名 AI），下限 2（单车对 1 名 AI），默认 4（兼容旧档 1 玩家 + 3 AI）──
+	constexpr int32 MinDrivers = 2;
+	constexpr int32 MaxDrivers = 16;
+	constexpr int32 DefaultDrivers = 4;
 	// Dev QA matrix on the 40 km Sinai map: 1 km cells, columns A..AN (local lx -20000..20000 m),
 	// rows 1..40 (row 1 = north, ly 19000..20000 m down to row 40 = ly -20000..-19000 m).
 	// ── QA 巡检网格：40km 地图按 1km 格子划分，列 A..AN（lx -20000..20000 m），行 1..40（第 1 行在最北 ly 19000..20000 m） ──
@@ -355,6 +359,43 @@ namespace FFuelVehicles
 	const TArray<FVehicleSpec>& All();
 	const FVehicleSpec& Get(int32 Index);
 	int32 Count();
+}
+
+// ============================================================================================
+// P72: paint finishes (车漆质感) and shared paint helpers
+//   质感通过既有材质参数实现：PBR 路径走 M_FuelVehiclePBR 的 MetallicScale/MetallicAdd/RoughnessScale/
+//   RoughnessMin（基线 0=原厂金属，数值与 P65 完全一致，保证不回退金属质感与不变黑基线）；
+//   参数化兜底路径走 M_FuelParam 的 Metallic/Roughness/EmissiveStrength。
+// ============================================================================================
+namespace FuelPaint
+{
+	// ── 一种车漆质感的材质参数集：PBR 路径调制金属度/粗糙度，参数化兜底路径直接给金属度/粗糙度/自发光 ──
+	struct FFinishEntry
+	{
+		FString Name;
+		// M_FuelVehiclePBR 金属/粗糙度调制（基线 MetallicScale=1.0 / MetallicAdd=0.15 / RoughnessScale=0.50 / RoughnessMin=0.07）
+		float MetallicScale = 1.f;
+		float MetallicAdd = 0.15f;
+		float RoughnessScale = 0.50f;
+		float RoughnessMin = 0.07f;
+		// M_FuelParam 兜底路径：金属度、粗糙度、自发光强度
+		float ParamMetallic = 0.62f;
+		float ParamRoughness = 0.30f;
+		float ParamEmissive = 0.f;
+	};
+
+	/** Number of paint finishes (0 = stock metallic, the P65 baseline). */
+	// 质感数量（0=原厂金属，即 P65 基线）
+	int32 FinishCount();
+	/** Finish definition by index (clamped). */
+	// 按下标取质感定义（越界夹到 0）
+	const FFinishEntry& GetFinish(int32 Index);
+	/** Localised finish display name. */
+	// 质感本地化显示名
+	FString FinishName(int32 Index);
+	/** Clamp a finish index to the legal range. */
+	// 把质感下标夹到合法范围
+	int32 ClampFinish(int32 Index);
 }
 
 // 文本工具：天气名、用时格式化（如 "01:23.45"）、西奈赛段名（"SS3 · 岩石峡谷"，下标夹到 0..9）

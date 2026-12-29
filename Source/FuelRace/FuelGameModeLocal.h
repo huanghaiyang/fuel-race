@@ -24,10 +24,18 @@ namespace
 		return C;
 	}
 
-	// 三名 AI 对手的显示名（本地拉力赛结算榜使用）
-	const TCHAR* const GDriverNames[3] = { TEXT("K. VOLKOV"), TEXT("S. ROURKE"), TEXT("M. ADEYEMI") };
+	// ── P72：AI 对手编制表（最多 15 名，对应总车手 16 人）；车型/车手名/技能按下标循环取用，(车型,车漆,质感) 去重分配由 GameMode 完成 ──
+	// 对手显示名（本地拉力赛结算榜使用）
+	const TCHAR* const GDriverNames[15] =
+	{
+		TEXT("K. VOLKOV"), TEXT("S. ROURKE"), TEXT("M. ADEYEMI"), TEXT("L. MERIDIAN"), TEXT("R. OKAFOR"),
+		TEXT("S. TANAKA"), TEXT("D. BRENNER"), TEXT("C. ALMEIDA"), TEXT("P. KOVAC"), TEXT("N. DARWIN"),
+		TEXT("F. ASHRAF"), TEXT("H. LINDQVIST"), TEXT("T. MOREAU"), TEXT("G. PETROV"), TEXT("W. HANSON")
+	};
 	// 每名 AI 对手驾驶的车辆索引（对应 FUEL 车辆定义表：0 橙色、1 紫色、2 青色等）
-	const int32 GDriverVehicles[3] = { 0, 2, 1 };
+	const int32 GDriverVehicles[15] = { 0, 2, 1, 1, 0, 2, 0, 1, 2, 2, 1, 0, 1, 2, 0 };
 	// 每名 AI 对手的技术系数（乘在目标配速上）：越小越慢、越大越快（1.025 为最强）
-	const float GDriverSkill[3] = { 0.915f, 0.975f, 1.025f };
+	const float GDriverSkill[15] = { 0.915f, 0.975f, 1.025f, 0.95f, 0.99f, 0.93f, 1.00f, 0.96f, 0.985f, 0.94f, 1.01f, 0.97f, 0.92f, 0.995f, 0.965f };
+	// 对手编制表长度（AI 车数上限 = FuelConst::MaxDrivers - 1）
+	constexpr int32 GDriverRosterCount = sizeof(GDriverVehicles) / sizeof(GDriverVehicles[0]);
 }

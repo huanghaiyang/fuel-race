@@ -1,0 +1,47 @@
+{
+ "slug": "1990s-off-roader",
+ "triangles": 19817,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "1990s-off-roader.glb",
+   "bytes": 1399744
+  },
+  "blend": {
+   "name": "1990s-off-roader.blend",
+   "bytes": 1246396
+  },
+  "fbx": {
+   "name": "1990s-off-roader.fbx",
+   "bytes": 2486956
+  },
+  "obj": {
+   "name": "1990s-off-roader-obj.zip",
+   "bytes": 1319392
+  },
+  "usdz": {
+   "name": "1990s-off-roader.usdz",
+   "bytes": 2162275
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "1.955 x 4.324 x 1.870",
+  "triangles": 19817,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-10-19",
+  "real_size": "1990s three-door off-road vehicle, approx. 4.3 x 1.95 x 1.87 m (L x W x H incl. spare wheel, bull bar and mirrors), wheel diameter 0.76 m",
+  "notes": "front faces -Y; generic 1990s off-roader with plastic cladding, fender flares, chrome bull bar with fog lights, side steps and covered spare wheel on the tailgate; 4 wheels are separate objects with origin on the hub (rotate around local X to roll); hollow cabin with transparent windows, seats, rear bench and steering wheel; no brand, no logo, no text",
+  "set": "Cozy Retro Cars Kit"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}
