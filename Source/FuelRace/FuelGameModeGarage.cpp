@@ -51,6 +51,7 @@
 #include "ContentStreaming.h"
 #include "ShaderPipelineCache.h"
 #include "FuelGameModeLocal.h"
+#include "FuelVoice.h"
 
 // ---------------------------------------------------------------------------------------------
 // P1: difficulty, garage upgrades, free-ride sprint
@@ -137,6 +138,8 @@ void AFuelGameMode::StartFreeRideSprint()
 	SprintStartCaches = CountSetBits(Save->CollectedMask);
 	ShowBanner(FFuelLoc::T(TEXT("90 SECOND SPRINT")), FFuelLoc::Tf(TEXT("SECURE AS MANY CACHES AS POSSIBLE  //  BEST %d"), Save->FreeRideSprintBest), 2.6f, FLinearColor(1.f, 0.45f, 0.08f));
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.8f);
+	// ── P68-2 冲刺开始语音播报 ──
+	FuelVoice::Announce(GetWorld(), TEXT("VO_SprintStart"), 0.95f, FuelVoice::PrioHigh);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPRINT start caches=%d best=%d"), SprintStartCaches, Save->FreeRideSprintBest);
 }
 

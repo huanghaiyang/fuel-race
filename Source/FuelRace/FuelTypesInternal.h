@@ -671,7 +671,8 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 	// ============================================================================================
 
 	// 单个赛段的几何信息：FirstSeg/EndSeg 为该赛段在控制点折线中所占的线段下标范围（EndSeg 不含），
-	// HalfWidthCm 为该赛段路面半宽（厘米，各赛段不同：0=600,1=500,2=420,3=450,4=550,5=500,6=450,7=500,8=550,9=850）
+	// HalfWidthCm 为该赛段路面半宽（厘米，各赛段不同：P68-3 全线拓宽约 30%（原 600,500,420,450,550,500,450,500,550,850）：
+	// 0=780,1=660,2=560,3=600,4=720,5=660,6=600,7=660,8=720,9=1100）
 	struct FSinaiStageGeom
 	{
 		int32 FirstSeg = 0;
@@ -733,8 +734,9 @@ inline 	const FSinaiGeom& SinaiGeomFor(int32 EventIdx)
 			G.NumStages = FMath::Clamp(G.Gates.Num(), 1, FuelConst::SinaiStageCount);
 			G.NumSeg = FMath::Max(0, N - 1);
 			G.SegStage.SetNumZeroed(G.NumSeg);
-			// ── 10 个赛段的路面半宽（厘米）：SS1 600、SS2 500、SS3 420、SS4 450、SS5 550、SS6 500、SS7 450、SS8 500、SS9 550、SS10 850 ──
-			static const float HalfW[FuelConst::SinaiStageCount] = { 600.f, 500.f, 420.f, 450.f, 550.f, 500.f, 450.f, 500.f, 550.f, 850.f };
+			// ── P68-3 拓宽赛道：10 个赛段路面半宽全线 ×1.3（厘米）：SS1 780、SS2 660、SS3 560、SS4 600、SS5 720、SS6 660、SS7 600、SS8 660、SS9 720、SS10 1100 ──
+			// （原 {600,500,420,450,550,500,450,500,550,850}；同步放大抓地区/路面遮罩/散布排除区与印痕可摆动余量）
+			static const float HalfW[FuelConst::SinaiStageCount] = { 780.f, 660.f, 560.f, 600.f, 720.f, 660.f, 600.f, 660.f, 720.f, 1100.f };
 			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K) G.Stages[K].HalfWidthCm = HalfW[K];
 			int32 Prev = 0;
 			for (int32 K = 0; K < FuelConst::SinaiStageCount; ++K)

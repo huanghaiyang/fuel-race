@@ -158,11 +158,15 @@ void AFuelSandboxActor::InitSand()
 	if (UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround")))
 	{
 		SandMID = UMaterialInstanceDynamic::Create(Master, this);
-		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_DuneSand.T_PH_DuneSand")))
+		// P68-4：沙丘基底 T_PH_DuneSand 已替换为 Poly Haven 的 sandy_gravel_02 + aerial_beach_01 + damp_sand 三源混合；
+		// 风堆新沉积沙改用独立资产 T_PH_AerialBeach01（平缓海滩细沙）以区分新旧沙面
+		if (UTexture* Tex = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_AerialBeach01.T_PH_AerialBeach01"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			SandMID->SetTextureParameterValue(TEXT("Tex"), Tex);
-		if (UTexture* Nrm = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_DuneSand_N.T_PH_DuneSand_N"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		else if (UTexture* Tex2 = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_DuneSand.T_PH_DuneSand")))
+			SandMID->SetTextureParameterValue(TEXT("Tex"), Tex2);
+		if (UTexture* Nrm = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_AerialBeach01_N.T_PH_AerialBeach01_N"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			SandMID->SetTextureParameterValue(TEXT("NormalTex"), Nrm);
-		if (UTexture* Rgh = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_DuneSand_R.T_PH_DuneSand_R"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		if (UTexture* Rgh = LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_AerialBeach01_R.T_PH_AerialBeach01_R"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 			SandMID->SetTextureParameterValue(TEXT("RoughTex"), Rgh);
 		// Slightly paler tint so fresh deposits read against the amber base sheet.
 		// ── 色调略偏浅，让新堆出的沉积沙在琥珀色底沙上可分辨；UVScale=1 ──

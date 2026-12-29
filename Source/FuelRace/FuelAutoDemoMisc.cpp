@@ -411,6 +411,82 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	return;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoPauseFps（AutoMode=33 pausefps，P67）—— 暂停菜单→恢复掉帧复现探针：
+//   Stage0 StartEvent(0)；Stage1 传送到 SS2 16% 处并开启自动驾驶（同 perf）；
+//   Stage2 基线：行驶 6s，每秒打一行 [P67QA] 1s 桶（avg/gpu/frames）；
+//   到 6s 调 TogglePause()（与 ESC 暂停同一路径，含 SetControlsEnabled(false)+SetFrozen(true)）→ Stage3；
+//   Stage3 暂停中 4s（每秒打点，观察暂停界面帧耗时）；到 4s 再 TogglePause() 恢复 → Stage4；
+//   Stage4 恢复后行驶 12s（每秒打点），结束时输出 baseline/paused/resumed 三段均值后退出。
+//   支持 -AutoPreset=low 在玩家实际低画质下复现。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoPauseFps(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		AutoStage = 1; AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
+		return;
+	}
+	if (!Player || !World) return;
+	if (AutoStage >= 2 && Flow != EFuelFlow::Racing && Flow != EFuelFlow::Paused) return;
+	if (AutoStage == 1)
+	{
+		FVector Dir;
+		const FVector P = World->SinaiStagePointCm(1, 0.16f, &Dir);
+		Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+		Player->SetFrozen(false);
+		Player->SetAutoPilot(true);
+		Player->SetControlsEnabled(true);
+		Player->PlaceOnGround(P.X, P.Y, Dir, true);
+		Player->RaceSeq = 1;
+		Player->SetTargetControl(FFuelTracks::GateControl(0, 1));
+		AutoStage = 2; AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
+		return;
+	}
+	const float RawDt = GetWorld() ? GetWorld()->GetDeltaSeconds() : Dt;
+	const float GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	AutoStageTime += RawDt;
+	AutoStatA += RawDt * 1000.f; AutoStatB += 1.f; AutoPhaseTime += GpuMs;
+	static float SecT = 0.f; static float SecMs = 0.f; static int32 SecN = 0; static float SecGpu = 0.f;
+	SecT += RawDt; SecMs += RawDt * 1000.f; ++SecN; SecGpu += GpuMs;
+	if (SecT >= 1.f)
+	{
+		const float Avg1 = SecMs / FMath::Max(1, SecN);
+		UE_LOG(LogTemp, Display, TEXT("[P67QA] stage=%d t=%.1f last1s avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%d flow=%d page=%d"),
+			AutoStage, AutoStageTime, Avg1, 1000.f / FMath::Max(0.001f, Avg1), SecGpu / FMath::Max(1, SecN), SecN, (int32)Flow, (int32)Page);
+		SecT = 0.f; SecMs = 0.f; SecN = 0; SecGpu = 0.f;
+	}
+	if (AutoStage == 2 && AutoStageTime >= 6.f)
+	{
+		const float Avg = AutoStatA / FMath::Max(1.f, AutoStatB);
+		UE_LOG(LogTemp, Display, TEXT("[P67QA] phase=baseline t=%.1f avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%.0f"),
+			AutoStageTime, Avg, 1000.f / FMath::Max(0.001f, Avg), AutoPhaseTime / FMath::Max(1.f, AutoStatB), AutoStatB);
+		TogglePause();
+		AutoStage = 3; AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
+		SecT = 0.f; SecMs = 0.f; SecN = 0; SecGpu = 0.f;
+		return;
+	}
+	if (AutoStage == 3 && AutoStageTime >= 4.f)
+	{
+		const float Avg = AutoStatA / FMath::Max(1.f, AutoStatB);
+		UE_LOG(LogTemp, Display, TEXT("[P67QA] phase=paused t=%.1f avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%.0f"),
+			AutoStageTime, Avg, 1000.f / FMath::Max(0.001f, Avg), AutoPhaseTime / FMath::Max(1.f, AutoStatB), AutoStatB);
+		TogglePause();
+		AutoStage = 4; AutoStageTime = 0.f; AutoStatA = 0.f; AutoStatB = 0.f; AutoPhaseTime = 0.f;
+		SecT = 0.f; SecMs = 0.f; SecN = 0; SecGpu = 0.f;
+		return;
+	}
+	if (AutoStage == 4 && AutoStageTime >= 12.f)
+	{
+		const float Avg = AutoStatA / FMath::Max(1.f, AutoStatB);
+		UE_LOG(LogTemp, Display, TEXT("[P67QA] phase=resumed t=%.1f avg=%.2f ms (%.1f fps) gpu=%.2f ms frames=%.0f"),
+			AutoStageTime, Avg, 1000.f / FMath::Max(0.001f, Avg), AutoPhaseTime / FMath::Max(1.f, AutoStatB), AutoStatB);
+		ExitAutoDemo();
+	}
+}
+
 	// 40 km map scale tour (`-AutoMode=overview`): high free cameras showing the Red Sea shelf, far ergs,
 	// Gaea mountain rim and the rally corridor footprint. Uses the same single-instance QA harness.
 // ----------------------------------------------------------------------------

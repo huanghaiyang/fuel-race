@@ -109,6 +109,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 30) { AutoDemoTornado(Dt); return; } // P52: 龙卷风近距 QA（成形过程 + 基部近景 + 卷起物/条带颜色）
 	if (AutoMode == 31) { AutoDemoGates(Dt); return; } // P56: 检查点拱门巡检（逐个门实拍：平地/坡顶选址、贴地、无烟雾）
 	if (AutoMode == 32) { AutoDemoBump(Dt); return; } // P58: 地形突起弹飞巡检（沿路线传送地板油，统计滞空/向上速度/加速度/护板探针遥测）
+	if (AutoMode == 33) { AutoDemoPauseFps(Dt); return; } // P67: 暂停菜单→恢复掉帧复现（基线 / 暂停 / 恢复 每秒帧耗时打点）
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);

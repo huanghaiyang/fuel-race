@@ -135,6 +135,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("tornado")) AutoMode = 30; // P52: close-up tornado QA (grow-in from tiny to full + base debris/color)
 		else if (ModeStr == TEXT("gates")) AutoMode = 31; // P56: checkpoint gate arch tour (anchor placement / grounded legs / no smoke)
 		else if (ModeStr == TEXT("bump")) AutoMode = 32; // P58: terrain-pimple launch probe (teleport along route, floor the throttle, report air/maxVz/upG/probe telemetry)
+		else if (ModeStr == TEXT("pausefps")) AutoMode = 33; // P67: pause-menu -> resume FPS regression probe (baseline / paused / resumed frame-time buckets)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -196,6 +197,18 @@ void AFuelGameMode::BeginPlay()
 	{
 		FFuelGraphics::ResetDefaults(Save);
 		if (AutoMode == 4 || AutoMode == 9 || AutoMode == 10 || AutoMode == 17 || AutoMode == 18 || AutoMode == 21 || AutoMode == 22 || AutoMode == 28 || AutoMode == 30 || AutoMode == 31) FFuelGraphics::CyclePreset(Save, 1); // HIGH -> ULTRA (sandstorm hero shots too; wind probe matches SS02 ULTRA; P19 spray close-ups too; P21 FH scatter probe; P49 mudflap close-ups; P52 tornado close-ups; P56 gate arch tour)
+		// P67 QA: -AutoPreset=low|medium|high|ultra lets a capture/perf run use another preset than the fixed default (ResetDefaults -> HIGH).
+		// ── P67 QA：-AutoPreset=low|medium|high|ultra 把自动巡游的固定预设（默认 HIGH）改成指定档位，便于在玩家实际低画质下复现/对比 ──
+		FString AutoPresetArg;
+		if (FParse::Value(Cmd, TEXT("AutoPreset="), AutoPresetArg))
+		{
+			AutoPresetArg = AutoPresetArg.ToLower();
+			const int32 TargetPreset = AutoPresetArg == TEXT("low") ? 0 : AutoPresetArg == TEXT("medium") ? 1 : AutoPresetArg == TEXT("ultra") ? 3 : -1;
+			if (TargetPreset >= 0)
+			{
+				for (int32 Guard = 0; Guard < 4 && Save->QualityPreset != TargetPreset; ++Guard) FFuelGraphics::CyclePreset(Save, 1);
+			}
+		}
 		FFuelGraphics::Apply(Save, false);
 	}
 	else

@@ -43,6 +43,7 @@
 #include "FuelSaveGame.h"
 #include "FuelGraphics.h"
 #include "FuelAudio.h"
+#include "FuelVoice.h"
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -89,6 +90,8 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	CountdownTime = 3.9f;
 	CountdownInt = 3;
 	LastCountdownBeep = 0;
+	// P68-2：开赛清空语音队列/冷却，保证倒计时 3-2-1 的人声播报能立即响起
+	FuelVoice::Reset();
 	// P7: the 3-2-1 countdown may not tick until the entry gate armed it (track view loaded + compiled + streamed +
 	// rendered). Automated capture tours that start directly on an eagerly built world skip the warmup; the deferred
 	// boot tour (AutoMode 16) goes through it like the real interactive flow.
@@ -285,6 +288,8 @@ void AFuelGameMode::StartFreeRide()
 	Player->RaceProgress = 0.f; Player->CheckpointCount = 0; Player->Resets = 0;
 	Player->bWrongWay = false; Player->WrongWayTimer = 0.f; Player->StuckTimer = 0.f; Player->FlipTimer = 0.f;
 	Player->SetTargetControl(0);
+	// P68-2：进入自由驾驶清空语音队列/冷却
+	FuelVoice::Reset();
 
 	// Prime Ridge hub anchor (Event 0 is the Sinai rally map, far east of the Ridge).
 	// ── PRIME RIDGE 枢纽锚点（赛事 0 是西奈拉力地图，在 Ridge 很远的东侧）；朝向 (140,-110)，PlaceOnGround 贴地放置 ──
@@ -315,6 +320,10 @@ void AFuelGameMode::CycleFreeRideWeather()
 	World->SetWeather(W[Next], false);
 	ShowBanner(FFuelText::WeatherName(W[Next]), FFuelLoc::T(Desc[Next]), 2.4f, Cols[Next]);
 	PlayUISound(TEXT("SFX_UIConfirm"), 0.6f);
+	// ── P68-2 天气切换语音播报（沙暴 / 雷雨 / 暴雪 警报；晴天不播）──
+	if (W[Next] == EFuelWeather::Sandstorm) FuelVoice::Announce(GetWorld(), TEXT("VO_Sandstorm"), 0.95f, FuelVoice::PrioHigh);
+	else if (W[Next] == EFuelWeather::Thunder) FuelVoice::Announce(GetWorld(), TEXT("VO_Storm"), 0.95f, FuelVoice::PrioHigh);
+	else if (W[Next] == EFuelWeather::Blizzard) FuelVoice::Announce(GetWorld(), TEXT("VO_Blizzard"), 0.95f, FuelVoice::PrioHigh);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Free ride weather -> %s"), *FFuelText::WeatherName(W[Next]));
 }
 
@@ -445,6 +454,10 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 				}
 				ShowBanner(FFuelLoc::Tf(TEXT("CHECKPOINT %d / %d"), V->RaceSeq, GateN2), Sub, 1.7f, Def.Accent);
 				PlayUISound(TEXT("SFX_Checkpoint"), 0.8f);
+				// ── P68-2 领航员语音：过半提示 / 最后冲刺 / 普通过点 ──
+				if (V->RaceSeq * 2 == GateN2) FuelVoice::Announce(GetWorld(), TEXT("VO_Halfway"), 0.95f, FuelVoice::PrioNormal);
+				else if (V->RaceSeq + 1 >= GateN2) FuelVoice::Announce(GetWorld(), TEXT("VO_FinalStretch"), 0.95f, FuelVoice::PrioNormal);
+				else FuelVoice::Announce(GetWorld(), TEXT("VO_Checkpoint"), 0.90f, FuelVoice::PrioLow);
 				// P56：开放赛检查点不再喷尘土烟（用户“将烟雾去掉”）——过门反馈改由拱门 + 横幅 + 音效承担（闭环赛道的 SpawnBurst 保留）
 			}
 		const int32 NextCtrl = GetNextControlForSeq(V->RaceSeq);
@@ -475,6 +488,9 @@ void AFuelGameMode::CheckRacerCheckpoint(AFuelVehicle* V)
 			V->LastLapStart = RaceTime;
 			ShowBanner(FFuelLoc::Tf(TEXT("LAP %d / %d"), V->RaceLap + 1, Def.Laps), FFuelLoc::Tf(TEXT("LAP TIME %s  //  +18 BOOST"), *FFuelText::FormatTime(LapTime)), 1.9f, Def.Accent);
 			PlayUISound(TEXT("SFX_Checkpoint"), 0.85f);
+			// ── P68-2 闭环语音：进入最后一圈播报“最后一圈”，其余圈提示检查点 ──
+			if (V->RaceLap + 1 >= Def.Laps) FuelVoice::Announce(GetWorld(), TEXT("VO_FinalLap"), 0.95f, FuelVoice::PrioNormal);
+			else FuelVoice::Announce(GetWorld(), TEXT("VO_Checkpoint"), 0.90f, FuelVoice::PrioLow);
 			World->SpawnBurst(CP, 18, 1.4f);
 		}
 	}
@@ -597,6 +613,9 @@ void AFuelGameMode::FinishRaceForPlayer()
 	// P62：完赛叠加反馈——新纪录叠播 NewBest 提示音，否则有奖牌时叠播 Reward 奖励音
 	if (bLastNewBest) PlayUISound(TEXT("SFX_NewBest"), 0.55f);
 	else if (LastResultMedal > 0) PlayUISound(TEXT("SFX_Reward"), 0.5f);
+	// ── P68-2 完赛语音：先播“完赛”，刷新纪录时接播“新的最佳成绩”（高优先级排队）──
+	FuelVoice::Announce(GetWorld(), TEXT("VO_Finish"), 1.0f, FuelVoice::PrioHigh);
+	if (bLastNewBest) FuelVoice::Announce(GetWorld(), TEXT("VO_NewRecord"), 0.95f, FuelVoice::PrioNormal);
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] RESULT event=%d time=%.2f place=%d medal=%d reward=%.0f newBest=%d"), SelectedEvent, LastResultTime, LastResultPlace, LastResultMedal, LastResultReward, bLastNewBest ? 1 : 0);
 }
 
@@ -693,10 +712,13 @@ void AFuelGameMode::UpdateRace(float Dt)
 	if (Player)
 	{
 		// ── 逆行计时：用于 HUD 警示闪烁强度 ──
+		const bool bWasWrongWay = WrongWayTime > 0.35f;
 		WrongWayTime = Player->bWrongWay ? WrongWayTime + Dt : 0.f;
 		// ── P62 逆行语音警示：逆行持续 0.35s 后每 1.5s 播一次双低音警报，恢复正常立刻清计时 ──
 		if (Player->bWrongWay && WrongWayTime > 0.35f)
 		{
+			// ── P68-2：刚进入逆行状态时播报一次“方向错误，请掉头”（同一段逆行只播一次）──
+			if (!bWasWrongWay) FuelVoice::Announce(GetWorld(), TEXT("VO_WrongWay"), 0.95f, FuelVoice::PrioHigh);
 			WrongWaySfxTimer -= Dt;
 			if (WrongWaySfxTimer <= 0.f)
 			{
@@ -734,6 +756,8 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 			ShowBanner(FFuelLoc::T(TEXT("SPRINT COMPLETE")), FFuelLoc::Tf(TEXT("%d CACHES  //  BEST %d%s"), Gained, Save->FreeRideSprintBest, bNewBest ? TEXT("  //  NEW BEST") : TEXT("")), 2.8f, FLinearColor(1.f, 0.45f, 0.08f));
 			PlayUISound(TEXT("SFX_Finish"), 0.85f);
 			if (bNewBest) PlayUISound(TEXT("SFX_NewBest"), 0.6f);
+			// ── P68-2 冲刺结算语音：新纪录播“新的最佳成绩”，否则播“完赛” ──
+			FuelVoice::Announce(GetWorld(), bNewBest ? TEXT("VO_NewRecord") : TEXT("VO_Finish"), 0.95f, FuelVoice::PrioHigh);
 			UE_LOG(LogTemp, Log, TEXT("[FuelRace] SPRINT finished: %d caches (best %d)"), Gained, Save->FreeRideSprintBest);
 		}
 	}
@@ -755,6 +779,8 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 			SaveProfile();
 			World->SpawnBurst(Caches[i], 22, 1.4f);
 			PlayUISound(TEXT("SFX_FuelPickup"), 0.9f);
+			// ── P68-2 燃料缓存收集语音（低优先级：连续收集时由语音冷却自动节流）──
+			FuelVoice::Announce(GetWorld(), TEXT("VO_FuelPickup"), 0.88f, FuelVoice::PrioLow);
 			FString Sub = FFuelLoc::Tf(TEXT("+250 CREDITS  //  CACHE %d / 12"), FreeRideCaches);
 			if (FreeRideCaches >= Caches.Num() && Caches.Num() > 0) Sub = FFuelLoc::T(TEXT("ALL 12 CACHES SECURED  //  PRIME RIDGE COMPLETE"));
 			ShowBanner(FFuelLoc::T(TEXT("FUEL CACHE SECURED")), Sub, 2.3f, FLinearColor(1.f, 0.38f, 0.04f));
@@ -774,6 +800,8 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	FFuelGraphics::RefreshScreenBudget();
 	// P65 音频自愈看门狗：监测音频设备丢失/重建与“该响却没在播”的循环组件，自动硬复位重播（修复偶现进入游戏无声）
 	FuelAudio::TickHealth(GetWorld());
+	// P68-2 语音播报队列推进（当前语音播完后接播待播项）
+	FuelVoice::Tick(GetWorld());
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	HudBlink += Dt;
 	if (BannerTime > 0.f) BannerTime = FMath::Max(0.f, BannerTime - Dt);
@@ -814,6 +842,8 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				LastCountdownBeep = NewInt;
 				// P62：倒计时使用专用蜂鸣（现代赛车起跑节奏），与旧 UI 碰撞音分开
 				PlayUISound(TEXT("SFX_Countdown_Beep"), 0.9f);
+				// ── P68-2 倒计时人声：3 / 2 / 1 各播一条导航领航员语音（高优先级，立即播报）──
+				FuelVoice::Announce(GetWorld(), NewInt == 3 ? TEXT("VO_Count_3") : (NewInt == 2 ? TEXT("VO_Count_2") : TEXT("VO_Count_1")), 0.95f, FuelVoice::PrioHigh);
 			}
 			CountdownInt = NewInt;
 			// ── 倒计时结束：进入比赛流程（Flow=Racing），开放所有车辆控制，弹 GO! 横幅 ──
@@ -829,6 +859,8 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				ShowBanner(FFuelLoc::T(TEXT("GO!")), FFuelLoc::T(Def.Subtitle), 1.05f, Def.Accent);
 				// P62：GO 使用高八度长音 + 上扫呼啸（不再复用完赛号角）
 				PlayUISound(TEXT("SFX_Countdown_Go"), 0.95f);
+				// ── P68-2 出发人声：GO! ──
+				FuelVoice::Announce(GetWorld(), TEXT("VO_Go"), 1.0f, FuelVoice::PrioHigh);
 			}
 		}
 	}
@@ -858,6 +890,10 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 				const FLinearColor ShiftCol[4] = { FLinearColor(1.f, 0.42f, 0.08f), FLinearColor(1.f, 0.62f, 0.2f), FLinearColor(0.45f, 0.55f, 1.f), FLinearColor(0.7f, 0.92f, 1.f) };
 				const int32 WI = FMath::Clamp(static_cast<int32>(WNow), 0, 3);
 				ShowBanner(FFuelText::WeatherName(WNow), FFuelLoc::T(ShiftDesc[WI]), 2.4f, ShiftCol[WI]);
+				// ── P68-2 锋面到达语音播报：沙暴 / 雷雨 / 暴雪；晴天静谧不播 ──
+				if (WNow == EFuelWeather::Sandstorm) FuelVoice::Announce(GetWorld(), TEXT("VO_Sandstorm"), 0.95f, FuelVoice::PrioHigh);
+				else if (WNow == EFuelWeather::Thunder) FuelVoice::Announce(GetWorld(), TEXT("VO_Storm"), 0.95f, FuelVoice::PrioHigh);
+				else if (WNow == EFuelWeather::Blizzard) FuelVoice::Announce(GetWorld(), TEXT("VO_Blizzard"), 0.95f, FuelVoice::PrioHigh);
 			}
 		}
 	}

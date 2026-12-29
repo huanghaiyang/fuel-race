@@ -414,17 +414,26 @@ bool AFuelWorld::IsDevGridVisible() const
 void AFuelWorld::ShowRoute(int32 EventIdx)
 {
 	ActiveRouteView = EventIdx;
+	// ── P67-2（"修复游戏中切到菜单再切回会严重掉帧"）：路线视图（道路印痕 RutsMesh / 走廊网格 / 枯枝红丝带）只在赛事真正变化时重建；
+	//    以前每次切菜单页/暂停/进入选项都会 ShowRoute 同一个赛事，重复 Clear+Create 上千顶点的 ProceduralMesh 与枯枝标记 ISM，
+	//    来回几次后残留组件/网格越积越多 → 切回游戏严重掉帧。现在同赛事直接跳过重建，仅刷新可见性 ──
+	const bool bSameRoute = (EventIdx == LastRouteBuiltFor);
 	// Sinai road network: shown for every Sinai event (Rally Raid / Endurance / Sprint Cup / Khamsin) and free-roam (-1).
 	if (SinaiMap)
 	{
 		SinaiMap->SetRoadVisible(EventIdx == -1 || FFuelTracks::IsSinaiEvent(EventIdx));
-		// Only the active event's ribbon is built: drawing all four routes at once made overlapping ribbons z-fight (black streaks).
-		// ── 只构建当前激活赛事的路线带与走廊网格（非西奈赛事回退 Event 0）──
-		SinaiMap->BuildRoadForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
-		SinaiMap->BuildCorridorMeshForEvent(FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0);
+		if (!bSameRoute)
+		{
+			const int32 Ev = FFuelTracks::IsSinaiEvent(EventIdx) ? EventIdx : 0;
+			// Only the active event's ribbon is built: drawing all four routes at once made overlapping ribbons z-fight (black streaks).
+			// ── 只构建当前激活赛事的路线带与走廊网格（非西奈赛事回退 Event 0）──
+			SinaiMap->BuildRoadForEvent(Ev);
+			SinaiMap->BuildCorridorMeshForEvent(Ev);
+		}
 	}
 	// Prime Ridge / Storm / Whiteout ribbons lived in AFuelWorld before the map split; now owned by AFuelPrimeMap.
-	if (PrimeMap) PrimeMap->ShowRoute(EventIdx);
+	if (PrimeMap && !bSameRoute) PrimeMap->ShowRoute(EventIdx);
+	if (SinaiMap) LastRouteBuiltFor = EventIdx;
 }
 
 // ----------------------------------------------------------------------------

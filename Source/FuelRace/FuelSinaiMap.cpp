@@ -154,6 +154,15 @@ AFuelSinaiMap::AFuelSinaiMap()
 	RutsMesh->SetMobility(EComponentMobility::Movable);
 	RutsMesh->SetCastShadow(false);
 	RutsMesh->bUseAsyncCooking = false;
+	// ── P68-6 可变形地表车辙网格（0.5m 格局部地表窗口，真实顶点下沉/隆起；P54 排序：-95 在羽化叠加层之后、静态印痕之前）──
+	RutDeformMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RutDeformMesh"));
+	RutDeformMesh->SetupAttachment(SceneRoot);
+	RutDeformMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RutDeformMesh->SetMobility(EComponentMobility::Movable);
+	RutDeformMesh->SetCastShadow(false);
+	RutDeformMesh->bUseAsyncCooking = false;
+	RutDeformMesh->SetTranslucentSortPriority(-95);
+	RutDeformMesh->SetVisibility(false);
 #if !UE_BUILD_SHIPPING
 	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
 	// ── 仅非 Shipping：开发 QA 网格（格线 + A1..S20 标签），默认隐藏，首次显示时懒构建 ──
@@ -237,6 +246,8 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);
+	// P68-6：真实地形修改车辙（车轮接地写入高度偏移场 → 重建局部变形地表网格）
+	UpdateRutDeform(Dt);
 	UpdateClothFlags(Dt);
 	UpdateRouteMarkers(Dt);
 	UpdateDevGridLabels();

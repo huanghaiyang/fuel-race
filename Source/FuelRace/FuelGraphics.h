@@ -74,6 +74,8 @@ namespace FFuelGraphics
 		RowSfxVolume,
 		// ── P65 NVIDIA Reflex 低延迟行（OFF / ON / ON + BOOST，经引擎 Reflex 插件 SetReflexMode 实时生效）──
 		RowReflex,
+		// ── P67-3 屏幕噪点开关（r.Tonemapper.GrainQuantization，默认关）──
+		RowNoiseGrain,
 		RowReset,
 		// ── 枚举结束标记（行总数）──
 		RowCount

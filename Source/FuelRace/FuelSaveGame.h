@@ -83,6 +83,8 @@ public:
 	UPROPERTY() int32 ReflexMode = 1;
 	// ── P65：Reflex 插件在本机是否可用（Apply() 每次刷新，不随存档序列化，仅用于选项界面显示 OFF / 不可用）──
 	int32 bReflexAvailable = 0;
+	// ── P67-3 屏幕噪点（Tonemapper 抖动颗粒 r.Tonemapper.GrainQuantization）：0 = 关（默认，画面干净） / 1 = 开 ──
+	UPROPERTY() int32 NoiseGrain = 0;
 	UPROPERTY() int32 FrameRateLimit = 0;         // 0 = unlimited
 	// ── 画面配置版本号：< 4 表示该档位早于高级渲染项（GI/反射/VSM/AA）出现，读档时需按预设迁移 ──
 	UPROPERTY() int32 GraphicsVersion = 0;        // < 4 means the profile predates the advanced rendering rows (GI / reflections / VSM / AA)

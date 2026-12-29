@@ -94,10 +94,11 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->WindowMode = 1; // borderless at desktop resolution
 	S->VSync = 1;
 	S->ReflexMode = 1; // P65: RTX Reflex low latency ON by default (OFF / ON / ON+BOOST)
+	S->NoiseGrain = 0; // P67-3: screen noise (tonemapper grain quantization) OFF by default
 	S->FrameRateLimit = 0;
 	PickDesktopDefaults(S);
 	// Language and P1 driving options are preferences, not graphics: a defaults reset leaves them untouched.
-	S->GraphicsVersion = 7;
+	S->GraphicsVersion = 8;
 }
 
 // ----------------------------------------------------------------------------
@@ -170,7 +171,15 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 		S->GraphicsVersion = 7;
 		bUpgraded = true;
 	}
+	if (S->GraphicsVersion < 8)
+	{
+		// ── P67-3：旧档升级到 v8 —— 补屏幕噪点开关，默认关闭（P67 用户："屏幕噪点提取为选项，而不是默认开启"）──
+		S->NoiseGrain = 0;
+		S->GraphicsVersion = 8;
+		bUpgraded = true;
+	}
 	S->ReflexMode = FMath::Clamp(S->ReflexMode, 0, 2);
+	S->NoiseGrain = S->NoiseGrain ? 1 : 0;
 	S->FOV = FMath::Clamp(S->FOV, 70.f, 100.f);
 	S->SteerSensitivity = FMath::Clamp(S->SteerSensitivity, 0.6f, 1.4f);
 	S->GamepadDeadzone = FMath::Clamp(S->GamepadDeadzone, 0.08f, 0.28f);
@@ -398,6 +407,16 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	if (IConsoleVariable* NaniteEdge = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.MaxPixelsPerEdge")))
 	{
 		NaniteEdge->Set(Base >= 3 ? 1.25f : (Base == 2 ? 1.5f : (Base == 1 ? 2.0f : 2.6f)), ECVF_SetByGameSetting);
+	}
+	// ── P67-3 屏幕噪点开关：r.Tonemapper.GrainQuantization 是引擎默认开启的 Tonemapper 抖动颗粒（天空/暗部渐变上的细噪点）──
+	//    默认关闭（0）让画面干净；选项里打开后恢复引擎颗粒（1）。同时把 r.FilmGrain 一并锁定，避免其它默认值再引入噪点。
+	if (IConsoleVariable* GrainQ = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Tonemapper.GrainQuantization")))
+	{
+		GrainQ->Set(S->NoiseGrain ? 1 : 0, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* FilmGrain = IConsoleManager::Get().FindConsoleVariable(TEXT("r.FilmGrain")))
+	{
+		FilmGrain->Set(S->NoiseGrain ? 1 : 0, ECVF_SetByGameSetting);
 	}
 	// Anti-aliasing: OFF selects no AA at all (method 0); LOW / HIGH / EPIC use TSR with increasing quality.
 	if (IConsoleVariable* AAMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
@@ -842,6 +861,13 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		S->ReflexMode = (Old + (DX > 0 ? 1 : 2)) % 3;
 		return S->ReflexMode != Old;
 	}
+	case RowNoiseGrain:
+	{
+		// P67-3：屏幕噪点开关（默认关）
+		const int32 Old = S->NoiseGrain ? 1 : 0;
+		S->NoiseGrain = Old ? 0 : 1;
+		return S->NoiseGrain != Old;
+	}
 	default:
 		return false;
 	}
@@ -853,12 +879,12 @@ bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowReset;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
 	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
 		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
-		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex;
+		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain;
 }

@@ -187,6 +187,9 @@ namespace FuelLocData
 		{ TEXT("NVIDIA REFLEX LOW-LATENCY MODE  //  OFF · ON · ON + BOOST (MAX CLOCK BOOST WHILE QUEUE IS SHORT)"), TEXT("NVIDIA Reflex 低延迟模式  //  关 · 开 · 开 + 加速（渲染队列很短时保持最高频率）") },
 		{ TEXT("ON + BOOST"), TEXT("开 + 加速") },
 		{ TEXT("UNAVAILABLE"), TEXT("不可用") },
+		// ── P67-3 屏幕噪点开关 ──
+		{ TEXT("SCREEN NOISE GRAIN"), TEXT("屏幕噪点") },
+		{ TEXT("TONEMAPPER DITHER GRAIN OVER THE WHOLE FRAME  //  r.Tonemapper.GrainQuantization  //  OFF BY DEFAULT FOR A CLEAN IMAGE"), TEXT("整帧色调映射抖动颗粒  //  r.Tonemapper.GrainQuantization  //  默认关闭，画面更干净") },
 		{ TEXT("MASTER VOLUME"), TEXT("主音量") },
 		{ TEXT("SFX VOLUME"), TEXT("音效音量") },
 		{ TEXT("OVERALL LOUDNESS OF EVERY ENGINE, TYRE, WEATHER AND UI SOUND  //  0 - 100%"), TEXT("引擎、轮胎、天气与界面音效的总音量  //  0 - 100%") },

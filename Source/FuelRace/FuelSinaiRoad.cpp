@@ -85,6 +85,8 @@ void AFuelSinaiMap::BuildRoadForEvent(int32 EvIdx)
 	M->SetCastShadow(false); // road ribbon is 1-3 cm above terrain: casting shadows made dithered black bands in aerial shots
 	// ── 初始化实时车辙环形缓冲网格 ──
 	InitTireTrackMesh();
+	// ── P68-6：切换赛事/重建路线时清空可变形地表车辙高度场（下一次 Tick 自动重建初始窗口）──
+	ResetRutDeform();
 	// P22: procedural route ruts (印痕) belong to the same route view — rebuilt for every event switch, before the
 	// ribbon early-out below because they paint on the terrain itself.
 	// ── P22：程序化路线印痕（印在地表上的交错车辙疤痕），切换赛事时同步重建（早退之前）──

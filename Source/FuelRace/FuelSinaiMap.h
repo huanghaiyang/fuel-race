@@ -141,6 +141,20 @@ protected:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutsMesh;
 	// 路线印痕母材质（RouteRutsMaster）
 	UPROPERTY() TObjectPtr<UMaterialInterface> RouteRutsMaster;
+	// ── P68-6 可变形地表车辙（真实地形修改）：0.5m 格 113×113 顶点局部地表网格 + 高度偏移场 ──
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutDeformMesh;
+	// 变形地表 MID（M_SinaiGroundBlend + T_PH_DuneSand 混合沙贴图，顶点 Alpha 控制只在车辙处显现）
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RutDeformMID;
+	// 车辙高度偏移场：键 = (ix<<32)|iy（0.5m 单元），值 = 相对原地表高度偏移 cm（负=压出轮沟，正=挤起沙唇）
+	TMap<uint64, float> RutDeltaCm;
+	// 上一帧四轮接地点（cm）与有效标记
+	FVector RutPrevWheel[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
+	bool bRutPrevValid[4] = { false, false, false, false };
+	// 当前变形地表窗口中心（cm，栅格对齐）与上次重建时刻（秒）
+	FVector2D RutPatchCenter = FVector2D(1e9f, 1e9f);
+	double RutDeformLastRebuild = -100.0;
+	bool bRutDeformReady = false;
+	bool bRutDeformDirty = false;
 	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
 	// 仅非 Shipping 的开发 QA 网格（100m 格线 + A1..S20 标签）；Shipping 构建中不创建
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
@@ -185,6 +199,11 @@ protected:
 	void ClearTireTracks();
 	// 每帧根据玩家四个车轮的接地点追加车辙四边形到环形缓冲
 	void UpdateTireTracks(float Dt);
+	// ──【P68-6 真实地形修改车辙】初始化/清空/每帧写入四轮车辙并重建局部变形地表网格 ──
+	void InitRutDeform();
+	void ResetRutDeform();
+	void UpdateRutDeform(float Dt);
+	void RebuildRutPatch(float Dt);
 	// ──【地表与摆件】地表叠加层（BuildOverlays）、固定摆件与建筑（BuildProps）、QA 网格（BuildDevGrid）、标签 LOD（UpdateDevGridLabels）──
 	void BuildOverlays();
 	// 构建西奈固定摆件：门架、看台、护栏、旗帜、沙丘标记、帐篷、棕榈、巨石、崖壁、扫描岩石、城市街区、广告牌等

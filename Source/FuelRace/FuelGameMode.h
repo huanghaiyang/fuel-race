@@ -418,6 +418,7 @@ void AutoDemoTree(float Dt);
 	void AutoDemoTornado(float Dt);
 	void AutoDemoGates(float Dt); // P56: 检查点拱门巡检（AutoMode 31）
 	void AutoDemoBump(float Dt);  // P58: 地形突起弹飞巡检（AutoMode 32 bump）
+	void AutoDemoPauseFps(float Dt); // P67: 暂停菜单→恢复掉帧复现探针（AutoMode 33 pausefps）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

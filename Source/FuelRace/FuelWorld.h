@@ -941,4 +941,6 @@ private:
 	bool bWeatherBuilt = false;
 	float ParticleTime = 0.f;
 	int32 ActiveRouteView = -1;
+	// P67-2：上次已实际重建路线视图（道路印痕/走廊/标记）的赛事下标（-2=尚未构建）；同赛事重复 ShowRoute 不再重建，避免菜单来回切导致卡顿
+	int32 LastRouteBuiltFor = -2;
 };

@@ -549,6 +549,11 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// Three distance bands read apart: near sand stays warm & crisp; the ground dust layer (fog 1) veils mid-distance
 	// valleys; the suspended haze (fog 2) + scaled sky-atmosphere aerial perspective melt 5-30 km ridges into a cool,
 	// pale sky-toned silhouette. Directional inscattering adds a warm forward-scattered glow toward the sun.
+	// ── P68-5 远景层次感优化：在 P63 清晰度基础上适度拉大“近-中-远”三层透视差 ──
+	//   近景：地面尘雾层（fog1）保持 P63 的低浓度 0.0017（沙近处依旧锐利）；
+	//   中远景：远距离悬浮霾（fog2）从雾浓度的 1.0% 提到 3.4%（仍远低于风暴天 6%/7%，不会冲白地平线），
+	//           且把第二层雾高度衰减从 0.0012 提到 0.006：低洼盆地积霾、沙脊与远山顶部更清透 → 远山一层层退开的轮廓；
+	//   极远景：天空大气空气透视倍率 1.03 → 1.10（金色时刻再 +0.10），5–30km 山脊向冷色天空渐隐；面阳霾辉光略增 0.028→0.036。
 	const bool bStormyW = (TargetWeather == EFuelWeather::Sandstorm || TargetWeather == EFuelWeather::Blizzard);
 	const bool bOvercastW = (TargetWeather == EFuelWeather::Thunder);
 	// far-distance aerial perspective: thicker at noon / golden hour (distant ridges dissolve into sky colour), lighter
@@ -560,14 +565,14 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// (<= 0.10 luminance) that reads as golden-hour warmth without touching the sky.
 	// ── 4) P4 大气纵深分层：近沙暖而清晰 / 地面尘雾层遮罩中景山谷 / 远距离悬浮霾+空气透视把 5-30km 山脊融进冷色天空；
 	// 同时计算第二层雾浓度、面向太阳的霾辉光颜色（正午淡金、金色时刻深琥珀、风暴/阴天减弱）与热浪强度 ──
-	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.03f + GoldF * 0.06f)); // P63 清晰度：1.06+0.08→1.03+0.06（远山少一点奶白）
-	CurAerialFinal = FMath::Lerp(0.95f, AerialDay, DayF);
-	// long-range suspended haze: fraction of the weather fog density; almost height-independent (SecondFogHeightFalloff)
-	CurSecondFogFinal = CurFogDensityFinal * (bStormyW ? 0.06f : (bOvercastW ? 0.07f : 0.010f));
+	const float AerialDay = bStormyW ? 1.01f : (bOvercastW ? 1.03f : (1.10f + GoldF * 0.10f)); // P68-5 远景层次：1.03+0.06 → 1.10+0.10
+	CurAerialFinal = FMath::Lerp(0.97f, AerialDay, DayF);
+	// long-range suspended haze: P68-5 0.010 → 0.034 (clear/golden), still well below stormy 6%/overcast 7%
+	CurSecondFogFinal = CurFogDensityFinal * (bStormyW ? 0.06f : (bOvercastW ? 0.07f : 0.034f));
 	// sun-facing haze glow: pale gold at midday, deep amber at golden hour, dimmed under storm dust / overcast
 	const FLinearColor HazeNoon(1.0f, 0.86f, 0.66f, 1.f);
 	const FLinearColor HazeGold(1.0f, 0.54f, 0.26f, 1.f);
-	const float HazeLum = FMath::Lerp(0.015f, 0.028f, DayF) * (bStormyW ? 0.50f : (bOvercastW ? 0.30f : 1.0f));
+	const float HazeLum = FMath::Lerp(0.020f, 0.036f, DayF) * (bStormyW ? 0.50f : (bOvercastW ? 0.30f : 1.0f)); // P68-5: 0.015/0.028 → 0.020/0.036
 	CurDirInscatterFinal = FMath::Lerp(HazeNoon, HazeGold, GoldF) * HazeLum;
 	// desert heat shimmer: strongest on clear hot noon, softer at golden hour, hidden by storm dust / rain / night.
 	// QA hook: FR_HEAT_BOOST env var amplifies the shimmer (e.g. 3.0) so its refraction is easy to verify in stills.
@@ -657,7 +662,8 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		HeightFog->SetVolumetricFogExtinctionScale(FMath::Clamp(0.8f + CurFogDensityFinal * 8.f, 0.8f, 2.4f));
 		// P4 depth layering: long-range suspended haze layer + sun-facing directional glow
 		HeightFog->SetSecondFogDensity(CurSecondFogFinal);
-		HeightFog->SetSecondFogHeightFalloff(0.0012f);
+		// P68-5：晴天/金色时刻第二层远霾高度衰减 0.0012 → 0.006（低洼处积霾、脊线清透，远山轮廓分层）；风暴/阴天维持均匀厚霾
+		HeightFog->SetSecondFogHeightFalloff((!bStormyW && !bOvercastW) ? 0.006f : 0.0012f);
 		HeightFog->SetSecondFogHeightOffset(0.f);
 		HeightFog->SetDirectionalInscatteringColor(CurDirInscatterFinal);
 	}

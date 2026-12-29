@@ -120,8 +120,10 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 
 	// ── P66（用户："至少8条路线引导车辙，且发现出发点附近没有引导车辙，需要加入"）：12 条印痕 = 4 条出发锚定（T0=0，起点 0m 即存在）
 	//    + 4 条近起点长疤痕（T0 0..6%，铺到路线 80..100%）+ 4 条局部窗口。这样任意里程点都有 ≥8 条覆盖，出发点也有 4 条引导印痕 ──
+	// ── P68-3："添加更多的纵横交错的引导车辙"：纵向引导印痕 12 → 14 条（4 出发锚定 + 5 长疤痕 + 5 局部窗口），
+	//    另在下方新增每赛段 3~4 条“横穿/斜穿赛道”的横向印痕（与纵向印痕形成 X 形交汇，见 CrossCount）──
 	FRandomStream Rng(9100 + EvIdx * 37);
-	const int32 NumRuts = 12;
+	const int32 NumRuts = 14;
 	TArray<FRutDef> Ruts;
 	Ruts.SetNum(NumRuts);
 	for (int32 R = 0; R < NumRuts; ++R)
@@ -153,16 +155,16 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 			D.Strength = FMath::Min(0.92f, D.Strength + 0.14f);
 			D.DepthScale = FMath::Max(D.DepthScale, 0.82f);
 		}
-		else if (R < 8)
+		else if (R < 9)
 		{
-			// long scar: runs most of the route, starting near the grid (0..6 %) and ending anywhere in 80..100 %
+			// long scar (5 条): runs most of the route, starting near the grid (0..6 %) and ending anywhere in 80..100 %
 			D.T0 = Rng.FRandRange(0.0f, 0.06f);
 			D.T1 = Rng.FRandRange(0.80f, 1.0f);
 			D.Strength = FMath::Min(0.92f, D.Strength + 0.12f);
 		}
 		else
 		{
-			// partial scar: roughly 16-36 % of the route inside a random window
+			// partial scar (5 条): roughly 16-36 % of the route inside a random window
 			const float Span = Rng.FRandRange(0.16f, 0.36f);
 			D.T0 = Rng.FRandRange(0.0f, 1.f - Span);
 			D.T1 = D.T0 + Span;
@@ -274,6 +276,105 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 		TotalTris += Tris.Num() / 3;
 		++Section;
 	}
-	UE_LOG(LogTemp, Display, TEXT("[FR-RUTS] event=%d ruts=%d (start-anchored=4) sections=%d verts=%d tris=%d routeLen=%.0fm mat=%d (P66 12 ruts / start covered)"),
-		EvIdx, NumRuts, Section, TotalVerts, TotalTris, Total, RouteRutsMaster != nullptr);
+	// ============================================================================================
+	// P68-3 横向 / 斜向穿越印痕（cross ruts）——“纵横交错”的“横”：
+	//   每个赛段 3 条（SS1 起跑段 4 条，其中第一条紧贴出发点 5.5% 处，发车就能看到 X 形交汇的引导车辙）。
+	//   走向与路线切向成 ±24°..62° 交替，从路面一侧边缘贯穿到另一侧（半长 = 路面半宽 / |sin θ|，夹 6.5..30m），
+	//   带轻微弓形弯曲 + 小摆动（不是直尺线）；行距 2.5m，横断面沿用纵向印痕同一个 7 列凹槽剖面与顶点色规则，
+	//   两端 3.5m 羽化淡出，深度 = 该赛段基准深度 × 0.55..0.85（比主纵向疤痕略浅，避免盖过主引导线）。
+	// ============================================================================================
+	int32 CrossCount = 0;
+	{
+		FRandomStream XRng(4700 + EvIdx * 53);
+		for (int32 Stage = 0; Stage < NumStages; ++Stage)
+		{
+			const float GS = StageStart[Stage], GL = StageLen[Stage];
+			if (GL < 40.f) continue;
+			const int32 NCross = (Stage == 0) ? 4 : 3;
+			const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)) * 0.01f;
+			for (int32 K = 0; K < NCross; ++K)
+			{
+				float Frac = (Stage == 0 && K == 0) ? 0.055f : ((static_cast<float>(K) + 0.5f) / static_cast<float>(NCross) + XRng.FRandRange(-0.07f, 0.07f));
+				Frac = FMath::Clamp(Frac, 0.04f, 0.96f);
+				const float AtM = Frac * GL;
+				FVector RDir;
+				const FVector P0 = RS.PosAt(Stage, AtM, &RDir, 0.f);
+				RDir = FVector(RDir.X, RDir.Y, 0.f).GetSafeNormal();
+				const FVector RRt(-RDir.Y, RDir.X, 0.f);
+				const float Sign = ((Stage + K) & 1) ? -1.f : 1.f;
+				const float Ang = Sign * XRng.FRandRange(0.42f, 1.08f);
+				const float Cs = FMath::Cos(Ang), Sn = FMath::Sin(Ang);
+				const FVector XD = (RDir * Cs + RRt * Sn).GetSafeNormal();
+				const FVector XP(-XD.Y, XD.X, 0.f);
+				const float HalfLen = FMath::Clamp(Hwm * 1.02f / FMath::Max(0.30f, FMath::Abs(Sn)), 6.5f, 30.f);
+				const float HalfW = XRng.FRandRange(100.f, 160.f);
+				const float Bow = XRng.FRandRange(-1.0f, 1.0f);
+				const float DepthScale = XRng.FRandRange(0.55f, 0.85f);
+				const float Dark = XRng.FRandRange(0.42f, 0.58f);
+				const float Str = XRng.FRandRange(0.55f, 0.80f);
+				const float HBase = RutDepthCmForStage(Stage) * DepthScale;
+				const int32 Rows = FMath::Max(2, FMath::CeilToInt(2.f * HalfLen / 2.5f) + 1);
+				TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
+				TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
+				Verts.Reserve(Rows * RutCols); Normals.Reserve(Rows * RutCols); UVs.Reserve(Rows * RutCols);
+				for (int32 I = 0; I < Rows; ++I)
+				{
+					const float S = FMath::Lerp(-HalfLen, HalfLen, static_cast<float>(I) / static_cast<float>(Rows - 1)); // metres along the crossing
+					const float Edge = FMath::Max(0.f, HalfLen - FMath::Abs(S));
+					const float Fade = FMath::SmoothStep(0.f, 3.5f, Edge);
+					const float BowOff = Bow * FMath::Sin(3.1415926f * (S + HalfLen) / (2.f * HalfLen)) + 0.30f * FMath::Sin(S * 1.35f + Stage * 1.3f + K);
+					const FVector QC = P0 + XD * (S * 100.f) + XP * (BowOff * 100.f);
+					const float Wa = Fade * Str;
+					const float H = HBase * Fade * (0.80f + 0.20f * FMath::Sin(S * 2.1f + K * 1.7f + Stage));
+					for (int32 J = 0; J < RutCols; ++J)
+					{
+						const float T = RutT[J];
+						const float Off = (T * 2.f - 1.f) * HalfW;
+						const float QX = QC.X + XP.X * Off, QY = QC.Y + XP.Y * Off;
+						const float ZMesh = FFuelTerrain::SinaiMeshHeightCm(QX, QY);
+						const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
+						const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.9f;
+						Verts.Add(FVector(QX, QY, ZBase + RutLiftU[J] * H));
+						const int32 Jm = FMath::Max(J - 1, 0), Jp = FMath::Min(J + 1, RutCols - 1);
+						const float DX = (RutT[Jp] - RutT[Jm]) * 2.f * HalfW;
+						const float Slope = (RutLiftU[Jp] - RutLiftU[Jm]) * H / FMath::Max(DX, 1.f);
+						Normals.Add((FFuelTerrain::NormalAt(QX, QY) - XP * Slope).GetSafeNormal());
+						UVs.Add(FVector2D(T, (S + HalfLen) * 100.f / 600.f));
+						float Shade = 1.f, EdgeFade = 1.f;
+						switch (J)
+						{
+						case 0: Shade = 0.80f; EdgeFade = 0.55f; break;
+						case 1: Shade = Dark * 1.22f; EdgeFade = 0.95f; break;
+						case 2: Shade = Dark * 0.55f; EdgeFade = 1.00f; break;
+						case 3: Shade = Dark * 0.95f; EdgeFade = 0.90f; break;
+						case 4: Shade = Dark * 0.55f; EdgeFade = 1.00f; break;
+						case 5: Shade = Dark * 1.22f; EdgeFade = 0.95f; break;
+						default: Shade = 0.80f; EdgeFade = 0.55f; break;
+						}
+						Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
+						const FLinearColor C = FFuelTerrain::ColorAt(QX, QY);
+						Colors.Add(FLinearColor(C.R * Shade, C.G * Shade, C.B * Shade, Wa * EdgeFade));
+						Tangents.Add(FProcMeshTangent(XD.X, XD.Y, 0.f));
+					}
+				}
+				for (int32 I = 0; I < Rows - 1; ++I)
+				{
+					for (int32 J = 0; J < RutCols - 1; ++J)
+					{
+						const int32 A = I * RutCols + J, B = A + 1, C = (I + 1) * RutCols + J, Dd = C + 1;
+						Tris.Add(A); Tris.Add(B); Tris.Add(C);
+						Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
+					}
+				}
+				RutsMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
+				if (RouteRutsMaster) RutsMesh->SetMaterial(Section, RouteRutsMaster);
+				TotalVerts += Verts.Num();
+				TotalTris += Tris.Num() / 3;
+				++Section;
+				++CrossCount;
+			}
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-RUTS] event=%d ruts=%d (start-anchored=4) cross=%d sections=%d verts=%d tris=%d routeLen=%.0fm mat=%d (P68-3 14 long + cross ruts / widened road)"),
+		EvIdx, NumRuts, CrossCount, Section, TotalVerts, TotalTris, Total, RouteRutsMaster != nullptr);
 }
