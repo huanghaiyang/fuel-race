@@ -1668,3 +1668,49 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - **暂停页帧耗**：World/Map/Vehicle/Sandstorm 全冻结后，暂停 220s 帧耗 20.05ms（gpu 17.48ms，CPU ~2.6ms），较修复前 paused 27.4ms 降约 27%。
 - **代码清理**：`FuelSandbox.h` 新增 `AmbientDtAccum` 并在 `InitWindField` 复位；删除重复的每帧 `StepAmbientStorm` 调用（统一到节流块）；`BuildCollisionHull` 增加静态缓存避免多车重复分析 20 万+ 顶点。
 - **现状说明**：本轮未动 P74 已验收的 1080p 清晰度/渲染管线（避免画质回退）；draw call 侧已做 ISM 批量上传节流，HISM 散布（~900 活跃组件）合并/降 draw call 属后续结构性优化项；QA 中观察到的散布流式 `FlushAsyncLoading(1 queued)` 偶发 CPU 尖峰为既有预加载/异步加载遗留问题，与本次冻结/沙暴优化无关。
+
+## P76 引擎性能优化（AAA 手法逐项落地，每项单独 commit）
+
+测试条件：`Tools\run_qa.ps1 -Mode perf -Extra "-AutoPreset=low"`（1920×1080 窗口，固定传送到 SS2 16% 自动驾驶 34s 窗口，`FR_PERF` 原始帧时间）。本机 6GB 独显笔记本，单次测量有 ±1–4ms 波动（并发读写日志会明显抬高 CPU 均值），下表为同参数完整窗口结果：
+
+| 阶段 | commit | avg ms (fps) | gpu ms | cpu ms | frames | 关键指标 |
+|---|---|---|---|---|---|---|
+| P76 基线 | a4d39eb | 38.42 (26.0) | 16.96 | 21.46 | 955 | `FlushAsyncLoading` 156 次；`slot=1.1s/1536`；`avgCell=3.43ms` |
+| P76-1 散布槽位资源缓存 | 210cfb6 | 34.87 (28.7) | 16.70 | 18.16 | 1050 | `FlushAsyncLoading` 12 次；`slot=0.2s/1536`；`avgCell≈1.52ms` |
+| P76-2 车辆缓存 + 日志节流 | 37be30a | 35.24 (28.4) | 16.72 | 18.52 | 1035 | `roll_sand` 61→28 行、`FR-RUTCOLOR ground` 73→18 行、`FR-BONE` 0 行（默认静默） |
+| P76-3 散布流式硬预算 | 0631ead | 35.80 (27.9) | 16.66 | 19.14 | 1021 | 正常行驶每帧生成格数由最多 2 格压到 ≤1 格，`thisFrame=2` 消失 |
+| P76-4 远景 AI 车辆 LOD | 2de2186 | 33.62 (29.7) | 16.66 | 16.96 | 1075 | >80m AI 车表现 10Hz，音频/镜头 0 调用，挡泥板软体跳过 |
+| P76-5 车辙变形网格重建优化 | e3b06f7 | 32.42 (30.8) | 16.70 | 15.72 | 1114 | 重建地形采样 4→2 次/顶点，scratch 数组零重复分配 |
+
+### P76-1 散布槽位同步加载消除（`FuelSinaiMap.h` / `FuelSinaiScatter.cpp`）
+- 根因：`AFuelSinaiMap::CreateFHScatterComponent` 每新建一个 HISM 槽都 `LoadObject<UStaticMesh>`、`LoadObject<UMaterialInterface>(M_SinaiFoliage)`，且每个材质槽都 `LoadObject<UTexture>` 探测 `_alpha` 贴图；流式生成期累计新建 1500+ 槽，反复触发同步包查找与 `FlushAsyncLoading`（日志 156 次），槽位累计 1.1s。
+- 修复：`AFuelSinaiMap` 新增 `ScatterMeshCache`（网格路径→`UStaticMesh`）、`ScatterAlphaTexCache` + `ScatterAlphaProbed`（`_alpha` 贴图探测结果缓存，不存在也缓存）、成员 `FoliageMaster`（母材质只加载一次）；均以 UPROPERTY 保活避免 GC。
+- 效果：`FlushAsyncLoading` 156→12；槽位累计 1.1s→0.2s（1500 槽）；单格生成 avgCell 3.43→1.52ms；perf 38.42→34.87ms（-9.2%）。
+
+### P76-2 热路径日志节流与每帧遍历清理（`FuelWorld.*`、`FuelWorldRain.cpp`、`FuelWorldParticles.cpp`、`FuelSinaiRoad.cpp`、`FuelSinaiScatterStream.cpp`、`FuelSinaiRutDeform.cpp`、`FuelWorldWheelSpray.cpp`、`FuelSandboxWind.cpp`）
+- **车辆遍历缓存**：Round 内原 5 处每帧 `TActorIterator<AFuelVehicle>` 全场景扫描（沙暴风推、环境音玩家车速、轮尘拖尾、镜头雨滴、实时车辙），统一改为 `AFuelWorld::GetCachedVehicles(Dt)` / `GetCachedPlayerVehicle(Dt)`（weak 指针缓存，0.5s 刷新，销毁自动失效）。
+- **日志降噪**：`[FR-RUTCOLOR]` 尘色/车辙色 QA 遥测 0.5s→2s、1s→5s；`[FR-SANDBOX] roll_sand` 格心平移日志 1s 节流；`[FR-BONE] slot/commit/cell` 骸骨诊断日志默认关闭，需要时设环境变量 `FR_BONE_LOG=1`。
+- 效果：34s 窗口内 `roll_sand` 61→28 行、`FR-RUTCOLOR ground` 73→18 行、`FR-BONE` 全部消除，日志同步写盘与字符串格式化开销显著下降；perf 35.24ms（与 opt1 噪声范围内持平）。
+
+### P76-3 流式散布分帧硬预算（`FuelSinaiScatterStream.cpp::UpdateScatterStream`）
+- 原逻辑：每帧在 `ForceR` 视野保证半径内最多同步生成 3 格（不检查耗时），之后再以 4ms 预算循环生成；单格 ~1.5ms 时一帧可能出 2–3 格（4.5–9ms）尖峰；预算循环也只在下一次起格前检查已用时间。
+- 修复：同步格上限 3→2；生成第 1 格后若已用时间 ≥ `BudgetMs×0.75` 则停止后续同步格（第 1 格始终生成，视野保证不破）；主预算循环起新格前要求 `Elapsed + AvgCell×0.75 < BudgetEffSec`，按历史平均单格耗时预留余量。
+- 效果：正常行驶每帧生成格数 max 1（原最多 2 且有 3 格上限），传送/首帧整泡同步逻辑不变；perf 35.80ms（噪声内）。
+
+### P76-4 车辆远景 LOD（`FuelVehicle.h` / `FuelVehiclePhysics.cpp` / `FuelVehiclePresentation.cpp`）
+- 距玩家相机 > 80m 的 AI 车辆进入远景表现 LOD（物理/AI 输入/SimulateStep 保持每帧不变）：
+  1. 车轮滚动/转向、氮气火焰视觉累计 0.1s 后以 10Hz 更新（一次推进累积 Dt，转动总量不变）；
+  2. 跳过 `UpdateMudflaps` 挡泥板 Verlet 软体与程序化网格上传，并复位 `bMudHasLastPin`，回到 80m 内时重新锚定无速度冲击；
+  3. AI 车 `UpdateCamera` 直接返回（AI 镜头从不作为 ViewTarget）；`UpdateAudio` 直接返回（AI 车所有循环音量目标本就恒为 0，省去每帧 10+ 次 `DriveLoop`）；
+  4. `UpdateHeadlights` 缓存上次强度，Factor 未变时不重复 `SetIntensity`；远景 AI 车灯随 10Hz 视觉节拍更新。
+- 效果：perf 33.62ms / 29.7fps，cpu 16.96ms（P76 基线 21.46→16.96ms，-21%）。
+
+### P76-5 车辙变形网格重建优化（`FuelSinaiMap.h` / `FuelSinaiRutDeform.cpp`）
+- 根因：`RebuildRutPatch` 以 14Hz 重建 113×113（12769 顶点）变形地表时：第一遍每顶点采样 `SinaiMeshHeightCm` + `SinaiCoarseMeshZCm` 两次地形高度，第二遍计算 Alpha 时又重新采样同样的两次（合计 4 次/顶点）；每次重建还新分配 7 个 12769 元素 `TArray`（位置/法线/UV/顶点色/切线/高度/基高）。
+- 修复：新增复用成员缓冲 `RutBaseZCm / RutScratchZ / RutScratchV / RutScratchN / RutScratchUV / RutScratchC / RutScratchT`，第一遍采样地形基高一次存入 `RutBaseZCm` 供两遍共用，第二遍 Alpha 直接用 `Z - (DBase + Datum)`；视觉结果逐顶点等价。
+- 效果：重建地形采样 4→2 次/顶点、数组分配归零；perf 32.42ms / 30.8fps，cpu 15.72ms（相对 P76 基线 avg -15.6%，cpu -26.8%），首次稳定达到 30fps 上限档。
+
+### 回归与验证
+- `-Mode perf -AutoPreset=low`：6 次完整 34s 窗口（见上表），P76-5 后 avg=32.42ms / 30.8fps、gpu=16.70ms、cpu=15.72ms。
+- `-Mode photo -AutoPreset=low`（`Screenshots/QA_p76photo`，12 张）通过，视觉与 HUD 正常。
+- 未降画质、未改低模、未动 P74 已验收的 1080p 渲染管线；HISM 散布合并（~900 活跃组件降 draw call）与 SM5 BasePass 采样器超限编译告警（打包 exit 0）留作后续结构性优化项。
