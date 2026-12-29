@@ -1627,3 +1627,8 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - `-Mode photo -StartHour=6.8 -StartDrivers=16`（`Screenshots/QA_p72rise`，日出 12 张）：HUD 显示 `P9 /16`，`AI vehicles spawned=15 (total drivers=16)`；小地图出现多个彩色对手标记；06:55 日出画面车辙/沙尘无蓝绿偏色，RUTCOLOR 全暖通道；SS02 弯道引导线亮黄醒目。
 - `-Mode perf`：默认 4 车手 `avg=26.07 ms (38.4 fps) gpu=18.00 cpu=8.07`（P71 基线 26.91/37.2，无回归）；`-StartDrivers=16` `avg=35.77 ms (28.0 fps) gpu=17.50 cpu=18.26`（15 台 AI + 16 标记的 CPU 开销，属可选高档位）。
 - `-Mode exit`（`Screenshots/QA_p72exit`，4 张）：三次 `Scene destroyed: actors 22->15, 23–26ms`、三次 `world=0 player=0 ai=0 sandbox=0`，无 Fatal/Pure virtual（P71 销毁重进回归通过）。
+
+## P74 修复：选择 1080p 却按 4K 输出/渲染
+- 现象：存档 `saved=1920x1080`、显示模式 `无边框全屏(1)` 时日志为 `res=3840x2160 screenPct=66.7(out=3840x2160)` —— P63 将非窗口模式输出强制为桌面原生 4K，并把内部 3D 封顶在 2560×1440，玩家选的渲染分辨率被忽略。
+- 修复（`Source/FuelRace/FuelGraphics.cpp`）：内部 3D 渲染目标改为严格取玩家在“渲染分辨率”行选中的 `SavedRes`，`r.ScreenPercentage = sqrt(SavedRes 像素 / 输出像素) × 分辨率缩放%`（上限 100%、下限 25%），不再用固定 1440p 上限覆盖；窗口化时输出=所选分辨率仍为 100%×缩放；日志新增 `render=%dx%d` 与 `target` 字段。
+- 实测（真实存档，无边框全屏，桌面 3840×2160）：`screenPct=50.0(out=3840x2160 render=1920x1080) spCVar=50.0` —— 3D 内部 1920×1080，TSR 放大到 4K 输出；选 4K 时 100%，选 1440p 时 66.7%。

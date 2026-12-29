@@ -247,24 +247,28 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	return bUpgraded;
 }
 
-// ── P63 清晰度：内部 3D 像素预算状态 —— 内部渲染像素封顶 2560×1440；4K 输出时 r.ScreenPercentage≈66.7%，由 TSR 放大回输出分辨率并锐化。
-//    GClarityScalePct 记最近一次 Apply() 的“分辨率缩放”百分比，GLastBudgetRes 记上次据此写过 r.ScreenPercentage 的输出像素基准，
-//    RefreshScreenBudget() 比较当前视口像素与它，只在视口真正落定 / 尺寸变化时重算一次。──
+// ── P63 清晰度（P74 修订）：内部 3D 渲染像素目标 = 玩家在“渲染分辨率”行选中的分辨率（SavedRes）。
+//    无边框/独占全屏输出为桌面原生分辨率时，用 r.ScreenPercentage 把内部 3D 缩放到所选分辨率
+//    （例：4K 桌面 + 选 1080p → 输出 3840×2160、r.ScreenPercentage=50% → 内部 3D 1920×1080，由 TSR 放大回 4K 输出，GPU 按 1080p 跑）；
+//    窗口化时输出=所选分辨率，r.ScreenPercentage=玩家选的“分辨率缩放”百分比。不再用固定 1440p 像素上限覆盖玩家的分辨率选择。
+//    GClarityScalePct 记最近一次 Apply() 的“分辨率缩放”百分比，GRenderTargetRes 记所选渲染分辨率，GLastBudgetRes 记上次据此写过
+//    r.ScreenPercentage 的实际输出像素基准，RefreshScreenBudget() 比较当前视口像素与它，只在视口真正落定 / 尺寸变化时重算一次。──
 namespace
 {
-	const int64 GMaxInternalPixels = 2560LL * 1440LL;
 	int32 GClarityScalePct = 100;
+	FIntPoint GRenderTargetRes(0, 0);
 	FIntPoint GLastBudgetRes(0, 0);
 	float ClarityBudgetPct(const FIntPoint& OutPx)
 	{
-		float BudgetPct = 100.f;
 		const int64 OutputPixels = (int64)OutPx.X * (int64)OutPx.Y;
-		if (OutputPixels > GMaxInternalPixels && OutputPixels > 0)
+		const int64 TargetPixels = (int64)GRenderTargetRes.X * (int64)GRenderTargetRes.Y;
+		float ResPct = 100.f;
+		if (OutputPixels > 0 && TargetPixels > 0)
 		{
-			BudgetPct = FMath::Clamp(100.f * FMath::Sqrt((float)GMaxInternalPixels / (float)OutputPixels), 50.f, 100.f);
+			ResPct = FMath::Clamp(100.f * FMath::Sqrt((float)TargetPixels / (float)OutputPixels), 25.f, 100.f);
 		}
 		const float ScalePct = (float)FMath::Clamp(GClarityScalePct, 50, 100);
-		return FMath::Clamp(FMath::RoundToFloat(ScalePct * BudgetPct * 10.f / 100.f) / 10.f, 25.f, 100.f);
+		return FMath::Clamp(FMath::RoundToFloat(ResPct * ScalePct * 10.f / 100.f) / 10.f, 25.f, 100.f);
 	}
 
 	// ── P65 NVIDIA Reflex：把存档里的 ReflexMode（0 OFF / 1 ON / 2 ON+BOOST）推给引擎自带 Reflex 插件 ──
@@ -320,7 +324,7 @@ void FFuelGraphics::RefreshScreenBudget()
 	{
 		ScreenPct->Set(EffectiveScreenPct, ECVF_SetByGameSetting);
 	}
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P63 screen budget refreshed: output=%dx%d scale=%d%% -> r.ScreenPercentage=%.1f"), VpPx.X, VpPx.Y, GClarityScalePct, EffectiveScreenPct);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P63 screen budget refreshed: output=%dx%d target=%dx%d scale=%d%% -> r.ScreenPercentage=%.1f"), VpPx.X, VpPx.Y, GRenderTargetRes.X, GRenderTargetRes.Y, GClarityScalePct, EffectiveScreenPct);
 }
 
 // ----------------------------------------------------------------------------
@@ -592,14 +596,14 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	if (DesktopRes.X < 640 || DesktopRes.Y < 360) DesktopRes = SavedRes;
 	const FIntPoint Res = (S->WindowMode == 2) ? SavedRes : DesktopRes;
 
-	// ── P63 清晰度：高 DPI 物理像素输出 + 内部 3D 像素预算 ──
+	// ── P63 清晰度（P74 修订）：高 DPI 物理像素输出 + 内部 3D 分辨率按玩家所选渲染分辨率缩放 ──
 	// 背景（实测）：-game 进程默认 DPI 未感知（bAllowHighDPIInGameMode 缺省 False），在 4K@150% 显示器上 Windows 只给它
 	// 2560×1440 的逻辑桌面，整个窗口（3D + UI 文字）渲染完再由 DWM 1.5× 双线性拉伸到物理 3840×2160 → 全屏发糊。
 	// DefaultEngine.ini 打开 bAllowHighDPIInGameMode=True 后进程按物理分辨率输出：UI/Slate 以 2.0× 物理像素重绘，
-	// 文字和面板原生锐利；但 3060 Laptop 6GB 跑不动 4K 原生 3D（1080p HIGH 已 ~38 ms GPU），所以把内部 3D 渲染像素
-	// 封顶在 2560×1440（≈3.69 MP，与修复前 4K 桌面下的逻辑渲染像素数相同，场景/Lumen/阴影开销不涨）：4K 输出时
-	// r.ScreenPercentage = 66.7%，由 TSR 放大回 4K 并锐化；窗口/1080p 输出时预算不生效（100%）。玩家在设置里选的
-	// “分辨率缩放”百分比在此基础上按比例相乘（4K 下 90% → 60%、80% → 53.3% …），仍可进一步降内部分辨率换帧数。
+	// 文字和面板原生锐利。无边框/独占全屏的输出仍固定为桌面原生分辨率（1:1 像素映射，不靠桌面合成器拉伸），
+	// 但内部 3D 渲染分辨率严格按玩家在“渲染分辨率”行选的值（SavedRes）缩放：4K 桌面选 1920×1080 → r.ScreenPercentage=50%
+	// （3D 内部 1920×1080，TSR 放大到 4K 输出），选 2560×1440 → 66.7%，选原生 4K → 100%；窗口化时输出=所选分辨率 → 100%。
+	// 玩家在设置里选的“分辨率缩放”百分比在此基础上按比例相乘（如 4K 桌面选 1080p 再设 80% → 40%、内部 1536×864）。
 	// 预算基准分辨率：bApplyDisplay=true 时按即将切换到的输出分辨率 Res（无边框/独占 = 桌面原生，窗口 = 存档分辨率）；
 	// 其他 Apply（选项调整 / 交互中改设置）取当前渲染目标 FViewport 的真实像素尺寸（物理像素，不受 Slate DPI 缩放影响）。
 	// 注意：-game -windowed 启动早期的 InitGame Apply 里视口还没落定（仍报桌面尺寸），所以真正的校正交给每帧的
@@ -611,6 +615,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		if (VpPx.X >= 320 && VpPx.Y >= 180) BudgetRes = VpPx;
 	}
 	GClarityScalePct = S->ResolutionScale;
+	GRenderTargetRes = SavedRes;
 	GLastBudgetRes = BudgetRes;
 	const float EffectiveScreenPct = ClarityBudgetPct(BudgetRes);
 	// 应用内部 3D 像素预算后的 r.ScreenPercentage（ECVF_SetByGameSetting 高于可缩放组 sg.ResolutionQuality 推的
@@ -664,8 +669,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		return V ? V->GetFloat() : -1.f;
 	};
 	// ── 调试日志：打印所有已配置项以及从控制台变量读回的实际生效值，便于排查图形设置未生效问题 ──
-	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% screenPct=%.1f(out=%dx%d) mb=%d fullscreenmode=%d res=%dx%d (saved=%dx%d) vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d spCVar=%.1f"),
-		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, EffectiveScreenPct, BudgetRes.X, BudgetRes.Y, S->MotionBlur,
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Graphics applied: preset=%s base=%d shadow=%d view=%d fx=%d post=%d gi=%d refl=%d vsm=%d aa=%d clarity=%s mipBias=%.2f pool=%d scale=%d%% screenPct=%.1f(out=%dx%d render=%dx%d) mb=%d fullscreenmode=%d res=%dx%d (saved=%dx%d) vsync=%d cap=%d displayApplied=%d tsrHist=%d | live: ssgi=%d sslr=%d ssr=%d vsm=%d aam=%d tsrq=%d tsrpct=%d aniso=%d poolMB=%d mb=%d spCVar=%.1f"),
+		*PresetName(S->QualityPreset), Base, Shadow, ViewDist, Effects, PostProc, GI, Refl, VSM, AA, ClarityName(Clarity), MipBias, PoolMB, S->ResolutionScale, EffectiveScreenPct, BudgetRes.X, BudgetRes.Y, SavedRes.X, SavedRes.Y, S->MotionBlur,
 		(int32)S->WindowMode, Res.X, Res.Y, SavedRes.X, SavedRes.Y, S->VSync, S->FrameRateLimit, bApplyDisplay ? 1 : 0,
 		TSRHistoryPercent(AA),
 		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.SSR.Quality")),
