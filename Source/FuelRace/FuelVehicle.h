@@ -266,7 +266,7 @@ private:
 	void ReadPlayerInput(float Dt);
 	void UpdateAIInput(float Dt);
 	void SimulateStep(float Dt);
-	void UpdateVisuals(float Dt);
+	void UpdateVisuals(float Dt, bool bUpdateMudflaps = true);
 	void UpdateCamera(float Dt);
 	void UpdateAudio(float Dt);
 	void UpdateWheelVisual(int32 Index);
@@ -277,6 +277,9 @@ private:
 	UMaterialInstanceDynamic* MakeParamMaterial(const FLinearColor& Color, float Metallic, float Roughness, float Emissive, FName ParamSet = NAME_None);
 	void SetupAudio();
 	void UpdateHeadlights();
+	// P76-4：远景 AI 车辆表现 LOD 的视觉累积计时（>80m 时 10Hz 更新车轮/火焰）与大灯强度缓存
+	float VisLodAccum = 0.f;
+	float LastHeadlightIntensity = -1.f;
 	// P27：上次推送到组件的车辆画质档位（-1=尚未应用；见 ApplyVehicleQuality）──
 	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
 	float SpecFrontSafe() const;

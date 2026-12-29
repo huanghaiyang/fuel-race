@@ -69,7 +69,7 @@ void AFuelVehicle::UpdateWheelVisual(int32 Index)
 // 函数：AFuelVehicle::UpdateVisuals
 // 作用：每帧表现更新：冻结时转向角归零；四轮滚动角积分（含低速起步空转打滑）；氮气火焰显隐与脉冲缩放（详见文件头）。
 // ----------------------------------------------------------------------------
-void AFuelVehicle::UpdateVisuals(float Dt)
+void AFuelVehicle::UpdateVisuals(float Dt, bool bUpdateMudflaps)
 {
 	if (bFrozen && !bShowroom) { SteerAngleRad = 0.f; }
 	const FVehicleSpec& Spec = GetSpec();
@@ -105,8 +105,8 @@ void AFuelVehicle::UpdateVisuals(float Dt)
 		}
 	}
 
-	// ── P49：推进两片后轮软体挡泥板（气动/惯性/约束/碰撞 → 写回网格）──
-	UpdateMudflaps(Dt);
+	// ── P49：推进两片后轮软体挡泥板（气动/惯性/约束/碰撞 → 写回网格）；P76-4 远景 AI 车跳过（bUpdateMudflaps=false）──
+	if (bUpdateMudflaps) UpdateMudflaps(Dt);
 }
 
 // ----------------------------------------------------------------------------
@@ -117,6 +117,8 @@ void AFuelVehicle::UpdateVisuals(float Dt)
 void AFuelVehicle::UpdateCamera(float Dt)
 {
 	if (!CameraComp) return;
+	// P76-4：AI 车镜头从不作为视口 ViewTarget，跳过整套追尾相机计算/组件写回
+	if (bAIControlled && !bShowroom) return;
 	const FVector CarPosCm = PosM * 100.f;
 	float FOV = 74.f;
 	FVector CamPos, CamTarget;
@@ -249,6 +251,8 @@ float AFuelVehicle::SpecFrontSafe() const
 void AFuelVehicle::UpdateAudio(float Dt)
 {
 	if (!bAudioReady) return;
+	// P76-4：AI 车全部音量目标恒为 0（引擎/风噪/轮胎/侧滑/氮气仅玩家车发声），直接跳过每帧 10+ 次 DriveLoop 调用
+	if (bAIControlled && !bShowroom) return;
 	const bool bPlayer = !bAIControlled;
 	const float Gain = FuelAudio::SfxGain();
 	const float SpeedFrac = FMath::Clamp(SpeedKmh / FMath::Max(GetSpec().TopSpeed * 3.6f, 1.f), 0.f, 1.2f);
@@ -438,8 +442,10 @@ void AFuelVehicle::UpdateHeadlights()
 	{
 		Factor = GM->GetHeadlightFactor();
 	}
-	// ── 大灯强度随环境黑暗因子线性插值 ──
+	// ── 大灯强度随环境黑暗因子线性插值；P76-4：强度未变时跳过 SetIntensity（原每帧每车 2 次组件写回）──
 	const float Intensity = 35000.f + Factor * 160000.f;
+	if (FMath::IsNearlyEqual(Intensity, LastHeadlightIntensity, 1.f)) return;
+	LastHeadlightIntensity = Intensity;
 	if (HeadlightL) HeadlightL->SetIntensity(Intensity);
 	if (HeadlightR) HeadlightR->SetIntensity(Intensity);
 }

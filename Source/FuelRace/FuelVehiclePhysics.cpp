@@ -53,6 +53,7 @@
 #include "FuelGraphics.h"
 #include "FuelAudio.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -906,6 +907,21 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		}
 	}
 
+	// P76-4：远景 AI 车辆表现 LOD —— 距玩家相机 > 80m 的 AI 车只做物理/AI，不做每帧表现工作：
+	//   车轮/氮气火焰视觉降到 10Hz、跳过挡泥板 Verlet 软体、跳过镜头与音频、大灯强度随视觉节拍更新。
+	const bool bAIPresentation = bAIControlled && !bShowroom;
+	bool bFarAILod = false;
+	if (bAIPresentation)
+	{
+		FVector RefPos = PosM * 100.f;
+		if (UWorld* W = GetWorld())
+		{
+			if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(W, 0)) RefPos = PCM->GetCameraLocation();
+			else if (APawn* PPawn = UGameplayStatics::GetPlayerPawn(W, 0)) RefPos = PPawn->GetActorLocation();
+		}
+		bFarAILod = FVector::DistSquared(PosM * 100.f, RefPos) > FMath::Square(8000.f);
+	}
+
 	// ── 输入来源：AI/自动驾驶走 UpdateAIInput，玩家走 ReadPlayerInput（键盘/手柄写 InThrottle/InBrake/InSteer/PadLookX 等）──
 	if (bAIControlled || bAutoPilot) UpdateAIInput(Dt);
 	else ReadPlayerInput(Dt);
@@ -1091,9 +1107,26 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	}
 
 	// ── 帧末：更新车身/车轮外观与氮气火焰、镜头跟随、音频音量音高、车灯开关；递减镜头抖动计时 ──
-	UpdateVisuals(Dt);
+	if (bFarAILod)
+	{
+		// P76-4：远景 AI 车表现 10Hz 更新（一次推进累积时间），挡泥板软体跳过并复位运动学差分基准，回近景时无冲击
+		VisLodAccum += Dt;
+		if (VisLodAccum >= 0.1f)
+		{
+			UpdateVisuals(VisLodAccum, false);
+			UpdateHeadlights();
+			VisLodAccum = 0.f;
+		}
+		bMudHasLastPin = false;
+	}
+	else
+	{
+		const float StepDt = VisLodAccum + Dt;
+		VisLodAccum = 0.f;
+		UpdateVisuals(StepDt, true);
+		UpdateHeadlights();
+	}
 	UpdateCamera(Dt);
 	UpdateAudio(Dt);
-	UpdateHeadlights();
 	CameraShakeTime = FMath::Max(0.f, CameraShakeTime - Dt);
 }
