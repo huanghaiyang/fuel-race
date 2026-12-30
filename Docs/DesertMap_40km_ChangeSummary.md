@@ -1936,3 +1936,57 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
     - `RenderVirtualShadowMaps(Nanite) 1.224ms → 0.878ms（-28.3%）`；
     - `RenderVirtualShadowMaps(Non-Nanite) 0.195ms → 0.177ms（-9.2%）`；
     - 同窗口 `PERF avg 36.51ms (27.4fps) gpu=24.82ms → 33.32ms (30.0fps) gpu=24.84ms`（GPU 总耗时受云层/半透明波动影响基本持平，阴影项稳定下降；CPU 11.69ms → 8.48ms）。
+
+## P84 体验打磨（HUD/雨滴/穿模/车辙/碰撞/污渍/灯光/风/地形/倒计时）+ 独立室内车房
+
+**需求**：1）UI 降透明度、整体缩小、不挡画面；2）屏幕雨滴随车速/转弯/腾空/落地流动，减少瀑布水流条；3）修复崎岖/高海拔车辆穿模；4）路线引导车辙更自然并贴合地形；5）修复部分非岩石物件无法撞击；6）车身灰尘从下到上渐弱；7）游戏内开关车灯；8）海拔越高风量越大；9）地面贴图域扭曲打破远景田字格；10）UI 靠两侧、路书置顶中央；11）倒计时数字与人声同步；12）改车场景改为 Blender 高精度室内车房、不加载地图、摆放此前未用物件。
+
+**P84-1/10 HUD 紧凑透明布局**
+- `FuelHudInternal.h`：绘制器新增 `GlobalAlpha`、`Fade()` 与 `ScaleForGameplay(Scale, Alpha)`，统一作用到 Tile/Line/Disc/Text/InkColor/AddTri。
+- `FuelPlayerController.cpp::DrawFuelHUD`：RaceHud（Racing/倒计时 HUD）、FreeRide 及暂停背景使用 `ScaleForGameplay(0.86f, 0.82f)` 缩放并降低透明度；倒计时大数字/暂停菜单保持原尺寸可读。车库页在室内车房激活时跳过 2D 标题背景图（`IsGarageSceneActive()`），让真实 3D 车房可见。
+- `FuelHudRace.cpp`：计时瓦片缩为 340×88 移到左上 y=136；路书面板 `DrawCopilotPanel(P, GM, W*0.5-210, 32)` 固定顶部中央；Banner 下移到 y=184；图例新增 `L / D-PAD↑ LIGHTS`。整体形成左名次+计时、中路书、右天气、左下地图、右下速度表的两侧化布局。
+
+**P84-2 屏幕雨滴流动**
+- `FuelWorld.h` / `FuelWorldRain.cpp`：新增 `RainScreenFlowX/Y`，按车速、加减速、转向、腾空、落地每帧积分并写入雨滴材质 `FlowX/FlowY`。
+- `Tools/build_rain_materials.py`：重写 `SCREEN_FIELD`，三层水珠按 `uv + flow*layerAdv` 平流滑过屏幕并按 `fdir` 拉伸拖尾；沿屏下滑水流由 2 层×11 列减为单层 3 列且按 `Amount` 稀疏化，以水滴为主。重建 `M_RainScreenDrops/M_RainCurtain/M_RainStreak/M_RainSplash/M_DustVeil` 与对应 `T_Rain*` 贴图。
+
+**P84-3 崎岖/高海拔车辆穿模**
+- `FuelVehicleCollisionHull.cpp::BuildCollisionHull`：将车身网格底部顶点按 9×5 XY 栅格取最低点（含侧裙/翼子板/保险杠，+1cm 余量，无 BodyMesh 时用 PartMeshes，最后 7×3 外廓兜底）缓存到 `TerrainProbeLocalCm`。
+- `FuelVehiclePhysics.cpp`：积分后地形防穿由 8 个护板探针扩展为 8+全部 `TerrainProbeLocalCm`，最多 3 轮抬升，保留 `QaMaxBodyPenCm` 遥测。
+
+**P84-4 路线引导车辙贴地与自然化**
+- `FuelSinaiRuts.cpp`：断面抬升由 `{0,.85,.02,.42,.02,.85,0}` 降到 `{0,.40,.02,.18,.02,.40,0}`；纵向车辙 14→10 条（4 出发锚定 + 3 长 + 3 局部），摆幅/波长/半宽/强度/明暗重新调参，行距纵向 2m、横穿 1.5m，贴地基准 `ZBase+0.9→+0.22cm`。
+- `Tools/build_route_ruts_material.py`：opacity 链加入 `MaterialExpressionDepthFade`（8cm）消除边缘硬切与浮空感；重建 `M_RouteRuts`。
+
+**P84-5 非岩石物件碰撞**
+- `FuelSinaiScatterStream.cpp`：木质名单新增 `SM_FH_DryBranchesMedium01`；植物大株阈值 `InstHCm>=125→70`；`KindClutter` 中名字含 Rock/Stone/Pebble 的可碾压/弹飞，其余非岩石杂物（枯枝/树皮/灌木/骸骨等）逐实例 `RegisterScatterTree + AcquireDynamicRoundCollider`（骸骨不论高度，其余 <24cm 仍走软杂物碾压；半径 0.32×半占地夹 9..55cm），小件保留 `RegisterISMCrushableBatch`。
+
+**P84-6 车身污渍高度渐变**
+- `Tools/upgrade_vehicle_surface_p80.py`：污渍链改用 `WorldPos.Z - ObjectPos.Z` 相对车体高度控制蒙尘/泥水权重（底部 -45cm dust 1.0、顶部 +90cm 衰减到 0.10、mud 0.03），保留朝上法线略强；重建 `M_FuelVehiclePBR`。
+
+**P84-7 车灯开关**
+- `FuelVehicle.h` 新增 `bHeadlightsOn=true` / `ToggleHeadlights()` / `AreHeadlightsOn()`；`FuelVehiclePresentation.cpp` 关闭时大灯强度置 0 并重置 `LastHeadlightIntensity`；`FuelPlayerInput.cpp` 在驾驶上下文监听键盘 `L` 与手柄十字键上（`bNavUp`）切换。
+
+**P84-8 海拔风量**
+- `FuelWorldAtmosphere.cpp`：在 `CurWindX/Y` 计算后按玩家所在地形海拔 `AltWindK = 1 + 1.25*clamp(GroundAltM/300,0,1)`（0m=1x，≥300m=2.25x）同时乘到 `CurWindX/Y` 与 `CurWindStrength`。
+
+**P84-9 地形贴图域扭曲**
+- `Tools/upgrade_terrain_material.py`：在物理/高度 UV 后加入低频(2.0m)+高频(0.45m)正弦位移 `pmT`，所有分层 albedo/normal/PBR/高度/颗粒/岩石采样坐标改用 `pmT`，打散远景重复田字格；重建 `M_SinaiTerrain`。
+
+**P84-11 倒计时同步**
+- `FuelGameModeRace.cpp` 两处 `CountdownTime=3.9f→3.0f`；`FuelHudRace.cpp::DrawCountdown` 分母 `/3.9→/3.0`、`Digit=Clamp(CeilToInt(CountdownTime),1,3)`，使 3/2/1/GO 与整数秒同帧切换且每个数字精确 1 秒。
+
+**P84-12 独立室内车房（Blender 高精度场景，不再加载地图）**
+- Blender 脚本 `Tools/blender_garage.py`：程序化搭建 14.6m×12.3m×6m 工业车房（约 12.4 万三角面、29 个材质槽）：卷帘门+门头「FUEL: AFTERBURN / SERVICE BAY 01」立体字与招牌灯、钢结构桁架/檩条、螺旋风管与风口、吊链葫芦、6 盏吊装工矿灯、黄黑安全地坪/排水沟/防疲劳垫/门槛警示条纹、侧墙高窗（黄昏蓝光）、砖墙挂画、电气箱与线管；工作台+洞洞板+成套扳手/锤/螺丝刀/钳/锯/水平仪、台钳与工具箱、红/蓝移动工具车与橙色三层推车、背光轮胎架 20 条轮胎+备件箱、V8 发动机+发动机支架、橙色发动机吊机、卧式空压机（铜管/皮带轮/压力表）、油桶、气瓶链架、灭火器、壁挂轮圈+气管卷盘、落地鼓风机、千斤顶/安全支架、纸箱塑料箱、人员门/逃生灯等；另在 UE 侧摆放项目此前未使用的 `SM_Prop_MudFlap` 备件（洞洞板上方与零件箱上各一）。
+- 导入脚本 `Tools/import_garage.py`：建立 `MI_Prop_Garage{Floor,Wall,Paint,Door,Lamp,Window,Glow}`（基于 `M_PropPBR` 与现有道具贴图），导入 `RawAssets/Meshes/SM_Garage_Workshop.fbx` 为 `/Game/FuelRace/Meshes/SM_Garage_Workshop` 并绑定 29 个槽（无缺失材质）。
+- 运行时 `FuelGarageScene.h/.cpp`：`AFuelGarageScene` 仅持有一个车房网格组件 + 6 盏工矿聚光灯（4 盏投影）+ 1 个车顶面光 + 主/轮廓聚光 + 冷色补光 + 独立无界后处理（固定 EV100=7.1、低 Bloom、无运动模糊）保证不同光照/存档下曝光稳定。
+- `FuelGameMode`：新增 Garage 专用加载分支——`TickLoading` 的 WaitIndex 跳过全地图资产扫描/预取、WorldBuild 只生成并构建 `AFuelGarageScene`（不创建 `AFuelWorld`）、SpawnGarageActors 只生成玩家车；`UpdateGarageSceneActivity` 在车房/世界展示间切换（隐藏并停 Tick 世界）；`QueryEntryGate` 将车房就绪纳入 `bWorldReady`；`GetShowcasePos/Forward` 返回车房中心/朝向；`DestroyRaceScene` 一并销毁车房。玩家车离开车库进入 StartEvent/StartFreeRide 时清除室内地面覆盖并恢复世界显示；`SpawnShowcaseActors` 兼容已存在玩家车（从车库直接进赛事时仍会生成 AI 发车格）。
+- `AFuelVehicle`：新增 `SetShowroomGroundZ` 室内地面 Z 覆盖（PlaceOnGround 与相机共用，避免地图地形高度抬车/抬相机）；车库镜头半径 705cm、角度 0.40±0.16rad、高 185cm、FOV 58°，不穿墙且整台车完整入画。
+- 新增离线 QA 模式 `-AutoDemo -AutoMode=garage`（AutoMode=35）：无世界启动 → `BeginLoading(Garage)` → 截 `Garage_01/02_Color/03_Vehicle` → 再走正常加载进入赛事截 `Garage_04_ToRace` 并校验 AI 车。
+
+**验证**
+- 构建 `.tmp/pf/build.ps1` → `Result: Succeeded / EXIT=0`（P84 期间多次构建，`.tmp/pf/p84_build0..8.log`）。
+- 独立车库 QA `Screenshots/QA_p84g6/`：`LOAD garage target: indoor workshop only (skip map asset prefetch / world build)`；`LOAD complete in 2.00s (packages=0, world=0, player=1) -> target=3`（旧流程需加载全图 1000+ 包）；`GARAGE built: shell=1 spots=8 rects=1 fills=1`；换色 `Garage_02_Color.png`、换车 `Garage_03_Vehicle.png` 正常；从车库切赛事 `GARAGE QA -> race: flow=1 world=1 garageActive=0 ai=3 player=1`，`Garage_04_ToRace.png` 为正常西奈发车格画面（无车房残留），日志无 Error/Ensure/Fatal。
+- 车房全流程巡游 `Screenshots/QA_p84garage/G01..G15` 通过（旧车库2巡游页面均可运行）。
+- 高画质 race QA `Screenshots/QA_p84a/Auto_Race_01..04.png`：HUD 紧凑透明、路书置顶中央、屏幕流动水珠可见且竖向水柱明显减少、车底污渍更重/车顶较干净，无 Error/Ensure/Fatal。
+- 说明：P84 材料重建日志 `.tmp/pf/p84_rainmat.log / p84_rutsmat.log / p84_vehmat.log / p84_terrmat.log / p84_garage_import.log / p84_garage_mis2..4.log` 均 `EXIT=0`；本机未对第 3/4/5/7/8/9/11 项做独立实机专项 QA（仅编译与上述巡游覆盖），后续可继续用定点 QA 验证。
