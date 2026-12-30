@@ -405,9 +405,11 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 				if (UTexture* A = LoadTex(TexName + TEXT("_alpha"))) MID->SetTextureParameterValue(TEXT("AlphaTex"), A);
 				// P12: per-model ARM map (R=roughness, G=AO, B=metallic) instead of the flat 0.85 roughness
 				if (UTexture* RT = LoadTex(TexName + TEXT("_arm"))) MID->SetTextureParameterValue(TEXT("RoughTex"), RT);
-				// ── 植被：UVScale=1（贴图按模型UV直接采样）、Tint=白、AlbedoGain 校准、AO 强度 0.45、AOCavity 0.08 ──
+				// ── 植被：UVScale=1（按模型 UV 直接采样）。P87 修绿：原 T_FH 沙漠叶片贴图偏干枯橄榄/灰褐（如 Searsia R≥G），
+				//     AlbedoGain 只做等比亮度提升不增饱和；给植被/叶片套绿调 Tint（压红蓝、提绿约 22%，保持亮度不变），
+				//     树干/岩石走下方 M_SinaiGround 通道不受影响 ──
 				MID->SetScalarParameterValue(TEXT("UVScale"), 1.f);
-				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
+				MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.78f, 1.22f, 0.54f, 1.f));
 				// P21: lift the dark scan albedo into the desert exposure range + keep AO from crushing foliage to black
 				MID->SetScalarParameterValue(TEXT("AlbedoGain"), FuelFHCalib::GainFor(TexName));
 				MID->SetScalarParameterValue(TEXT("AOStrength"), 0.45f);

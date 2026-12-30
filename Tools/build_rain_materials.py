@@ -388,7 +388,8 @@ float2 dyn = float2(DynX, DynY);
 float dmag = saturate(length(dyn));
 float spd = saturate(SpeedK);
 float shk = saturate(Shake);
-float2 flow = float2(FlowX, FlowY);
+// P87 修正方向：ViewportUV 的 V 向下；采样坐标加正 FlowY 会让图案向 V 减小方向（屏幕上方）跑，所以 Y 取 -FlowY
+float2 flow = float2(FlowX, -FlowY);
 float2 fdir = normalize(float2(-dyn.x * 0.80, 0.32 + 0.92 * spd + dyn.y * 0.50));
 float2 fperp = float2(-fdir.y, fdir.x);
 float2 jit = float2(sin(T * 57.0), cos(T * 63.0)) * (0.0018 * shk);
@@ -457,18 +458,21 @@ if (ef)
 {
     float2 cr = crnd;
     float speed = 0.14 + 0.22 * cr.y;
-    float headY = 1.18 - frac(T * speed * 0.55 + cr.x * 7.7 + FlowY * (0.85 + 0.6 * cr.y) - dyn.y * 0.22);
+    // P87：水珠从上往下落：headY 从 -0.18 递增到 1.18（V 向下），dyn.y>0（加速）把水珠往下推
+    float headY = -0.18 + frac(T * speed * 0.55 + cr.x * 7.7 + FlowY * (0.85 + 0.6 * cr.y) + dyn.y * 0.22);
     float wob = sin(headY * 11.0 + cr.x * 6.28) * 0.10 + sin(headY * 23.0 + cr.y * 6.28) * 0.03;
     float dx = lx - wob - dyn.x * 0.10 * (0.55 + 0.45 * cr.y);
     float dy = UV.y - headY;
     float rhead = 0.095 + 0.035 * cr.y;
     float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy / (1.8 + 1.4 * saturate(dyn.y)))));
     float trailLen = (0.13 + 0.20 * cr.y) * (1.0 + 0.55 * dmag + 0.30 * spd);
-    float tmask = (dy > 0.0) ? saturate(1.0 - dy / max(trailLen, 0.001)) : 0.0;
-    float wT = lerp(0.055, 0.015, saturate(dy / max(trailLen, 0.001)));
-    float dxT = dx - dyn.x * 0.12 * saturate(dy / max(trailLen, 0.001));
+    // P87：下落水滴的拖尾留在水珠上方（UV.y < headY，dy<0）
+    float tt = -dy;
+    float tmask = (dy < 0.0) ? saturate(1.0 - tt / max(trailLen, 0.001)) : 0.0;
+    float wT = lerp(0.055, 0.015, saturate(tt / max(trailLen, 0.001)));
+    float dxT = dx - dyn.x * 0.12 * saturate(tt / max(trailLen, 0.001));
     float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask;
-    trail *= 0.50 + 0.50 * sin(dy * 88.0 + cr.x * 20.0);
+    trail *= 0.50 + 0.50 * sin(tt * 88.0 + cr.x * 20.0);
     trail = max(trail, 0.0);
     res.xy += float2(-dx * 1.8, -dy * 2.2) * (mh * 0.040 + trail * 0.018);
     res.z = max(res.z, max(mh, trail * 0.35));
