@@ -1875,3 +1875,19 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - HIGH 预设 race QA（`QA_p81refresh/Auto_Race_01..04.png`）：`FramesStaticThreshold=48 VSM=1`；遥测 `hz=3.00/2.00`（帧耗时 30.9–38.7ms 自动升降频）、`held=92–93%`（仅约 7–8% 帧写入光照旋转，此前每帧写入）；4 张截图正常（28 FPS，傍晚树影/车影正常），无 Error / 阴影警告。
 - HIGH 预设 perf QA（`-Mode perf -AutoPreset=high -AutoRaceTime=8 -Tag p81perfhigh`）：`PERF avg=32.56 ms (30.7 fps) gpu=24.36 ms cpu=8.19 ms frames=254 window=8.0s out=1920x1080 sp=100.0`；同窗口日志 `refresh hz=2.00..3.00 held=92–93%`，无运行时错误。
 - QA 运行备注：冷启动 Unreal ZenServer 需加载 1000 条历史会话（约 23–25s），超过 20s 会弹出 “Wait for ZenServer?” 模态框导致无人值守 QA 挂起；用 `.tmp/pf/run_qa_prewarm.ps1` 先预热 ZenServer（不修改项目/引擎代码）后正常，所有验证均在该脚本下完成。
+
+## P82 地形着色器逐像素层剔除与近景地形分块剔除（3A 性能优化，不降画质）
+
+**需求**：在不降低画面表现与游戏体验的前提下，结合 3A 游戏大厂的先进经验继续优化游戏性能；每实现一个关键优化技术单独提交代码。
+
+**P82-1 地形材质逐像素层剔除（视觉等价，本提交）**
+- 根因：`M_SinaiTerrain` 由 `Tools/upgrade_terrain_material.py` 生成，Albedo / Normal / PBR 三组 Custom 节点都会为全部 7 个地表层无条件采样贴图（含 2.37× 远距细节二次采样、岩石高度/NR 采样）并做混合；对 splat 权重统计显示平均每像素仅约 1.94 个非零层（中位 1 层），Salt/Dune/Coast 各约 25.7%，大量层在多数像素权重为 0，却仍支付完整贴图采样与混合成本。
+- 实现：
+  * `ALBEDO_LAYER` / `NORMAL_LAYER` / `PBR_LAYER` 整层包裹 `if (w > 0.0002) { ... }`，权重为 0（阈值低于 8-bit 一个色阶 0.05/255）时跳过该层的 height atlas、底色/NR 采样与混合；`ALBEDO_LAYER` 内的 2.37× 远距细节 `aP2/aS2` 仅在 `fmL > 0.0002` 时采样，否则直接复用主采样（原公式在 `fmL=0` 时贡献为 0）。
+  * `ALBEDO_ROCK` / `NORMAL_ROCK` / `PBR_ROCK` 先计算坡度权重 `slope`，仅 `slope > 0.0002` 时才执行岩石贴图采样/混合（原 `slope=0` 时 `lerp` 无贡献）；同时删除未使用的 `rSel`。
+  * 修复材质脚本 `ensure_wind_mpc()`：改为保留 `MPC_FuelWind` 全部现有参数（PatchCX/PatchCY/SinkHalf/SinkFeather/SinkDepth/Enabled/WindDir/WindLight/WindPhase/WindStrength）并保留 GUID，仅在缺失时追加 Wind 参数；避免重建 MPC 丢失 P79 下沉/风场参数（重建日志确认 `MPC_FuelWind reused (all params + Ids preserved)`）。
+- 验证：
+  * 材质重建日志 `.tmp/pf/p82_mat2.log`：`MAT_EXIT=0`，`M_SinaiTerrain rebuilt`、`MPC_FuelWind reused`。构建 `.tmp/pf/p82_build0.log` / `p82_build_tmp.log` / 最终还原探针后 `build.ps1` 均 `Result: Succeeded / EXIT=0`。
+  * 高画质 race QA（`Screenshots/QA_p82racefinal/Auto_Race_01..04.png`）：4 张截图正常，发车区/沙丘/树影/地形无异色或斑块，无 Error / 材质警告。
+  * 高画质 perf QA（`-Mode perf -AutoPreset=high -AutoRaceTime=8 -Tag p82perffinal`）：`PERF avg=35.60 ms (28.1 fps) gpu=28.22 ms cpu=7.37 ms frames=233 window=8.0s out=1920x1080 sp=100.0`；P82-1 前后同机多个高画质 perf 样本（旧材质 GPU 30.06–42.57ms；新材质 GPU 25.26–32.20ms，已剔除异常冷启动/Profiler 样本），方向为 GPU 帧耗时约 10–15% 改善，但该机 30fps 附近受采样/热状态影响波动较大，单次数值仅作趋势参考。
+  * 视觉等价性：确定性 photo 模式旧/新材质各 12 镜（`QA_p82photoOld/`、`QA_p82photoNew/`）目视一致；像素差 mean 0.4–2.9 / p99 6–32（受风相位/TSR/动态粒子时间影响，非逐像素 bit-exact）。

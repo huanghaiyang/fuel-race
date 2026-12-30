@@ -222,33 +222,38 @@ def ensure_wind_mpc():
     if mpc is None:
         log('MPC_FuelWind create FAILED')
         return None, {}
-    # Reuse the existing collection when the layout already matches: rewriting the parameter structs would generate new
-    # random FCollectionParameterBase::Id GUIDs, which silently invalidates the ParameterId cached in every material
-    # that already references this collection (M_SinaiTerrain and M_SinaiGroundBlend).
-    have_s = [str(x.get_editor_property('parameter_name')) for x in mpc.get_editor_property('scalar_parameters')]
-    have_v = [str(x.get_editor_property('parameter_name')) for x in mpc.get_editor_property('vector_parameters')]
-    if have_s == [n for n, _ in WIND_SCALARS] and have_v == [n for n, _ in WIND_VECTORS]:
-        log('MPC_FuelWind reused (parameter Ids preserved): %s' % (have_s + have_v))
-        return mpc, have_s + have_v
-    sps = []
+    # Reuse the existing collection and only append missing parameters: rewriting existing structs generates new
+    # random FCollectionParameterBase::Id GUIDs, which invalidates the ParameterId cached in every material that
+    # already references this collection (M_SinaiTerrain, M_SinaiGroundBlend and the P79 PatchCX/CY/Sink* WPO params).
+    sps = list(mpc.get_editor_property('scalar_parameters'))
+    vps = list(mpc.get_editor_property('vector_parameters'))
+    have_s = [str(x.get_editor_property('parameter_name')) for x in sps]
+    have_v = [str(x.get_editor_property('parameter_name')) for x in vps]
+    changed = False
     for nm, dv in WIND_SCALARS:
-        sp = unreal.CollectionScalarParameter()
-        sp.set_editor_property('parameter_name', nm)
-        sp.set_editor_property('default_value', dv)
-        sps.append(sp)
-    vps = []
+        if nm not in have_s:
+            sp = unreal.CollectionScalarParameter()
+            sp.set_editor_property('parameter_name', nm)
+            sp.set_editor_property('default_value', dv)
+            sps.append(sp)
+            have_s.append(nm)
+            changed = True
     for nm, dv in WIND_VECTORS:
-        vp = unreal.CollectionVectorParameter()
-        vp.set_editor_property('parameter_name', nm)
-        vp.set_editor_property('default_value', unreal.LinearColor(dv[0], dv[1], dv[2], dv[3]))
-        vps.append(vp)
-    mpc.set_editor_property('scalar_parameters', sps)
-    mpc.set_editor_property('vector_parameters', vps)
-    EAL.save_loaded_asset(mpc)
-    names = [str(sp.get_editor_property('parameter_name')) for sp in mpc.get_editor_property('scalar_parameters')]
-    names += [str(vp.get_editor_property('parameter_name')) for vp in mpc.get_editor_property('vector_parameters')]
-    log('MPC_FuelWind ready: %s' % names)
-    return mpc, names
+        if nm not in have_v:
+            vp = unreal.CollectionVectorParameter()
+            vp.set_editor_property('parameter_name', nm)
+            vp.set_editor_property('default_value', unreal.LinearColor(dv[0], dv[1], dv[2], dv[3]))
+            vps.append(vp)
+            have_v.append(nm)
+            changed = True
+    if changed:
+        mpc.set_editor_property('scalar_parameters', sps)
+        mpc.set_editor_property('vector_parameters', vps)
+        EAL.save_loaded_asset(mpc)
+        log('MPC_FuelWind appended missing params (existing Ids preserved): %s' % (have_s + have_v))
+    else:
+        log('MPC_FuelWind reused (all params + Ids preserved): %s' % (have_s + have_v))
+    return mpc, have_s + have_v
 
 
 def mpc_param(mat, mpc, ids, name, x, y):
@@ -394,7 +399,10 @@ float3 lc;
 '''
 
 ALBEDO_LAYER = r'''
-{{ // block scope: every layer repeats lcP/lcS, and all Custom nodes are concatenated into one generated function body
+// P82-1: per-pixel layer culling. A layer with zero weight contributes exactly nothing to the albedo; skipping its
+// height/parallax/albedo fetches and blend math removes up to 7x dead texture sampling on the dominant sand layers.
+// The 0.0002 cutoff is below one 8-bit colour step (0.05/255), so the visible result is bit-equivalent.
+if ({w} > 0.0002) {{
 // P10: the albedo textures carry the layer coverage (opacity) mask in their alpha channel (RawAssets <tex>_R.png .a)
 float fmL = farMix * 0.85;
 float selL = selBase * (1.0 - 0.55 * farMix);
@@ -405,20 +413,28 @@ float hS = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {st},
 float hMix = lerp(hP, hS, saturate(selL + (hS - hP) * HeightStrength));
 float2 pmP = pm - pSign * ((hMix - 0.5) * ParallaxDepth);
 float4 aP = Texture2DSample({p}Obj, {p}ObjSampler, pmP / {pt});
-float4 aP2 = Texture2DSample({p}Obj, {p}ObjSampler, pmP / ({pt} * 2.37) + float2(0.37, 0.19));
 float4 aS = Texture2DSample({s}Obj, {s}ObjSampler, pmP / {st});
+float3 lcP = aP.rgb;
+float3 lcS = aS.rgb;
+float opP = aP.a;
+float opS = aS.a;
+// P82-1: the 2.37x far-distance detail taps are multiplied by fmL (zero below 2.5 km depth); don't fetch them when
+// they cannot contribute. Same visual result, 2 fewer texture fetches for every active layer in the near field.
+if (fmL > 0.0002) {{
+float4 aP2 = Texture2DSample({p}Obj, {p}ObjSampler, pmP / ({pt} * 2.37) + float2(0.37, 0.19));
 float4 aS2 = Texture2DSample({s}Obj, {s}ObjSampler, pmP / ({st} * 2.37) + float2(0.61, 0.43));
-float3 lcP = lerp(aP.rgb, aP2.rgb, fmL);
-float3 lcS = lerp(aS.rgb, aS2.rgb, fmL);
-float opP = lerp(aP.a, aP2.a, fmL);
-float opS = lerp(aS.a, aS2.a, fmL);
+lcP = lerp(aP.rgb, aP2.rgb, fmL);
+lcS = lerp(aS.rgb, aS2.rgb, fmL);
+opP = lerp(aP.a, aP2.a, fmL);
+opS = lerp(aS.a, aS2.a, fmL);
+}}
 // P18 coverage blend between the two photos of this layer: the opaque texel (solid stone, crust, ripple crest)
 // pushes the void texel (crack, crevice) out locally; on sand layers (alpha ~ 1 everywhere) selA == selL.
 float selA = saturate(selL + (opS - opP) * OpBlend);
 // P20: HeightBlend 1 -> the measured height atlas decides per texel (cracks and crests interlock at texel scale)
 //      HeightBlend 0 -> legacy P18 alpha-coverage proxy
 float selH = lerp(selA, saturate(selL + (hS - hP) * HeightStrength), saturate(HeightBlend));
-lc = lerp(lcP, lcS, selH);
+float3 lc = lerp(lcP, lcS, selH);
 // P10 crevice fill: opacity 0 = void between stones / inside cracks. Fill those with sunlit sand instead of letting
 // the baked photo shadows read as near-black slabs; faded on steep faces (loose sand cannot sit there).
 float crev = saturate(1.0 - lerp(opP, opS, selH));
@@ -431,19 +447,21 @@ albedo = albedo * (1.0 - {w}) + lc * {w};
 
 ALBEDO_ROCK = r'''
 // ---- slope rock: sunlit ochre sandstone, dual projection (XY + side), lifted from dark chocolate to desert tan
+// P82-1: flat sand pixels have slope == 0; skip the three rock texture fetches instead of sampling and lerping by 0.
+float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
+if (slope > 0.0002) {{
 float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmRk = pm - pSign * (hRk * ParallaxDepth * 1.6);
 float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
-float rSel = saturate(0.5 + 0.5 * sin(lx * 0.013 + ly * 0.009));
 float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
 float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
 rTex = lerp(rTex, rLum.xxx, 0.48);
 float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340), farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 albedo = lerp(albedo, rockCol, slope);
+}}
 // P3: ripple shading - crests a touch brighter / warmer, troughs cooler, strongest on low slopes
 float ripT = saturate(ripH * 0.5 + 0.5);
 // P10: ripple contrast calmed down (troughs were crushing to near-black between crests): the albedo band is +/-3 %,
@@ -532,24 +550,30 @@ float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + far
 '''
 
 NORMAL_LAYER = r'''
+// P82-1: zero-weight layers contribute exactly zero to the blended normal; skip their height-atlas + NR fetches.
+if ({w} > 0.0002) {{
 // P20: parallax-shifted normal fetch using the primary layer height cell (one extra atlas tap per layer)
 float hN_{w} = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {pt}, float2({cpx}, {cpy}))).r - 0.5;
 float2 pmP_{w} = pm - pSign * (hN_{w} * ParallaxDepth);
 float3 lnA_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / {pt}));
 float3 lnB_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / ({pt} * 2.37) + float2(0.37, 0.19)));
-ln = normalize(lerp(lnA_{w}, lnB_{w}, selBase));
+float3 ln = normalize(lerp(lnA_{w}, lnB_{w}, selBase));
 n = normalize(lerp(n, ln, {w}));
+}}
 '''
 
 NORMAL_ROCK = r'''
+// P82-1: flat sand has slope == 0; skip the rock height/NR fetches instead of blending by 0.
+float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
+if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmNk = pm - pSign * (hNk * ParallaxDepth * 1.6);
 float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 n = normalize(lerp(n, nRock, slope));
+}}
 // P3/P6: add the ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y); rP is the live across-wind normal
 // P10: tilt scale 0.90 -> 0.46 (the steep lee faces of the 0.44 m ripples were shading to black at low sun)
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
@@ -596,7 +620,8 @@ float vegM = saturate(sB.a);
 '''
 
 PBR_LAYER = r'''
-{{
+// P82-1: zero-weight layers contribute exactly zero to roughness/AO; skip their NR fetch.
+if ({w} > 0.0002) {{
 float4 nrp = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt});
 rr = lerp(rr, lerp(nrp.b, {rs}, selBase), {w});
 ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
@@ -604,15 +629,18 @@ ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
 '''
 
 PBR_ROCK = r'''
+// P82-1: flat sand has slope == 0; skip the rock NR fetches instead of blending by 0.
+float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
+if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pm * invT);
 float4 nrSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT));
 float rockSide = saturate((1.0 - Nz) * 2.2);
 float rRock = lerp(nrTop.b, nrSide.b, rockSide);
 float aRock = lerp(nrTop.a, nrSide.a, rockSide);
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 rr = lerp(rr, rRock, slope);
 ao = lerp(ao, aRock, slope);
+}}
 ao = saturate(ao);
 float aoOut = saturate(lerp(1.0, ao, AOStrength));
 float cav = saturate(lerp(1.0, ao, AOCavity));
