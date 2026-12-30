@@ -171,9 +171,12 @@ public:
 	FVector GetChassisWorldPosM() const { return PosM; }
 	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
 	TArray<FVector2D> CollisionHullLocalCm;
-	// ── P84：由真实车身网格底部顶点栅格化出的地形碰撞探针（本地 cm，含 Z）。崎岖路面/高海拔陡坡上
-	//   仅 8 个护板探针会漏掉翼子板/侧裙/保险杠最低点，导致可见网格切入地形；积分后用这些探针做贴地钳制。──
+	// ── P84：由真实车身网格底部顶点栅格化出的地形碰撞探针（**BodyRoot 本地** cm，含 Z）。崎岖路面/高海拔陡坡上
+	//   仅 8 个护板探针会漏掉翼子板/侧裙/保险杠最低点，导致可见网格切入地形；积分后用这些探针做贴地钳制。
+	//   P85：探针改为相对 BodyRoot 存储，物理步进时叠加当前车身视觉高度（静态压缩补偿 + 轮拱防穿抬升）。──
 	TArray<FVector> TerrainProbeLocalCm;
+	// P85：静态姿态下让最低车身探针保有 4cm 离地余量的额外抬升量（cm）；由 BuildCollisionHull 按探针最低点算一次
+	float TerrainProbeStaticLiftCm = 0.f;
 	// P79：凸包最大半径缓存（BuildCollisionHull 时算一次），避免车车碰撞每帧每对重复遍历凸包顶点
 	mutable float CollisionHullRadiusCm = 0.f;
 	void BuildCollisionHull();
@@ -451,6 +454,9 @@ private:
 	bool bPartAssembled = false;
 	// 根据当前调校悬挂参数计算并更新车身高度（BodyRoot 相对车轮的位置）──
 	void UpdateBodyHeight();
+	// P85：静态悬挂压缩量（米，mg/4K）与车身视觉高度（BodyRoot 相对 Actor 的 Z，cm：展厅=-Rest；行驶=补偿静态压缩+轮拱限位抬升）
+	float ComputeStaticSagM() const;
+	float ComputeBodyRootZCm() const;
 	float Damage = 0.f;
 	float ShowroomTime = 0.f;
 	FVector SmoothedCamPos = FVector::ZeroVector;

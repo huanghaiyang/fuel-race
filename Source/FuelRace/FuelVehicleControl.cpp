@@ -251,6 +251,8 @@ void AFuelVehicle::SetShowroomMode(bool bInShowroom, bool bInGarageOrbit)
 		const FVehicleSpec& Spec = GetSpec();
 		for (int32 I = 0; I < 4; ++I) WheelSusp[I] = EffRestLength();
 	}
+	// P85：展厅/行驶切换后立刻按对应姿态刷新车身视觉高度（展厅回到建模原始轮拱对齐，行驶补偿静态压缩）
+	UpdateBodyHeight();
 }
 
 // 函数：CycleCamera —— 在 3 种镜头模式间循环（0 追尾 / 1 引擎盖 / 2 远景），并置 bHasCamState=false 让镜头瞬切 ──

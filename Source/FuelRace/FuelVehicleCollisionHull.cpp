@@ -142,7 +142,9 @@ void AFuelVehicle::BuildCollisionHull()
 			const FStaticMeshRenderData* MRD = (MSM && !MSM->GetPathName().Contains(TEXT("/Engine/"))) ? MSM->GetRenderData() : nullptr;
 			const FPositionVertexBuffer* MPB = (MRD && MRD->LODResources.Num() > 0) ? &MRD->LODResources[0].VertexBuffers.PositionVertexBuffer : nullptr;
 			if (!MPB || !MPB->GetVertexData()) return;
-			const FTransform ToLocal = GetActorTransform().Inverse() * Comp->GetComponentTransform();
+			// ── P85：探针改存 BodyRoot 本地坐标（网格原点=轮心平面）；物理步进时再叠加当前 BodyRoot 视觉高度，
+			//    这样车身静态压缩补偿/动态防穿抬升后探针会跟着真实车身移动，不再用旧的固定 -43cm 偏移误判穿地。──
+			const FTransform ToLocal = Comp->GetRelativeTransform();
 			const uint32 MNV = MPB->GetNumVertices();
 			for (uint32 I = 0; I < MNV; ++I)
 			{
@@ -176,8 +178,8 @@ void AFuelVehicle::BuildCollisionHull()
 		}
 		if (TerrainProbeLocalCm.Num() == 0)
 		{
-			// 兜底：网格顶点不可用时沿底盘外廓生成密集探针
-			const float Z = -Spec.WheelRadius - 0.02f;
+			// 兜底：网格顶点不可用时沿底盘外廓生成密集探针（BodyRoot 本地 cm：轮心平面为 0，轮底 -WheelRadius）
+			const float Z = -Spec.WheelRadius * 100.f - 2.f;
 			for (int32 I = 0; I <= 6; ++I)
 			{
 				const float X = FMath::Lerp(X0 + 20.f, X1 - 20.f, I / 6.f);
@@ -187,6 +189,14 @@ void AFuelVehicle::BuildCollisionHull()
 			}
 		}
 		GProbeCache.Add(ProbeKey, TerrainProbeLocalCm);
+	}
+	// ── P85：静态离地补偿——按最低探针（BodyRoot 本地 cm，已含 +1cm 余量）保证静止时车身探针距地 4cm：
+	//    Dune 轮半径 46 + 探针 -40.8 = 5.2cm → 0；Ridge 50 - 49.4 = 0.6cm → 抬 3.4cm（修复其底盘网格低于轮底导致贴地钳制顶车/轮胎卸荷）；
+	//    Viper 44 - 29 = 15cm → 0。只在行驶姿态生效，展厅仍按建模原始对齐。──
+	{
+		float MinProbeZ = 1e9f;
+		for (const FVector& P : TerrainProbeLocalCm) MinProbeZ = FMath::Min(MinProbeZ, (float)P.Z);
+		TerrainProbeStaticLiftCm = (MinProbeZ < 1e8f) ? FMath::Clamp(4.0f - (Spec.WheelRadius * 100.f + MinProbeZ), 0.f, 12.f) : 0.f;
 	}
 	if (const TArray<FVector2D>* Cached = GHullCache.Find(CacheKey))
 	{

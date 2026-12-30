@@ -73,6 +73,15 @@ void AFuelVehicle::UpdateVisuals(float Dt, bool bUpdateMudflaps)
 {
 	if (bFrozen && !bShowroom) { SteerAngleRad = 0.f; }
 	const FVehicleSpec& Spec = GetSpec();
+	// ── P85：每帧同步车身视觉高度（静态压缩补偿 + 轮拱防穿抬升），轮胎相对轮拱视觉行程 ≤5cm ──
+	if (BodyRoot)
+	{
+		const float TargetBodyZ = ComputeBodyRootZCm();
+		if (!FMath::IsNearlyEqual(BodyRoot->GetRelativeLocation().Z, TargetBodyZ, 0.01f))
+		{
+			BodyRoot->SetRelativeLocation(FVector(0.f, 0.f, TargetBodyZ));
+		}
+	}
 	for (int32 I = 0; I < 4; ++I)
 	{
 		float SpinRate = 0.f;

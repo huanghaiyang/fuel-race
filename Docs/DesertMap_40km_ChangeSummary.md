@@ -1990,3 +1990,31 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 车房全流程巡游 `Screenshots/QA_p84garage/G01..G15` 通过（旧车库2巡游页面均可运行）。
 - 高画质 race QA `Screenshots/QA_p84a/Auto_Race_01..04.png`：HUD 紧凑透明、路书置顶中央、屏幕流动水珠可见且竖向水柱明显减少、车底污渍更重/车顶较干净，无 Error/Ensure/Fatal。
 - 说明：P84 材料重建日志 `.tmp/pf/p84_rainmat.log / p84_rutsmat.log / p84_vehmat.log / p84_terrmat.log / p84_garage_import.log / p84_garage_mis2..4.log` 均 `EXIT=0`；本机未对第 3/4/5/7/8/9/11 项做独立实机专项 QA（仅编译与上述巡游覆盖），后续可继续用定点 QA 验证。
+
+---
+
+## P85：修复轮胎穿轮拱、车体金属漆失真、车辆打滑不能前进
+
+**P85-1 轮胎穿出/穿入车体（静态悬挂压缩补偿 + 轮拱限位）**
+- 根因：物理 Actor 原点随 CG 静态下沉 `mg/(4K)`（Dune 12.3cm / Ridge 12.6cm / Viper 11.2cm），但视觉 `BodyRoot` 固定为 `-(RestLength+RideHeight)`，导致四轮相对轮拱整体上移 ~12cm，轮胎顶进/穿出翼子板；展厅姿态则正确。
+- `FuelVehicle.h/.cpp`：新增 `ComputeStaticSagM()`（`Sag=(Mass*MassScale*9.81)/(4*SpringK*SpringRate)`，夹 0..Rest×0.55）与 `ComputeBodyRootZCm()`：展厅 `-(RestM)*100`；行驶 `LiftM = SagM + TerrainProbeStaticLiftCm*0.01 + max(0, max_{接地轮}((RestM-SagM-0.05)-WheelSusp))`，返回 `-(RestM-LiftM)*100`——除以静态压缩补齐轮拱对齐外，任一接地轮比静态压缩再多缩进 5cm 以上即整体抬升车身，保证轮胎相对轮拱视觉行程 ≤5cm（硬落地/过坎不穿出车体）。`UpdateBodyHeight()` 改用该函数。
+- `FuelVehicleControl.cpp::SetShowroomMode()` 末尾调用 `UpdateBodyHeight()`（展厅/行驶切换即时更新）；`FuelVehiclePresentation.cpp::UpdateVisuals()` 开头按 `ComputeBodyRootZCm()` 同步 `BodyRoot` 相对 Z（阈值 0.01cm）。
+
+**P85-2 车体金属材质太假（参数重标定，不改模型/贴图/材质链）**
+- 根因：P80 为治“塑料感”把 PBR 调制拉到 `MetallicAdd 0.88 / RoughnessScale 0.30`（车漆 ORM 的 B≈0、G≈0.60，且 `RoughKeep` 阈值 0.72 使车漆全部进入调制），结果金属度 ~0.88、粗糙度 ~0.18，叠加车房 6×16500lm 灯 + Bloom 0.26，车漆呈液态镜面/镀铬过曝。
+- `FuelTypesData.cpp` 六种质感表与 `FuelTypes.h` 默认值重新标定：METALLIC `0.50/0.48/0.58/0.28`（参数化 0.48/0.35）；MATTE 保持 `0.20/0/1.15/0.60`；CLEARCOAT `0.35/0.06/0.36/0.20`；PEARL `0.55/0.32/0.50/0.24`；NEON `0.30/0.05/0.60/0.18/1.60`；SATIN `0.55/0.20/0.82/0.36`。
+- `FuelVehicle.cpp`：车轮 PBR 调制 `1.45/0.70/0.35/0.05 → 0.65/0.15/0.52/0.20`（缎面铝合金 ~0.77 金属/0.31 粗糙，胎面 RoughKeep=1 保持 0 金属/0.86 粗糙；参数化分件路径未动）；兜底车漆 `0.62/0.30 → 0.48/0.35`。
+- `FuelGarageScene.cpp`：后处理 `BloomIntensity 0.26 → 0.12`，保留车漆高光层次不过曝。
+
+**P85-3 “车辆无法行驶、加速打滑不能前进”回归修复（探针坐标系）**
+- 根因：P84-3 `BuildCollisionHull()` 用含默认 BodyRoot `-43cm` 的 Actor 局部坐标生成 `TerrainProbeLocalCm`，物理子步却把探针叠在物理原点（CG 平面）上——探针比真实底盘低 43cm，常规行驶即持续触发硬钳制，把车身顶起、架空悬挂、抢走轮胎法向载荷：Dune 轮载仅剩 ~75%、Ridge 仅 ~35%，全油门时 `WheelSlip` 长期=1、猛打滑几乎不前进（基线 VDyn：Dune `t100=4.55/slipT=5.31`，Ridge `t100=5.98/slipT=5.35`）。
+- `FuelVehicleCollisionHull.cpp`：`GatherProbes` 改用 `Comp->GetRelativeTransform()` 把探针存为 BodyRoot 本地 cm（网格原点=轮心平面）；新增 `TerrainProbeStaticLiftCm = clamp(4.0 - (WheelRadius*100 + minProbeZ), 0, 12)`（Dune 0 / Ridge 3.4cm / Viper 0），保证静止时最低探针有 4cm 离地余量；兜底探针 Z 单位修正为 `-WheelRadius*100-2`（原 `-WheelRadius-0.02` 被 ×100 过滤成死代码）。
+- `FuelVehiclePhysics.cpp::ComputeWorstBodyPen`：探针评估叠加当前 `ComputeBodyRootZCm()*0.01`，探针随视觉车身（静态补偿/动态抬升）一起移动，正常行驶不再抢载荷，只在真实过坎超过 5cm 压缩余量时抬升防穿模。
+- **VDyn 复测**（`.tmp/pf/run_qa_prewarm.ps1 -Mode vdyn`）：Dune `t100 4.55→4.27s / v6 128→134 / dist 115→122 / slipT 5.31→0.43s`；`FR_QA_VEH=1` Ridge `t100 5.98→5.34s / v6 100→111 / dist 89→103 / peakSlip 1.00→0.19 / slipT 5.35→0.00s`；两次 `VDYN probe steps=0 pen=0.0cm bodyPen=0.0`、`AutoDemo finished`、日志无 Error/Fatal。
+
+**P85 QA 记录**
+- 构建 `.tmp/pf/p85_build1.log`：`Result: Succeeded / EXIT=0`。
+- VDyn：`QA_p85vdyn1`（Dune 默认）、`QA_p85vdynRidge1`（FR_QA_VEH=1）。
+- 车房 `Screenshots/QA_p85garage1/Garage_01..04.png`：原厂金属橙/钴蓝车漆恢复色相与宽高光层次、不再液态镜面；轮胎位于轮拱内不顶翼子板；`GARAGE QA -> race: flow=1 world=1 garageActive=0 ai=3 player=1`。
+- 赛事 `Screenshots/QA_p85race1/Auto_Race_01..04.png`：发车与行驶中车身姿态正常、四轮贴地不穿轮拱，`AutoDemo finished shots=4`。
+

@@ -735,11 +735,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
 			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
 		float ResidualPen = 0.f;
-		// ── P84：除 8 个护板探针外，再加入由真实车身网格底部栅格化出的 30~45 个 P84 探针（侧裙/翼子板/保险杠最低点）──
-		//   V2：在崎岖路面/高海拔陡坡与山脊折线上，探针覆盖整圈车身下沿，最多 3 轮把可见车身抬出地形，消除穿模。
+		// ── P84/P85：除 8 个护板探针外，再加入由真实车身网格底部栅格化出的 30~45 个探针（侧裙/翼子板/保险杠最低点）。
+		//   探针存的是 BodyRoot 本地坐标（P85），这里叠加当前车身视觉高度 ComputeBodyRootZCm()：
+		//   静态已补偿悬挂压缩并保留 ≥4cm 离地余量，正常行驶不再触发钳制抢轮胎载荷（修复无法驱动/空转不前进）；
+		//   仅在真正过坎/落地压缩超过余量时最多 3 轮抬升，防止可见网格切入地形。──
 		auto ComputeWorstBodyPen = [&]() -> float
 		{
 			float WorstPen = 0.f;
+			const float BodyRootRelZM = ComputeBodyRootZCm() * 0.01f;
 			auto EvalLocal = [&](const FVector& LP)
 			{
 				const FVector WPos = PosM + RotQ.RotateVector(LP);
@@ -747,7 +750,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 				WorstPen = FMath::Max(WorstPen, GZ - WPos.Z);
 			};
 			for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx) EvalLocal(LocalProbes[ProbeIdx]);
-			for (const FVector& LP : TerrainProbeLocalCm) EvalLocal(LP * 0.01f);
+			for (const FVector& LP : TerrainProbeLocalCm)
+			{
+				EvalLocal(FVector(LP.X * 0.01f, LP.Y * 0.01f, LP.Z * 0.01f + BodyRootRelZM));
+			}
 			return WorstPen;
 		};
 		for (int32 Pass = 0; Pass < 3; ++Pass)
