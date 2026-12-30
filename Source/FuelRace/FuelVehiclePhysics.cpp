@@ -507,11 +507,15 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 			TorqueSum += RightAxis * TorqueP;
 		}
-		else if (Grounded == 0 && PF.AirK > 0.f)
+		else if (Grounded == 0 && PF.AirK > 0.f && AirborneTimer > 0.12f)
 		{
-			// Airborne auto-level: gently rotate the chassis toward the slope it is about to land on, so dune
-			// launches and ridge jumps land flat instead of tail-first / nose-first.
-			const FVector Predict = PosM + VelM * 0.25f;
+			// P80 空中姿态 Finding：起飞前 0.12s 不强扭车身（保留起跳角动量，短坎小跳更自然）；之后按弹道落点时间
+			// 解 t = (vz + sqrt(vz² + 2g·h))/g 预测实际着陆 XY，再朝落点地形法线柔和调平（AirK 16→7、AirC 4→2.2）。
+			const float GroundZ = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
+			const float H = FMath::Max(PosM.Z - GroundZ - 0.35f, 0.05f);
+			const float Vz = VelM.Z;
+			const float TLand = FMath::Clamp((Vz + FMath::Sqrt(FMath::Max(Vz * Vz + 2.f * 9.81f * H, 0.f))) / 9.81f, 0.06f, 1.2f);
+			const FVector Predict = PosM + FVector(VelM.X, VelM.Y, 0.f) * TLand;
 			const FVector GNA = FFuelTerrain::NormalAt(Predict.X * 100.f, Predict.Y * 100.f);
 			const float SinPitch = FVector::DotProduct(BodyFwd, GNA);
 			const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
@@ -547,7 +551,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			const float YawRateAir = FVector::DotProduct(OmegaW, FVector::UpVector);
 			const float CrossZ = Fwd2D.X * VH.Y - Fwd2D.Y * VH.X;
 			const float YawErr = FMath::Atan2(CrossZ, FVector::DotProduct(Fwd2D, VH));
-			const float YawAccAir = FMath::Clamp(YawErr * 2.6f - YawRateAir * 1.8f, -3.5f, 3.5f);
+			// P80：横摆风标与阻尼下调（2.6/1.8/3.5 → 1.5/1.4/2.2），保留更多空中横摆惯性，不再像被磁铁吸回航向
+			const float YawAccAir = FMath::Clamp(YawErr * 1.5f - YawRateAir * 1.4f, -2.2f, 2.2f);
 			TorqueSum += FVector::UpVector * (YawAccAir * Spec.YawInertia);
 		}
 	}
@@ -640,18 +645,23 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// ── P46 落地侧滑加重修正：衰减率 6/s → 14/s（0.2s 消掉 ~94% 侧向滑移）；窗口内同时压掉向上的弹起速度与多余横摆 ──
 	if (LandingTractionT > 0.f && Grounded >= 2)
 	{
+		// P80：按实际落地冲击缩放（轻落 0.25 → 侧滑 6.5/s、上弹 2.7/s、横摆 1.5/s；重落 1.0 时保持 P46 的 14/8/5/s）
+		const float LS = FMath::Clamp(LandingStrength, 0.25f, 1.f);
+		const float LatRate = 4.f + 10.f * LS;
+		const float UpRate = 1.5f + 6.5f * LS;
+		const float YawRate = 1.f + 4.f * LS;
 		FVector FH(BodyFwd.X, BodyFwd.Y, 0.f);
 		if (FH.Normalize())
 		{
 			const FVector RH = FVector::CrossProduct(FVector::UpVector, FH);
 			const float VLatNow = FVector::DotProduct(VelM, RH);
-			VelM += RH * (VLatNow * (FMath::Exp(-14.0f * Dt) - 1.f));
+			VelM += RH * (VLatNow * (FMath::Exp(-LatRate * Dt) - 1.f));
 		}
-		// 落地吸能：窗口内向上的速度按 exp(-8/s) 衰减，减少“触地—弹起”二次离地（P46 减少触地反弹）
-		if (VelM.Z > 0.f) VelM.Z *= FMath::Exp(-8.0f * Dt);
+		// 落地吸能：窗口内向上的速度按 exp(-UpRate/s) 衰减，减少“触地—弹起”二次离地（重落保持 P46 强度）
+		if (VelM.Z > 0.f) VelM.Z *= FMath::Exp(-UpRate * Dt);
 		// 落地横摆收敛：抑制落地时车身被不平衡地面“拧”出的横摆角速度
 		const float YawLand = FVector::DotProduct(OmegaW, FVector::UpVector);
-		OmegaW -= FVector::UpVector * (YawLand * (1.f - FMath::Exp(-5.0f * Dt)));
+		OmegaW -= FVector::UpVector * (YawLand * (1.f - FMath::Exp(-YawRate * Dt)));
 	}
 	else if (BrakeCmd > 0.15f && SpeedAbs > 6.f && Grounded >= 2 && !bInHandbrake)
 	{
@@ -1029,6 +1039,8 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		{
 			AirborneTimer += Dt;
 			AirTime = AirborneTimer;
+			// P80：记录腾空期间最大下落速度，用于落地稳定窗口/强度按真实冲击缩放
+			AirImpactSpeedMps = FMath::Max(AirImpactSpeedMps, FMath::Max(0.f, -VelM.Z));
 		}
 		else
 		{
@@ -1041,11 +1053,17 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 					FuelAudio::Play2D(GetWorld(), TEXT("SFX_Landing"), FMath::Clamp(0.35f + AirborneTimer * 0.26f, 0.35f, 0.95f), 1.0f, 0.05f);
 				}
 			}
-			// ── P34u 落地抓地稳定：滞空 >0.12s 后重新接地 → 开落地稳定窗口（侧向抓地兜底 + 收侧滑）──
-			// ── P46 落地侧滑加重修正：窗口 0.65s → 0.90s、滞空阈值 0.12 → 0.08s（小跳落地也保抓地）──
-			if (AirborneTimer > 0.08f) LandingTractionT = 0.90f;
+			// ── P34u/P46/P80 落地抓地稳定：滞空 >0.08s 后重新接地 → 按实际冲击开窗口；轻跳只给短而弱的稳定，
+			//    重落地保持 0.90s 强稳定（P46 参数在 Strength=1 时完全一致）─
+			if (AirborneTimer > 0.08f)
+			{
+				const float ImpactK = FMath::Clamp((AirImpactSpeedMps - 1.f) / 10.f, 0.f, 1.f);
+				LandingStrength = 0.25f + 0.75f * ImpactK;
+				LandingTractionT = 0.25f + 0.65f * ImpactK;
+			}
 			AirborneTimer = 0.f;
 			AirTime = 0.f;
+			AirImpactSpeedMps = 0.f;
 		}
 
 		// ── 翻车检测：车顶朝下（up.z<0.12）持续计时，超过阈值（玩家 2.1s / AI 1.15s）触发 RecoverToTrack 归位并计 Resets ──
@@ -1128,5 +1146,7 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 	}
 	UpdateCamera(Dt);
 	UpdateAudio(Dt);
+	// P80：污渍系统（10Hz 节流；远景 AI 仅累积不写 MID）
+	UpdateDirt(Dt, bFarAILod);
 	CameraShakeTime = FMath::Max(0.f, CameraShakeTime - Dt);
 }

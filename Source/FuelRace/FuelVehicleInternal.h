@@ -44,8 +44,8 @@ namespace VehicleLocal
 		// ── P46 减少触地反弹：1.9g → 1.75g（单轮缓冲块上限再压低，落地/过坎的顶升尖峰更小）──
 		float MaxLoadG = 1.75f;  // per-wheel suspension bump-stop ceiling in g (P26: 3.2 -> 2.6; P33: 2.6 -> 1.9; P46: 1.9 -> 1.75)
 		float RateCap = 0.f;     // hard cap on grounded pitch rate (rad/s); 0 disables
-		float AirK = 16.f;       // airborne auto-level stiffness toward the landing slope (0 = leave the car free)
-		float AirC = 4.f;        // airborne pitch-rate damping (1/s)
+		float AirK = 7.f;        // airborne auto-level stiffness toward the landing slope (0 = leave the car free; P80 16→7 降低空中“自摆正”人工感)
+		float AirC = 2.2f;       // airborne pitch-rate damping (1/s; P80 4→2.2 保留更多起跳角动量)
 		bool bFilter = false;    // optional zero-phase terrain pre-filter (off: it unloaded wheels in dune dips)
 	};
 // 函数：PitchFix —— 首次调用时解析命令行参数并缓存为静态单例：-NoPitchFix 关闭；-PitchK= 接地姿态刚度、-PitchC= 接地俯仰角速度阻尼（1/s，两轮接地时减半）、-PitchDead= 自由度死区 sin(pitch)（约 2.6°）、-PitchLoadG= 单轮缓冲上限 g、-PitchCap= 接地俯仰角速度硬上限、-PitchAirK=/-PitchAirC= 腾空找平刚度/阻尼、-PitchFilter=1 零相位地形预滤波 ──

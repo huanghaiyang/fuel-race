@@ -60,15 +60,15 @@
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelVehicle::ApplyExternalPush
-// 作用：对车辆施加一次性外部水平推挤（沙暴阵风/龙卷风卷吸/碰撞冲击等）：方向归一化后水平速度 += Dir×SpeedMps，
-//   垂直速度 += |SpeedMps|×8%（轻微上抛），偏航角速度 += YawKick，并按 |SpeedMps|/9（夹 0.15..0.35s）设镜头抖动。
+// 作用：对车辆施加一次性外部水平推挤（碰撞冲击/风阵等）：方向归一化后水平速度 += Dir×SpeedMps，偏航角速度 += YawKick，
+//   并按 |SpeedMps|/9（夹 0.15..0.35s）设镜头抖动。P80：移除旧版 |SpeedMps|×8% 的垂直上抛——碰撞不应让车弹起，
+//   水平推力物理上也不应有固定比例的 Z 分量（腾空完全交给地形与悬挂决定）。
 // ----------------------------------------------------------------------------
 void AFuelVehicle::ApplyExternalPush(const FVector& DirXY, float SpeedMps, float YawKick)
 {
 	FVector D(DirXY.X, DirXY.Y, 0.f);
 	if (!D.Normalize()) return;
 	VelM += D * SpeedMps;
-	VelM.Z += FMath::Abs(SpeedMps) * 0.08f;
 	OmegaW.Z += YawKick;
 	CameraShakeTime = FMath::Max(CameraShakeTime, FMath::Clamp(FMath::Abs(SpeedMps) / 9.f, 0.15f, 0.35f));
 }
@@ -101,6 +101,8 @@ void AFuelVehicle::ResetVehicleState()
 	AirTime = 0.f;
 	LastLanding = 0.f;
 	LandingTractionT = 0.f;
+	LandingStrength = 1.f;
+	AirImpactSpeedMps = 0.f;
 	NumGrounded = 0;
 	SpeedKmh = ForwardSpeed = EngineRPM = 0.f;
 	SlipAmount = 0.f;

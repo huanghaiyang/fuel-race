@@ -762,6 +762,7 @@ void AFuelGameMode::UpdateRace(float Dt)
 			bool bHullPair = false;
 			FVector Nrm = FVector::ForwardVector;
 			float OverlapCm = 0.f;
+			FVector2D Contact2((PA.X + PB.X) * 0.5f, (PA.Y + PB.Y) * 0.5f); // 世界 XY（cm）接触点；胶囊回退用两车中心中点
 			if (BoundA > 1.f && BoundB > 1.f)
 			{
 				if (DistSq >= FMath::Square(BoundA + BoundB)) continue;
@@ -771,40 +772,96 @@ void AFuelGameMode::UpdateRace(float Dt)
 				if (HullA.Num() >= 3 && HullB.Num() >= 3)
 				{
 					bHullPair = true;
-					FVector2D N2(0.f, 0.f), Contact2(0.f, 0.f);
-					if (!FuelCollision2D::ConvexOverlap(HullA, HullB, N2, OverlapCm, Contact2)) continue;
+					FVector2D N2(0.f, 0.f), Hit2(0.f, 0.f);
+					if (!FuelCollision2D::ConvexOverlap(HullA, HullB, N2, OverlapCm, Hit2)) continue;
 					// N2 为把 A 推离 B 的方向；此处约定 Nrm 指向 A→B（A 沿 -Nrm、B 沿 +Nrm 分离）
 					Nrm = FVector(-N2.X, -N2.Y, 0.f);
+					Contact2 = Hit2;
 				}
 			}
 			if (!bHullPair)
 			{
 				FVector D = PB - PA; D.Z = 0.f;
-				// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
-				// penetration 50/50 between both cars before applying the velocity impulse. Player<->AI and AI<->AI alike.
-				// ── 硬性重叠分离：每帧任意速度下（含静止重叠）把穿透量 50/50 分摊给两车，防止车辆互相穿模 ──
+				// 2D 胶囊回退：中心距 < 2.5m 时用法向接触处理（不再无条件硬分离 50%）
 				const float Dist0 = D.Size();
-				const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter (no visual overlap)
+				const float MinD = 250.f; // 2.5 m centre distance > 2.3 m chassis capsule diameter
 				if (Dist0 >= MinD) continue;
 				Nrm = Dist0 > 1.f ? D / Dist0 : FVector(1.f, 0.f, 0.f);
 				OverlapCm = MinD - Dist0;
 			}
-			const float Pen = FMath::Min(OverlapCm, 45.f) * 0.5f;
-		A->ApplyContactSeparate(-Nrm * Pen * 0.01f);
-		B->ApplyContactSeparate(Nrm * Pen * 0.01f);
-		const float Closing = FVector::DotProduct(A->GetVelocityM() - B->GetVelocityM(), Nrm); // >0: A drives into B
-		const float RelSpeed = FMath::Abs(Closing);
-		if (Closing > 0.f)
-		{
-			A->ApplyExternalPush(-Nrm, -Closing * 0.45f, Closing * 0.05f);
-			B->ApplyExternalPush(Nrm, Closing * 0.55f, -Closing * 0.05f);
-		}
-		else
-		{
-			// resting overlap: push apart gently so cars cannot stick inside each other
-			A->ApplyExternalPush(-Nrm, 0.6f, 0.f);
-			B->ApplyExternalPush(Nrm, 0.6f, 0.f);
-		}
+			if (!Nrm.Normalize()) continue;
+			const FVector RelV = A->GetVelocityM() - B->GetVelocityM();
+			const float Closing = FVector::DotProduct(RelV, Nrm); // >0: A drives into B
+			const float RelSpeed = FMath::Abs(Closing);
+
+			// ── P80 车车碰撞物理（修复旧版三个问题）──
+			// 旧版：A 传 (-Nrm, -Closing*0.45) 双负相乘把 A 又推向 B；YawKick 固定 ±Closing*0.05 不看接触点，
+			// 导致所有碰撞都向同一方向偏；每次接触无论大小都硬分离 50%+0.6m/s 弹开并给 8% 垂直上抛。
+			// 新版：真实接触点力臂算角冲量（左右/前后碰撞旋转方向各异）+ 低恢复系数法向冲量 + 库仑切向摩擦 +
+			// 低速小穿透只做小比例软纠偏，无弹性弹开、无 Z 上抛。
+			const float PenCm = FMath::Min(OverlapCm, 60.f);
+			const float Harsh = FMath::Clamp(FMath::Max(FMath::Max(Closing, 0.f) / 8.f, PenCm / 40.f), 0.f, 1.f);
+			const float CorrEachCm = PenCm * (0.12f + 0.25f * Harsh); // 每车纠正量：轻擦 ~12% 穿透，重撞 ~37%，同帧多 pair 不抖动
+			if (CorrEachCm > 0.01f)
+			{
+				const FVector Off = Nrm * (CorrEachCm * 0.01f);
+				A->ApplyContactSeparate(-Off);
+				B->ApplyContactSeparate(Off);
+				// 同步本帧缓存位置，后续与第三辆车的 pair 用更新后的位置判定，避免连锁重复推挤
+				RacerPosCm[I].X -= Off.X * 100.f; RacerPosCm[I].Y -= Off.Y * 100.f;
+				RacerPosCm[J].X += Off.X * 100.f; RacerPosCm[J].Y += Off.Y * 100.f;
+			}
+
+			if (Closing > 0.02f)
+			{
+				const float MassA = FMath::Max(A->GetSpec().Mass, 100.f);
+				const float MassB = FMath::Max(B->GetSpec().Mass, 100.f);
+				const float InertA = FMath::Max(A->GetSpec().YawInertia, 300.f);
+				const float InertB = FMath::Max(B->GetSpec().YawInertia, 300.f);
+				// 接触点相对两车质心的力臂（m）；Contact2 为世界 cm
+				const FVector2D RA((Contact2.X - PA.X) * 0.01f, (Contact2.Y - PA.Y) * 0.01f);
+				const FVector2D RB((Contact2.X - PB.X) * 0.01f, (Contact2.Y - PB.Y) * 0.01f);
+				const FVector2D N2D(Nrm.X, Nrm.Y);
+				const float RxnA = RA.X * N2D.Y - RA.Y * N2D.X;
+				const float RxnB = RB.X * N2D.Y - RB.Y * N2D.X;
+				// 法向有效质量（含转动项）：1/(1/mA + 1/mB + (r×n)^2/I_A + (r×n)^2/I_B)
+				const float KNormal = 1.f / MassA + 1.f / MassB + (RxnA * RxnA) / InertA + (RxnB * RxnB) / InertB;
+				// 恢复系数：小碰撞≈0（完全非弹性，不弹开），仅 >2m/s 才逐渐到 0.16
+				const float Restitution = 0.02f + 0.14f * FMath::Clamp((Closing - 2.f) / 10.f, 0.f, 1.f);
+				const float Jn = (1.f + Restitution) * Closing / FMath::Max(KNormal, 1e-5f);
+				// 速度增量限制（防止 solver 叠加尖峰把车打飞；碰撞不应产生垂直分量）
+				const float DvA = FMath::Min(Jn / MassA, 16.f);
+				const float DvB = FMath::Min(Jn / MassB, 16.f);
+				const float YawA = FMath::Clamp(-Jn * RxnA / InertA, -2.2f, 2.2f);
+				const float YawB = FMath::Clamp( Jn * RxnB / InertB, -2.2f, 2.2f);
+
+				// 切向摩擦（库仑上限 μ|Jn|）：并排擦碰时只互相“蹭”并带一点反作用偏航，不把两车弹开
+				const FVector VtVec = RelV - Nrm * Closing;
+				const float VtMag = VtVec.Size();
+				const FVector TDir = VtMag > 0.03f ? VtVec / VtMag : FVector::ZeroVector;
+				float DvAt = 0.f, DvBt = 0.f, YawAt = 0.f, YawBt = 0.f;
+				if (VtMag > 0.03f)
+				{
+					const FVector& T = TDir; // A 相对 B 的切向速度方向
+					const FVector2D T2D(T.X, T.Y);
+					const float RxtA = RA.X * T2D.Y - RA.Y * T2D.X;
+					const float RxtB = RB.X * T2D.Y - RB.Y * T2D.X;
+					const float KTan = 1.f / MassA + 1.f / MassB + (RxtA * RxtA) / InertA + (RxtB * RxtB) / InertB;
+					const float Jt = FMath::Min(0.28f * Jn, VtMag / FMath::Max(KTan, 1e-5f)); // μ=0.28
+					DvAt = FMath::Min(Jt / MassA, 6.f);
+					DvBt = FMath::Min(Jt / MassB, 6.f);
+					// A 受 -T*Jt、B 受 +T*Jt
+					YawAt = FMath::Clamp(-Jt * RxtA / InertA, -1.5f, 1.5f);
+					YawBt = FMath::Clamp( Jt * RxtB / InertB, -1.5f, 1.5f);
+				}
+				A->ApplyExternalPush(-Nrm, DvA, YawA);
+				B->ApplyExternalPush( Nrm, DvB, YawB);
+				if (DvAt > 0.f && !TDir.IsNearlyZero())
+				{
+					A->ApplyExternalPush(-TDir, DvAt, YawAt);
+					B->ApplyExternalPush( TDir, DvBt, YawBt);
+				}
+			}
 		// ── 相对速度 >1.2m/s 且冷却已过（0.35s）：中点产生火花粒子；涉及玩家且 >3m/s 时按速度加车身损伤 ──
 		if (CarContactCooldown <= 0.f && RelSpeed > 1.2f)
 		{
