@@ -124,6 +124,9 @@ void AFuelVehicle::BuildCollisionHull()
 	if (const TArray<FVector2D>* Cached = GHullCache.Find(CacheKey))
 	{
 		CollisionHullLocalCm = *Cached;
+		float R2 = 0.f;
+		for (const FVector2D& P : CollisionHullLocalCm) R2 = FMath::Max(R2, (float)P.SizeSquared());
+		CollisionHullRadiusCm = FMath::Sqrt(R2);
 		return;
 	}
 
@@ -176,6 +179,12 @@ void AFuelVehicle::BuildCollisionHull()
 	}
 
 	GHullCache.Add(CacheKey, CollisionHullLocalCm);
+	// P79：同步缓存凸包半径，供车车碰撞粗筛 O(1) 读取
+	{
+		float R2 = 0.f;
+		for (const FVector2D& P : CollisionHullLocalCm) R2 = FMath::Max(R2, (float)P.SizeSquared());
+		CollisionHullRadiusCm = FMath::Sqrt(R2);
+	}
 	// 轮廓范围日志（本地 cm）：核对碰撞体是否贴合真实车身
 	FVector2D HMin(TNumericLimits<float>::Max(), TNumericLimits<float>::Max());
 	FVector2D HMax(-TNumericLimits<float>::Max(), -TNumericLimits<float>::Max());
@@ -209,11 +218,14 @@ void AFuelVehicle::GetCollisionHullWorld2D(const FVector& PosCm, const FQuat& In
 
 // ----------------------------------------------------------------------------
 // 函数：AFuelVehicle::GetCollisionHullRadiusCm
-// 作用：本地凸包相对质心的最大距离（cm），用于车辆碰撞粗筛。
+// 作用：本地凸包相对质心的最大距离（cm），用于车辆碰撞粗筛（P79：直接返回 BuildCollisionHull 缓存值）。
 // ----------------------------------------------------------------------------
 float AFuelVehicle::GetCollisionHullRadiusCm() const
 {
+	if (CollisionHullRadiusCm > 0.f) return CollisionHullRadiusCm;
+	// 兼容路径：若尚未走 BuildCollisionHull（例如测试/外部直接注入凸包），按需计算一次并缓存（需要 mutable 或 const_cast）
 	float R2 = 0.f;
 	for (const FVector2D& P : CollisionHullLocalCm) R2 = FMath::Max(R2, (float)P.SizeSquared());
-	return FMath::Sqrt(R2);
+	CollisionHullRadiusCm = FMath::Sqrt(R2);
+	return CollisionHullRadiusCm;
 }

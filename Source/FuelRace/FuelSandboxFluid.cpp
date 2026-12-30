@@ -572,8 +572,10 @@ void AFuelSandboxActor::UploadVolumeAtlas()
 void AFuelSandboxActor::UploadSandMesh()
 {
 	const int32 VN = DispVertsPerSide;
-	TArray<float> Zs; Zs.SetNumUninitialized(VN * VN);
-	TArray<float> Hs; Hs.SetNumUninitialized(VN * VN);
+	const int32 VCount = VN * VN;
+	// P79：复用成员暂存 Hs，Z 直接写 DispVerts，省去每次刷新两块动态数组分配
+	if (DispScratchH.Num() != VCount) DispScratchH.SetNumUninitialized(VCount);
+	TArray<float>& Hs = DispScratchH;
 	for (int32 J = 0; J < VN; ++J)
 	{
 		for (int32 I = 0; I < VN; ++I)
@@ -590,8 +592,7 @@ void AFuelSandboxActor::UploadSandMesh()
 			Hs[Idx] = bHide ? -260.f : H;
 			// ── Z 偏移随 T 从 -7cm（藏到地面下）过渡到 +1.3cm（略高于地面）；最终顶点 Z = 基高 + H×T + ZOff（不可见时=基高-260）──
 			const float ZOff = FMath::Lerp(-7.f, 1.3f, T);
-			Zs[Idx] = DispBaseZ[Idx] + (bHide ? -260.f : H * T + ZOff);
-			DispVerts[Idx].Z = Zs[Idx];
+			DispVerts[Idx].Z = DispBaseZ[Idx] + (bHide ? -260.f : H * T + ZOff);
 		}
 	}
 	// Normals from the height field (hidden verts use terrain normal).

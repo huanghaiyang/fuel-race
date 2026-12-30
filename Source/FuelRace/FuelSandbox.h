@@ -153,6 +153,8 @@ private:
 	TArray<FLinearColor> DispColors;
 	TArray<FProcMeshTangent> DispTangents;
 	TArray<float> DispBaseZ;   // cached ground / dune-strip surface height at display vertex
+	// P79：UploadSandMesh 高度暂存（复用，避免每次上传动态分配 14641 float；Z 直接写入 DispVerts，无需第二块临时数组）
+	TArray<float> DispScratchH;
 	TArray<float> DispRoad;    // cached road mask at display vertex
 
 	// ---- tornado (TwisterForge-like) ----

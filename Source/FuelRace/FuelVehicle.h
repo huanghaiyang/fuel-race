@@ -164,6 +164,8 @@ public:
 	FVector GetChassisWorldPosM() const { return PosM; }
 	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
 	TArray<FVector2D> CollisionHullLocalCm;
+	// P79：凸包最大半径缓存（BuildCollisionHull 时算一次），避免车车碰撞每帧每对重复遍历凸包顶点
+	mutable float CollisionHullRadiusCm = 0.f;
 	void BuildCollisionHull();
 	void GetCollisionHullWorld2D(const FVector& PosCm, const FQuat& InRotQ, FuelCollision2D::FPoly& Out) const;
 	float GetCollisionHullRadiusCm() const;

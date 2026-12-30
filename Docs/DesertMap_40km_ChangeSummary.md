@@ -1784,3 +1784,28 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 16 车（P9，`-StartDrivers=16 -StartGridSlot=8`）：`Screenshots/QA_p78grid16/HUD01_Countdown.png`，日志 `Driver plan: total=16 AI=15 models=3 colors=16`，`Grid ready: layout=2col-stagger total=16 playerSlot=8 (P9) ai=15`，槽位 0..15 除 8 外连续占满、隔列错后 3.8m，最远第 8 排仍在起跑直道内。
 - 随机发车：`-StartDrivers=4 -StartGridSlot=-1` → 日志 `playerSlot=3 (P4)`，HUD 显示 **P4 / 4**（`Screenshots/QA_p78hud2/HUD01_Countdown.png`）。
 - 菜单 UI：`-Mode garage2 -Tag p78menu` → `Screenshots/QA_p78menu/G13_EventSetup_ReadyToStart.png`，10 行完整落入右侧面板，“发车顺序 P4 / 4”、左卡“发车位 第 4 / 4”均正常显示，无溢出；START RACE 行仍可确认开赛。
+
+## P79 实时排名修复 + 发车区/沙暴地面贴图斑块修复 + 循环遍历优化
+
+**需求**：① 修复比赛过程中实时排名 bug；② 修复地面大面积贴图斑块（尤其发车区、沙暴开始时，用户提示贴图融合/shader）；③ 审查循环/遍历是否必要并优化内存与耗时。
+
+**根因与实现**：
+1. **实时排名**（`FuelGameModeRace.cpp`）
+   - 旧 `RaceProgress` 只在距下一门 ≤320m 内按 `1-Dist/32000` 给分；西奈开放赛段长数公里，同赛段车辆绝大多数时间 `Frac=0`，进度完全相同 → 排序退化错乱；P78 的并列 tie-break 又错误地统一拿“起点目标”比较。
+   - 改为每车投影到本赛段控制点折线：开放赛取 `GateControls[Seq-1]..GateControls[Seq]`，闭环取 `RaceSeq..(RaceSeq+1)%N`，累加真实弧长求最近投影得到 0..1 连续比例（起跑格在控制点 0 后方允许小幅负值，clamp `[-0.05, 0.995]`）；`RaceProgress = Seq + Frac`（闭环 `Lap*N + Seq + Frac`）。过门后单调不倒退，同时省掉每车每帧一次 `ControlPosCm/GateAnchorPosCm` 地形高度采样。
+   - `BuildStandings` 并列 tie-break 改为按各自下一目标（开放取本车门锚点、闭环取本车下一控制点）比较距离；`GetPlayerPlace` 复用成员 `StandingsScratch`（`FuelGameMode.h`），不再每帧分配 `TArray`。
+2. **发车区与沙暴地面贴图斑块**
+   - 根因 A（几何错位）：P71 近景可见地形是 9.77m 细网格，但 `BuildOverlays`（发车区 64×24m 砂砾垫、路肩/引导线）与沙暴沙床在 P71 patch 激活前构建，`SinaiSheetZCm` / `SurfaceBaseZ` 走 `SinaiMeshHeightCm` 拿到 19.5m 粗网格高度；细网格上来后贴地网格被埋/穿出成大片浅色多边形碎块。新增 `FFuelTerrain::SinaiFineHeightCm`（`FuelTypes.h/.cpp`，始终返回 `SinaiGridCmImpl` 细网格高度），`FuelSinaiInternal.h::SinaiSheetZCm` 与 `FuelSandbox.cpp::SurfaceBaseZ` 改用它。
+   - 根因 B（贴图融合/硬边亮块）：发车区垫片原用不透明 `M_SinaiGround` + Tint(1.30,1.28,1.24)，与周边地形差异大、64×24m 硬矩形边界在车灯/沙暴暗光下像整块亮斑。`FuelSinaiOverlay.cpp` 改用已有羽化半透明母材质 `M_SinaiGroundBlend`（不改材质资产），外圈 5 格(10m)双频噪声扭曲 alpha 淡出、边界点 alpha=0，Tint 降至 (0.72,0.68,0.62) 并设 FarColor，使垫片自然溶解进地形。
+   - 根因 C（shader/过曝）：P72 地面引导线复用开发网格材质 `M_DevGrid`，其默认 `EmissiveMul=3.5 / OpacityMul=0.85`，直道浅灰顶点色乘 3.5 后过曝成纯白不透明带，在发车区和沙暴暗光下形成白色“贴图斑块”。运行时创建 MID 将 `EmissiveMul/OpacityMul` 归一为 1.0（加入 `MapMIDs` 防 GC，不动母材质资产），恢复浅灰/金/红设计亮度。
+3. **循环/遍历审查与优化**
+   - 车车碰撞双层循环（`FuelGameModeRace.cpp::UpdateRace`）：旧实现每个 pair 先构造两车世界凸包（动态 `TArray`）再做包围圆粗筛，且 `GetCollisionHullRadiusCm` 每次重遍历凸包顶点。现改为每帧每车缓存一次位置/朝向/凸包半径（固定 16 容量栈数组，替换每帧 `Racers` TArray 分配），凸包半径在 `BuildCollisionHull` 时算一次缓存（`FuelVehicle.h/.cpp`，`mutable CollisionHullRadiusCm`，未构建凸包时按需算一次）；pair 先用 O(1) 距离平方粗筛，仅可能相交的极少数 pair 才构造凸包/SAT，无凸包仍保留 2.5m capsule 回退。
+   - `FuelSandbox.h` / `FuelSandboxFluid.cpp`：`UploadSandMesh` 原每次刷新分配两块 14641 float 临时数组；改为复用成员 `DispScratchH`，Z 直接写 `DispVerts`，省掉每次上传的堆分配。
+   - 其余遍历审查结论：车手进度/碰撞遍历、`CheckRacerCheckpoint`、`BuildStandings`（≤16 项）、沙床滚动/流体 `ParallelFor`、流式散布预算均已必要或已并行/预算化；`UpdateFreeRide` 的 12 个缓存遍历、`UploadVolumeAtlas` 图集遍历（成员缓冲复用）保留，开销可忽略。
+   - `FuelAutoDemoDrive.cpp`：比赛 QA 遥测 `[FR-P23]` 追加 `place=%d prog=%.3f` 便于核验实时排名与连续进度。
+
+**验证**：
+- 构建：`.tmp/pf/p79_build1..4.log` → `Result: Succeeded / EXIT=0`。
+- 4 车比赛 QA（`-Mode race -Tag p79race3 -AutoPreset=low -StartDrivers=4 -StartGridSlot=3`）：日志 `t=1.0 place=4 prog=-0.002` → `t=3.1 place=3 prog=0.008` → `t=4.1 place=1 prog=0.020` → `t=7.1 place=2 prog=0.058` → `t=15.2 place=3 prog=0.098`，进度全程连续递增、名次随超车实时变化（此前同赛段 `prog` 长期恒为 0）。
+- 16 车比赛 QA（`-Tag p79race16 -StartDrivers=16 -StartGridSlot=15`）：`Grid ready total=16 playerSlot=15 (P16)`；`t=1.0 place=16 prog=-0.016` → `t=2.0 place=14` → `t=3.1 place=9`；日志出现 `(hull)` 碰撞（粗筛/凸包路径正常）。
+- photo QA（`Screenshots/QA_p79photo2/SS01_Start.png`、`SS07_Mountain.png`；低预设沙暴）：发车区地面纹理连续，无浅色多边形碎块/硬边亮矩形；SS07 夜间沙暴车前无沙床穿出浅色块；比赛截图 `Screenshots/QA_p79race3/Auto_Race_01.png` 发车直道引导线为半透明浅灰带，无过曝纯白斑块。
