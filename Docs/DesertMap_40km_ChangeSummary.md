@@ -1906,3 +1906,21 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   * 高画质 race QA（`Screenshots/QA_p82chunk/Auto_Race_01..04.png`）：4 张正常、地表/远景连续，无组件/材质警告。
   * 高画质 perf QA 两次干净样本（`-AutoPreset=high -AutoRaceTime=8`）：`p82chunk` avg=30.57ms (32.7fps) gpu=20.71ms cpu=9.86ms frames=273；`p82chunkfinal` avg=28.85ms (34.7fps) gpu=19.64ms cpu=9.22ms frames=287；对比 P82-1 基线 `p82perffinal` avg=35.60ms (28.1fps) gpu=28.22ms cpu=7.37ms frames=233，GPU 帧耗时下降约 30%，fps 提升约 23%（测量包含同机 30fps 附近波动，取两次同向样本）。
   * 说明：首次全量重建因各 tile 创建组件略增（约 +3~50ms，发生在进图/传送一次性阶段），驾驶中按预算单 tile 重建仍为 0.5ms 级。
+
+## P83 沙地发蓝根因排查与修复、植被叶片阴影缓存合并（3A 性能优化）
+
+**需求**：1）排查部分沙地地面贴图发蓝是本次改动导致还是天空蓝色光源导致；2）花草树木每片叶子不必单独响应阴影，合并优化；每实现一个关键优化技术单独提交代码。
+
+**P83-1 沙地发蓝：根因是黄昏/沙暴冷色天光与蓝色夜雾，不是 P82 地形材质（本提交）**
+- 排查证据：
+  * 原始地形底色贴图 RGB 均值均为暖/中性（`T_PH_DuneSand` 0.794/0.703/0.575、`T_PH_CoastSand` 0.812/0.759/0.653、`T_PH_FineSand` 0.812/0.773/0.688、`T_PH_SaltCrust` 0.631/0.625/0.606、`T_Sinai_SaltPan` 0.672/0.662/0.636、`T_Sinai_GravelField` 0.444/0.433/0.412、`T_Sinai_WadiMud` 0.495/0.438/0.359；脚本 `.tmp/pf/texstats.py`）。
+  * P82 旧/新材质同镜对比（`QA_p82photoOld/`、`QA_p82photoNew/`）：SS06 盐盆地、SS07 山区同样蓝灰，旧材质也发蓝 → 与 P82 材质层剔除无关。
+  * 同一沙暴下 `-StartHour=12 -StartWeather=1`（`QA_p83noon/`，HUD 12:20）地面为暖橙、无蓝；photo 默认时刻 17:26–17:32（HUD 沙尘暴）才发蓝 → 与黄昏低太阳角度的光照/雾混色有关。
+  * 代码根因：`FuelWorldAtmosphere.cpp::UpdateWeatherVisuals` 中 `NightFog(0.044,0.058,0.108)` 在黄昏 `NightF` 升高时把沙暴高密度暖赭雾（FogColor 0.60/0.43/0.27，FogDensity 0.060）混成蓝灰；同时 `CurSkyColor` 被 `NightSkyColor(0.34,0.46,0.86)` 拉蓝，`SkyLight` 实时捕获天空大气蓝光，沙地/盐壳在低太阳高度几乎只靠天光照明，被染成蓝灰。
+- 修复（`FuelWorldAtmosphere.cpp`）：
+  * 沙暴天气（`TargetWeather == Sandstorm`）在黄昏/夜间改用同属暖赭尘色的 `DustNightFog(0.105,0.078,0.055)` 替代蓝色 `NightFog` 参与雾色混合；非沙暴天气保持原月光蓝夜雾不变。
+  * 仅在沙暴且 `NightF`/`GoldF > 0` 阶段，把 SkyLight 照亮地面的颜色等亮度混向暖沙反弹色 `(1.00,0.93,0.80)`（权重 `clamp(NightF*1.2 + GoldF*0.25, 0, 1)`）；正午沙暴与晴/雨/雪/夜完全保留原 `CurSkyColor`，不改变天空大气、云层、曝光与晴夜氛围。
+- 验证：
+  * 构建 `build.ps1` → `Result: Succeeded / EXIT=0`。
+  * 高画质 photo QA `Screenshots/QA_p83fix5/` 12 镜正常；地面区域 RGB 均值与蓝红比（旧 P82 材质 → 修复后）：SS06 盐盆地 `0.941 → 0.858`、SS05 高原砾石 `1.099 → 0.973`、SS07 山区 `0.923 → 0.844`、SS09 砾石 `0.995 → 0.893`，发蓝的 SS05/SS06 已回到暖中性；正午沙暴 `QA_p83noon/` 仍暖橙无蓝。
+  * 高画质 race QA `Screenshots/QA_p83race/Auto_Race_01..04.png`：发车区/海岸/黄昏沙暴场景地面暖沙色、天空与雾保持沙尘氛围，无 Error/材质警告，35–36 FPS。

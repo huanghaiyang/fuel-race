@@ -542,7 +542,14 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurSkyColor = FMath::Lerp(CurParams.SkyColor, NightSkyColor, NightF * 0.85f);
 	CurSkyIntensity = FMath::Lerp(0.30f, CurParams.SkyIntensity, DayF); // P14: night sky fill 0.055 -> 0.115 (moonlit blue, not black; still far below day 0.50)
 	const FLinearColor FogCol = FMath::Lerp(CurParams.FogColor, GoldenFog, GoldF * 0.5f);
-	CurFogColorFinal = FMath::Lerp(FogCol, NightFog, NightF);
+	// ── P83-1 沙暴黄昏/夜间去蓝：沙尘暴悬浮的是赭色沙尘，不能沿用晴夜/月光的蓝色 NightFog ──
+	// 此前 17:26 后 NightF 快速升高，0.060 高密度沙暴雾被混成蓝灰 NightFog(0.044,0.058,0.108)，
+	// 把近中景沙地/盐壳整片染蓝（用户反馈“部分沙地贴图发蓝”）；沙暴夜雾改为同亮度/更暗的暖赭尘色，
+	// 保持能见度与黄昏压暗观感，仅去掉蓝染色。非沙暴天气仍用原月光蓝 NightFog。
+	const FLinearColor DustNightFog(0.105f, 0.078f, 0.055f, 1.f);
+	const bool bDustStormNight = (TargetWeather == EFuelWeather::Sandstorm);
+	const FLinearColor NightFogUse = bDustStormNight ? DustNightFog : NightFog;
+	CurFogColorFinal = FMath::Lerp(FogCol, NightFogUse, NightF);
 	CurFogDensityFinal = CurParams.FogDensity * FMath::Lerp(1.25f, 1.f, DayF) + NightF * 0.0009f;
 	// ── P14 夜间曝光：压暗 1.3 EV（原 2.1 EV 过暗）——夜晚保持深蓝可读且能看见星星 ──
 	CurExposureFinal = CurParams.ExposureBias - NightF * 0.60f; // P14: night stop-down 2.1 -> 1.3 EV (keeps night dark-blue but readable, stars visible)
@@ -748,9 +755,28 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	}
 	if (SkyLight)
 	{
-		// ── 天光：强度（叠加闪电微光）与颜色 ──
+		// ── 天光：强度（叠加闪电微光）与颜色；P83-1 对“照亮地面的天光颜色”做去蓝校正（见下）──
 		SkyLight->SetIntensity(CurSkyIntensity + Flash * 0.06f);
-		SkyLight->SetLightColor(CurSkyColor);
+		// ── P83-1 沙地发蓝修复（根因：冷色天空光源，不是地形材质/本次 P82 改动）──
+		// 天光实时捕获（SkyAtmosphere/夜空）+ CurSkyColor 在黄昏/夜晚/雷雨时被 NightSkyColor(0.34,0.46,0.86) 拉成高饱和蓝，
+		// 沙地/盐壳/砾石在低太阳高度或沙暴下几乎只靠天光照明，于是暖色贴图被蓝光染成蓝灰（贴图原始 RGB 均值仍为暖色）。
+		// 保留天空大气/云层/曝光的蓝色观感，但把“照亮地面的天光颜色”改为等亮度的暖沙地表反弹色（中性偏暖，保留原亮度）：
+		// 去掉天光对地面的蓝染色，使沙地恢复沙漠本色；夜晚/黄昏仍由天光强度与雾色保持偏冷氛围。
+		// 仅在沙尘暴的低太阳高度/黄昏阶段生效：非沙暴天气完全保留原 CurSkyColor，不改晴/雨/雪/夜的气氛；
+		// 正午沙暴的 CurSkyColor 本身已是暖沙色（1,.84,.68），无需再偏色。
+		// 保留天空大气/云层/曝光观感，只把“照亮地面的天光颜色”在天光被 NightSkyColor 拉蓝的阶段，
+		// 等亮度混向暖沙反弹色，去掉沙地/盐壳/砾石上的蓝灰染色。
+		FLinearColor SkyLightTint = CurSkyColor;
+		if (TargetWeather == EFuelWeather::Sandstorm && (NightF > 0.001f || GoldF > 0.001f))
+		{
+			const float SkyLum = CurSkyColor.GetLuminance();
+			const FLinearColor SandBounce(1.00f, 0.93f, 0.80f, 1.f);
+			FLinearColor WarmTint = SandBounce * (SkyLum / FMath::Max(0.001f, SandBounce.GetLuminance()));
+			WarmTint.A = 1.f;
+			SkyLightTint = FMath::Lerp(CurSkyColor, WarmTint, FMath::Clamp(NightF * 1.2f + GoldF * 0.25f, 0.f, 1.f));
+		}
+		SkyLightTint.A = 1.f;
+		SkyLight->SetLightColor(SkyLightTint);
 	}
 	// ── 天空大气：Mie/Rayleigh 以地球默认值为基准乘天气倍率（避免过厚橙色雾霾）；写入空气透视倍率与尘埃散射颜色（正午中性→金色时刻琥珀）──
 	if (SkyAtmosphere)
