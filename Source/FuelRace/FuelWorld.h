@@ -934,6 +934,9 @@ private:
 	float RainScreenDynY = 0.f;
 	float RainScreenSpeedK = 0.f;
 	float RainScreenShake = 0.f;
+	// P84：屏幕雨珠实际流动位移（0..1 循环平流相位，每帧按车速/加减速/转向/腾空/落地积分，让水珠真正滑过屏幕而不是在固定格内原地晃动）
+	float RainScreenFlowX = 0.f;
+	float RainScreenFlowY = 0.f;
 	float RainAirTimePrev = 0.f;
 	float RainLandKick = 0.f;
 	// ──【P47 尘幕层状态】尘幕池/变换缓存/游标/发射累加器（FuelWorldDustVeil.cpp）──

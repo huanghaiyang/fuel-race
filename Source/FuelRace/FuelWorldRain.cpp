@@ -150,7 +150,7 @@ void AFuelWorld::BuildRainFX()
 
 	RainAmount = 0.f; Wetness = 0.f; VegWetness = 0.f; RainCurtainSpin = 0.f;
 	RainFront = 0.f; RainStage = 0; RainPrevVelM = FVector::ZeroVector; RainAccelLong = 0.f; RainAccelLat = 0.f;
-	RainScreenDynX = 0.f; RainScreenDynY = 0.f; RainScreenSpeedK = 0.f; RainScreenShake = 0.f; RainAirTimePrev = 0.f; RainLandKick = 0.f;
+	RainScreenDynX = 0.f; RainScreenDynY = 0.f; RainScreenSpeedK = 0.f; RainScreenShake = 0.f; RainScreenFlowX = 0.f; RainScreenFlowY = 0.f; RainAirTimePrev = 0.f; RainLandKick = 0.f;
 	UE_LOG(LogTemp, Display, TEXT("[FR-RAIN] BuildRainFX streakISM=%s(%d) curtainISM=%s(%d) splashISM=%s(%d) screenMID=%s wetMPC=%s"),
 		RainStreakISM ? TEXT("ok") : TEXT("null"), RainStreaks.Num(),
 		RainCurtainISM ? TEXT("ok") : TEXT("null"), NumCurtains,
@@ -251,6 +251,14 @@ void AFuelWorld::UpdateRainFX(float Dt)
 		RainScreenDynY = FMath::FInterpTo(RainScreenDynY, TgtDynY, Dt, 7.f);
 		const float TgtShake = FMath::Clamp((bAir ? 0.35f + 0.25f * FMath::Min(AirTimeNow, 1.f) : 0.f) + RainLandKick, 0.f, 1.f);
 		RainScreenShake = FMath::FInterpTo(RainScreenShake, TgtShake, Dt, 14.f);
+		// ── P84：屏幕雨滴真实流动相位：车速带来迎面水流（向下流），转向/侧滑把水膜推向一侧，
+		//   腾空时几乎悬停（仅缓慢漂移），落地瞬间向下猛冲一下；积分后取小数循环，宏观上水珠持续滑过屏幕。──
+		const float FlowVx = -RainScreenDynX * 0.34f - ALat * 0.008f;
+		float FlowVy = 0.12f + 0.42f * RainScreenSpeedK + RainScreenDynY * 0.30f;
+		if (bAir) FlowVy *= 0.22f; // 腾空：水珠悬停，只轻微下滑
+		FlowVy += RainLandKick * 0.55f; // 落地冲击：向下滑落加速
+		RainScreenFlowX = FMath::Frac(RainScreenFlowX + FlowVx * Dt + 1.f);
+		RainScreenFlowY = FMath::Frac(RainScreenFlowY + FlowVy * Dt + 1.f);
 		(void)bHaveVeh;
 	}
 
@@ -271,6 +279,8 @@ void AFuelWorld::UpdateRainFX(float Dt)
 		RainScreenMID->SetScalarParameterValue(TEXT("DynY"), RainScreenDynY);
 		RainScreenMID->SetScalarParameterValue(TEXT("SpeedK"), RainScreenSpeedK);
 		RainScreenMID->SetScalarParameterValue(TEXT("Shake"), RainScreenShake);
+		RainScreenMID->SetScalarParameterValue(TEXT("FlowX"), RainScreenFlowX);
+		RainScreenMID->SetScalarParameterValue(TEXT("FlowY"), RainScreenFlowY);
 	}
 
 	const bool bRain = RainAmount > 0.015f;
