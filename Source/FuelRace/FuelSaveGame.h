@@ -36,6 +36,8 @@ public:
 	// ── P72：所选车漆质感下标（FuelPaint::FinishCount，0=原厂金属基线）；赛事总车手数（2..16，1 玩家 + N-1 AI）──
 	UPROPERTY() int32 SelectedFinish = 0;
 	UPROPERTY() int32 DriversTotal = FuelConst::DefaultDrivers;
+	// ── P78：玩家发车位选择（-1 = 随机；0..DriversTotal-1 = P1..PN；默认 0 = 杆位）──
+	UPROPERTY() int32 PlayerGridSlot = 0;
 	// ── 积分、各赛事最佳用时（秒）、奖牌（0/1/2 = 无/铜/银/金）、收集物位掩码、自由探索累计里程（米） ──
 	UPROPERTY() int32 Credits = 0;
 	UPROPERTY() TArray<float> BestTimes;

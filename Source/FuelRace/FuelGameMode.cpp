@@ -194,12 +194,16 @@ void AFuelGameMode::BeginPlay()
 	// ── P72：旧档兼容：质感下标与车手数量夹到合法范围（缺字段时取默认值 0 金属 / 4 车手）──
 	Save->SelectedFinish = FuelPaint::ClampFinish(Save->SelectedFinish);
 	Save->DriversTotal = FMath::Clamp(Save->DriversTotal, FuelConst::MinDrivers, FuelConst::MaxDrivers);
-	// ── P72 QA: -StartDrivers=N（2..16）/ -StartFinish=0..5 仅自动巡游生效，用于验证 16 车同场与车漆质感，不影响交互存档 ──
+	// ── P78：发车位选择夹到 -1(随机)..DriversTotal-1；旧档缺字段取默认 0 = 杆位 ──
+	Save->PlayerGridSlot = FMath::Clamp(Save->PlayerGridSlot, -1, Save->DriversTotal - 1);
+	// ── P72 QA: -StartDrivers=N（2..16）/ -StartFinish=0..5 / P78 -StartGridSlot=-1..15 仅自动巡游生效，用于验证 16 车同场、车漆质感与发车位，不影响交互存档 ──
 	if (bAutoDemo)
 	{
-		int32 QADrivers = 0, QAFinish = -1;
+		int32 QADrivers = 0, QAFinish = -1, QAGridSlot = 0;
 		if (FParse::Value(Cmd, TEXT("StartDrivers="), QADrivers)) Save->DriversTotal = FMath::Clamp(QADrivers, FuelConst::MinDrivers, FuelConst::MaxDrivers);
 		if (FParse::Value(Cmd, TEXT("StartFinish="), QAFinish)) Save->SelectedFinish = FuelPaint::ClampFinish(QAFinish);
+		Save->PlayerGridSlot = FMath::Clamp(Save->PlayerGridSlot, -1, Save->DriversTotal - 1);
+		if (FParse::Value(Cmd, TEXT("StartGridSlot="), QAGridSlot)) Save->PlayerGridSlot = FMath::Clamp(QAGridSlot, -1, Save->DriversTotal - 1);
 	}
 	// P16: make sure the persisted tuning sliders / part options exist and are in range.
 	FuelTune::NormalizeTuningArrays(Save->VehicleTune, Save->VehicleParts, FFuelVehicles::Count());
@@ -700,8 +704,10 @@ int32 AFuelGameMode::GetAICount() const
 	return FMath::Max(0, GetDriversTotal() - 1);
 }
 
-// 函数：BuildAIDriverPlan —— P72：按 AI 车数生成去重分配计划。(车型, 车漆, 质感) 组合互不相同；同时排除玩家当前组合。
-//   组合池 = 车型数 × 每车颜色数 × 质感数（3 车 × 8 色 × 6 质感 = 144，远超 15 名 AI）；耗尽时按编制表兜底循环 ──
+// 函数：BuildAIDriverPlan —— P78：按 AI 车数生成分配计划。保证：
+//   1) 车型轮转覆盖全部车系（优先最少使用/与上一台不同/首名与玩家不同），避免默认 4 车全是同一车型；
+//   2) 所有车手（含玩家）车漆颜色全局不重复，按感知色差贪心挑最远色，避免近色/撞色；
+//   3) 质感轮换且尽量不重复；(车型,颜色,质感) 组合必然不重复 ──
 void AFuelGameMode::BuildAIDriverPlan()
 {
 	AIDriverPlan.Reset();
@@ -709,58 +715,113 @@ void AFuelGameMode::BuildAIDriverPlan()
 	const int32 VCount = FFuelVehicles::Count();
 	if (AI <= 0 || VCount <= 0) return;
 
-	TSet<int32> Used;
-	// 玩家组合不参与 AI 分配（车型×100000 + 颜色×1000 + 质感）──
+	const int32 PlayerV = FMath::Clamp(GarageVehicle, 0, VCount - 1);
+	const FVehicleSpec& PlayerSpec = FFuelVehicles::Get(PlayerV);
+	const int32 PlayerC = FMath::Clamp(GarageColor, 0, FMath::Max(0, PlayerSpec.Colors.Num() - 1));
 	const int32 PlayerFinish = Save ? FuelPaint::ClampFinish(Save->SelectedFinish) : 0;
-	Used.Add(GarageVehicle * 100000 + GarageColor * 1000 + PlayerFinish);
+	const int32 FinishCount = FMath::Max(1, FuelPaint::FinishCount());
+
+	// 感知加权 RGB 距离（绿色权重最高、蓝色最低），用于全局撞色规避 ──
+	auto ColorDist = [](const FLinearColor& A, const FLinearColor& B) -> float
+	{
+		const float DR = A.R - B.R, DG = A.G - B.G, DB = A.B - B.B;
+		return FMath::Sqrt(0.30f * DR * DR + 0.59f * DG * DG + 0.11f * DB * DB);
+	};
+	TArray<FLinearColor> UsedColors;
+	if (PlayerSpec.Colors.IsValidIndex(PlayerC)) UsedColors.Add(PlayerSpec.Colors[PlayerC]);
+
+	TArray<int32> ModelUse; ModelUse.Init(0, VCount); ModelUse[PlayerV] = 1;
+	TArray<int32> FinishUse; FinishUse.Init(0, FinishCount); FinishUse[PlayerFinish] = 1;
+	int32 LastModel = PlayerV;
+	int32 LastFinish = PlayerFinish;
 
 	for (int32 i = 0; i < AI; ++i)
 	{
 		FAIDriverPlan Entry;
-		bool bFound = false;
-		for (int32 v = 0; v < VCount && !bFound; ++v)
+
+		// ── 1) 选车型：使用次数最少优先；避开上一台同车型；首名 AI 避开玩家车型 ──
+		int32 PickV = 0;
+		int32 BestVScore = -1000000;
+		for (int32 v = 0; v < VCount; ++v)
 		{
 			const FVehicleSpec& Spec = FFuelVehicles::Get(v);
-			for (int32 c = 0; c < Spec.Colors.Num() && !bFound; ++c)
-			{
-				for (int32 f = 0; f < FuelPaint::FinishCount() && !bFound; ++f)
-				{
-					const int32 Key = v * 100000 + c * 1000 + f;
-					if (Used.Contains(Key)) continue;
-					Entry.Vehicle = v;
-					Entry.Color = c;
-					Entry.Finish = f;
-					bFound = true;
-				}
-			}
+			if (Spec.Colors.Num() <= 0) continue;
+			int32 Score = -ModelUse[v] * 1000;
+			if (v == LastModel) Score -= 160;
+			if (i == 0 && v != PlayerV) Score += 80;
+			if (v == PlayerV) Score -= 20;
+			if (Score > BestVScore) { BestVScore = Score; PickV = v; }
 		}
-		if (!bFound)
+		const FVehicleSpec& Spec = FFuelVehicles::Get(PickV);
+
+		// ── 2) 选颜色：在全局已用颜色中取最小色差最大的色板项（含玩家，颜色严格不重复） ──
+		int32 BestC = 0;
+		float BestCScore = -1.f;
+		for (int32 c = 0; c < Spec.Colors.Num(); ++c)
 		{
-			// 组合耗尽兜底：按编制表车型循环，颜色/质感循环取模 ──
-			Entry.Vehicle = GDriverVehicles[i % GDriverRosterCount];
-			Entry.Color = i % FFuelVehicles::Get(Entry.Vehicle).Colors.Num();
-			Entry.Finish = i % FuelPaint::FinishCount();
+			if (PickV == PlayerV && c == PlayerC) continue; // 玩家同车同色直接排除
+			float MinD = 1e9f;
+			for (const FLinearColor& UC : UsedColors) MinD = FMath::Min(MinD, ColorDist(Spec.Colors[c], UC));
+			if (UsedColors.Num() == 0) MinD = 1.f;
+			if (MinD > BestCScore) { BestCScore = MinD; BestC = c; }
 		}
+
+		// ── 3) 选质感：全局使用次数最少优先，避开上一台质感 ──
+		int32 BestF = 0;
+		int32 BestFScore = -1000000;
+		for (int32 f = 0; f < FinishCount; ++f)
+		{
+			int32 Score = -FinishUse[f] * 100;
+			if (f == LastFinish) Score -= 30;
+			if (Score > BestFScore) { BestFScore = Score; BestF = f; }
+		}
+
+		Entry.Vehicle = PickV;
+		Entry.Color = BestC;
+		Entry.Finish = BestF;
 		const int32 RosterIdx = i % GDriverRosterCount;
 		Entry.Name = GDriverNames[RosterIdx];
 		Entry.Skill = GDriverSkill[RosterIdx];
-		Used.Add(Entry.Vehicle * 100000 + Entry.Color * 1000 + Entry.Finish);
 		AIDriverPlan.Add(Entry);
+
+		UsedColors.Add(Spec.Colors[BestC]);
+		++ModelUse[PickV];
+		++FinishUse[BestF];
+		LastModel = PickV;
+		LastFinish = BestF;
+		UE_LOG(LogTemp, Display, TEXT("[FR-P78] AI %02d %s: vehicle=%d(%s) color=%d(%s) finish=%d(%s)"),
+			i, *Entry.Name, PickV, *Spec.Name, BestC, Spec.ColorNames.IsValidIndex(BestC) ? *Spec.ColorNames[BestC] : TEXT("?"), BestF, *FuelPaint::FinishName(BestF));
 	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-P78] Driver plan: total=%d AI=%d models=%d colors=%d (player vehicle=%d color=%d)"),
+		GetDriversTotal(), AI, VCount, UsedColors.Num(), PlayerV, PlayerC);
 }
 
-// 函数：GetGridSlotTransform —— P72：参数化多排发车格。3 列（左右 ±2.35m、中列 0），每排后移 7.2m、首排后 1.2m；
-//   槽位 0 = 玩家首发位，AI 按槽位 1..N-1 依次落位；EventIdx 决定起终点参考线 ──
+// 函数：ResolvePlayerGridSlot —— P78：解析玩家发车位。存档 PlayerGridSlot=-1 时随机抽一个槽位；否则按选择的 0..N-1（P1..PN）夹取 ──
+int32 AFuelGameMode::ResolvePlayerGridSlot(int32 TotalDrivers) const
+{
+	const int32 N = FMath::Clamp(TotalDrivers, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+	const int32 Saved = Save ? FMath::Clamp(Save->PlayerGridSlot, -1, N - 1) : 0;
+	if (Saved >= 0) return Saved;
+	return FMath::RandRange(0, N - 1);
+}
+
+// 函数：GetGridSlotTransform —— P78：两队（2 列）错落发车格。左列/右列横向 ±2.40m，每排后移 7.6m，
+//   右列相对左列再错后 3.8m（前后错落不并排）；首车距起终点线 1.6m；最多 16 车（8 排）──
 FTransform AFuelGameMode::GetGridSlotTransform(int32 Slot, int32 EventIdx) const
 {
 	const FVector CP0 = FFuelTracks::ControlPosCm(EventIdx, 0);
 	const FVector D0 = FFuelTracks::ControlDir(EventIdx, 0);
 	const FVector R0(-D0.Y, D0.X, 0.f);
-	constexpr int32 Cols = 3;
-	const int32 Row = FMath::Max(0, Slot) / Cols;
-	const int32 Col = FMath::Max(0, Slot) % Cols;
-	const float Lateral = (Col - (Cols - 1) / 2) * 235.f;
-	const FVector Pos = CP0 - D0 * (120.f + Row * 720.f) + R0 * Lateral;
+	const int32 S = FMath::Max(0, Slot);
+	const int32 Row = S / 2;
+	const int32 Col = S % 2;
+	constexpr float LateralOffset = 240.f;
+	constexpr float RowGap = 760.f;
+	constexpr float Stagger = 380.f;
+	constexpr float FirstBack = 160.f;
+	const float Lateral = (Col == 0) ? -LateralOffset : LateralOffset;
+	const float Back = FirstBack + Row * RowGap + Col * Stagger;
+	const FVector Pos = CP0 - D0 * Back + R0 * Lateral;
 	return FTransform(D0.Rotation(), Pos, FVector(1.f));
 }
 

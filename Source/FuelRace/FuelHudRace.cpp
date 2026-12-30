@@ -835,7 +835,8 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	{
 		// ── P59 左上赛事瓦片：左 = 实心强调色平行四边形名次块（P# 窄体大白字 + /4 + POSITION）；右 = 切角深墨平板显示赛事/赛段/检查点/路面 ──
 		const float X0 = 36.f, Y0 = 32.f, H0 = 94.f;
-		const int32 Place = bCountdown ? 3 : GM->GetPlayerPlace();
+		// ── P78：倒计时期间也显示真实发车顺位（不再硬编码 P3；BuildStandings 按距首目标点距离打破并列）──
+		const int32 Place = GM->GetPlayerPlace();
 		const FString PlaceStr = FString::Printf(TEXT("P%d"), Place);
 		const bool bOpenRace = Def.bOpen && Def.GateControls.Num() > 0;
 		const int32 StageN = Def.GateControls.Num();

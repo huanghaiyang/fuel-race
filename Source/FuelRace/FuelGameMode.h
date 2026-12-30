@@ -208,16 +208,16 @@ public:
 	void ConfirmPartSlot(int32 Slot);
 	/** P16: pre-event environment override (reads the saved Event Setup values). */
 	// 函数组：赛前环境设置 —— BuildEventEnv 读取存档得到最终生效环境（自定义覆盖或赛事签名）；GetEventDefaultHour 返回赛事签名发车小时
-	//   （西奈拉力 08:24 清晨，其余为日出/正午/黄金时刻）；EnvRowCount=9 行；AdjustEnvRow 左右调节（首次编辑切换到自定义覆盖）；
-	//   ConfirmEnvRow 确认（0..6 循环取值、7 重置回签名、8 开始比赛）；ApplyEventEnvPreview 把设置推送到世界做实时预览/倒计时前生效 ──
+	//   （西奈拉力 08:24 清晨，其余为日出/正午/黄金时刻）；EnvRowCount=10 行；AdjustEnvRow 左右调节（首次编辑切换到自定义覆盖）；
+	//   ConfirmEnvRow 确认（0..7 循环取值、8 重置回签名、9 开始比赛）；ApplyEventEnvPreview 把设置推送到世界做实时预览/倒计时前生效 ──
 	FFuelEventEnv BuildEventEnv() const;
 	/** Event's signature start hour (08:24 morning for the Sinai rally, sunrise / noon / golden hour for the others). */
 	float GetEventDefaultHour(int32 EventIdx) const;
-	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 DRIVERS, 7 RESET, 8 START. */
-	static int32 EnvRowCount() { return 9; }
+	/** Event Setup rows: 0 TIME, 1 WEATHER, 2 CLOUDS, 3 WIND, 4 TORNADO, 5 TIME SPEED, 6 DRIVERS, 7 GRID ORDER, 8 RESET, 9 START. */
+	static int32 EnvRowCount() { return 10; }
 	/** Left/right on a row (Dir = -1 / +1). First edit switches the setup to the custom override. */
 	void AdjustEnvRow(int32 Row, int32 Dir);
-	/** Confirm on a row: cycle the value (rows 0..5), reset to the event signature (row 6) or start the event (row 7). */
+	/** Confirm on a row: cycle the value (rows 0..7), reset to the event signature (row 8) or start the event (row 9). */
 	void ConfirmEnvRow(int32 Row);
 	/** Push the saved Event Setup to the world (live menu preview / before the countdown). */
 	void ApplyEventEnvPreview(bool bInstant);
@@ -401,9 +401,11 @@ private:
 	void OpenOptions(bool bFromPause);
 	void ApplyGraphicsFromOptions(bool bDisplayRow);
 	void SpawnAIVehicles();
-	// ── P72：按总车手数生成去重的 AI 分配计划（车型/车漆/质感组合互不相同），存入 AIDriverPlan ──
+	// ── P72：按总车手数生成 AI 分配计划（P78：车型轮转 + 颜色全局不重复），存入 AIDriverPlan ──
 	void BuildAIDriverPlan();
-	// ── P72：按发车格序号（0=首发位）计算参数化网格位姿（多排发车格，最多 16 车）──
+	// ── P78：解析玩家发车位（存档 -1=随机 / 0..N-1=P1..PN）──
+	int32 ResolvePlayerGridSlot(int32 TotalDrivers) const;
+	// ── P78：按发车格序号（0=首发位）计算 2 列错落发车格位姿（最多 16 车）──
 	FTransform GetGridSlotTransform(int32 Slot, int32 EventIdx) const;
 	void ConfigureShowroom(bool bGarageOrbit);
 	void UpdateRace(float Dt);

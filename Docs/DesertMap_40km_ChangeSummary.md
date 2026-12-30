@@ -1760,3 +1760,27 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 高预设 perf：`Tools/run_qa.ps1 -Mode perf -Tag p77high_final -Extra "-AutoPreset=high -AutoRaceTime=8"` → `PERF avg=86.02 ms (11.6 fps) gpu=77.46 ms cpu=8.55 ms out=1920x1080 render=3840x2160`，日志中 `Non-Nanite Marking Job` 出现 **0 次**（基线 vsmbase 142.21ms，GPU 136.15→77.46ms，avg -39.5%）；开启诊断 cvar 的 vsmfix7/8 中 `Non-Nanite VSM page overlap performance Warning` 也 **0 条**。
 - 高预设 photo QA：`Screenshots/QA_p77photo`（12 张）通过：SS01 起点车辆/材质/散布正常，屏幕顶部**无黄色 VSM 告警**；SS08 夜间车灯/车体正常；SS10 夜间地形正常；日志无 `missing usage flag` / `Default Material will be used`。
 - 已知折中：`NearTerrainMesh` 不再投影（地形自阴影改由 Nanite 化的环境/散布/车辆投影承担），换来 VSM 队列零溢出与高预设 GPU 约 -43%（136→77ms）；后续如恢复地形自阴影需走 Nanite 静态网格或分块 Nanite 烘焙方案。
+
+## P78 可选发车顺序 + 两队错落发车格 + 车手车型/颜色去重
+
+**需求**：赛前可选发车顺序；车辆按两队（2 列）依次排开、前后错落不挤在一起；赛车不重复、颜色不重复。
+
+**实现**：
+1. **发车顺序可选（Event Setup 新增 GRID ORDER 行）**
+   - `FuelSaveGame.h`：新增 `UPROPERTY() int32 PlayerGridSlot = 0`（默认 0 = 杆位 P1；-1 = 随机；0..N-1 = P1..PN），旧档缺字段自动回落默认值，读取时夹到 `-1..DriversTotal-1`。
+   - `FuelGameModeEnv.cpp`：行 7 = GRID ORDER，A/D 在 随机 → P1 → P2 … PN → 随机 循环并 `SaveProfile()` 持久化；DRIVERS 行（行 6）缩小人数时同步夹紧玩家发车位；Confirm 行改为 0..7 循环、8=RESET、9=START。
+   - `FuelHudGarage.cpp`：Event Setup 重排为 10 行（TIME/WEATHER/CLOUD/WIND/TORNADO/TIME SPEED/DRIVERS/GRID ORDER/RESET/START），行高自适应压缩到 69 以全部留在面板内；右列显示 `P# / N` 或“随机”，左列“发车时环境”下方同步显示“发车位 第 # / N”；`FuelLocTable.h` 补中英文案。
+   - `FuelGameMode.h/.cpp`：`EnvRowCount()=10`，新增 `ResolvePlayerGridSlot(TotalDrivers)`（固定位直接夹取，随机位用 `FMath::RandRange`）；`FuelAutoDemoMenu.cpp` 的 START 行索引改为 `EnvRowCount()-1`；新增 QA 参数 `-StartGridSlot=-1|0..15`。
+2. **两队（2 列）错落发车格**
+   - `FuelGameMode.cpp::GetGridSlotTransform`：改为 2 列，左右列横向 ±2.40m（中心距 4.8m），每排后移 7.60m，右列相对同排左列再错后 3.80m（相邻两车纵向/横向均错开，不并排扎堆），首车距起终点线 1.60m；16 车共 8 排、最远 58.8m。槽位 0/2/4… 为左列，1/3/5… 为右列，前后连续错落。
+   - `FuelGameModeRace.cpp::StartEvent`：玩家放到 `ResolvePlayerGridSlot()` 指定槽位，AI 依次占用其余槽位（跳过玩家位）；新增 `[FR-P78] Grid ready` 与每车 `Grid slot=` 日志。
+   - `FuelGameModeRace.cpp::BuildStandings` + `FuelHudRace.cpp`：起跑并列（RaceProgress 全 0）按“距首目标点更近者在前”打破并列；HUD 倒计时名次不再硬编码 P3，改为 `GetPlayerPlace()`，使 HUD 显示与所选发车位一致。
+3. **赛车/颜色去重**
+   - `FuelGameMode.cpp::BuildAIDriverPlan`：不再按车型外层循环填满同一车型，而是按“使用次数最少、避开上一台车型、首名 AI 避开玩家车型”轮转分配 3 个车型；颜色按感知加权 RGB 距离（0.30R²+0.59G²+0.11B²）全局贪心选与所有已用颜色（含玩家）色差最大的色板项，保证所有车手颜色不重复/不撞近色；质感按使用次数轮换且避开上一台。16 车时 15 名 AI + 玩家共 16 种颜色，车型尽量均匀覆盖。
+
+**验证**：
+- 构建：`.tmp/pf/p78_build1..3.log` → `Result: Succeeded / EXIT=0`。
+- 4 车（P4，`-StartDrivers=4 -StartGridSlot=3`）HUD 倒计时：`Screenshots/QA_p78hudfix/HUD01_Countdown.png`，左上显示 **P4 / 4**，画面中两列错落停放（左/右列前后错开）；日志 `[FR-P78] Driver plan: total=4 AI=3 models=3 colors=4`，AI 配置 Ridge/Cobalt、Viper/White、Ridge/Hematite，与玩家 Dune/Solar Orange 共 4 种颜色。
+- 16 车（P9，`-StartDrivers=16 -StartGridSlot=8`）：`Screenshots/QA_p78grid16/HUD01_Countdown.png`，日志 `Driver plan: total=16 AI=15 models=3 colors=16`，`Grid ready: layout=2col-stagger total=16 playerSlot=8 (P9) ai=15`，槽位 0..15 除 8 外连续占满、隔列错后 3.8m，最远第 8 排仍在起跑直道内。
+- 随机发车：`-StartDrivers=4 -StartGridSlot=-1` → 日志 `playerSlot=3 (P4)`，HUD 显示 **P4 / 4**（`Screenshots/QA_p78hud2/HUD01_Countdown.png`）。
+- 菜单 UI：`-Mode garage2 -Tag p78menu` → `Screenshots/QA_p78menu/G13_EventSetup_ReadyToStart.png`，10 行完整落入右侧面板，“发车顺序 P4 / 4”、左卡“发车位 第 4 / 4”均正常显示，无溢出；START RACE 行仍可确认开赛。

@@ -470,7 +470,7 @@ void AFuelGameMode::AutoDemoExitTour(float Dt)
 		case 0: if (AutoStageTime >= 1.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
 		case 1: if (AutoStageTime >= 2.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
 		case 2: if (AutoStageTime >= 3.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break;
-		case 3: if (AutoStageTime >= 4.2f) { EnvRow = 8; MenuInput(0, 0, true, false); AutoShotIdx++; } break; // P72: START row shifted to 8
+		case 3: if (AutoStageTime >= 4.2f) { EnvRow = EnvRowCount() - 1; MenuInput(0, 0, true, false); AutoShotIdx++; } break; // P78: START is the last row (index 9)
 		}
 		if (Flow == EFuelFlow::Loading) { AutoStage = 2; AutoStageTime = 0.f; AutoShotIdx = 0; }
 		return;
@@ -505,7 +505,7 @@ void AFuelGameMode::AutoDemoExitTour(float Dt)
 		switch (AutoShotIdx)
 		{
 		case 0: if (AutoStageTime >= 1.2f) { MenuInput(0, 0, true, false); AutoShotIdx++; } break; // Events→EventEnv
-		case 1: if (AutoStageTime >= 2.2f) { EnvRow = 8; MenuInput(0, 0, true, false); AutoShotIdx++; } break; // P72: START row shifted to 8
+		case 1: if (AutoStageTime >= 2.2f) { EnvRow = EnvRowCount() - 1; MenuInput(0, 0, true, false); AutoShotIdx++; } break; // P78: START is the last row (index 9)
 		}
 		if (Flow == EFuelFlow::Loading) { AutoStage = 6; AutoStageTime = 0.f; AutoShotIdx = 0; }
 		return;

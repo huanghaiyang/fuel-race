@@ -167,13 +167,29 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 			Save->EnvTimeScale = FuelEnv::TimeScaleStep(Next);
 		}
 		break;
-	// ── P72：行 6 = DRIVERS：总车手数 2..16 循环（1 玩家 + N-1 AI），不触碰环境自定义种子 ──
+	// ── P72：行 6 = DRIVERS：总车手数 2..16 循环（1 玩家 + N-1 AI），不触碰环境自定义种子；P78 同步夹紧玩家发车位 ──
 	case 6:
 		Save->DriversTotal = FMath::Clamp(Save->DriversTotal + Dir, FuelConst::MinDrivers, FuelConst::MaxDrivers);
+		Save->PlayerGridSlot = FMath::Clamp(Save->PlayerGridSlot, -1, Save->DriversTotal - 1);
 		SaveProfile();
 		PlayUISound(TEXT("SFX_UIMove"), 0.55f);
 		UE_LOG(LogTemp, Display, TEXT("[FR-P72] Drivers total=%d (AI=%d)"), Save->DriversTotal, GetAICount());
 		return;
+	// ── P78：行 7 = GRID ORDER：玩家发车位循环（随机 -1 → P1 0 → P2 1 … P<N> N-1 → 随机）──
+	case 7:
+	{
+		const int32 N = GetDriversTotal();
+		const int32 Cur = FMath::Clamp(Save->PlayerGridSlot, -1, N - 1);
+		// 序列索引：0 = RANDOM(-1)，1..N = P1..PN
+		const int32 Idx = (Cur < 0) ? 0 : Cur + 1;
+		const int32 SeqLen = N + 1;
+		const int32 Next = ((Idx + Dir) % SeqLen + SeqLen) % SeqLen;
+		Save->PlayerGridSlot = (Next == 0) ? -1 : Next - 1;
+		SaveProfile();
+		PlayUISound(TEXT("SFX_UIMove"), 0.55f);
+		UE_LOG(LogTemp, Display, TEXT("[FR-P78] Player grid order=%s (slot=%d / %d)"), Save->PlayerGridSlot < 0 ? TEXT("RANDOM") : TEXT("FIXED"), Save->PlayerGridSlot, N);
+		return;
+	}
 	default:
 		return;
 	}
@@ -184,19 +200,19 @@ void AFuelGameMode::AdjustEnvRow(int32 Row, int32 Dir)
 }
 
 // ----------------------------------------------------------------------------
-// 函数：ConfirmEnvRow —— 确认环境设置行：0..5 直接循环/推进一格；6=RESET 恢复赛事签名（清 bEnvCustom，云量/风力/龙卷风/时间流速归默认）
-//   并渐变预览、保存、弹 ENVIRONMENT RESET 横幅与确认音；7=START 保存、播放确认音并开始当前赛事（世界与玩家就绪则 StartEvent，
+// 函数：ConfirmEnvRow —— 确认环境设置行：0..7 直接循环/推进一格；8=RESET 恢复赛事签名（清 bEnvCustom，云量/风力/龙卷风/时间流速归默认）
+//   并渐变预览、保存、弹 ENVIRONMENT RESET 横幅与确认音；9=START 保存、播放确认音并开始当前赛事（世界与玩家就绪则 StartEvent，
 //   否则 BeginLoading(Event) 经加载管线进入）。
 // ----------------------------------------------------------------------------
 void AFuelGameMode::ConfirmEnvRow(int32 Row)
 {
 	if (!Save) return;
-	if (Row >= 0 && Row <= 6)
+	if (Row >= 0 && Row <= 7)
 	{
 		AdjustEnvRow(Row, 1);
 	}
-	// ── 行 7 = RESET：回到赛事签名的时间与天气，保存并弹 ENVIRONMENT RESET 横幅 ──
-	else if (Row == 7)
+	// ── 行 8 = RESET：回到赛事签名的时间与天气，保存并弹 ENVIRONMENT RESET 横幅 ──
+	else if (Row == 8)
 	{
 		// RESET: back to the event's signature time + weather
 		Save->bEnvCustom = false;
@@ -209,8 +225,8 @@ void AFuelGameMode::ConfirmEnvRow(int32 Row)
 		PlayUISound(TEXT("SFX_UIConfirm"), 0.7f);
 		ShowBanner(FFuelLoc::T(TEXT("ENVIRONMENT RESET")), FFuelLoc::T(TEXT("EVENT SIGNATURE TIME & WEATHER RESTORED")), 1.6f, FLinearColor(0.22f, 0.86f, 1.f));
 	}
-	// ── 行 8 = START：提交设置并进入赛事（世界未加载时走 P5 加载管线）──
-	else if (Row == 8)
+	// ── 行 9 = START：提交设置并进入赛事（世界未加载时走 P5 加载管线）──
+	else if (Row == 9)
 	{
 		// START: commit the setup and enter the event (through the loading pipeline when no world exists yet)
 		SaveProfile();

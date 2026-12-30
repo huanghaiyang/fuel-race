@@ -82,6 +82,11 @@ namespace FuelLocData
 		{ TEXT("3 AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT"), TEXT("3 名 AI 对手  //  每过一个检查点氮气回满") },
 		{ TEXT("%d AI RIVALS  //  BOOST RECHARGES AT EVERY CHECKPOINT"), TEXT("%d 名 AI 对手  //  每过一个检查点氮气回满") },
 		{ TEXT("DRIVERS"), TEXT("车手数量") },
+		{ TEXT("GRID ORDER"), TEXT("发车顺序") },
+		{ TEXT("RANDOM"), TEXT("随机") },
+		{ TEXT("GRID  RANDOM"), TEXT("发车位  随机") },
+		{ TEXT("GRID  P%d / %d"), TEXT("发车位  第 %d / %d") },
+		{ TEXT("A/D  START POSITION"), TEXT("A/D  选择发车位") },
 		{ TEXT("GRID SIZE"), TEXT("发车格规模") },
 		{ TEXT("%d / %d"), TEXT("%d / %d") },
 

@@ -469,6 +469,9 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(FFuelLoc::Tf(TEXT("CLOUDS %+.0f%%   WIND %d%%"), Env.CloudBias * 100.f, FMath::RoundToInt(Env.WindScale * 100.f)), LX + 28.f, SY + 136.f, 15.f, HC::Dim, 6);
 		P.Text(FFuelLoc::Tf(TEXT("TORNADO  %s"), *FuelEnv::TornadoModeName(Env.Tornado)), LX + 28.f, SY + 164.f, 15.f, Env.Tornado == 0 ? HC::Faint : HC::Orange, 6);
 		P.Text(FFuelLoc::Tf(TEXT("TIME SPEED  %s"), *FuelEnv::TimeScaleName(Env.bCustom ? Env.TimeScale : 1.f)), LX + 28.f, SY + 190.f, 15.f, HC::Dim, 6);
+		// ── P78：发车位预览（与右侧 GRID ORDER 行一致）──
+		const int32 GridSel = FMath::Clamp(GM->Save->PlayerGridSlot, -1, GM->GetDriversTotal() - 1);
+		P.Text(GridSel < 0 ? FFuelLoc::T(TEXT("GRID  RANDOM")) : FFuelLoc::Tf(TEXT("GRID  P%d / %d"), GridSel + 1, GM->GetDriversTotal()), LX + 28.f, SY + 220.f, 15.f, WithA(HC::Paper, 0.78f), 6);
 	}
 
 	// right: setup rows
@@ -478,7 +481,7 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	struct FEnvRowDef { const TCHAR* Label; FString Value; FString Hint; bool bAction; };
 	const float HourV = Env.bCustom ? Env.Hour : GM->GetEventDefaultHour(EI);
 	const EFuelWeather WeatherV = Env.bCustom ? Env.Weather : Def.Weather;
-	// ── 构造 8 行设置数据（标签/当前值/操作提示/是否为动作行）：时段、天气、云量、风力、龙卷风、时间流速（P28：暂停/1x..32x）、重置环境、开始比赛 ──
+	// ── 构造 10 行设置数据（标签/当前值/操作提示/是否为动作行）：时段、天气、云量、风力、龙卷风、时间流速（P28：暂停/1x..32x）、车手数量、发车顺序、重置环境、开始比赛 ──
 	TArray<FEnvRowDef> Rows;
 	Rows.Add({ TEXT("TIME OF DAY"), FuelEnv::FormatHour(HourV) + TEXT("  ·  ") + FuelEnv::PhaseName(HourV), FFuelLoc::T(TEXT("A/D  -/+ 15 MIN")), false });
 	Rows.Add({ TEXT("WEATHER"), FFuelText::WeatherName(WeatherV), FFuelLoc::T(TEXT("A/D  SWITCH FRONT")), false });
@@ -490,29 +493,36 @@ void AFuelPlayerController::DrawEventEnv(FFuelHudPainter& P, AFuelGameMode* GM)
 	Rows.Add({ TEXT("TIME SPEED"), FuelEnv::TimeScaleName(TimeScaleV), FFuelLoc::T(TEXT("A/D  PAUSE - SLOW - FAST")), false });
 	// ── P72：车手数量行（总车手 2..16，1 玩家 + N-1 AI）──
 	Rows.Add({ TEXT("DRIVERS"), FFuelLoc::Tf(TEXT("%d / %d"), GM->GetDriversTotal(), FuelConst::MaxDrivers), FFuelLoc::T(TEXT("A/D  GRID SIZE")), false });
+	// ── P78：发车顺序行（随机 / P1..PN 可选）──
+	{
+		const int32 Total = GM->GetDriversTotal();
+		const int32 SlotSel = FMath::Clamp(GM->Save->PlayerGridSlot, -1, Total - 1);
+		const FString GridVal = SlotSel < 0 ? FFuelLoc::T(TEXT("RANDOM")) : FFuelLoc::Tf(TEXT("P%d / %d"), SlotSel + 1, Total);
+		Rows.Add({ TEXT("GRID ORDER"), GridVal, FFuelLoc::T(TEXT("A/D  START POSITION")), false });
+	}
 	Rows.Add({ TEXT("RESET ENVIRONMENT"), Env.bCustom ? FFuelLoc::T(TEXT("BACK TO EVENT SIGNATURE")) : FFuelLoc::T(TEXT("ALREADY ON EVENT SIGNATURE")), FFuelLoc::T(TEXT("ENTER  RESET")), false });
 	Rows.Add({ TEXT("START RACE"), FFuelLoc::T(TEXT("CONFIRM & LAUNCH")), FFuelLoc::T(TEXT("ENTER  START")), true });
 
-	// ── P59 设置行循环（每行高 82）：选中行 = 整行实心行强调色斜切块（开始比赛绿 / 重置行灰 / 其余金）+ 深墨反白窄体文字；未选中行间细分隔线 ──
-	const float Top = RY + 26.f;
-	const float RowH = 82.f;
+	// ── P78 设置行循环（10 行自适应压缩至每行 69，仍留在 720 高面板内）：选中行 = 实心强调色斜切块（开始比赛绿 / 重置行银 / 其余金）+ 深墨反白文字 ──
+	const float Top = RY + 18.f;
+	const float RowH = FMath::Min(82.f, (RH - 36.f) / FMath::Max(1, Rows.Num()));
 	for (int32 r = 0; r < Rows.Num(); ++r)
 	{
 		const float Y = Top + r * RowH;
 		const bool bSel = (r == Sel);
 		const bool bAction = Rows[r].bAction;
-		const FLinearColor Accent = bAction ? HC::Green : (r == 7 ? HC::Silver : HC::Gold);
+		const FLinearColor Accent = bAction ? HC::Green : (r == Rows.Num() - 2 ? HC::Silver : HC::Gold);
 		if (bSel)
 		{
-			P.Parallelogram(RX + 14.f, Y, RW - 28.f, RowH - 10.f, 18.f, WithA(Accent, 0.96f));
+			P.Parallelogram(RX + 14.f, Y, RW - 28.f, RowH - 8.f, 16.f, WithA(Accent, 0.96f));
 		}
 		else if (r > 0)
 		{
-			P.Line(RX + 34.f, Y - 5.f, RX + RW - 34.f, Y - 5.f, WithA(HC::Paper, 0.08f), 1.2f);
+			P.Line(RX + 34.f, Y - 4.f, RX + RW - 34.f, Y - 4.f, WithA(HC::Paper, 0.08f), 1.2f);
 		}
-		P.Text(FFuelLoc::T(Rows[r].Label), RX + 46.f, Y + (bAction ? 25.f : 15.f), bAction ? 28.f : 23.f, bSel ? HC::Ink : WithA(HC::Paper, 0.80f), bSel ? 5 : 2);
-		P.Text(Rows[r].Value, RX + RW - 46.f, Y + (bAction ? 23.f : 11.f), bAction ? 28.f : 25.f, bSel ? HC::Ink : WithA(Accent, 0.92f), bSel ? 5 : 4, 2);
-		P.Text(Rows[r].Hint, RX + RW - 46.f, Y + (bAction ? 55.f : 44.f), 12.f, bSel ? WithA(HC::Ink, 0.68f) : HC::Faint, 6, 2);
+		P.Text(FFuelLoc::T(Rows[r].Label), RX + 46.f, Y + (bAction ? 17.f : 11.f), bAction ? 27.f : 21.f, bSel ? HC::Ink : WithA(HC::Paper, 0.80f), bSel ? 5 : 2);
+		P.Text(Rows[r].Value, RX + RW - 46.f, Y + (bAction ? 15.f : 8.f), bAction ? 26.f : 23.f, bSel ? HC::Ink : WithA(Accent, 0.92f), bSel ? 5 : 4, 2);
+		P.Text(Rows[r].Hint, RX + RW - 46.f, Y + (bAction ? 45.f : 40.f), 11.5f, bSel ? WithA(HC::Ink, 0.68f) : HC::Faint, 6, 2);
 	}
 
 	const float BY2 = P.DH - 66.f;

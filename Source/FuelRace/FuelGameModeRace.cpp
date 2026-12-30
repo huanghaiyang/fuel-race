@@ -147,8 +147,10 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	World->SetCachesVisible(false);
 	World->ResetKnockables();
 
-	// ── P72：发车格由 GameMode 参数化排布（3 列多排，槽位 0=玩家，AI 按 1..N-1）；D0 供 PlaceOnGround 朝向使用 ──
+	// ── P78：两队（2 列）错落发车格；玩家按可选发车位（随机或 P1..PN）落位，AI 依次占其余槽位；D0 供 PlaceOnGround 朝向使用 ──
 	const FVector D0 = FFuelTracks::ControlDir(SelectedEvent, 0);
+	const int32 TotalDrivers = FMath::Clamp(GetDriversTotal(), FuelConst::MinDrivers, FuelConst::MaxDrivers);
+	const int32 PlayerSlot = FMath::Clamp(ResolvePlayerGridSlot(TotalDrivers), 0, TotalDrivers - 1);
 	auto GridPos = [&](int32 Slot) -> FVector
 	{
 		return GetGridSlotTransform(Slot, SelectedEvent).GetLocation();
@@ -180,7 +182,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	StageStartRaceTime = 0.f;
 	CarContactCooldown = 0.f;
 	bSprintActive = false;
-	const FVector PStart = GridPos(2);
+	const FVector PStart = GridPos(PlayerSlot);
 	Player->PlaceOnGround(PStart.X, PStart.Y, D0, true);
 	Player->RaceLap = 0; Player->RaceSeq = 0; Player->bRaceFinished = false; Player->FinishTime = -1.f;
 	Player->RaceProgress = 0.f; Player->CheckpointCount = 0; Player->Resets = 0;
@@ -190,8 +192,9 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetControlsEnabled(false);
 
 	// AI opponents
-	// ── P72：按去重分配计划（BuildAIDriverPlan）逐车配置；槽位 i+1（玩家占槽位 0）；技巧值按难度倍率缩放；重置比赛状态并设首目标控制点，全部锁定控制 ──
+	// ── P78：按分配计划（BuildAIDriverPlan）逐车配置；依次占用除玩家发车位外的其余槽位，技巧值按难度倍率缩放；重置比赛状态并设首目标控制点，全部锁定控制 ──
 	const float DiffSkill = GetDifficultyScale();
+	int32 NextGridSlot = 0;
 	for (int32 i = 0; i < AIVehicles.Num() && i < AIDriverPlan.Num(); ++i)
 	{
 		AFuelVehicle* AI = AIVehicles[i];
@@ -204,7 +207,9 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		AI->SetAIControlled(true);
 		AI->SetFrozen(false);
 		AI->ConfigureVehicle(Plan.Vehicle, Plan.Color, true, Plan.Name, Plan.Skill * DiffSkill, SelectedEvent, Plan.Finish);
-		const FVector AStart = GridPos(i + 1);
+		while (NextGridSlot == PlayerSlot) ++NextGridSlot;
+		const int32 AISlot = NextGridSlot++;
+		const FVector AStart = GridPos(AISlot);
 		AI->PlaceOnGround(AStart.X, AStart.Y, D0, true);
 		AI->RaceLap = 0; AI->RaceSeq = 0; AI->bRaceFinished = false; AI->FinishTime = -1.f;
 		AI->RaceProgress = 0.f; AI->CheckpointCount = 0; AI->Resets = 0;
@@ -212,7 +217,10 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 		AI->bWrongWay = false; AI->WrongWayTimer = 0.f; AI->StuckTimer = 0.f; AI->FlipTimer = 0.f;
 		AI->SetTargetControl(GetNextControlForSeq(0));
 		AI->SetControlsEnabled(false);
+		UE_LOG(LogTemp, Display, TEXT("[FR-P78] Grid slot=%d %s (vehicle=%d color=%d finish=%d)"), AISlot, *Plan.Name, Plan.Vehicle, Plan.Color, Plan.Finish);
 	}
+	UE_LOG(LogTemp, Display, TEXT("[FR-P78] Grid ready: layout=2col-stagger total=%d playerSlot=%d (P%d) ai=%d"),
+		TotalDrivers, PlayerSlot, PlayerSlot + 1, FMath::Min(AIVehicles.Num(), AIDriverPlan.Num()));
 
 	// First gate marker (P56: 检查点烟雾柱取消，只保留主世界环道的检查点信号柱；拱门由 AFuelSinaiMap::BuildCheckpointGates 摆放)
 	const int32 FirstTarget = GetNextControlForSeq(0);
@@ -330,11 +338,18 @@ void AFuelGameMode::BuildStandings(TArray<AFuelVehicle*>& Out) const
 	Out.Reset();
 	if (Player) Out.Add(Player);
 	for (AFuelVehicle* AI : AIVehicles) { if (AI) Out.Add(AI); }
-	Out.Sort([](const AFuelVehicle& A, const AFuelVehicle& B)
+	Out.Sort([this](const AFuelVehicle& A, const AFuelVehicle& B)
 	{
 		if (A.bRaceFinished != B.bRaceFinished) return A.bRaceFinished;
 		if (A.bRaceFinished && B.bRaceFinished) return A.FinishTime < B.FinishTime;
-		return A.RaceProgress > B.RaceProgress;
+		if (FMath::Abs(A.RaceProgress - B.RaceProgress) > 1e-4f) return A.RaceProgress > B.RaceProgress;
+		// ── P78：起跑瞬间全部 RaceProgress=0 时按“距下一个目标控制点更近者在前”打破并列，使 HUD 名次与发车顺序一致 ──
+		const int32 NextCtrl = GetNextControlForSeq(0);
+		const FVector Target = FFuelTracks::ControlPosCm(SelectedEvent, NextCtrl);
+		const float DA = FVector::DistSquared2D(A.GetActorLocation(), Target);
+		const float DB = FVector::DistSquared2D(B.GetActorLocation(), Target);
+		if (FMath::Abs(DA - DB) > 1.f) return DA < DB;
+		return A.GetActorLocation().X + A.GetActorLocation().Y < B.GetActorLocation().X + B.GetActorLocation().Y;
 	});
 }
 
