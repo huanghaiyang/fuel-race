@@ -1924,3 +1924,15 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   * 构建 `build.ps1` → `Result: Succeeded / EXIT=0`。
   * 高画质 photo QA `Screenshots/QA_p83fix5/` 12 镜正常；地面区域 RGB 均值与蓝红比（旧 P82 材质 → 修复后）：SS06 盐盆地 `0.941 → 0.858`、SS05 高原砾石 `1.099 → 0.973`、SS07 山区 `0.923 → 0.844`、SS09 砾石 `0.995 → 0.893`，发蓝的 SS05/SS06 已回到暖中性；正午沙暴 `QA_p83noon/` 仍暖橙无蓝。
   * 高画质 race QA `Screenshots/QA_p83race/Auto_Race_01..04.png`：发车区/海岸/黄昏沙暴场景地面暖沙色、天空与雾保持沙尘氛围，无 Error/材质警告，35–36 FPS。
+
+**P83-2 花草树木叶片阴影合并缓存（VSM 刚性缓存，P83 第二提交）**
+- 根因：散布植被（草/花/灌木/树，`M_SinaiFoliage`）使用 World Position Offset 做风摆；UE 5.9 虚拟阴影贴图（VSM）对 `EShadowCacheInvalidationBehavior::Auto` 的网格在 WPO 每帧变化时持续使阴影缓存失效，导致每片叶子/每丛植被逐帧重绘 VSM 阴影（ProfileGPU 基线 `RenderVirtualShadowMaps(Nanite) 1.224ms`、`ShadowDepths 1.600ms`）。植被风摆只需在主视图可见，叶片阴影无需逐帧随风逐片重算。
+- 实现（`FuelSinaiScatter.cpp::CreateFHScatterComponent`）：对同时满足 `bCastShadow && bAnyFoliageSlot` 的植被 HISM 设置 `ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid`。按引擎 `SceneTypes.h` 定义，`Rigid` 抑制 WPO 引起的每帧阴影缓存失效，保留 Add/Remove/Transform 失效；因此每一丛/每一批叶片的阴影合并进 VSM 页缓存，只在流式加载/卸载/换页时更新，主视图风摆动画与投影本身不受影响（非植被/岩石/杂物投影保持原行为）。
+- 验证：
+  * 构建 `build.ps1` → `Result: Succeeded / EXIT=0`。
+  * 高画质 photo QA `Screenshots/QA_p83fix5/`、race QA `Screenshots/QA_p83race/Auto_Race_01..04.png`：树/灌木/草丛阴影仍正常投影，无缺失或闪烁，无 Error/阴影警告，35–36 FPS。
+  * 高画质 ProfileGPU A/B（`FR_PROFILE_GPU=1`，`-Mode perf -AutoPreset=high -AutoRaceTime=8`；基线 `.tmp/pf/gpuprof_p83base.log` → 本提交 `.tmp/pf/gpuprof_p83fix.log`）：
+    - `ShadowDepths 1.600ms → 1.216ms（-24.0%）`；
+    - `RenderVirtualShadowMaps(Nanite) 1.224ms → 0.878ms（-28.3%）`；
+    - `RenderVirtualShadowMaps(Non-Nanite) 0.195ms → 0.177ms（-9.2%）`；
+    - 同窗口 `PERF avg 36.51ms (27.4fps) gpu=24.82ms → 33.32ms (30.0fps) gpu=24.84ms`（GPU 总耗时受云层/半透明波动影响基本持平，阴影项稳定下降；CPU 11.69ms → 8.48ms）。

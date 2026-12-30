@@ -458,7 +458,16 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	// 投影只剩一半；对走植被母材质的投影组件打开 CastShadowAsTwoSided，让每片叶/草的剪影从正反两面都进入阴影图（草、灌木、树叶均生效）。
 	// P53: masked leaf cards / grass blades are single-sided sheets — without two-sided shadow casting the half facing away from
 	// the sun is back-face culled in the shadow-depth pass and the cast silhouette loses ~half of each clump.
-	if (bCastShadow && bAnyFoliageSlot) HISM->bCastShadowAsTwoSided = true;
+	if (bCastShadow && bAnyFoliageSlot)
+	{
+		HISM->bCastShadowAsTwoSided = true;
+		// ── P83-2 花草树木叶片阴影合并缓存（3A 植被阴影优化）──
+		// M_SinaiFoliage 带 WindPhase 驱动的 WPO 风摆；默认 Auto 会让引擎因逐帧 WPO 变化把该组所有叶片阴影页每帧判脏，
+		// VSM 每帧逐叶重新光栅化整丛植被（实测 VSM Nanite ~1.15ms/帧）。
+		// 改用 Rigid：按引擎语义仅抑制 WPO 触发的阴影缓存失效，Add/Remove/Transform 变化仍正常失效；
+		// 主视图叶片风摆不受影响，阴影改为整丛合并进 VSM 缓存页复用（只在流式增删/换页时更新），不再每片叶逐帧响应动态阴影。
+		HISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+	}
 
 	// ── 视锥簇裁剪 + 组件最大绘制距离（cm），全部设完后一次性注册（见函数头 P55 说明）──
 	HISM->SetCullDistances(0, FMath::RoundToInt(CullCm)); // view-frustum cluster culling + max draw distance
