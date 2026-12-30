@@ -58,6 +58,8 @@ public:
 	/** P27: apply the vehicle-only quality tier (FFuelGraphics::GetVehicleQuality) to the car components. */
 	// P27：把“车辆单独画质档位”（FFuelGraphics::GetVehicleQuality）应用到车辆各组件（阴影/材质/特效细节等）──
 	void ApplyVehicleQuality();
+	// P81-1 车灯局部阴影距离 LOD：仅车辆 ULTRA 档（Q=3）且 bAllowShadow=true（玩家车/近距 AI）时车灯投射阴影
+	void SetHeadlightShadowLOD(bool bAllowShadow);
 	// 放置与复位：PlaceOnGround 按 (Xcm,Ycm) 贴地并把车头朝 ForwardXY，PlaceAtWorld 用给定地面坐标直接放置，RecoverToTrack 把车复位到赛道（默认放回身后安全点）──
 	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
 	// 按世界地面坐标（cm）与朝向放置车辆，bSnapCamNow 决定是否立即对齐镜头 ──
@@ -294,6 +296,8 @@ private:
 	float LastHeadlightIntensity = -1.f;
 	// P27：上次推送到组件的车辆画质档位（-1=尚未应用；见 ApplyVehicleQuality）──
 	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
+	// P81-1：车灯阴影距离 LOD 状态（-1=尚未应用 / 0=关闭 / 1=开启；仅 Q>=3 且近距时开启）
+	int8 HeadlightShadowLODState = -1;
 	float SpecFrontSafe() const;
 	/** P16: effective spring rest length after the ride-height tuning offset (metres). */
 	// P16：叠加离地高度调校偏移后的有效弹簧自由长度（米）──

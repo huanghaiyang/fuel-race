@@ -763,6 +763,8 @@ private:
 	// P11 拉力轮尘拖尾：由接地后轮按“车速 × 打滑/漂移 × 地表”的速率发射带透明度的柔边烟团 ──
 	void UpdateWheelDustTrails(float Dt);
 	void UpdateWeatherVisuals(float Dt);
+	// P81-1 阴影 LOD：同步阴影画质档位（VSM clipmap / CSM 级联距离）+ 相机高度/车速运行时 LOD + 车灯局部阴影距离 LOD
+	void UpdateShadowLOD(float Dt);
 	// P62：环境/天气循环音频（风/沙暴/雨/龙卷风随天气·雨量·风速·相机到龙卷风距离实时混音）+ 延迟雷声播放
 	void UpdateAmbientAudio(float Dt);
 	// P62：闪电触发时调用——随机选近雷/远雷、随机 0.15..2.4s 延迟与音量，由 UpdateAmbientAudio 到点播放
@@ -956,6 +958,15 @@ private:
 	// ──【杂项】上一帧相机位置（判断相机移动/传送）、世界是否已构建完成、粒子累计时间、当前激活路线视图 ──
 	FVector LastCamPos = FVector::ZeroVector;
 	bool bWeatherBuilt = false;
+	// ── P81-1 阴影 LOD 运行时状态：设置代次、运行时状态 key（高度档位<<8 | 车速档位）、冷却/采样计时、天体投影开关滞回状态 ──
+	uint32 AppliedShadowLODGeneration = MAX_uint32;
+	int32 ShadowLODStateKey = -1;
+	int32 ShadowAltitudeLOD = 0;
+	int32 ShadowSpeedBiasStep = 0;
+	float ShadowLODCooldown = 0.f;
+	float ShadowLODCheckTimer = 0.f;
+	int8 SunShadowCasterState = -1;   // 1 太阳投影 / 0 不投影（夜间残余光只喂 SkyAtmosphere，不建方向光 VSM）
+	int8 MoonShadowCasterState = -1;  // 1 月亮投影 / 0 不投影（仅夜间且太阳不投影时启用，避免两张方向光 VSM 同时渲染）
 	// P71-2: EndPlay 重入守卫（Destroy 路径可能重复进入）；true 后清场逻辑只跑一次 ──
 	bool bEndPlayed = false;
 	float ParticleTime = 0.f;

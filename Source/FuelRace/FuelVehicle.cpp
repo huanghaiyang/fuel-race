@@ -225,8 +225,25 @@ void AFuelVehicle::ApplyVehicleQuality()
 	if (BodyMesh) { BodyMesh->SetCastShadow(bCarShadow); }
 	for (UStaticMeshComponent* F : FlameMeshes) { if (F) { F->SetCastShadow(false); } }
 	const bool bLampShadow = Q >= 3;
-	if (HeadlightL) { HeadlightL->SetCastShadows(bLampShadow); }
-	if (HeadlightR) { HeadlightR->SetCastShadows(bLampShadow); }
+	// ── P81-1 车灯局部阴影 LOD：先按车辆画质档确定基础开关（Q<3 全关，Q=3 先开），随后 AFuelWorld::UpdateShadowLOD 每 0.25s
+	//    按到玩家相机距离裁剪（仅玩家车与 60m 内 AI 车保留车灯投影，远处 AI 只留照明锥不建 local VSM）──
+	HeadlightShadowLODState = -1;
+	SetHeadlightShadowLOD(bLampShadow);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::SetHeadlightShadowLOD（P81-1）
+// 作用：车灯局部阴影距离 LOD。原始判定 = 车辆画质 ULTRA(3) && bAllowShadow；状态未变直接跳过（避免每帧 SetCastShadows
+//   触发组件重建），变化时才写左右大灯组件。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::SetHeadlightShadowLOD(bool bAllowShadow)
+{
+	const bool bWanted = (FFuelGraphics::GetVehicleQuality() >= 3) && bAllowShadow;
+	const int8 Wanted = bWanted ? 1 : 0;
+	if (HeadlightShadowLODState == Wanted) return;
+	HeadlightShadowLODState = Wanted;
+	if (HeadlightL) { HeadlightL->SetCastShadows(bWanted); }
+	if (HeadlightR) { HeadlightR->SetCastShadows(bWanted); }
 }
 
 // 函数：AFuelVehicle::SetupAudio —— P62：通过 FuelAudio 弱缓存加载全部车辆循环音（4 层引擎 + 燃烧颗粒 + 风 + 氮气 + 初始沙地轮胎 + 侧滑）──

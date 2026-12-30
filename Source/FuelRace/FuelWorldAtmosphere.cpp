@@ -630,14 +630,41 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// ── 月光：方向约与太阳相反并夹住高度角 ≥0.20（同时驱动 HUD 月盘）；夜晚强度 0.85·NightF，雷雨/暴风雪再减弱，低于 0.01 隐藏 ──
 	const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
 	MoonDir = MoonDirTo;
+	float MoonI = 0.85f * NightF; // P14: moon key 0.16 -> 0.30 (readable moonlit dunes; still far below the old 0.65 that washed night out to blue noon)
+	if (TargetWeather == EFuelWeather::Thunder) MoonI *= 0.35f;
+	else if (TargetWeather == EFuelWeather::Blizzard) MoonI *= 0.5f;
 	if (MoonLight)
 	{
-		float MoonI = 0.85f * NightF; // P14: moon key 0.16 -> 0.30 (readable moonlit dunes; still far below the old 0.65 that washed night out to blue noon)
-		if (TargetWeather == EFuelWeather::Thunder) MoonI *= 0.35f;
-		else if (TargetWeather == EFuelWeather::Blizzard) MoonI *= 0.5f;
 		MoonLight->SetVisibility(MoonI > 0.01f);
 		MoonLight->SetIntensity(MoonI);
 		MoonLight->SetWorldRotation(FRotationMatrix::MakeFromX(-MoonDirTo).Rotator());
+	}
+	// ── P81-1 阴影 LOD · 天体光源阴影重要性筛选（带滞回）──
+	//   夜间太阳光仍有 0.38·NightF 残余强度喂 SkyAtmosphere 以维持深蓝夜空，但它已在地平线下、不贡献可见阴影；
+	//   以前 SunLight 一直 CastShadows=true，整夜与 MoonLight 各自建一张方向光 VSM（两张 clipmap + 两次深度重绘）。
+	//   现在：太阳降到 -2.5° 以下关太阳投影（升到 -0.5° 以上再开）；月亮只在太阳不投影且 MoonI>0.05 时投影（<0.02 关），
+	//   夜里只保留一张方向光 VSM；滞回阈值避免黄昏/黎明在阈值附近逐帧切换（SetCastShadows 状态不变时引擎直接早退）。
+	{
+		const int8 OldSun = SunShadowCasterState;
+		if (SunShadowCasterState < 0) SunShadowCasterState = (ElevDeg > -1.0f) ? 1 : 0;
+		else if (SunShadowCasterState) { if (ElevDeg < -2.5f) SunShadowCasterState = 0; }
+		else if (ElevDeg > -0.5f) SunShadowCasterState = 1;
+		if (SunLight) SunLight->SetCastShadows(SunShadowCasterState != 0);
+		if (OldSun != SunShadowCasterState)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FR-SHADOW] caster sun=%d elev=%.1fdeg"), SunShadowCasterState, ElevDeg);
+		}
+
+		const int8 OldMoon = MoonShadowCasterState;
+		if (SunShadowCasterState) MoonShadowCasterState = 0;
+		else if (MoonShadowCasterState < 0) MoonShadowCasterState = (MoonI > 0.05f) ? 1 : 0;
+		else if (MoonShadowCasterState) { if (MoonI < 0.02f) MoonShadowCasterState = 0; }
+		else if (MoonI > 0.05f) MoonShadowCasterState = 1;
+		if (MoonLight) MoonLight->SetCastShadows(MoonShadowCasterState != 0);
+		if (OldMoon != MoonShadowCasterState)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FR-SHADOW] caster moon=%d moonI=%.2f sunShadow=%d"), MoonShadowCasterState, MoonI, SunShadowCasterState);
+		}
 	}
 	if (SkyLight)
 	{

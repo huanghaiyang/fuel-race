@@ -15,6 +15,8 @@
 
 #include "FuelWorld.h"
 #include "FuelAudio.h"
+#include "FuelGraphics.h"
+#include "FuelShadowLOD.h"
 #include "FuelSandbox.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
@@ -614,6 +616,81 @@ AFuelVehicle* AFuelWorld::GetCachedPlayerVehicle(float Dt)
 	return nullptr;
 }
 
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::UpdateShadowLOD（P81-1 阴影 LOD 运行时层）
+// 作用：
+//   1) 画质设置变化（FFuelShadowLOD::GetGeneration 变化）时把基础档位的 CSM 级联数/动态阴影距离同步到 SunLight/MoonLight；
+//      VSM 的 clipmap First/LastLevel、粗页层级与方向光/局部光分辨率偏置已由 FFuelShadowLOD::ApplyFromSettings 在 Apply 时下发；
+//   2) 每 0.25s 采样玩家相机高度（相机 Z − 玩家车 Z）与车速，按带迟滞（18m/12m、150/120 km/h）与 1s 冷却的状态机
+//      叠加运行时 LOD：航拍 +1 层 FirstLevel、高速 +0.25 方向光分辨率偏置（只在状态变化时写 CVar，避免 VSM 缓存反复全失效）；
+//   3) 车辆 ULTRA 档（Q=3=车灯投影开启）时做车灯局部阴影距离 LOD：仅玩家车与 60m 内 AI 车保留车灯投影阴影，
+//      远处 AI 只保留照明光锥不建 local VSM，避免夜间多辆 AI 车灯各建两张局部阴影贴图。
+// ----------------------------------------------------------------------------
+void AFuelWorld::UpdateShadowLOD(float Dt)
+{
+	const uint32 Gen = FFuelShadowLOD::GetGeneration();
+	const FFuelShadowLOD::FSettings& Base = FFuelShadowLOD::GetBaseSettings();
+	// ── 1) 画质/设置变化：同步 CSM 级联数与距离，并强制下一段重新应用运行时状态 ──
+	if (Gen != AppliedShadowLODGeneration)
+	{
+		AppliedShadowLODGeneration = Gen;
+		ShadowLODStateKey = -1;
+		ShadowLODCooldown = 0.f;
+		UDirectionalLightComponent* Lights[2] = { SunLight, MoonLight };
+		for (UDirectionalLightComponent* L : Lights)
+		{
+			if (!L) continue;
+			L->SetDynamicShadowCascades(Base.CSMCascades);
+			L->SetDynamicShadowDistanceMovableLight(Base.CSMDistanceCm);
+		}
+	}
+
+	ShadowLODCooldown = FMath::Max(0.f, ShadowLODCooldown - Dt);
+	ShadowLODCheckTimer -= Dt;
+	if (ShadowLODCheckTimer > 0.f) return;
+	ShadowLODCheckTimer = 0.25f;
+
+	FVector CamPos = LastCamPos;
+	if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0))
+	{
+		CamPos = PCM->GetCameraLocation();
+	}
+	// 传 0 避免重复消耗共享车辆缓存计时器（本帧其它系统仍会用缓存）
+	AFuelVehicle* PV = GetCachedPlayerVehicle(0.f);
+	const float AltM = PV ? FMath::Max(0.f, (CamPos.Z - PV->GetActorLocation().Z) * 0.01f) : 0.f;
+	const float SpeedKmh = PV ? PV->GetSpeedKmh() : 0.f;
+
+	// ── 2) 迟滞状态机：航拍（>18m 进 / <12m 出）与高速（>150 km/h 进 / <120 km/h 出）──
+	const int32 NewAlt = ShadowAltitudeLOD ? (AltM > 12.f ? 1 : 0) : (AltM > 18.f ? 1 : 0);
+	const int32 NewSpeedStep = ShadowSpeedBiasStep ? (SpeedKmh > 120.f ? 1 : 0) : (SpeedKmh > 150.f ? 1 : 0);
+	const int32 NewKey = (NewAlt << 8) | NewSpeedStep;
+	if (NewKey != ShadowLODStateKey && (ShadowLODCooldown <= 0.f || ShadowLODStateKey < 0))
+	{
+		ShadowAltitudeLOD = NewAlt;
+		ShadowSpeedBiasStep = NewSpeedStep;
+		ShadowLODStateKey = NewKey;
+		ShadowLODCooldown = 1.0f; // 状态切换冷却，防止高度/车速抖动导致 VSM 缓存频繁失效
+		FFuelShadowLOD::ApplyRuntimeLOD(ShadowAltitudeLOD, ShadowSpeedBiasStep * 0.25f);
+		const FFuelShadowLOD::FSettings& RT = FFuelShadowLOD::GetRuntimeSettings();
+		UE_LOG(LogTemp, Display,
+			TEXT("[FR-SHADOW] LOD runtime alt=%.0fm speed=%.0fkmh state=%d FirstLevel=%d DirBias=%.2f"),
+			AltM, SpeedKmh, NewKey, RT.FirstLevel, RT.DirBias);
+	}
+
+	// ── 3) 车灯局部阴影距离 LOD（仅车辆画质 ULTRA=3 时车灯投影有效；其它档位 ApplyVehicleQuality 已关闭全部车灯阴影）──
+	if (FFuelGraphics::GetVehicleQuality() >= 3)
+	{
+		for (const TWeakObjectPtr<AFuelVehicle>& VP : GetCachedVehicles(0.f))
+		{
+			if (AFuelVehicle* V = VP.Get())
+			{
+				const bool bNear = (V == PV) || FVector::DistSquared(V->GetActorLocation(), CamPos) <= FMath::Square(6000.f);
+				V->SetHeadlightShadowLOD(bNear);
+			}
+		}
+	}
+}
+
 void AFuelWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -621,8 +698,9 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	if (bSimPaused) return;
 	// P75：暂停菜单期间冻结整个世界模拟（昼夜时钟/自动天气/雨雪沙暴/粒子/尘效/残留物/环境音），恢复后从暂停瞬间原样继续
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
-	// ── 1) 昼夜时钟与天气日程  2) 天气外观混合写入组件  3) 天气粒子（雨/雪/沙）──
+	// ── 1) 昼夜时钟与天气日程  2) 阴影 LOD（画质档位/相机高度/车速/车灯距离）  3) 天气外观混合写入组件  4) 天气粒子（雨/雪/沙）──
 	UpdateDayCycle(Dt);
+	UpdateShadowLOD(Dt);
 	UpdateWeatherVisuals(Dt);
 	UpdateParticles(Dt);
 

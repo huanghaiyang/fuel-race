@@ -25,6 +25,7 @@
 #include "Misc/Parse.h"
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
+#include "FuelShadowLOD.h"
 #include "FuelAudio.h"
 #if PLATFORM_WINDOWS
 #include "ReflexBlueprint.h" // P65：NVIDIA Reflex（引擎插件 Reflex 的 UReflexBlueprintLibrary）
@@ -564,7 +565,7 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		{ TEXT("r.Lumen.Reflections.DownsampleFactor"), 2.f, 2.f },
 		{ TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), 4.f, 4.f },
 		{ TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), 2.f, 2.f },
-		{ TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), 0.f, 0.f },
+		// P81-1: r.Shadow.Virtual.ResolutionLodBiasDirectional 改由 FFuelShadowLOD::ApplyFromSettings 按阴影 LOD 档位 + 运行时状态下发
 		{ TEXT("r.VolumetricFog.GridPixelSize"), 16.f, 12.f },
 		{ TEXT("r.VolumetricFog.GridSizeZ"), 64.f, 96.f },
 		{ TEXT("r.SkyAtmosphere.FastSkyLUT"), 1.f, 1.f },
@@ -599,6 +600,9 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 			V->Set(bHi3A ? Q.Hi : Q.Lo, ECVF_SetByGameSetting);
 		}
 	}
+	// ── P81-1 阴影 LOD：按阴影画质档 + VSM 开关下发 VSM clipmap First/LastLevel、粗页层级、方向光/局部光分辨率偏置；
+	//    同时递增 generation，AFuelWorld::UpdateShadowLOD 下一帧把 CSM 级联/距离与相机高度/车速运行时 LOD 同步到光源组件 ──
+	FFuelShadowLOD::ApplyFromSettings(S);
 
 	const TArray<FIntPoint>& R = Resolutions();
 	const FIntPoint SavedRes = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
