@@ -119,6 +119,10 @@ public:
 	float GetHeadlightFactor() const { return CurHeadlightFactor; }
 	FVector GetWindVectorCm() const { return FVector(CurWindX, CurWindY, 0.f); }
 	float GetFogDensityNow() const { return CurFogDensity; }
+	// P80：当前降雨量 0..1 / 全模型湿润度 0..1 / 沙暴扬沙强度 0..1（Vehicle 污渍系统与风沙/雨滴击打车身音效读取）
+	float GetRainAmount() const { return RainAmount; }
+	float GetWetness() const { return Wetness; }
+	float GetSandstormIntensity() const { return FMath::Clamp(ScreenSandAlpha, 0.f, 1.f); }
 	int32 GetActiveRouteView() const { return ActiveRouteView; }
 
 	// P76-2：每帧多处的车辆遍历统一走缓存（0.5s 刷新一次），避免每帧多次 TActorIterator 全场景扫描；

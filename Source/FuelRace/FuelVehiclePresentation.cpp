@@ -428,6 +428,146 @@ void AFuelVehicle::UpdateAudio(float Dt)
 			FuelAudio::Play2D(W, TEXT("SFX_Gravel_Spray"), FMath::Clamp(0.26f + 0.42f * Loose * Demand, 0.20f, 0.72f), 1.0f, 0.12f);
 		}
 	}
+
+	// ── P80 风沙/雨滴击打车身循环（仅玩家车）：读取世界天气，按沙暴扬沙强度/降雨量 × 车速调制音量与音高 ──
+	float SandI = 0.f, RainI = 0.f;
+	if (W)
+	{
+		if (AFuelGameMode* WGM = W->GetAuthGameMode<AFuelGameMode>())
+		{
+			if (WGM->World)
+			{
+				SandI = WGM->World->GetSandstormIntensity();
+				RainI = WGM->World->GetRainAmount();
+			}
+		}
+	}
+	const float SandBodyVol = bDrive ? FMath::Clamp(SandI * (0.22f + 0.58f * FMath::Clamp(SpeedFrac, 0.f, 1.f)), 0.f, 0.78f) : 0.f;
+	const float RainBodyVol = bDrive ? FMath::Clamp(RainI * (0.34f + 0.32f * FMath::Clamp(SpeedFrac, 0.f, 1.f)), 0.f, 0.68f) : 0.f;
+	FuelAudio::DriveLoop(SandBodyAudio, TEXT("SFX_BodySand"), SandBodyVol, FMath::Clamp(0.84f + 0.34f * SpeedFrac, 0.78f, 1.24f));
+	FuelAudio::DriveLoop(RainBodyAudio, TEXT("SFX_BodyRain"), RainBodyVol, FMath::Clamp(0.90f + 0.24f * SpeedFrac, 0.84f, 1.20f));
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::UpdateDirt
+// 作用：P80 车辆污渍系统（10Hz 更新，蒙尘/泥渍/水渍 0..1）：
+//   - 蒙尘 DirtDust：沙暴扬沙 + 干燥路面（路外/沙地）车速与打滑累积；落地滞空后补一撮扬尘；下雨/湿润地面冲洗衰减；
+//   - 泥渍 DirtMud：下雨或地面湿润时路外行驶/打滑/落地飞溅泥水累积；干地缓慢风干，雨天略被冲掉；
+//   - 水渍 WaterStain：下雨时快速覆盖（雨量+全局湿润度），雨停后水膜/水痕缓慢蒸发（约 40s）；
+//   - 仅变化 >0.004 才写 MID 参数，避免每帧 SET 开销；远景 AI 跳过写入（回到近景自动追上）。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::UpdateDirt(float Dt, bool bSkipApply)
+{
+	if (bShowroom)
+	{
+		// 展厅/车库展示车保持洁净，快速淡出污渍
+		if (DirtDust > 0.f || DirtMud > 0.f || WaterStain > 0.f)
+		{
+			const float K = FMath::Clamp(Dt * 2.0f, 0.f, 1.f);
+			DirtDust = FMath::Max(0.f, DirtDust - K);
+			DirtMud = FMath::Max(0.f, DirtMud - K);
+			WaterStain = FMath::Max(0.f, WaterStain - K);
+			if (!bSkipApply) ApplyDirtToMIDs();
+		}
+		return;
+	}
+	DirtAccum += Dt;
+	if (DirtAccum < 0.10f) return;
+	const float StepDt = DirtAccum;
+	DirtAccum = 0.f;
+
+	float Rain = 0.f, Wet = 0.f, Sand = 0.f;
+	if (UWorld* W = GetWorld())
+	{
+		if (AFuelGameMode* GM = W->GetAuthGameMode<AFuelGameMode>())
+		{
+			if (GM->World)
+			{
+				Rain = GM->World->GetRainAmount();
+				Wet = GM->World->GetWetness();
+				Sand = GM->World->GetSandstormIntensity();
+			}
+		}
+	}
+	const float PX = PosM.X * 100.f, PY = PosM.Y * 100.f;
+	const bool bOffroad = FFuelTerrain::TrackMaskAt(PX, PY) < 0.55f;
+	const float SpdN = FMath::Clamp(SpeedKmh / 160.f, 0.f, 1.5f);
+	const float SlipN = FMath::Clamp((FMath::Abs(SlipAmount) + GetWheelSlipMax() * 3.f) / 8.f, 0.f, 1.f);
+	const bool bWetGround = Rain > 0.04f || Wet > 0.15f;
+
+	// 落地检测（10Hz 采样）：滞空 >0.15s 后接地 → 扬尘/泥水飞溅
+	if (PrevDirtAirTime > 0.15f && AirTime < 0.01f && NumGrounded > 0)
+	{
+		const float ImpactK = FMath::Clamp(PrevDirtAirTime / 0.9f, 0.25f, 1.f);
+		DirtDust = FMath::Min(1.f, DirtDust + 0.10f * ImpactK);
+		if (bWetGround) DirtMud = FMath::Min(1.f, DirtMud + 0.14f * ImpactK);
+		WaterStain = FMath::Min(1.f, WaterStain + 0.04f * ImpactK);
+	}
+	PrevDirtAirTime = AirTime;
+
+	// 蒙尘：沙暴吹打 + 干燥路面行驶/打滑；雨天冲刷
+	float DustGain = Sand * 0.030f;
+	if (bOffroad) DustGain += 0.014f * SpdN + 0.028f * SlipN * SpdN;
+	else DustGain += 0.004f * SpdN + 0.008f * SlipN * SpdN;
+	DustGain -= Rain * 0.045f + Wet * 0.012f;
+	DirtDust = FMath::Clamp(DirtDust + DustGain * StepDt, 0.f, 1.f);
+
+	// 泥渍：湿地/雨天路外飞溅，干地缓慢风干
+	float MudGain = 0.f;
+	if (bWetGround)
+	{
+		const float WetK = FMath::Clamp(Rain + Wet * 0.7f, 0.f, 1.f);
+		if (bOffroad) MudGain += (0.025f + 0.040f * SlipN + 0.018f * SpdN) * WetK;
+		else MudGain += (0.006f + 0.012f * SlipN) * WetK * FMath::Clamp(SpdN, 0.f, 1.f);
+		MudGain -= 0.006f * WetK; // 大雨把泥冲淡
+	}
+	else
+	{
+		MudGain -= 0.020f; // 干地风干
+	}
+	DirtMud = FMath::Clamp(DirtMud + MudGain * StepDt, 0.f, 1.f);
+
+	// 水渍：下雨时快速覆盖，雨停后缓慢蒸发
+	const float WaterTarget = FMath::Clamp(Rain * 1.15f + Wet * 0.30f, 0.f, 1.f);
+	if (WaterTarget > WaterStain) WaterStain = FMath::FInterpTo(WaterStain, WaterTarget, StepDt, 3.5f);
+	else WaterStain = FMath::Max(WaterTarget, WaterStain - StepDt * 0.025f);
+
+	if (!bSkipApply) ApplyDirtToMIDs();
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::ApplyDirtToMIDs
+// 作用：把蒙尘/泥渍/水渍写入车漆与车轮 MID（M_FuelVehiclePBR 专属参数），仅在变化超过阈值时 SET；
+//   蒙尘颜色取当前地表色（偏暖）以贴合周围沙土，泥渍用深褐（材质默认 MudColor）。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::ApplyDirtToMIDs()
+{
+	if (FMath::Abs(DirtDust - AppliedDirtDust) < 0.004f && FMath::Abs(DirtMud - AppliedDirtMud) < 0.004f && FMath::Abs(WaterStain - AppliedWaterStain) < 0.004f) return;
+	AppliedDirtDust = DirtDust;
+	AppliedDirtMud = DirtMud;
+	AppliedWaterStain = WaterStain;
+	// 蒙尘色：取当前位置地表色并收敛到暖中性（B≤G≤R），亮度略提，避免在盐碱/沥青上偏冷发灰
+	const FLinearColor Gc = FFuelTerrain::ColorAt(PosM.X * 100.f, PosM.Y * 100.f);
+	const float DR = FMath::Clamp(Gc.R * 1.35f, 0.30f, 0.70f);
+	const float DG = FMath::Clamp(FMath::Min(Gc.G * 1.30f, DR * 1.02f), 0.24f, 0.58f);
+	const float DB = FMath::Clamp(FMath::Min(Gc.B * 1.20f, DG * 0.92f), 0.16f, 0.42f);
+	const FLinearColor DustCol(DR, DG, DB, 1.f);
+	for (UMaterialInstanceDynamic* M : PaintMIDs)
+	{
+		if (!M) continue;
+		M->SetScalarParameterValue(TEXT("DirtDust"), DirtDust);
+		M->SetScalarParameterValue(TEXT("DirtMud"), DirtMud);
+		M->SetScalarParameterValue(TEXT("WaterStain"), WaterStain);
+		M->SetVectorParameterValue(TEXT("DustColor"), DustCol);
+	}
+	for (UMaterialInstanceDynamic* M : WheelMIDs)
+	{
+		if (!M) continue;
+		M->SetScalarParameterValue(TEXT("DirtDust"), DirtDust);
+		M->SetScalarParameterValue(TEXT("DirtMud"), FMath::Min(1.f, DirtMud * 1.20f));
+		M->SetScalarParameterValue(TEXT("WaterStain"), WaterStain);
+		M->SetVectorParameterValue(TEXT("DustColor"), DustCol);
+	}
 }
 
 // ----------------------------------------------------------------------------

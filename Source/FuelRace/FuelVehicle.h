@@ -221,6 +221,9 @@ public:
 	float LastLanding = 0.f;
 	/** P34u：落地抓地稳定窗口（秒）。腾空后轮子第一次接地起的 0.65s 内，给侧向抓地兜底并主动收掉侧滑速度，修复“落地侧向打滑严重” */
 	float LandingTractionT = 0.f;
+	// P80：落地稳定强度 0.25..1（按落地瞬间垂直冲击速度缩放）与腾空期间记录的最大下落速度（m/s）
+	float LandingStrength = 1.f;
+	float AirImpactSpeedMps = 0.f;
 	float SlipAmount = 0.f;
 	/** P50：四轮纵向轮滑量 -1..1（>0 驱动空转 / <0 制动抱死，0=完全附着；由轮胎摩擦圆与纵向需求力的比值算出） */
 	float WheelSlip[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -256,6 +259,9 @@ protected:
 	UPROPERTY() TObjectPtr<UAudioComponent> BoostAudio;
 	UPROPERTY() TObjectPtr<UAudioComponent> TireAudio;
 	UPROPERTY() TObjectPtr<UAudioComponent> SkidAudio;
+	// P80：风沙/雨滴打击车身循环层（沙暴时随车速/阵风增强的沙粒击打车体声，下雨时随雨量与车速增强的雨点敲击车顶/机盖声）
+	UPROPERTY() TObjectPtr<UAudioComponent> SandBodyAudio;
+	UPROPERTY() TObjectPtr<UAudioComponent> RainBodyAudio;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMIDs;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
@@ -271,6 +277,10 @@ private:
 	void UpdateVisuals(float Dt, bool bUpdateMudflaps = true);
 	void UpdateCamera(float Dt);
 	void UpdateAudio(float Dt);
+	// P80：车辆污渍系统（蒙尘/泥渍/水渍）——按天气、路面、车速、打滑与落地累积，节流写入车辆专属 MID 参数
+	void UpdateDirt(float Dt, bool bSkipApply);
+	// P80：把当前污渍值写入车漆/车轮 MID（仅在变化超过阈值时写入，避免每帧 SET 开销）
+	void ApplyDirtToMIDs();
 	void UpdateWheelVisual(int32 Index);
 	// P49：构建后轮挡泥板（ApplyAppearance 末尾调用；按车型规格算挂点/尺寸并建程序化网格段）
 	void BuildMudflaps();
@@ -343,6 +353,16 @@ private:
 	float CrushSfxCooldown = 0.f;
 	float SlabSfxCooldown = 0.f;
 	float OpponentSfxCooldown = 0.f;
+	// ── P80 污渍状态：DirtDust 蒙尘 0..1、DirtMud 泥渍 0..1、WaterStain 水渍 0..1；累计计时节流 10Hz 写入 MID；
+	//    Applied* 为上次写入 MID 的值（变化 >0.004 才写），PrevDirtAirTime 用于检测落地扬尘/泥水飞溅 ──
+	float DirtDust = 0.f;
+	float DirtMud = 0.f;
+	float WaterStain = 0.f;
+	float DirtAccum = 0.f;
+	float PrevDirtAirTime = 0.f;
+	float AppliedDirtDust = -1.f;
+	float AppliedDirtMud = -1.f;
+	float AppliedWaterStain = -1.f;
 
 	// Inputs
 	// ── 键盘输入状态（油门/刹车/转向/手刹/氮气）；手柄模拟通道 PadThrottle..bPadBoost 由玩家控制器写入 ──

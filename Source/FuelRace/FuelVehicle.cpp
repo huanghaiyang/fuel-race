@@ -149,6 +149,9 @@ AFuelVehicle::AFuelVehicle()
 	BoostAudio = MakeAudioComp(TEXT("BoostAudio"));
 	TireAudio = MakeAudioComp(TEXT("TireAudio"));
 	SkidAudio = MakeAudioComp(TEXT("SkidAudio"));
+	// P80：风沙/雨滴击打车身循环层
+	SandBodyAudio = MakeAudioComp(TEXT("SandBodyAudio"));
+	RainBodyAudio = MakeAudioComp(TEXT("RainBodyAudio"));
 }
 
 // 函数：GetSpec —— 按当前 VehicleType 返回 FFuelVehicles 规格表项（质量、引擎、极速、轴距/轮距、悬挂、轮胎、涂装颜色等）──
@@ -243,6 +246,9 @@ void AFuelVehicle::SetupAudio()
 	Bind(BoostAudio, TEXT("SFX_Boost"));
 	Bind(TireAudio, TEXT("SFX_Tire_Sand"));
 	Bind(SkidAudio, TEXT("SFX_Skid"));
+	// P80：风沙/雨滴击打车身专用循环层
+	Bind(SandBodyAudio, TEXT("SFX_BodySand"));
+	Bind(RainBodyAudio, TEXT("SFX_BodyRain"));
 	// 重置 P62 音频瞬态/冷却状态（车辆重新出生或切换车辆时从干净状态开始）
 	PrevGearShiftT = 0.f; PrevGearShiftDir = 0.f; PrevThrottleForAudio = 0.f; bPrevBoostingForAudio = false;
 	AudioEngineCut = 1.f; TireSampleTimer = 0.f; TireSprayCooldown = 0.f; SkidGainSmoothed = 0.f;
@@ -277,6 +283,8 @@ void AFuelVehicle::StopAllAudio()
 	Hush(BoostAudio);
 	Hush(TireAudio);
 	Hush(SkidAudio);
+	Hush(SandBodyAudio);
+	Hush(RainBodyAudio);
 }
 
 // ----------------------------------------------------------------------------
@@ -561,7 +569,7 @@ void AFuelVehicle::ApplyAppearance()
 		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
-			/*MetallicScale*/ 1.25f, /*MetallicAdd*/ 0.25f, /*RoughnessScale*/ 0.50f, /*RoughnessMin*/ 0.06f);
+			/*MetallicScale*/ 1.45f, /*MetallicAdd*/ 0.70f, /*RoughnessScale*/ 0.35f, /*RoughnessMin*/ 0.05f);
 	}
 	for (int32 W = 0; W < 4; ++W)
 	{
@@ -636,6 +644,8 @@ void AFuelVehicle::ApplyAppearance()
 
 	// ── P49：后轮软体挡泥板（不改原车建模，程序化网格挂在 BodyRoot 后轮后方；几何/材质随车型重建）──
 	BuildMudflaps();
+	// P80：外观重建后新车漆/车轮 MID 的参数尚未写入，下一帧污渍节流更新会重新下发完整污渍值
+	AppliedDirtDust = -1.f; AppliedDirtMud = -1.f; AppliedWaterStain = -1.f;
 }
 
 // ----------------------------------------------------------------------------
@@ -654,6 +664,9 @@ void AFuelVehicle::ConfigureVehicle(int32 InVehicleType, int32 InColorIndex, boo
 	// ── 写入车手技能系数（夹 0.75..1.08，AI 难度）──
 	Skill = FMath::Clamp(InSkill, 0.75f, 1.08f);
 	Damage = 0.f;
+	// P80：换车/开赛重置污渍（新外观从洁净车漆开始累积）
+	DirtDust = 0.f; DirtMud = 0.f; WaterStain = 0.f; DirtAccum = 0.f; PrevDirtAirTime = 0.f;
+	AppliedDirtDust = -1.f; AppliedDirtMud = -1.f; AppliedWaterStain = -1.f;
 	EventIdx = FMath::Clamp(InEventIdx, 0, FFuelEvents::Count() - 1);
 	MaxBoost = GetSpec().BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = MaxBoost;

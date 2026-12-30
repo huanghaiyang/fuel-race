@@ -15,7 +15,7 @@ AT = unreal.AssetToolsHelpers.get_asset_tools()
 
 AUDIO_LOOPS = {
     'SFX_Engine', 'SFX_Engine_Idle', 'SFX_Engine_Low', 'SFX_Engine_Mid', 'SFX_Engine_High', 'SFX_Engine_Grit',
-    'SFX_Wind', 'SFX_Boost', 'SFX_Skid',
+    'SFX_Wind', 'SFX_Boost', 'SFX_Skid', 'SFX_BodySand', 'SFX_BodyRain',
     'SFX_Tire_Sand', 'SFX_Tire_Gravel', 'SFX_Tire_Road', 'SFX_Tire_Rock',
     'AMB_Desert_Wind', 'AMB_Sandstorm', 'AMB_Rain', 'AMB_Tornado',
 }
