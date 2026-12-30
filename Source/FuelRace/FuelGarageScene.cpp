@@ -72,7 +72,7 @@ void AFuelGarageScene::BuildGarage()
 	PS.bOverride_AutoExposureMaxBrightness = true; PS.AutoExposureMaxBrightness = 7.1f;
 	PS.bOverride_AutoExposureBias = true; PS.AutoExposureBias = 0.0f;
 	PS.bOverride_AutoExposureApplyPhysicalCameraExposure = true; PS.AutoExposureApplyPhysicalCameraExposure = false;
-	PS.bOverride_BloomIntensity = true; PS.BloomIntensity = 0.26f;
+	PS.bOverride_BloomIntensity = true; PS.BloomIntensity = 0.12f; // P85：0.26 会把金属车漆高光糊成一片光晕，降到 0.12 保留车漆层次
 	PS.bOverride_VignetteIntensity = true; PS.VignetteIntensity = 0.30f;
 	PS.bOverride_MotionBlurAmount = true; PS.MotionBlurAmount = 0.0f;
 	PS.bOverride_ToneCurveAmount = true; PS.ToneCurveAmount = 1.0f;

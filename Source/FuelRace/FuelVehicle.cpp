@@ -431,7 +431,7 @@ void AFuelVehicle::ApplyAppearance()
 	}
 	else if (Slots.Num() == 0)
 	{
-		UMaterialInstanceDynamic* MID = MakeParamMaterial(Paint, 0.62f, 0.3f, 0.f);
+		UMaterialInstanceDynamic* MID = MakeParamMaterial(Paint, 0.48f, 0.35f, 0.f);
 		BodyMesh->SetMaterial(0, MID);
 		PaintMIDs.Add(MID);
 	}
@@ -586,7 +586,7 @@ void AFuelVehicle::ApplyAppearance()
 		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
 			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
-			/*MetallicScale*/ 1.45f, /*MetallicAdd*/ 0.70f, /*RoughnessScale*/ 0.35f, /*RoughnessMin*/ 0.05f);
+			/*MetallicScale*/ 0.65f, /*MetallicAdd*/ 0.15f, /*RoughnessScale*/ 0.52f, /*RoughnessMin*/ 0.20f); // P85：轮毂改缎面铝合金（0.77 金属/0.31 粗糙），轮胎区 RoughKeep 仍保持 0 金属 + 0.86 粗糙
 	}
 	for (int32 W = 0; W < 4; ++W)
 	{
@@ -703,11 +703,49 @@ void AFuelVehicle::SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv)
 	BoostMeter = FMath::Min(BoostMeter, MaxBoost);
 }
 
-// 函数：AFuelVehicle::UpdateBodyHeight —— 更新 BodyRoot 相对 Z 为 -(RestLength + RideHeightCm/100)×100 cm（车身随弹簧自由长与离地高度调校升降）──
-void AFuelVehicle::UpdateBodyHeight()
+// 函数：ComputeStaticSagM（P85）—— 车辆静止在平地时四轮弹簧的平均静态压缩量（米）= mg / (4K)，夹在自由长的 55% 内 ──
+float AFuelVehicle::ComputeStaticSagM() const
 {
 	const FVehicleSpec& Spec = GetSpec();
-	const float Z = -(Spec.RestLength + Tuning.RideHeightCm * 0.01f) * 100.f;
+	const float K = FMath::Max(Spec.SpringK * Tuning.SpringRate, 1.f);
+	const float Sag = (Spec.Mass * Tuning.MassScale * 9.81f) / (4.f * K);
+	const float RestM = Spec.RestLength + Tuning.RideHeightCm * 0.01f;
+	return FMath::Clamp(Sag, 0.f, RestM * 0.55f);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：ComputeBodyRootZCm（P85）—— 车身外壳相对 Actor 的视觉高度（cm）
+//   展厅：-(Rest + RideHeight)，车轮与轮拱按建模原始姿态对齐（轮心在车身原点平面）。
+//   行驶：补偿静态悬挂压缩（否则 Actor 随 CG 下沉 sag 而车身固定会整圈轮胎缩进轮拱/穿出翼子板），
+//         叠加 TerrainProbeStaticLiftCm（静态最低探针保 4cm 离地余量，避免贴地钳制抢走轮胎载荷），
+//         再叠加动态压缩超限抬升：任一接地轮比静态压缩再多缩进 5cm 以上时把整车上身抬起，
+//         保证轮胎相对轮拱的视觉行程永不超过 5cm（硬落地/过坎也不穿出车体）。
+// ----------------------------------------------------------------------------
+float AFuelVehicle::ComputeBodyRootZCm() const
+{
+	const FVehicleSpec& Spec = GetSpec();
+	const float RestM = Spec.RestLength + Tuning.RideHeightCm * 0.01f;
+	if (bShowroom) return -RestM * 100.f;
+	const float SagM = ComputeStaticSagM();
+	float LiftM = SagM + TerrainProbeStaticLiftCm * 0.01f;
+	const float StaticSuspM = RestM - SagM;
+	const float AllowedExtraTuckM = 0.05f;
+	float ExtraTuckM = 0.f;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		if (bWheelContact[I])
+		{
+			ExtraTuckM = FMath::Max(ExtraTuckM, (StaticSuspM - AllowedExtraTuckM) - WheelSusp[I]);
+		}
+	}
+	LiftM += FMath::Max(0.f, ExtraTuckM);
+	return -(RestM - LiftM) * 100.f;
+}
+
+// 函数：UpdateBodyHeight —— 按当前姿态刷新 BodyRoot 相对 Z（展厅/行驶两套视觉基准，见 ComputeBodyRootZCm）──
+void AFuelVehicle::UpdateBodyHeight()
+{
+	const float Z = ComputeBodyRootZCm();
 	// ── 设置 BodyRoot 高度（唯一驱动车身整体升降的入口）──
 	if (BodyRoot) BodyRoot->SetRelativeLocation(FVector(0.f, 0.f, Z));
 }

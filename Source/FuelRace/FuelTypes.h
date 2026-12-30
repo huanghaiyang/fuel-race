@@ -376,14 +376,14 @@ namespace FuelPaint
 	struct FFinishEntry
 	{
 		FString Name;
-		// M_FuelVehiclePBR 金属/粗糙度调制（基线 MetallicScale=1.0 / MetallicAdd=0.15 / RoughnessScale=0.50 / RoughnessMin=0.07）
-		float MetallicScale = 1.f;
-		float MetallicAdd = 0.15f;
-		float RoughnessScale = 0.50f;
-		float RoughnessMin = 0.07f;
+		// M_FuelVehiclePBR 金属/粗糙度调制（P85 基线：MetallicScale=0.50 / MetallicAdd=0.48 / RoughnessScale=0.58 / RoughnessMin=0.28）
+		float MetallicScale = 0.50f;
+		float MetallicAdd = 0.48f;
+		float RoughnessScale = 0.58f;
+		float RoughnessMin = 0.28f;
 		// M_FuelParam 兜底路径：金属度、粗糙度、自发光强度
-		float ParamMetallic = 0.62f;
-		float ParamRoughness = 0.30f;
+		float ParamMetallic = 0.48f;
+		float ParamRoughness = 0.35f;
 		float ParamEmissive = 0.f;
 	};
 
