@@ -165,23 +165,8 @@ AFuelSinaiMap::AFuelSinaiMap()
 	RutDeformMesh->bUseAsyncCooking = false;
 	RutDeformMesh->SetTranslucentSortPriority(-95);
 	RutDeformMesh->SetVisibility(false);
-	// ── P71 高精度地形流式 tile 网格：跟随玩家的 4097² 细网格局部地表（无碰撞、Movable、不同步烘焙；默认隐藏，内圈就绪后显示）──
-	NearTerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NearTerrainMesh"));
-	NearTerrainMesh->SetupAttachment(SceneRoot);
-	NearTerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	NearTerrainMesh->SetMobility(EComponentMobility::Movable);
-	NearTerrainMesh->bUseAsyncCooking = false;
-	// ── P77 VSM 溢出修复：细网格的 MID NearPatchMask=1 使材质 WPO 下沉链对它恒为 0（几何本身不随 WPO 动），
-	//    只在 tile 流式重建 section 时通过 Add/Remove 刷新。标记 Static 让 VSM 按静态缓存页渲染，
-	//    不再以 5 km 整幅包围盒每帧判脏（此前每帧产生超大 page rect → Non-Nanite Marking Job Queue overflow）──
-	NearTerrainMesh->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-	// P77 VSM 溢出修复（根因）：NearTerrainMesh 是单个 5 km 包围盒的非 Nanite 程序化网格（256 tile section）。
-	// 在 VSM 页标记 compute 中，它的巨大 RectPages 会在每个 clipmap 层级都生成 large marking job（每线程组仅 128 槽），
-	// 叠加其它非 Nanite 物体后必然溢出，溢出后每帧退化为逐线程逐页标记（高预设 frame 2 即报
-	// "[VSM] Non-Nanite Marking Job Queue overflow"；A/B 关闭本组件投影后告警完全消失）。
-	// 细网格只负责可见地表，其地形自阴影改由 Nanite 化的环境/散布网格承担，不再作为 VSM 非 Nanite large caster。
-	NearTerrainMesh->SetCastShadow(false);
-	NearTerrainMesh->SetVisibility(false);
+	// ── P82-2 近景地形：不再创建单个 5km 包围盒的 UProceduralMeshComponent；
+	//    tile 组件由 AFuelSinaiMap::RebuildTile 按需从 NearTileComps 池创建（每 tile 独立包围盒，可被视锥/遮挡剔除）──
 #if !UE_BUILD_SHIPPING
 	// Dev-only QA matrix overlay (cell outlines + A1..S20 labels); never cooked into Shipping builds.
 	// ── 仅非 Shipping：开发 QA 网格（格线 + A1..S20 标签），默认隐藏，首次显示时懒构建 ──

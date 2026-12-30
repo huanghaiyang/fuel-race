@@ -653,6 +653,7 @@ void AFuelSinaiMap::InitNearTerrainPatch()
 		NearPatchMPCInst = GetWorld()->GetParameterCollectionInstance(NearPatchMPC);
 	}
 	bSinkEnabled = false;
+	bNearTerrainVisible = false;
 	CenterNodeI = CenterNodeJ = -1;
 	TileCenter = FVector2D(1e9f, 1e9f);
 	// 未激活：半宽清 0，SinaiPatchContains 恒 false，全图保持原粗网格高度行为
@@ -688,11 +689,32 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 		bP71Warmed = true;
 	}
 
-	// section 槽分配：优先回收栈，否则取下一个新下标
-	if (Tile.SectionIndex < 0)
+	// 组件槽分配（P82-2）：优先回收池，否则新建一个独立 UProceduralMeshComponent（每 tile 独立包围盒）
+	if (Tile.CompIndex < 0)
 	{
-		if (FreeTileSections.Num()) Tile.SectionIndex = FreeTileSections.Pop();
-		else Tile.SectionIndex = NextTileSection++;
+		int32 Slot = INDEX_NONE;
+		if (FreeTileComps.Num())
+		{
+			Slot = FreeTileComps.Pop();
+		}
+		else
+		{
+			UProceduralMeshComponent* NewComp = NewObject<UProceduralMeshComponent>(this, NAME_None);
+			if (!NewComp) return;
+			AddInstanceComponent(NewComp);
+			NewComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			NewComp->SetMobility(EComponentMobility::Movable);
+			NewComp->bUseAsyncCooking = false;
+			// P77 VSM 溢出修复沿用：细网格不投影（地形自阴影由 Nanite 环境/散布承担），
+			// ShadowCacheInvalidationBehavior=Static；P82-2 改为每 tile 312.5m 包围盒，不再有 5km 整幅巨大 RectPages。
+			NewComp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+			NewComp->SetCastShadow(false);
+			NewComp->RegisterComponent();
+			NewComp->AttachToComponent(SceneRoot, FAttachmentTransformRules::KeepRelativeTransform);
+			NewComp->SetVisibility(false);
+			Slot = NearTileComps.Add(NewComp);
+		}
+		Tile.CompIndex = Slot;
 	}
 
 	constexpr int32 NV = P71_TileCells + 1; // 33×33 顶点
@@ -776,9 +798,11 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 		}
 	}
 
-	NearTerrainMesh->CreateMeshSection_LinearColor(Tile.SectionIndex, Verts, Tris, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false, false);
-	// 每个 section 取自身材质槽（UE PMC：section i 材质 = GetMaterial(i)），把共用 MID 挂到本 section 槽
-	if (TileTerrainMID) NearTerrainMesh->SetMaterial(Tile.SectionIndex, TileTerrainMID);
+	UProceduralMeshComponent* TileComp = NearTileComps.IsValidIndex(Tile.CompIndex) ? NearTileComps[Tile.CompIndex].Get() : nullptr;
+	if (!TileComp) return;
+	TileComp->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UV0, UV1, UV2, UV3, Colors, Tangents, false, false);
+	if (TileTerrainMID) TileComp->SetMaterial(0, TileTerrainMID);
+	TileComp->SetVisibility(bNearTerrainVisible);
 	Tile.bActive = true;
 }
 
@@ -788,11 +812,15 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::ClearTile(FTerrainTileState& Tile)
 {
-	if (Tile.SectionIndex >= 0)
+	if (Tile.CompIndex >= 0)
 	{
-		if (NearTerrainMesh) NearTerrainMesh->ClearMeshSection(Tile.SectionIndex);
-		FreeTileSections.Add(Tile.SectionIndex);
-		Tile.SectionIndex = -1;
+		if (NearTileComps.IsValidIndex(Tile.CompIndex) && NearTileComps[Tile.CompIndex])
+		{
+			NearTileComps[Tile.CompIndex]->ClearMeshSection(0);
+			NearTileComps[Tile.CompIndex]->SetVisibility(false);
+		}
+		FreeTileComps.Add(Tile.CompIndex);
+		Tile.CompIndex = -1;
 	}
 	Tile.bActive = false;
 }
@@ -806,8 +834,18 @@ void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
 {
 	(void)Dt;
 	UWorld* Wld = GetWorld();
-	if (!Wld || !NearTerrainMesh) return;
+	if (!Wld) return;
 	if (!NearPatchMPCInst) InitNearTerrainPatch();
+	// P82-2：统一切换所有 tile 组件可见性（只在实际变化时遍历组件）
+	auto SetNearVisible = [this](bool bNewVisible)
+	{
+		if (bNearTerrainVisible == bNewVisible) return;
+		bNearTerrainVisible = bNewVisible;
+		for (UProceduralMeshComponent* C : NearTileComps)
+		{
+			if (C) C->SetVisibility(bNewVisible);
+		}
+	};
 
 	FVector Target = FVector::ZeroVector;
 	if (APawn* P = UGameplayStatics::GetPlayerPawn(Wld, 0)) Target = P->GetActorLocation();
@@ -816,7 +854,7 @@ void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
 	// 不在西奈地图范围（菜单/主世界回退）：隐藏细面、关闭下沉与物理矩形；已建 tile 保留避免反复重建
 	if (!FFuelTerrain::IsSinaiX(Target.X))
 	{
-		NearTerrainMesh->SetVisibility(false);
+		SetNearVisible(false);
 		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
 		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
 		bSinkEnabled = false;
@@ -950,13 +988,13 @@ void AFuelSinaiMap::UpdateNearTerrainPatch(float Dt)
 			NearPatchMPCInst->SetScalarParameterValue(TEXT("SinkDepth"), P71_SinkDepthCm);
 			NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 1.f);
 		}
-		NearTerrainMesh->SetVisibility(true);
+		SetNearVisible(true);
 	}
 	else
 	{
 		FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);
 		if (NearPatchMPCInst) NearPatchMPCInst->SetScalarParameterValue(TEXT("Enabled"), 0.f);
-		NearTerrainMesh->SetVisibility(false);
+		SetNearVisible(false);
 	}
 
 	// 低频流式状态日志（2s 一条），供 QA 核对
@@ -984,24 +1022,29 @@ void AFuelSinaiMap::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	Super::EndPlay(EndPlayReason);
 
-	// 清空待建队列与已建 tile（section 一并清空，避免跨场景残留）
+	// 清空待建队列与已建 tile（P82-2：销毁全部 tile 组件，释放独立包围盒渲染代理）
 	TileQueue.Reset();
 	for (auto& It : Tiles)
 	{
-		if (It.Value.SectionIndex >= 0 && NearTerrainMesh)
+		if (It.Value.CompIndex >= 0 && NearTileComps.IsValidIndex(It.Value.CompIndex) && NearTileComps[It.Value.CompIndex])
 		{
-			NearTerrainMesh->ClearMeshSection(It.Value.SectionIndex);
+			NearTileComps[It.Value.CompIndex]->ClearAllMeshSections();
 		}
+		It.Value.CompIndex = -1;
 	}
 	Tiles.Reset();
-	FreeTileSections.Reset();
-	NextTileSection = 0;
-
-	if (NearTerrainMesh)
+	FreeTileComps.Reset();
+	for (UProceduralMeshComponent* C : NearTileComps)
 	{
-		NearTerrainMesh->ClearAllMeshSections();
-		NearTerrainMesh->SetVisibility(false);
+		if (C)
+		{
+			C->ClearAllMeshSections();
+			C->SetVisibility(false);
+			C->DestroyComponent();
+		}
 	}
+	NearTileComps.Reset();
+	bNearTerrainVisible = false;
 
 	// 复位物理高度矩形（未激活，全图恢复粗网格高度行为）
 	FuelTypesLocal::SinaiPatchSetRect(0.f, 0.f, 0.f, false);

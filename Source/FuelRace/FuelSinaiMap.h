@@ -150,23 +150,25 @@ protected:
 	// ── P71 高精度地形流式 tile 网格：跟随玩家/相机的 4097² 细网格局部地表（9.765625m 格距），
 	//    ±2.5km 覆盖区按 32 细格（33×33 顶点，312.5m 见方）分 tile 流式增删；外圈 8 格（≈78.1m）平滑羽化回
 	//    19.5m 粗基底；材质 M_SinaiTerrain；下沉矩形由 MPC_FuelWind 的补丁标量驱动 ──
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> NearTerrainMesh;
+	// P82-2：每个 tile 独立 UProceduralMeshComponent（从 NearTileComps 池复用），包围盒仅 312.5m 见方，
+	//   引擎可按组件做视锥/遮挡剔除；旧单组件 5km 包围盒导致相机前方/后方 277 个 section 全部提交。
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> NearTileComps;
 	// P71 下沉参数集合（复用 MPC_FuelWind：地形 2/2 MPC 占用，无法再挂第三个集合）及其实例
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollection> NearPatchMPC;
 	UPROPERTY() TObjectPtr<class UMaterialParameterCollectionInstance> NearPatchMPCInst;
-	// P71 tile 状态：key = (TX<<16)|TY，SectionIndex 为 NearTerrainMesh 的 section 下标
+	// P71 tile 状态：key = (TX<<16)|TY，CompIndex 为 NearTileComps 中的组件槽位
 	struct FTerrainTileState
 	{
-		int32 SectionIndex = -1;
+		int32 CompIndex = -1;
 		int32 TX = 0;
 		int32 TY = 0;
 		bool bActive = false;
 	};
 	// 注：纯 C++ 状态表（无 UPROPERTY 反射，避免内嵌非 USTRUCT 进入 GC 跟踪；UObject 引用由独立 UPROPERTY 成员持有）
 	TMap<uint32, FTerrainTileState> Tiles;
-	// 回收的 section 下标复用栈；下一个新 section 下标
-	TArray<int32> FreeTileSections;
-	int32 NextTileSection = 0;
+	// 回收的组件槽位复用栈；bNearTerrainVisible 保存当前 P71 细面整体可见状态
+	TArray<int32> FreeTileComps;
+	bool bNearTerrainVisible = false;
 	// 当前流式窗口中心（细网格节点对齐，世界 cm）与细网格节点下标；<0 表示尚未激活
 	FVector2D TileCenter = FVector2D(1e9f, 1e9f);
 	int32 CenterNodeI = -1;

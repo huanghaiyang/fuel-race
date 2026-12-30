@@ -1891,3 +1891,18 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   * 高画质 race QA（`Screenshots/QA_p82racefinal/Auto_Race_01..04.png`）：4 张截图正常，发车区/沙丘/树影/地形无异色或斑块，无 Error / 材质警告。
   * 高画质 perf QA（`-Mode perf -AutoPreset=high -AutoRaceTime=8 -Tag p82perffinal`）：`PERF avg=35.60 ms (28.1 fps) gpu=28.22 ms cpu=7.37 ms frames=233 window=8.0s out=1920x1080 sp=100.0`；P82-1 前后同机多个高画质 perf 样本（旧材质 GPU 30.06–42.57ms；新材质 GPU 25.26–32.20ms，已剔除异常冷启动/Profiler 样本），方向为 GPU 帧耗时约 10–15% 改善，但该机 30fps 附近受采样/热状态影响波动较大，单次数值仅作趋势参考。
   * 视觉等价性：确定性 photo 模式旧/新材质各 12 镜（`QA_p82photoOld/`、`QA_p82photoNew/`）目视一致；像素差 mean 0.4–2.9 / p99 6–32（受风相位/TSR/动态粒子时间影响，非逐像素 bit-exact）。
+
+**P82-2 近景地形 tile 独立组件视锥/遮挡剔除（P82 第二提交）**
+- 根因：P71 的 5km×5km 近景细网格（256~277 个 312.5m tile section）全部挂在一个 `UProceduralMeshComponent NearTerrainMesh` 上，组件级包围盒覆盖整个 5km 区域；UE 只做组件级视锥/遮挡剔除，导致相机后方/侧方 tile 也全部提交（MeshDrawCommandStats 实测 `MID_M_SinaiTerrain_0` 277 rows / 567,296 prims 进入 BasePass，Velocity 同样 277 行）。
+- 实现（`FuelSinaiMap.h`、`FuelSinaiMap.cpp`、`FuelSinaiTerrain.cpp`）：
+  * 移除单组件 `NearTerrainMesh`，改为 `TArray<TObjectPtr<UProceduralMeshComponent>> NearTileComps` 组件池；每个 tile 独占一个组件（section 0，312.5m 见方独立包围盒），`FTerrainTileState::CompIndex` 记录槽位，`FreeTileComps` 回收复用。
+  * `RebuildTile` 按需创建动态组件（`NewObject` + `AddInstanceComponent` + `RegisterComponent` + `AttachToComponent(SceneRoot)`），沿用 P77 设置：不投影、`ShadowCacheInvalidationBehavior=Static`、无碰撞、Movable；写入 section 后按当前 `bNearTerrainVisible` 设置可见性。
+  * `ClearTile` 清空 section 0 并隐藏组件归还槽位；`UpdateNearTerrainPatch` 通过 `SetNearVisible` lambda 只在状态变化时切换全部 tile 组件；`EndPlay` 清理并 `DestroyComponent`。
+- 验证：
+  * 构建 `build.ps1` → `Result: Succeeded / EXIT=0`。
+  * 临时 MeshDrawCommand 统计（CSV `Saved/Profiling/MeshDrawCommandStats-p82b-2026.12.30-14.04.28.csv`，探针已还原不提交）：
+    - 近景地形 MID：277 rows / 567,296 prims → **33 rows / 67,584 prims（-88.1%）**；
+    - BasePass 总行数 323 → 80，总三角形 2,462,940 → 1,965,148（-20.2%）。
+  * 高画质 race QA（`Screenshots/QA_p82chunk/Auto_Race_01..04.png`）：4 张正常、地表/远景连续，无组件/材质警告。
+  * 高画质 perf QA 两次干净样本（`-AutoPreset=high -AutoRaceTime=8`）：`p82chunk` avg=30.57ms (32.7fps) gpu=20.71ms cpu=9.86ms frames=273；`p82chunkfinal` avg=28.85ms (34.7fps) gpu=19.64ms cpu=9.22ms frames=287；对比 P82-1 基线 `p82perffinal` avg=35.60ms (28.1fps) gpu=28.22ms cpu=7.37ms frames=233，GPU 帧耗时下降约 30%，fps 提升约 23%（测量包含同机 30fps 附近波动，取两次同向样本）。
+  * 说明：首次全量重建因各 tile 创建组件略增（约 +3~50ms，发生在进图/传送一次性阶段），驾驶中按预算单 tile 重建仍为 0.5ms 级。
