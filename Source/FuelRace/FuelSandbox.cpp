@@ -147,8 +147,9 @@ void AFuelSandboxActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 // ----------------------------------------------------------------------------
 float AFuelSandboxActor::SurfaceBaseZ(float WX, float WY, float* OutRoad) const
 {
-	// ── 基础地表高度取西奈地形网格高度；查最近赛道段与路半宽（P66-4：一次 AABB 剪枝遍历同时给出最近赛段/距离与路面遮罩，替代原两次全量遍历）──
-	const float Ground = FFuelTerrain::SinaiMeshHeightCm(WX, WY);
+	// ── 基础地表高度取西奈近景细网格高度（P79：沙床在沙暴启动时初始化，可能早于 P71 patch 激活，必须直接用细网格
+	//    高度，避免缓存的粗网格基高在 patch 激活后被细面切成大面积沙床/贴图碎块）；查最近赛道段与路半宽（P66-4：一次 AABB 剪枝遍历同时给出最近赛段/距离与路面遮罩，替代原两次全量遍历）──
+	const float Ground = FFuelTerrain::SinaiFineHeightCm(WX, WY);
 	int32 Stage = 1;
 	float Dist = 1e9f;
 	float Mask = 0.f;

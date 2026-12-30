@@ -285,6 +285,9 @@ namespace FFuelTerrain
 	// ground overlays and props use this so they sit flush on the visible triangles instead of the analytic surface.
 	// 西奈“渲染网格”高度：在 4097×4097 高度场网格上做双线性/三角插值，得到屏幕上实际可见地形的表面高度；道路带、地面贴片与摆件都用它对齐，避免与解析高度错位造成穿模或悬浮
 	float SinaiMeshHeightCm(float X, float Y);
+	// P79：始终返回 P71 近景细网格高度（SinaiGridCmImpl，4097² 细格三角插值）；BuildOverlays / 沙暴沙床等需与
+	// 可见近景细面严格对齐的静态/半静态网格使用，避免构建早于 P71 patch 激活时拿到粗网格高度而被细面埋成碎块。
+	float SinaiFineHeightCm(float X, float Y);
 	// 西奈地表颜色（顶点色/材质混合用）
 	FLinearColor SinaiColorAt(float X, float Y);
 	// Seven surface blend weights packed for M_SinaiTerrain: Dune, Coast, Canyon, Wadi, Salt, Gravel, Rubble.

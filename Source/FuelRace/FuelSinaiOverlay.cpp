@@ -271,13 +271,14 @@ void AFuelSinaiMap::BuildOverlays()
 	// P1: 4 m x 4 m quads (was 16 m x 12 m) riding the rendered terrain + 3.2 cm with the ridge guard. No edge drops any
 	// more (the old outer ring sank 55 cm and left the terrain poking through the pad in several places).
 	{
-		// ── SS1 起点发车区（赛段 0 里程 46m 处）：64m×24m 铺装垫，每格 4m×4m（32×12），随地形 +3.2cm（位于 +4.0..6.6cm 道路带之下）；P3 改为沙漠压实砂砾 T_Sinai_GravelField + Tint(1.30,1.28,1.24) ──
+		// ── SS1 起点发车区（赛段 0 里程 46m 处）：64m×24m 砂砾垫，每格 2m×2m（32×12），随地形 +3.2cm；P79 改为
+		//    半透明羽化母材质 M_SinaiGroundBlend + 外圈 5 格(10m)噪声扭曲 alpha 淡出 + 降低 Tint，彻底消除硬边亮色矩形贴图斑块。
 		const FVector C = RS.PosAt(0, 46.f);
 		FVector D = FVector::ForwardVector;
 		RS.PosAt(0, 46.f, &D);
 		D = FVector(D.X, D.Y, 0.f).GetSafeNormal();
 		const FVector R(-D.Y, D.X, 0.f);
-		const float HL = 64.f, HW = 24.f, TileM = 5.5f; // 4K brick pavers tiled every 5.5 m (~745 px/m) so the apron reads as real paving
+		const float HL = 64.f, HW = 24.f, TileM = 5.5f;
 		const int32 NX = 32, NY = 12;
 		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris; TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 		Tangents.Init(FProcMeshTangent(D.X, D.Y, 0.f), (NX + 1) * (NY + 1));
@@ -292,7 +293,12 @@ void AFuelSinaiMap::BuildOverlays()
 				Verts.Add(FVector(Q.X, Q.Y, Z));
 				Normals.Add(FFuelTerrain::NormalAt(Q.X, Q.Y));
 				UVs.Add(FVector2D((FX * HL + HL) / TileM, (FY * HW + HW) / TileM));
-				Colors.Add(FLinearColor::White);
+				// P79：外圈 5 格（10m）alpha 渐隐 + 双频噪声扭曲边界，避免 64×24m 矩形硬边在车灯/沙暴光照下成为亮色贴图斑块
+				const int32 EdgeIdx = FMath::Min(FMath::Min(IX, NX - IX), FMath::Min(IY, NY - IY));
+				const float N0 = 0.5f + 0.30f * FMath::Sin(Q.X * 0.0027f + Q.Y * 0.0019f) + 0.20f * FMath::Sin(Q.X * 0.0061f - Q.Y * 0.0047f + 1.1f);
+				float Fade = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(EdgeIdx / 5.f + 0.35f * (N0 - 0.5f), 0.f, 1.f));
+				if (IX == 0 || IX == NX || IY == 0 || IY == NY) Fade = 0.f;
+				Colors.Add(FLinearColor(1.f, 1.f, 1.f, Fade));
 			}
 		}
 		const int32 VX = NX + 1;
@@ -307,11 +313,15 @@ void AFuelSinaiMap::BuildOverlays()
 			}
 		}
 		OverlayMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
-		// P3: desert prologue is a packed sand/gravel pad now, not city paving (no asphalt / brick pavers in the desert).
-		if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundMaster, TEXT("T_Sinai_GravelField"), TEXT("ovr|startpad"), 1.f, nullptr))
+		// P79：使用羽化半透明母材质 + 与周边地形接近的低 Tint，边缘自然溶解进地形
 		{
-			MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.30f, 1.28f, 1.24f, 1.f));
-			OverlayMesh->SetMaterial(Section, MID);
+			const FLinearColor PadTint(0.72f, 0.68f, 0.62f, 1.f);
+			if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundBlendMaster, TEXT("T_Sinai_GravelField"), TEXT("bld|startpad"), 1.f, &PadTint))
+			{
+				MID->SetVectorParameterValue(TEXT("Tint"), PadTint);
+				MID->SetVectorParameterValue(TEXT("FarColor"), FLinearColor(0.575f * 0.72f, 0.520f * 0.68f, 0.425f * 0.62f, 1.f));
+				OverlayMesh->SetMaterial(Section, MID);
+			}
 		}
 		++Section;
 	}
@@ -390,7 +400,21 @@ void AFuelSinaiMap::BuildOverlays()
 		{
 			OverlayMesh->CreateMeshSection_LinearColor(Section, LV, LT, LN, LUV, LCol, LTang, false, false);
 			if (UMaterialInterface* LineMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_DevGrid.M_DevGrid"), nullptr, LOAD_NoWarn | LOAD_Quiet))
-				OverlayMesh->SetMaterial(Section, LineMat);
+			{
+				// P79：M_DevGrid 默认 EmissiveMul=3.5 / OpacityMul=0.85（给 QA 网格线用），P72 引导线的亮色顶点值直接乘 3.5 后
+				// 过曝成纯白不透明带，发车区直道/沙暴暗光下像地面白斑。运行时 MID 归一化为设计亮度，不改母材质资产。
+				if (UMaterialInstanceDynamic* LineMID = UMaterialInstanceDynamic::Create(LineMat, this))
+				{
+					LineMID->SetScalarParameterValue(TEXT("EmissiveMul"), 1.f);
+					LineMID->SetScalarParameterValue(TEXT("OpacityMul"), 1.f);
+					MapMIDs.Add(LineMID);
+					OverlayMesh->SetMaterial(Section, LineMID);
+				}
+				else
+				{
+					OverlayMesh->SetMaterial(Section, LineMat);
+				}
+			}
 			GLineSection = Section;
 			GLineLastVisible = (FFuelGraphics::GetRacingLineEnabled() != 0);
 			OverlayMesh->SetMeshSectionVisible(GLineSection, GLineLastVisible);

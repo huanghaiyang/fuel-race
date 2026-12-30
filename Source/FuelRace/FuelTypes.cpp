@@ -38,6 +38,18 @@ float FFuelTerrain::SinaiMeshHeightCm(float X, float Y)
 }
 
 // ----------------------------------------------------------------------------
+// 函数：FFuelTerrain::SinaiFineHeightCm
+// 作用：P79：不受 P71 流式 patch 激活状态影响，始终返回 4097² 细网格三角插值高度。
+// 说明：P71 近景可见地形是 9.77m 细网格；静态地表贴片（发车区垫、引导线、路肩）与沙暴沙床在
+//       patch 尚未激活时构建，若走 SinaiMeshHeightCm 会取到 19.5m 粗网格高度，patch 激活后与可见
+//       细面错位形成大面积贴图碎块。此接口供这些网格始终按细面高度对齐。
+// ----------------------------------------------------------------------------
+float FFuelTerrain::SinaiFineHeightCm(float X, float Y)
+{
+	return FuelTypesLocal::SinaiGridCmImpl(X, Y);
+}
+
+// ----------------------------------------------------------------------------
 // 函数：FFuelTerrain::RawHeightCm
 // 作用：主世界 Prime Ridge 的“原始解析高度”（厘米，未雕刻赛道）。
 // 组成（单位：米，U=X/100、V=Y/100）：

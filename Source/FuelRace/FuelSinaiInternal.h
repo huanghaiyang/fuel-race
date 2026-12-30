@@ -87,7 +87,9 @@ inline float SinaiCoarseMeshZCm(float X, float Y)
 //       导致薄片被戳穿；同时不会把顶点压到地形以下（压下去会渲染成黑色条带）。
 inline float SinaiSheetZCm(float X, float Y, const FVector& D, const FVector& R, float AH, float AW)
 {
-	float Z = FFuelTerrain::SinaiMeshHeightCm(X, Y);
+	// P79：可见近景地形始终是 P71 细网格；BuildOverlays 早于 patch 激活，不能走会回退粗网格的 SinaiMeshHeightCm，
+	// 否则发车区铺装垫/引导线等会被细面戳穿/埋没成大面积贴图碎块。
+	float Z = FFuelTerrain::SinaiFineHeightCm(X, Y);
 	// P3: adaptive stencil (<= 1.25 m spacing) covering the whole +-AH / +-AW footprint. The old fixed 3x3 only sampled
 	// +-125 cm along and +-AW across, so on hillsides the 19.5 m terrain triangles kinked between samples and poked
 	// through the sheets; now every footprint up to +-5 m is max-queried on a dense grid.
@@ -100,7 +102,7 @@ inline float SinaiSheetZCm(float X, float Y, const FVector& D, const FVector& R,
 			if (ID == 0 && IR == 0) continue;
 			const float PX = X + D.X * (AH * ID / ND) + R.X * (AW * IR / NR);
 			const float PY = Y + D.Y * (AH * ID / ND) + R.Y * (AW * IR / NR);
-			Z = FMath::Max(Z, FFuelTerrain::SinaiMeshHeightCm(PX, PY));
+			Z = FMath::Max(Z, FFuelTerrain::SinaiFineHeightCm(PX, PY));
 		}
 	}
 	return Z;
