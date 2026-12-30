@@ -48,6 +48,7 @@
 
 class AFuelVehicle;
 class AFuelWorld;
+class AFuelGarageScene;
 class AFuelSandboxActor;
 class UFuelSaveGame;
 class USoundBase;
@@ -240,6 +241,9 @@ public:
 	// Core actors
 	// ── 核心演员引用：世界、玩家车、AI 车辆数组、存档对象、UI 音效缓存（按名缓存 USoundBase）──
 	UPROPERTY() TObjectPtr<AFuelWorld> World;
+	// ── P84-12：独立室内车房（Garage 页专用，不加载地图/世界）；bGarageSceneActive 表示当前画面由车房展示 ──
+	UPROPERTY() TObjectPtr<AFuelGarageScene> GarageScene;
+	bool bGarageSceneActive = false;
 	UPROPERTY() TObjectPtr<AFuelVehicle> Player;
 	UPROPERTY() TArray<TObjectPtr<AFuelVehicle>> AIVehicles;
 	// ── P72：AI 车手分配计划（车型/车漆/质感/名字/技能），SpawnAIVehicles 构建、StartEvent 复用；退出场景时随车辆一并清空 ──
@@ -292,6 +296,8 @@ public:
 	FString GetRootLabel(int32 Index) const;
 	FString GetPauseLabel(int32 Index) const;
 	float GetCurrentLapTime() const { return RaceTime; }
+	// ── P84-12：室内车房当前是否为画面来源（HUD 据此跳过 2D 标题背景图，让 3D 车房可见）──
+	bool IsGarageSceneActive() const { return bGarageSceneActive && GarageScene != nullptr; }
 	FVector GetShowcasePos() const;
 	FVector GetShowcaseForward() const;
 
@@ -331,6 +337,10 @@ public:
 	void FinishLoading();
 	/** Spawns the player + AI vehicles and puts the showroom camera on the hub showcase. */
 	void SpawnShowcaseActors();
+	/** P84-12: Garage load target — builds the indoor workshop and spawns only the player car (no AFuelWorld, no AI cars). */
+	void SpawnGarageActors();
+	/** P84-12: toggles workshop visibility / world hiding+ticking for garage vs world presentation. */
+	void UpdateGarageSceneActivity(bool bInGarage);
 
 	// ---- P7 strict entry gate (no timeout bypass) --------------------------------------------------------------
 	// Entering play / starting the start countdown requires: the world is built, the async prefetch finished, there are
@@ -445,6 +455,7 @@ void AutoDemoTree(float Dt);
 	void AutoDemoBump(float Dt);  // P58: 地形突起弹飞巡检（AutoMode 32 bump）
 	void AutoDemoPauseFps(float Dt); // P67: 暂停菜单→恢复掉帧复现探针（AutoMode 33 pausefps）
 	void AutoDemoExitTour(float Dt); // P71-2: 退出赛事销毁场景 + 重建 QA 巡游（AutoMode 34 exit）
+	void AutoDemoGarage(float Dt); // P84-12: 独立室内车房加载路径 QA（AutoMode 35 garage：无世界 → BeginLoading(Garage) → 车房截图）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

@@ -28,6 +28,7 @@
 
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
+#include "FuelGarageScene.h"
 #include "FuelSandbox.h"
 #include "FuelVehicle.h"
 #include "FuelPlayerController.h"
@@ -142,6 +143,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("bump")) AutoMode = 32; // P58: terrain-pimple launch probe (teleport along route, floor the throttle, report air/maxVz/upG/probe telemetry)
 		else if (ModeStr == TEXT("pausefps")) AutoMode = 33; // P67: pause-menu -> resume FPS regression probe (baseline / paused / resumed frame-time buckets)
 		else if (ModeStr == TEXT("exit") || ModeStr == TEXT("exittour")) AutoMode = 34; // P71-2: exit-event scene destroy + rebuild QA tour
+		else if (ModeStr == TEXT("garage")) AutoMode = 35; // P84-12: dedicated indoor garage load path QA (no world, light workshop only)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).
@@ -269,7 +271,7 @@ void AFuelGameMode::BeginPlay()
 	Page = EFuelPage::Root;
 	RootIndex = 0;
 	// ── P5：交互启动（含 boot 模式 16）不构建世界，标题/菜单为纯 2D；其余自动巡游保留旧式立即构建以维持固定时间线 ──
-	if (bAutoDemo && AutoMode != 16 && AutoMode != 34)
+	if (bAutoDemo && AutoMode != 16 && AutoMode != 34 && AutoMode != 35)
 	{
 		BuildWorldImmediate();
 	}
@@ -298,27 +300,31 @@ void AFuelGameMode::BuildWorldImmediate()
 // ----------------------------------------------------------------------------
 void AFuelGameMode::SpawnShowcaseActors()
 {
-	if (!World || Player) return;
+	if (!World) return;
 	FActorSpawnParameters Sp;
 	Sp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	// Player vehicle in the hub showroom
+	// Player vehicle in the hub showroom. P84-12: if the player car already exists (coming from the indoor garage
+	// with no world before this load), keep it and only make sure the AI grid cars and world showcase are set up.
 	const FVector ShowPos = GetShowcasePos();
 	const FVector Forward = GetShowcaseForward();
-	Player = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(ShowPos.X, ShowPos.Y, 20000.f), FRotator::ZeroRotator, Sp);
-	if (Player)
+	if (!Player)
 	{
-		Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
-		Player->PlaceAtWorld(ShowPos, Forward, true);
-		Player->SetShowroomMode(true, false);
-		Player->SetControlsEnabled(false);
-		if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+		Player = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(ShowPos.X, ShowPos.Y, 20000.f), FRotator::ZeroRotator, Sp);
+		if (Player)
 		{
-			if (PC->GetPawn() != Player) PC->Possess(Player);
-			PC->SetViewTarget(Player);
+			Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
+			Player->PlaceAtWorld(ShowPos, Forward, true);
+			Player->SetShowroomMode(true, false);
+			Player->SetControlsEnabled(false);
+			if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+			{
+				if (PC->GetPawn() != Player) PC->Possess(Player);
+				PC->SetViewTarget(Player);
+			}
 		}
 	}
-	SpawnAIVehicles();
+	if (AIVehicles.Num() == 0) SpawnAIVehicles();
 
 	World->ShowRoute(-1);
 	World->SetWeather(EFuelWeather::Clear, true);
@@ -328,6 +334,54 @@ void AFuelGameMode::SpawnShowcaseActors()
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] GameMode ready. Events=%d Vehicles=%d"), FFuelEvents::Count(), FFuelVehicles::Count());
 }
 
+
+// ----------------------------------------------------------------------------
+// 函数：SpawnGarageActors（P84-12）—— Garage 加载目标的演员生成：只生成玩家车（无 AI 车、无 AFuelWorld），
+//   车房已由 TickLoading 的 WorldBuild 阶段构建；把车放到室内车房地面 (0,0,FloorZ) 并进入车库旋转展示。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::SpawnGarageActors()
+{
+	if (!GarageScene)
+	{
+		FActorSpawnParameters GSp;
+		GSp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		GarageScene = GetWorld()->SpawnActor<AFuelGarageScene>(AFuelGarageScene::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, GSp);
+	}
+	if (GarageScene && !GarageScene->IsBuilt()) GarageScene->BuildGarage();
+	UpdateGarageSceneActivity(true);
+
+	if (!Player)
+	{
+		FActorSpawnParameters Sp;
+		Sp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Player = GetWorld()->SpawnActor<AFuelVehicle>(AFuelVehicle::StaticClass(), FVector(0.f, 0.f, 150.f), FRotator::ZeroRotator, Sp);
+	}
+	if (!Player) return;
+	ConfigureShowroom(true);
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE actors spawned: player only, world=%d (indoor workshop active=%d)"),
+		World ? 1 : 0, bGarageSceneActive ? 1 : 0);
+}
+
+// ----------------------------------------------------------------------------
+// 函数：UpdateGarageSceneActivity（P84-12）—— 车房/世界展示切换：车房激活时显示车房并隐藏/停 Tick 地图世界；
+//   世界存在且未在车库页时显示世界并隐藏车房；没有世界时（纯室内车库流程）车房保持可见作为菜单/车库背景。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::UpdateGarageSceneActivity(bool bInGarage)
+{
+	if (!GarageScene)
+	{
+		bGarageSceneActive = false;
+		return;
+	}
+	const bool bShowGarage = (bInGarage || World == nullptr) && GarageScene->IsBuilt();
+	bGarageSceneActive = bShowGarage;
+	GarageScene->SetGarageVisible(bShowGarage);
+	if (World)
+	{
+		World->SetActorHiddenInGame(bShowGarage);
+		World->SetActorTickEnabled(!bShowGarage);
+	}
+}
 
 // =====================================================================================================================
 // P5 loading pipeline
@@ -383,7 +437,8 @@ void AFuelGameMode::ResetEntryGate()
 int32 AFuelGameMode::QueryEntryGate(FFuelEntryGateStatus& Out) const
 {
 	FFuelEntryGateStatus S;
-	S.bWorldReady = World != nullptr && Player != nullptr && World->IsWorldBuilt();
+	S.bWorldReady = (World != nullptr && Player != nullptr && World->IsWorldBuilt())
+		|| (GarageScene != nullptr && bGarageSceneActive && Player != nullptr && GarageScene->IsBuilt());
 	S.bPrefetchDone = !LoadHandle.IsValid() || LoadHandle->HasLoadCompleted();
 	S.AssetJobs = FMath::Max(0, FAssetCompilingManager::Get().GetNumRemainingAssets());
 	#if WITH_EDITOR
@@ -519,6 +574,18 @@ void AFuelGameMode::TickLoading(float Dt)
 	case EFuelLoadPhase::WaitIndex:
 	{
 		Target = 0.03f;
+		// ── P84-12：Garage 目标走独立室内车房：不扫描/预取全地图资源包，直接进入车房构建 ──
+		if (LoadTarget == EFuelLoadTarget::Garage)
+		{
+			LoadAssetTotal = 0;
+			LoadAssetLoaded = 0;
+			LoadWorldStep = 0;
+			LoadPhase = EFuelLoadPhase::WorldBuild;
+			LoadPhaseStart = Now;
+			LoadStageText = TEXT("BUILDING WORKSHOP");
+			UE_LOG(LogTemp, Log, TEXT("[FuelRace] LOAD garage target: indoor workshop only (skip map asset prefetch / world build)"));
+			break;
+		}
 		// Asset registry discovery (first launch may still be scanning Content/); bounded wait.
 		IAssetRegistry* Reg = IAssetRegistry::Get();
 		const bool bIndexing = Reg && Reg->IsLoadingAssets();
@@ -581,6 +648,22 @@ void AFuelGameMode::TickLoading(float Dt)
 	// ── WorldBuild 阶段：首次进入时延迟生成 AFuelWorld 并置 bManualBuild 以免 BeginPlay 跑整体构建；每帧在 0.20s 时间片内连续执行构建步，重步独占一帧；进度 45%..90% ──
 	case EFuelLoadPhase::WorldBuild:
 	{
+		// ── P84-12：Garage 目标：只生成/构建室内车房（不生成 AFuelWorld），隐藏并停 Tick 旧世界（若存在）──
+		if (LoadTarget == EFuelLoadTarget::Garage)
+		{
+			if (!GarageScene)
+			{
+				FActorSpawnParameters GSp;
+				GSp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				GarageScene = GetWorld()->SpawnActor<AFuelGarageScene>(AFuelGarageScene::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, GSp);
+			}
+			if (GarageScene && !GarageScene->IsBuilt()) GarageScene->BuildGarage();
+			UpdateGarageSceneActivity(true);
+			Target = 0.88f;
+			LoadPhase = EFuelLoadPhase::SpawnActors;
+			LoadStageText = TEXT("DEPLOYING VEHICLES");
+			break;
+		}
 		if (!World)
 		{
 			// Deferred spawn so AFuelWorld::BeginPlay does not run the monolithic build; TickLoading drives the steps.
@@ -622,7 +705,8 @@ void AFuelGameMode::TickLoading(float Dt)
 	case EFuelLoadPhase::SpawnActors:
 	{
 		Target = 0.92f;
-		SpawnShowcaseActors();
+		if (LoadTarget == EFuelLoadTarget::Garage) SpawnGarageActors();
+		else SpawnShowcaseActors();
 		LoadPhase = EFuelLoadPhase::WaitReady;
 		LoadPhaseStart = Now;
 		LoadReadyFrames = 0;
@@ -856,6 +940,8 @@ void AFuelGameMode::SpawnAIVehicles()
 // 函数：GetShowcasePos / GetShowcaseForward —— 展厅展位：由赛事 0 的起点位置沿其右方向偏移 27m、前向 1.5m 得到，朝向为起点方向 ──
 FVector AFuelGameMode::GetShowcasePos() const
 {
+	// ── P84-12：室内车房激活时展位固定在车房中心地面 ──
+	if (bGarageSceneActive && GarageScene) return FVector(0.f, 0.f, AFuelGarageScene::FloorZCm);
 	const FVector H0 = FFuelTracks::ControlPosCm(0, 0);
 	const FVector D0 = FFuelTracks::ControlDir(0, 0);
 	const FVector R0(-D0.Y, D0.X, 0.f);
@@ -864,6 +950,7 @@ FVector AFuelGameMode::GetShowcasePos() const
 
 FVector AFuelGameMode::GetShowcaseForward() const
 {
+	if (bGarageSceneActive && GarageScene) return FVector(1.f, 0.f, 0.f);
 	return FFuelTracks::ControlDir(0, 0);
 }
 
@@ -875,6 +962,18 @@ FVector AFuelGameMode::GetShowcaseForward() const
 void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 {
 	if (!Player) return;
+	// ── P84-12：车库页确保独立室内车房已生成并构建（含自动巡游直接进入车库页的情况），再切换车房/世界显示 ──
+	if (bGarageOrbit)
+	{
+		if (!GarageScene)
+		{
+			FActorSpawnParameters GSp;
+			GSp.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			GarageScene = GetWorld()->SpawnActor<AFuelGarageScene>(AFuelGarageScene::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, GSp);
+		}
+		if (GarageScene && !GarageScene->IsBuilt()) GarageScene->BuildGarage();
+	}
+	UpdateGarageSceneActivity(bGarageOrbit);
 	if (!bGarageOrbit)
 	{
 		GarageVehicle = Save ? FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1) : GarageVehicle;
@@ -888,6 +987,8 @@ void AFuelGameMode::ConfigureShowroom(bool bGarageOrbit)
 	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, SelectedEvent, Save ? Save->SelectedFinish : 0);
 	// P16: live-preview the saved tuning sliders + part pack (aero kit hides the roof kit / wing mesh).
 	ApplyGarageSetupToShowroom();
+	// ── P84-12：车房激活时车辆贴合车房地面 Z（不再采样地图地形），否则清除覆盖、照常贴地 ──
+	Player->SetShowroomGroundZ(bGarageSceneActive ? AFuelGarageScene::FloorZCm : -1e9f);
 	Player->PlaceAtWorld(GetShowcasePos(), GetShowcaseForward(), true);
 	Player->SetShowroomMode(true, bGarageOrbit);
 	Player->SetControlsEnabled(false);
@@ -1008,6 +1109,13 @@ void AFuelGameMode::DestroyRaceScene()
 		World->Destroy();
 		World = nullptr;
 	}
+	// ── P84-12：车房 Actor 随场景一并销毁（下次进车库页再按需构建）──
+	if (GarageScene)
+	{
+		GarageScene->Destroy();
+		GarageScene = nullptr;
+	}
+	bGarageSceneActive = false;
 
 	// 6) 复位赛事运行态 ──
 	CountdownTime = 0.f;

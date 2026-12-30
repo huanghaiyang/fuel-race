@@ -87,7 +87,7 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
 	Page = EFuelPage::Events;
 	Flow = EFuelFlow::Countdown;
-	CountdownTime = 3.9f;
+	CountdownTime = 3.0f;
 	CountdownInt = 3;
 	LastCountdownBeep = 0;
 	// P68-2：开赛清空语音队列/冷却，保证倒计时 3-2-1 的人声播报能立即响起
@@ -160,6 +160,9 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	Player->SetActorHiddenInGame(false);
 	Player->SetActorTickEnabled(true);
 	Player->SetShowroomMode(false);
+	// ── P84-12：离开车库进入赛事：隐藏车房并恢复地图世界显示/Tick，清除室内地面覆盖 ──
+	UpdateGarageSceneActivity(false);
+	Player->SetShowroomGroundZ(-1e9f);
 	// ── 玩家车准备：取消隐藏与展厅模式、自动巡游时启用自动驾驶、配置车辆（ GarageVehicle/GarageColor），应用存档升级、P16 调校滑杆、
 	//    空气动力套件与玩家驾驶偏好（FOV/转向灵敏度/驾驶辅助）；重置比赛计数并放到发车格，锁定控制 ──
 	Player->SetAutoPilot(bAutoDemo);
@@ -276,6 +279,9 @@ void AFuelGameMode::StartFreeRide()
 	Player->SetAIControlled(false);
 	Player->SetFrozen(false);
 	Player->SetShowroomMode(false);
+	// ── P84-12：离开车库进入自由驾驶：隐藏车房并恢复地图世界显示/Tick，清除室内地面覆盖 ──
+	UpdateGarageSceneActivity(false);
+	Player->SetShowroomGroundZ(-1e9f);
 	Player->ConfigureVehicle(GarageVehicle, GarageColor, false, TEXT("YOU"), 1.0f, 0, Save ? Save->SelectedFinish : 0);
 	if (Save)
 	{
@@ -997,7 +1003,7 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 			if (TickEntryGate(Dt, true))
 			{
 				bCountdownArmed = true;
-				CountdownTime = 3.9f;
+				CountdownTime = 3.0f;
 				CountdownInt = 3;
 				LastCountdownBeep = 0;
 				UE_LOG(LogTemp, Log, TEXT("[FuelRace] COUNTDOWN armed: track loaded + rendered (gate jobs=%d)"), GetEntryGateJobs());

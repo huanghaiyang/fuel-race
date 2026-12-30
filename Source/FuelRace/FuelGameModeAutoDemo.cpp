@@ -72,6 +72,68 @@ void AFuelGameMode::ExitAutoDemo()
 
 
 // ----------------------------------------------------------------------------
+// 函数：AutoDemoGarage（P84-12，AutoMode=35 garage）—— 独立室内车房加载路径 QA：
+//   标题无世界（构造器已跳过 immediate world build）→ BeginLoading(Garage) → 加载完成进车库页（应只构建 AFuelGarageScene + 玩家车），
+//   等画面稳定后截 Garage_01（原车原色）→ 切颜色截 Garage_02 → 切车辆截 Garage_03 → 退出。
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoGarage(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		AutoStage = 1;
+		AutoStageTime = 0.f;
+		AutoShotIdx = 0;
+		GarageVehicle = Save ? FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1) : 0;
+		GarageColor = Save ? FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1) : 0;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE QA start: world=%d player=%d (expect 0/0 before load)"), World ? 1 : 0, Player ? 1 : 0);
+		BeginLoading(EFuelLoadTarget::Garage);
+		return;
+	}
+	AutoStageTime += Dt;
+	// Stage 3: after the garage shots, verify the real exit path Garage -> Event loading -> race (world built, AI grid cars, garage hidden).
+	if (AutoStage == 3)
+	{
+		if (Flow == EFuelFlow::Loading) return;
+		if (Flow == EFuelFlow::Countdown || Flow == EFuelFlow::Racing)
+		{
+			if (AutoShotIdx == 6 && AutoStageTime >= 1.2f)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE QA -> race: flow=%d world=%d garageActive=%d ai=%d player=%d"),
+					(int32)Flow, World ? 1 : 0, bGarageSceneActive ? 1 : 0, AIVehicles.Num(), Player ? 1 : 0);
+				TakeShot(TEXT("Garage_04_ToRace"));
+				++AutoShotIdx;
+			}
+			else if (AutoShotIdx >= 7 && AutoStageTime >= 2.2f) { ExitAutoDemo(); }
+		}
+		return;
+	}
+	if (Flow == EFuelFlow::Loading) return;
+	if (Flow != EFuelFlow::Menu || Page != EFuelPage::Garage) return;
+	if (AutoStage == 1)
+	{
+		AutoStage = 2;
+		AutoStageTime = 0.f;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE QA ready: world=%d garageScene=%d garageActive=%d player=%d"),
+			World ? 1 : 0, GarageScene ? 1 : 0, bGarageSceneActive ? 1 : 0, Player ? 1 : 0);
+	}
+	if (AutoShotIdx == 0 && AutoStageTime >= 1.0f) { TakeShot(TEXT("Garage_01")); ++AutoShotIdx; }
+	else if (AutoShotIdx == 1 && AutoStageTime >= 1.8f) { MenuInput(1, 0, false, false); ++AutoShotIdx; }
+	else if (AutoShotIdx == 2 && AutoStageTime >= 2.6f) { TakeShot(TEXT("Garage_02_Color")); ++AutoShotIdx; }
+	else if (AutoShotIdx == 3 && AutoStageTime >= 3.4f) { MenuInput(0, 1, false, false); ++AutoShotIdx; }
+	else if (AutoShotIdx == 4 && AutoStageTime >= 4.4f) { TakeShot(TEXT("Garage_03_Vehicle")); ++AutoShotIdx; }
+	else if (AutoShotIdx >= 5 && AutoStageTime >= 5.2f)
+	{
+		// Move to Event 0 through the normal loading pipeline to validate the garage -> race transition.
+		EventIndex = 0;
+		AutoStage = 3;
+		AutoStageTime = 0.f;
+		AutoShotIdx = 6;
+		UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE QA leaving garage -> BeginLoading(Event)"));
+		BeginLoading(EFuelLoadTarget::Event);
+	}
+}
+
+// ----------------------------------------------------------------------------
 // 函数：TickAutoDemo —— 自动巡游调度器：按 AutoMode 编号分发到对应的巡游实现函数（每个实现按自身计时器推进镜头/状态/截图），
 //   未知编号回退到 AutoDemoDefault。各实现（P17 拆分）位于 FuelAutoDemoMenu.cpp（菜单/UI/车库/选项/启动）、FuelAutoDemoDrive.cpp
 //   （驾驶/比赛/西奈/昼夜/风/抛射等）、FuelAutoDemoMisc.cpp（拍照/性能/网格/全景/沙暴/天体/摆件/FH 探针等）。
@@ -111,6 +173,7 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 32) { AutoDemoBump(Dt); return; } // P58: 地形突起弹飞巡检（沿路线传送地板油，统计滞空/向上速度/加速度/护板探针遥测）
 	if (AutoMode == 33) { AutoDemoPauseFps(Dt); return; } // P67: 暂停菜单→恢复掉帧复现（基线 / 暂停 / 恢复 每秒帧耗时打点）
 	if (AutoMode == 34) { AutoDemoExitTour(Dt); return; } // P71-2: 退出赛事销毁场景 + 再次进入重建 QA 巡游
+	if (AutoMode == 35) { AutoDemoGarage(Dt); return; } // P84-12: 独立室内车房加载路径 QA（不开地图）
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);
