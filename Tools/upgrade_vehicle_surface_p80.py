@@ -177,13 +177,26 @@ def main():
     else:
         log('MPC_FuelWet missing: wetness chain skipped')
 
-    # ---- P80 dirt layer: dust settles on upward faces, mud clings to flanks ----
-    nws = expr(mat, unreal.MaterialExpressionVertexNormalWS, -2200, 920)
-    up = sat(mat, mask_ch(mat, nws, False, False, True, -1950, 920), -1750, 920)
+    # ---- P80/P84 dirt layer: dust/mud weakest at the roof and strongest on the sills/wheel arches ----
+    # P84（用户：“车身灰尘从下到上逐渐减弱才对，目前全部车身都是灰尘效果”）：用 WorldPos.Z - ObjectPos.Z
+    # 得到相对车体原点高度；底部 -45cm 以下权重 1.0，顶部 +90cm 衰减到 0.10（灰尘）/0.03（泥），
+    # 不再让车顶/引擎盖整面均匀铺灰。保留 NormalWS.z 让朝上的落尘面略强于同高度侧面。
+    nws = expr(mat, unreal.MaterialExpressionVertexNormalWS, -2400, 920)
+    up = sat(mat, mask_ch(mat, nws, False, False, True, -2150, 920), -1950, 920)
+    wp = expr(mat, unreal.MaterialExpressionWorldPosition, -2400, 1220)
+    op = expr(mat, unreal.MaterialExpressionObjectPositionWS, -2400, 1320)
+    rel_z = binary(mat, unreal.MaterialExpressionSubtract,
+                   mask_ch(mat, wp, False, False, True, -2200, 1220),
+                   mask_ch(mat, op, False, False, True, -2200, 1320), -1950, 1260)
+    rel_n = mul(mat, add(mat, rel_z, const(mat, 45.0, -1850, 1380), -1700, 1320),
+               const(mat, 1.0 / 135.0, -1850, 1460), -1550, 1320)
+    height_low = one_minus(mat, sat(mat, rel_n, -1400, 1320), -1250, 1320)
+    dust_height = lerp(mat, const(mat, 0.10, -1300, 1500), const(mat, 1.0, -1300, 1580), height_low, -1100, 1500)
+    mud_height = lerp(mat, const(mat, 0.03, -1300, 1680), const(mat, 1.0, -1300, 1760), height_low, -1100, 1680)
     dust_amt = scalar(mat, 'DirtDust', 0.0, -1900, 1100)
     mud_amt = scalar(mat, 'DirtMud', 0.0, -1900, 1200)
-    dust_w = lerp(mat, const(mat, 0.65, -1700, 1180), const(mat, 1.0, -1700, 1260), up, -1500, 1120)
-    mud_w = lerp(mat, const(mat, 1.0, -1700, 1360), const(mat, 0.35, -1700, 1440), up, -1500, 1320)
+    dust_w = mul(mat, dust_height, lerp(mat, const(mat, 0.65, -1700, 1180), const(mat, 1.0, -1700, 1260), up, -1500, 1120), -1350, 1180)
+    mud_w = mul(mat, mud_height, lerp(mat, const(mat, 1.0, -1700, 1360), const(mat, 0.35, -1700, 1440), up, -1500, 1320), -1350, 1380)
     dust_mask = sat(mat, mul(mat, dust_amt, dust_w, -1300, 1120), -1150, 1120)
     mud_mask = sat(mat, mul(mat, mud_amt, mud_w, -1300, 1320), -1150, 1320)
 

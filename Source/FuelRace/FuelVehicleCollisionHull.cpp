@@ -121,6 +121,73 @@ void AFuelVehicle::BuildCollisionHull()
 	const bool bFallbackMesh = !SM || SM->GetPathName().Contains(TEXT("/Engine/"));
 	const FString CacheKey = SM ? SM->GetPathName() + FString::Printf(TEXT("|%.0f_%.0f_%.0f"), Spec.FrontAxle * 100.f, Spec.RearAxle * 100.f, Spec.TrackHalf * 100.f) : FString(TEXT("fallback"));
 	static TMap<FString, TArray<FVector2D>> GHullCache;
+	static TMap<FString, TArray<FVector>> GProbeCache;
+	const FString ProbeKey = CacheKey + TEXT("|bottomprobe");
+	if (const TArray<FVector>* CachedProbes = GProbeCache.Find(ProbeKey))
+	{
+		TerrainProbeLocalCm = *CachedProbes;
+	}
+	else
+	{
+		// ── P84：把真实车身网格底部按 9×5 栅格化，取每个 XY 栅格里的最低顶点作为地形探针（含侧裙/保险杠/轮拱底）──
+		const int32 NX = 9, NY = 5;
+		const float X0 = Spec.RearAxle * 100.f - 105.f, X1 = Spec.FrontAxle * 100.f + 105.f;
+		const float Y1 = Spec.TrackHalf * 100.f + 42.f;
+		TArray<float> BestZ; BestZ.Init(1e9f, NX * NY);
+		TArray<FVector> BestP; BestP.Init(FVector::ZeroVector, NX * NY);
+		auto GatherProbes = [&](UStaticMeshComponent* Comp)
+		{
+			if (!Comp) return;
+			UStaticMesh* MSM = Comp->GetStaticMesh();
+			const FStaticMeshRenderData* MRD = (MSM && !MSM->GetPathName().Contains(TEXT("/Engine/"))) ? MSM->GetRenderData() : nullptr;
+			const FPositionVertexBuffer* MPB = (MRD && MRD->LODResources.Num() > 0) ? &MRD->LODResources[0].VertexBuffers.PositionVertexBuffer : nullptr;
+			if (!MPB || !MPB->GetVertexData()) return;
+			const FTransform ToLocal = GetActorTransform().Inverse() * Comp->GetComponentTransform();
+			const uint32 MNV = MPB->GetNumVertices();
+			for (uint32 I = 0; I < MNV; ++I)
+			{
+				const FVector3f V = MPB->VertexPosition(I);
+				const FVector L = ToLocal.TransformPosition(FVector(V));
+				if (L.X < X0 || L.X > X1 || FMath::Abs(L.Y) > Y1) continue;
+				if (L.Z < -180.0 || L.Z > 60.0) continue; // 只看底盘/车身下沿，忽略车顶与离群点
+				const int32 IX = FMath::Clamp(FMath::FloorToInt((L.X - X0) / FMath::Max(1.f, X1 - X0) * NX), 0, NX - 1);
+				const int32 IY = FMath::Clamp(FMath::FloorToInt((L.Y + Y1) / FMath::Max(1.f, 2.f * Y1) * NY), 0, NY - 1);
+				const int32 Idx = IX * NY + IY;
+				if (L.Z < BestZ[Idx]) { BestZ[Idx] = L.Z; BestP[Idx] = L; }
+			}
+		};
+		GatherProbes(BodyMesh);
+		{
+			bool bAnyProbe = false;
+			for (float BZ : BestZ) { if (BZ < 1e8f) { bAnyProbe = true; break; } }
+			if (!bAnyProbe && PartMeshes.Num() > 0)
+			{
+				for (UStaticMeshComponent* PC : PartMeshes) GatherProbes(PC);
+			}
+		}
+		for (int32 I = 0; I < BestZ.Num(); ++I)
+		{
+			if (BestZ[I] < 1e8f)
+			{
+				FVector P = BestP[I];
+				P.Z += 1.0; // 1cm 安全余量，避免贴面闪烁/穿入
+				TerrainProbeLocalCm.Add(P);
+			}
+		}
+		if (TerrainProbeLocalCm.Num() == 0)
+		{
+			// 兜底：网格顶点不可用时沿底盘外廓生成密集探针
+			const float Z = -Spec.WheelRadius - 0.02f;
+			for (int32 I = 0; I <= 6; ++I)
+			{
+				const float X = FMath::Lerp(X0 + 20.f, X1 - 20.f, I / 6.f);
+				TerrainProbeLocalCm.Add(FVector(X, -Y1 * 0.80f, Z));
+				TerrainProbeLocalCm.Add(FVector(X, 0.f, Z));
+				TerrainProbeLocalCm.Add(FVector(X, Y1 * 0.80f, Z));
+			}
+		}
+		GProbeCache.Add(ProbeKey, TerrainProbeLocalCm);
+	}
 	if (const TArray<FVector2D>* Cached = GHullCache.Find(CacheKey))
 	{
 		CollisionHullLocalCm = *Cached;

@@ -41,6 +41,8 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 #include "Sound/SoundBase.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -603,6 +605,22 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurWindX = CurParams.WindX;
 	CurWindY = CurParams.WindY;
 
+	// ── P84：海拔越高风量越大——按玩家所在地形海拔（相对海平面，0..300m 归一）线性放大风速/风场强度/沙尘驱动 ──
+	//   0m 处倍率 1.0；300m 及以上倍率 2.25（并保持原风向）。MPC 地形波纹、沙暴流场、飞沙/旗帜/雨丝都读 CurWindX/Y 与 CurWindStrength。
+	float AltWindK = 1.f;
+	if (APlayerController* WPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+	{
+		const APawn* WPawn = WPC->GetPawn();
+		const FVector WPos = WPawn ? WPawn->GetActorLocation() : FVector::ZeroVector;
+		if (WPawn && (WPos.X != 0.f || WPos.Y != 0.f))
+		{
+			const float GroundAltM = FMath::Max(0.f, FFuelTerrain::HeightCm(WPos.X, WPos.Y) * 0.01f);
+			AltWindK = 1.f + 1.25f * FMath::Clamp(GroundAltM / 300.f, 0.f, 1.f);
+		}
+	}
+	CurWindX *= AltWindK;
+	CurWindY *= AltWindK;
+
 	float Flash = 0.f;
 	// ── 5) 雷雨闪电：随机 3.0..7.5s 触发一次 0.24s 闪光（强度 9..22），同时播放雷声 2D 音效 ──
 	if (TargetWeather == EFuelWeather::Thunder && Dt > 0.f)
@@ -897,7 +915,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	const float WindMag = FVector2D(CurWindX, CurWindY).Size(); // cm/s
 	const float GustEnv = FMath::Clamp(0.62f + 0.26f * FMath::Sin(WindGustT * 0.43f) + 0.16f * FMath::Sin(WindGustT * 1.07f + 1.3f) + 0.09f * FMath::Sin(WindGustT * 2.31f + 2.7f), 0.20f, 1.30f);
 	const float WindBase = 0.22f + FMath::Clamp(WindMag / 2300.f, 0.f, 1.6f) * 1.15f;
-	CurWindStrength = WindBase * GustEnv * WindBoost;
+	CurWindStrength = WindBase * GustEnv * WindBoost * AltWindK;
 	// ── 平流距离累加（米）：风越大相位推进越快，地形材质的波纹/阵风/跃移/飞雪随 WindPhase 平移 ──
 	WindPhaseM += WindMag * 0.01f * Dt * 0.12f * (0.55f + 0.45f * GustEnv) * FMath::Max(WindBoost, 0.f); // boost 0 freezes the flow (QA control)
 	const FVector2D WDir = WindMag > 1.f ? FVector2D(CurWindX, CurWindY) / WindMag : FVector2D(0.848f, 0.530f);

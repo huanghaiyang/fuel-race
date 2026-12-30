@@ -97,7 +97,14 @@ def main():
     mul = expr(mat, unreal.MaterialExpressionMultiply, -750, -120)
     MEL.connect_material_expressions(custom, '', mul, 'A')
     MEL.connect_material_expressions(vc, 'A', mul, 'B')
-    MEL.connect_material_property(mul, '', unreal.MaterialProperty.MP_OPACITY)
+    # P84：与地形相交处做 8cm 软深度淡出，避免硬穿入/硬边；凹陷本体仍由顶点抬起 + 轮沟剖面表现
+    df = expr(mat, unreal.MaterialExpressionDepthFade, -600, -120)
+    try:
+        df.set_editor_property('fade_distance_default', 8.0)
+    except Exception as ex:
+        log('DepthFade distance prop: %s' % ex)
+    MEL.connect_material_expressions(mul, '', df, 'Opacity')
+    MEL.connect_material_property(df, '', unreal.MaterialProperty.MP_OPACITY)
 
     MEL.connect_material_property(const(mat, 0.95, -520, 40), '', unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(const(mat, 0.05, -520, 140), '', unreal.MaterialProperty.MP_SPECULAR)

@@ -735,15 +735,24 @@ void AFuelVehicle::SimulateStep(float Dt)
 			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
 			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
 		float ResidualPen = 0.f;
-		for (int32 Pass = 0; Pass < 2; ++Pass)
+		// ── P84：除 8 个护板探针外，再加入由真实车身网格底部栅格化出的 30~45 个 P84 探针（侧裙/翼子板/保险杠最低点）──
+		//   V2：在崎岖路面/高海拔陡坡与山脊折线上，探针覆盖整圈车身下沿，最多 3 轮把可见车身抬出地形，消除穿模。
+		auto ComputeWorstBodyPen = [&]() -> float
 		{
 			float WorstPen = 0.f;
-			for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx)
+			auto EvalLocal = [&](const FVector& LP)
 			{
-				const FVector WPos = PosM + RotQ.RotateVector(LocalProbes[ProbeIdx]);
+				const FVector WPos = PosM + RotQ.RotateVector(LP);
 				const float GZ = FFuelTerrain::HeightCm(WPos.X * 100.f, WPos.Y * 100.f) * 0.01f;
 				WorstPen = FMath::Max(WorstPen, GZ - WPos.Z);
-			}
+			};
+			for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx) EvalLocal(LocalProbes[ProbeIdx]);
+			for (const FVector& LP : TerrainProbeLocalCm) EvalLocal(LP * 0.01f);
+			return WorstPen;
+		};
+		for (int32 Pass = 0; Pass < 3; ++Pass)
+		{
+			const float WorstPen = ComputeWorstBodyPen();
 			if (WorstPen <= 0.004f)
 			{
 				ResidualPen = FMath::Max(0.f, WorstPen);

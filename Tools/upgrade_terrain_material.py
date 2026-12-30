@@ -289,6 +289,10 @@ AOSEC = {'Dune': 0.80, 'Coast': 0.74, 'Canyon': 0.81, 'Wadi': 0.77, 'Salt': 0.84
 ALBEDO_HEAD = r'''
 float3 P = WorldPos;                     // world cm
 float2 pm = P.xy * 0.01;                 // world metres
+float2 frWarp = float2(sin(pm.y * 0.071 + 1.3) + 0.55 * sin(pm.x * 0.113 - pm.y * 0.087 + 0.4),
+                       cos(pm.x * 0.063 - 0.7) + 0.55 * sin(pm.y * 0.131 + pm.x * 0.091 + 2.2)) * 2.0
+              + float2(sin(pm.x * 0.47 + pm.y * 0.39), sin(pm.y * 0.51 - pm.x * 0.43 + 1.1)) * 0.45;
+float2 pmT = pm + frWarp;
 // P20 parallax frame: view ray expressed in the world-planar tangent frame (T=+X, B=+Y, N=+Z), metres.
 // pSign = horizontal shift of the sampled texel per metre of relief; clamped at grazing rays, faded with distance.
 float2 vXY = (CamPos.xy - P.xy) * 0.01;
@@ -383,7 +387,7 @@ float streakW = streak * saturate(1.0 - (Depth - 2400.0) / 5200.0) * saturate(wE
 
 ALBEDO_BASE = r'''
 // base sand: neutral grain re-tinted to pale Sinai gold (no saturated vertex colours)
-float3 grain = Texture2DSample(GrainTexObj, GrainTexObjSampler, pm / 42.0).rgb;
+float3 grain = Texture2DSample(GrainTexObj, GrainTexObjSampler, pmT / 42.0).rgb;
 float gLum = max(dot(grain, float3(0.299, 0.587, 0.114)), 0.05);
 grain = lerp(grain, gLum.xxx, 0.55) / 0.38;
 float3 baseTint = float3(0.62, 0.50, 0.34);
@@ -408,10 +412,10 @@ float fmL = farMix * 0.85;
 float selL = selBase * (1.0 - 0.55 * farMix);
 // P20 real-height mixing + parallax: both members of the layer are read from the height atlas cell; the raised
 // texel pushes the lower texel out (hS - hP) and the blended relief shifts the sample along the view ray.
-float hP = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {pt}, float2({cpx}, {cpy}))).r;
-float hS = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {st}, float2({csx}, {csy}))).r;
+float hP = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, {pt}, float2({cpx}, {cpy}))).r;
+float hS = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, {st}, float2({csx}, {csy}))).r;
 float hMix = lerp(hP, hS, saturate(selL + (hS - hP) * HeightStrength));
-float2 pmP = pm - pSign * ((hMix - 0.5) * ParallaxDepth);
+float2 pmP = pmT - pSign * ((hMix - 0.5) * ParallaxDepth);
 float4 aP = Texture2DSample({p}Obj, {p}ObjSampler, pmP / {pt});
 float4 aS = Texture2DSample({s}Obj, {s}ObjSampler, pmP / {st});
 float3 lcP = aP.rgb;
@@ -450,8 +454,8 @@ ALBEDO_ROCK = r'''
 // P82-1: flat sand pixels have slope == 0; skip the three rock texture fetches instead of sampling and lerping by 0.
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
-float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
-float2 pmRk = pm - pSign * (hRk * ParallaxDepth * 1.6);
+float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
+float2 pmRk = pmT - pSign * (hRk * ParallaxDepth * 1.6);
 float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
 float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
@@ -478,6 +482,10 @@ return float4(albedo, slope);
 NORMAL_HEAD = r'''
 float3 P = WorldPos;
 float2 pm = P.xy * 0.01;
+float2 frWarp = float2(sin(pm.y * 0.071 + 1.3) + 0.55 * sin(pm.x * 0.113 - pm.y * 0.087 + 0.4),
+                       cos(pm.x * 0.063 - 0.7) + 0.55 * sin(pm.y * 0.131 + pm.x * 0.091 + 2.2)) * 2.0
+              + float2(sin(pm.x * 0.47 + pm.y * 0.39), sin(pm.y * 0.51 - pm.x * 0.43 + 1.1)) * 0.45;
+float2 pmT = pm + frWarp;
 // P20 parallax frame (same as ALBEDO_HEAD): horizontal texel shift per metre of relief along the view ray
 float2 vXY = (CamPos.xy - P.xy) * 0.01;
 float vZ = max((CamPos.z - P.z) * 0.01, 0.30);
@@ -515,7 +523,7 @@ float farF = saturate((Depth - 6000.0) / 48000.0);
 float farMix = saturate((Depth - 2500.0) / 12000.0);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
-float3 n = normalize(FR_UnpackNR(Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0)));
+float3 n = normalize(FR_UnpackNR(Texture2DSample(GrainNObj, GrainNObjSampler, pmT / 42.0)));
 float3 ln;
 // P6 open-source ripple normal: FR_Sand (Shane "Desert Sand", see SAND_PREAMBLE) is the height field; its across-wind
 // slope is differenced out of the very same function, so shading crests ride exactly the albedo crests.
@@ -553,8 +561,8 @@ NORMAL_LAYER = r'''
 // P82-1: zero-weight layers contribute exactly zero to the blended normal; skip their height-atlas + NR fetches.
 if ({w} > 0.0002) {{
 // P20: parallax-shifted normal fetch using the primary layer height cell (one extra atlas tap per layer)
-float hN_{w} = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, {pt}, float2({cpx}, {cpy}))).r - 0.5;
-float2 pmP_{w} = pm - pSign * (hN_{w} * ParallaxDepth);
+float hN_{w} = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, {pt}, float2({cpx}, {cpy}))).r - 0.5;
+float2 pmP_{w} = pmT - pSign * (hN_{w} * ParallaxDepth);
 float3 lnA_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / {pt}));
 float3 lnB_{w} = FR_UnpackNR(Texture2DSample({p}NObj, {p}NObjSampler, pmP_{w} / ({pt} * 2.37) + float2(0.37, 0.19)));
 float3 ln = normalize(lerp(lnA_{w}, lnB_{w}, selBase));
@@ -567,8 +575,8 @@ NORMAL_ROCK = r'''
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
-float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pm, RockTile, float2({rcx}, {rcy}))).r - 0.5;
-float2 pmNk = pm - pSign * (hNk * ParallaxDepth * 1.6);
+float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
+float2 pmNk = pmT - pSign * (hNk * ParallaxDepth * 1.6);
 float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
@@ -588,6 +596,10 @@ return n * 0.5 + 0.5;
 PBR_HEAD = r'''
 float3 P = WorldPos;
 float2 pm = P.xy * 0.01;
+float2 frWarp = float2(sin(pm.y * 0.071 + 1.3) + 0.55 * sin(pm.x * 0.113 - pm.y * 0.087 + 0.4),
+                       cos(pm.x * 0.063 - 0.7) + 0.55 * sin(pm.y * 0.131 + pm.x * 0.091 + 2.2)) * 2.0
+              + float2(sin(pm.x * 0.47 + pm.y * 0.39), sin(pm.y * 0.51 - pm.x * 0.43 + 1.1)) * 0.45;
+float2 pmT = pm + frWarp;
 float lx = (P.x - 2200000.0) * 0.01;
 float ly = P.y * 0.01;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);
@@ -612,7 +624,7 @@ wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 float selBase = 0.5 + 0.5 * sin(lx * 0.0041 + ly * 0.0063 + 1.1 + 0.9 * sin(lx * 0.0011 - ly * 0.0017 + 0.4) + 0.35 * sin(lx * 0.0121 + ly * 0.0077 + 2.3));
 selBase = smoothstep(0.30, 0.70, selBase);
-float4 gNR = Texture2DSample(GrainNObj, GrainNObjSampler, pm / 42.0);
+float4 gNR = Texture2DSample(GrainNObj, GrainNObjSampler, pmT / 42.0);
 float rr = wBase * gNR.b;
 float ao = wBase * gNR.a;
 // P51: 植被地面湿度遮罩权重（SinaiSplatB.a：洼地底植物带/路肩草带/谷地/稀疏平原草，盐碱与陡坡为 0；由 Tools/build_veg_mask.py 写入）
@@ -622,7 +634,7 @@ float vegM = saturate(sB.a);
 PBR_LAYER = r'''
 // P82-1: zero-weight layers contribute exactly zero to roughness/AO; skip their NR fetch.
 if ({w} > 0.0002) {{
-float4 nrp = Texture2DSample({p}NObj, {p}NObjSampler, pm / {pt});
+float4 nrp = Texture2DSample({p}NObj, {p}NObjSampler, pmT / {pt});
 rr = lerp(rr, lerp(nrp.b, {rs}, selBase), {w});
 ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
 }}
@@ -633,7 +645,7 @@ PBR_ROCK = r'''
 float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
-float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pm * invT);
+float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pmT * invT);
 float4 nrSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT));
 float rockSide = saturate((1.0 - Nz) * 2.2);
 float rRock = lerp(nrTop.b, nrSide.b, rockSide);
@@ -660,6 +672,10 @@ return float4(saturate(rr), aoOut, saturate(cav), 1.0);
 EMISSIVE_SPINDRIFT = r'''
 float3 P = WorldPos;
 float2 pm = P.xy * 0.01;
+float2 frWarp = float2(sin(pm.y * 0.071 + 1.3) + 0.55 * sin(pm.x * 0.113 - pm.y * 0.087 + 0.4),
+                       cos(pm.x * 0.063 - 0.7) + 0.55 * sin(pm.y * 0.131 + pm.x * 0.091 + 2.2)) * 2.0
+              + float2(sin(pm.x * 0.47 + pm.y * 0.39), sin(pm.y * 0.51 - pm.x * 0.43 + 1.1)) * 0.45;
+float2 pmT = pm + frWarp;
 float lx = (P.x - 2200000.0) * 0.01;
 float ly = P.y * 0.01;
 float Nz = clamp(normalize(NormalWS).z, 0.0, 1.0);

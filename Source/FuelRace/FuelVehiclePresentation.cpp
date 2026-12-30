@@ -122,20 +122,22 @@ void AFuelVehicle::UpdateCamera(float Dt)
 	const FVector CarPosCm = PosM * 100.f;
 	float FOV = 74.f;
 	FVector CamPos, CamTarget;
-	const float GZCar = FFuelTerrain::HeightCm(CarPosCm.X, CarPosCm.Y);
+	const float GZCar = bShowroomGroundOverride ? ShowroomGroundZCm : FFuelTerrain::HeightCm(CarPosCm.X, CarPosCm.Y);
 
 	// ── 展厅/车库镜头：环绕车体（车库 UI 中为小幅摆动 0.62±0.32rad，普通展示匀速转动），半径 760/890cm、高 150/225cm，FOV 52，始终高于地形+120cm ──
 	if (bShowroom)
 	{
-		const float Ang = bGarageOrbit ? (0.62f + 0.32f * FMath::Sin(ShowroomTime * 0.38f)) : (0.72f + ShowroomTime * 0.055f);
-		const float Radius = bGarageOrbit ? 760.f : 890.f;
-		const float Height = bGarageOrbit ? 150.f : 225.f;
+		// ── P84-12：车库环绕镜头收窄（半径 690cm、角度 0.52±0.24rad、高 160cm），保证镜头不穿出室内车房墙体且整台车完整入画；
+		//    室内地面覆盖生效时不再用地图地形抬升相机 ──
+		const float Ang = bGarageOrbit ? (0.40f + 0.16f * FMath::Sin(ShowroomTime * 0.38f)) : (0.72f + ShowroomTime * 0.055f);
+		const float Radius = bGarageOrbit ? 705.f : 890.f;
+		const float Height = bGarageOrbit ? 185.f : 225.f;
 		const float CarGround = GZCar;
 		const FVector Pivot(CarPosCm.X, CarPosCm.Y, CarGround + 72.f);
 		CamPos = Pivot + FVector(FMath::Cos(Ang) * Radius, FMath::Sin(Ang) * Radius, Height);
-		CamPos.Z = FMath::Max(CamPos.Z, FFuelTerrain::HeightCm(CamPos.X, CamPos.Y) + 120.f);
+		if (!bShowroomGroundOverride) CamPos.Z = FMath::Max(CamPos.Z, FFuelTerrain::HeightCm(CamPos.X, CamPos.Y) + 120.f);
 		CamTarget = Pivot + FVector(0.f, 0.f, 8.f);
-		FOV = 52.f;
+		FOV = bGarageOrbit ? 58.f : 52.f;
 		SmoothedCamPos = CamPos;
 		SmoothedCamTarget = CamTarget;
 	}
@@ -575,6 +577,19 @@ void AFuelVehicle::ApplyDirtToMIDs()
 // 作用：按 AFuelGameMode::GetHeadlightFactor（0=白天无需开灯，1=夜晚/沙暴最暗，需最强灯光）设置左右大灯强度：
 //   35000 + 160000×Factor（最亮 195000），使夜间/沙暴车灯明显可见、白天不过曝。
 // ----------------------------------------------------------------------------
+void AFuelVehicle::ToggleHeadlights()
+{
+	bHeadlightsOn = !bHeadlightsOn;
+	LastHeadlightIntensity = -1.f;
+	UpdateHeadlights();
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Headlights %s"), bHeadlightsOn ? TEXT("ON") : TEXT("OFF"));
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::UpdateHeadlights
+// 作用：按 AFuelGameMode::GetHeadlightFactor（0=白天无需开灯，1=夜晚/沙暴最暗，需最强灯光）设置左右大灯强度：
+//   35000 + 160000×Factor（最亮 195000），使夜间/沙暴车灯明显可见、白天不过曝；P84 手动关闭时归零。
+// ----------------------------------------------------------------------------
 void AFuelVehicle::UpdateHeadlights()
 {
 	float Factor = 0.f;
@@ -583,7 +598,8 @@ void AFuelVehicle::UpdateHeadlights()
 		Factor = GM->GetHeadlightFactor();
 	}
 	// ── 大灯强度随环境黑暗因子线性插值；P76-4：强度未变时跳过 SetIntensity（原每帧每车 2 次组件写回）──
-	const float Intensity = 35000.f + Factor * 160000.f;
+	// ── P84：手动关闭时强度为 0，重新打开后按当前环境自动恢复 ──
+	const float Intensity = bHeadlightsOn ? (35000.f + Factor * 160000.f) : 0.f;
 	if (FMath::IsNearlyEqual(Intensity, LastHeadlightIntensity, 1.f)) return;
 	LastHeadlightIntensity = Intensity;
 	if (HeadlightL) HeadlightL->SetIntensity(Intensity);

@@ -660,6 +660,7 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		static const TCHAR* const GWoodyNames[] = {
 			TEXT("SM_FH_QuiverTree01"), TEXT("SM_FH_QuiverTree02"),
 			TEXT("SM_FH_DeadTreeTrunk02"), TEXT("SM_FH_TreeStump01"), TEXT("SM_FH_DeadTreeTrunk"), TEXT("SM_FH_DeadQuiverTrunk"),
+			TEXT("SM_FH_DryBranchesMedium01"),
 		};
 		for (const TCHAR* N : GWoodyNames)
 		{
@@ -1695,7 +1696,7 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 				const FTransform& T = Xf[XI];
 				const FVector S = T.GetScale3D().GetAbs();
 				const float InstHCm = 2.f * LB.BoxExtent.Z * S.Z; // 实例缩放后的包围盒全高（cm）
-				const bool bTreeLike = DI.bWoody || InstHCm >= 125.f;
+				const bool bTreeLike = DI.bWoody || InstHCm >= 70.f;
 				if (!bTreeLike) { SmallIdx.Add(XI); continue; }
 				const FVector C = T.TransformPosition(LB.Origin);
 				// 碰撞半径：0.30×半占地（取 XY 最大半宽），夹在 20..120cm——灌木/树干中心实体，不按整片树冠挡车
@@ -1710,6 +1711,44 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 			{
 				// ── 小株仍按可碾压批次登记（子集下标 SmallIdx → 只把这几株纳入压扁逻辑，大株不受影响）──
 				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, false, InstanceBase, false, &SmallIdx);
+				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
+			}
+		}
+		else if (DI.Kind == KindClutter)
+		{
+			// ── P84（用户：“部分非岩石物件无法撞击，查找修复”）：此前除植物外只有 KindTree/实心岩石有物理碰撞，
+			//   枯枝、树皮碎片、矮灌木、骸骨等 KindClutter 全部只进“碾压批次”——只有车轮压过才触发，车头/保险杠撞上去直接穿过。
+			//   现在把非岩石类杂物按真实网格高度分流：有体积的枯木/灌木/骸骨逐实例登记可撞飞圆柱 + RegisterScatterTree 翻倒记录，
+			//   极小石屑/落叶仍走碾压批次。名字含 Rock/Stone/Pebble 的碎石保持原可弹飞/压扁逻辑，不变成硬墙。──
+			UStaticMesh* SM = H->GetStaticMesh();
+			const TCHAR* MeshName = Defs[DefId].D->Mesh;
+			const bool bRockClutter = MeshName && (FCString::Strstr(MeshName, TEXT("Rock")) || FCString::Strstr(MeshName, TEXT("Stone")) || FCString::Strstr(MeshName, TEXT("Pebble")));
+			TArray<int32> SoftIdx;
+			if (!SM || bRockClutter)
+			{
+				const bool bFlingable = !DI.bSlabRock;
+				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, bFlingable, InstanceBase, DI.bSlabRock);
+				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
+				continue;
+			}
+			const FBoxSphereBounds LB = SM->GetBounds();
+			for (int32 XI = 0; XI < Xf.Num(); ++XI)
+			{
+				const FTransform& T = Xf[XI];
+				const FVector S = T.GetScale3D().GetAbs();
+				const float InstHCm = 2.f * LB.BoxExtent.Z * S.Z;
+				const bool bIsBone = MeshName && FCString::Strstr(MeshName, TEXT("Bone"));
+				if (!bIsBone && InstHCm < 24.f) { SoftIdx.Add(XI); continue; }
+				const FVector C = T.TransformPosition(LB.Origin);
+				const float HalfMax = FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
+				const float R = FMath::Clamp(0.32f * HalfMax, 9.f, 55.f);
+				const float HH = FMath::Max(6.f, LB.BoxExtent.Z * S.Z);
+				const int32 TreeIdx = W->RegisterScatterTree(H, InstanceBase + XI, T, HH);
+				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, HH, TreeIdx));
+			}
+			if (SoftIdx.Num() > 0)
+			{
+				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, !DI.bSlabRock, InstanceBase, DI.bSlabRock, &SoftIdx);
 				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 			}
 		}

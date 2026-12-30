@@ -60,6 +60,9 @@ public:
 	void ApplyVehicleQuality();
 	// P81-1 车灯局部阴影距离 LOD：仅车辆 ULTRA 档（Q=3）且 bAllowShadow=true（玩家车/近距 AI）时车灯投射阴影
 	void SetHeadlightShadowLOD(bool bAllowShadow);
+	// ── P84：玩家可手动开关车灯（L / 手柄十字键上）；默认开启，关闭时大灯强度归零 ──
+	void ToggleHeadlights();
+	bool AreHeadlightsOn() const { return bHeadlightsOn; }
 	// 放置与复位：PlaceOnGround 按 (Xcm,Ycm) 贴地并把车头朝 ForwardXY，PlaceAtWorld 用给定地面坐标直接放置，RecoverToTrack 把车复位到赛道（默认放回身后安全点）──
 	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
 	// 按世界地面坐标（cm）与朝向放置车辆，bSnapCamNow 决定是否立即对齐镜头 ──
@@ -80,6 +83,8 @@ public:
 	void SetFrozen(bool bInFrozen, bool bZeroVelocity = false);
 	// 展厅模式（菜单背景/车库）：车辆原地展示、环绕旋转（bGarageOrbit 为车库环绕镜头模式）──
 	void SetShowroomMode(bool bInShowroom, bool bInGarageOrbit = false);
+	// ── P84-12：室内车房地面高度覆盖（cm）；传入 <= -1e8 表示关闭覆盖、照常采样地图地形 ──
+	void SetShowroomGroundZ(float InGroundZCm);
 	// 切换镜头模式（追尾/引擎盖/远景等）──
 	void CycleCamera();
 	/** P23: right stick horizontal (-1..1) -> camera look-around yaw (chase orbit / hood cam head turn). */
@@ -166,6 +171,9 @@ public:
 	FVector GetChassisWorldPosM() const { return PosM; }
 	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
 	TArray<FVector2D> CollisionHullLocalCm;
+	// ── P84：由真实车身网格底部顶点栅格化出的地形碰撞探针（本地 cm，含 Z）。崎岖路面/高海拔陡坡上
+	//   仅 8 个护板探针会漏掉翼子板/侧裙/保险杠最低点，导致可见网格切入地形；积分后用这些探针做贴地钳制。──
+	TArray<FVector> TerrainProbeLocalCm;
 	// P79：凸包最大半径缓存（BuildCollisionHull 时算一次），避免车车碰撞每帧每对重复遍历凸包顶点
 	mutable float CollisionHullRadiusCm = 0.f;
 	void BuildCollisionHull();
@@ -294,6 +302,7 @@ private:
 	// P76-4：远景 AI 车辆表现 LOD 的视觉累积计时（>80m 时 10Hz 更新车轮/火焰）与大灯强度缓存
 	float VisLodAccum = 0.f;
 	float LastHeadlightIntensity = -1.f;
+	bool bHeadlightsOn = true;
 	// P27：上次推送到组件的车辆画质档位（-1=尚未应用；见 ApplyVehicleQuality）──
 	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
 	// P81-1：车灯阴影距离 LOD 状态（-1=尚未应用 / 0=关闭 / 1=开启；仅 Q>=3 且近距时开启）
@@ -315,6 +324,9 @@ private:
 	bool bFrozen = true;
 	bool bShowroom = true;
 	bool bGarageOrbit = false;
+	// ── P84-12：室内车房地面 Z 覆盖（避免地图地形高度把车/相机顶到地下或高空）──
+	bool bShowroomGroundOverride = false;
+	float ShowroomGroundZCm = 0.f;
 	bool bSnapCamera = true;
 	bool bAudioReady = false;
 	float Skill = 1.f;

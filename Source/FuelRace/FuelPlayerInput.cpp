@@ -155,7 +155,7 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	static const FKey TrackedKeys[] = {
 		EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right,
 		EKeys::Enter, EKeys::SpaceBar, EKeys::Escape, EKeys::BackSpace, EKeys::LeftShift, EKeys::RightShift,
-		EKeys::P, EKeys::C, EKeys::R, EKeys::V, EKeys::F2, EKeys::T, EKeys::U, EKeys::Q, EKeys::E
+		EKeys::P, EKeys::C, EKeys::R, EKeys::V, EKeys::F2, EKeys::T, EKeys::U, EKeys::Q, EKeys::E, EKeys::L
 	};
 	bool bKeyDown = false;
 	for (const FKey& K : TrackedKeys)
@@ -230,6 +230,11 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		// P23: right stick X looks around the car (chase camera orbits, hood camera turns its head).
 		// ── P23：右摇杆 X 轴用于环视车辆（追尾相机绕车旋转、引擎盖相机转头），倒计时期间禁用 ──
 		GM->Player->SetPadLook(bDriveCtx && GM->Flow != EFuelFlow::Countdown ? F.RightX : 0.f);
+		// ── P84：L 键 / 手柄十字键上 切换车灯 ──
+		if (bDriveCtx && (WasInputKeyJustPressed(EKeys::L) || F.bNavUp))
+		{
+			GM->Player->ToggleHeadlights();
+		}
 	}
 
 	// ── 比赛动作键：Esc/P/Start 切换暂停；C/Y/LB 切换相机；R/B 复位到赛道 ──

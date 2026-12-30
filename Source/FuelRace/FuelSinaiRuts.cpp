@@ -69,7 +69,7 @@ namespace
 	// ----------------------------------------------------------------------------
 	constexpr int32 RutCols = 7;
 	const float RutT[RutCols] = { 0.00f, 0.15f, 0.28f, 0.50f, 0.72f, 0.85f, 1.00f };
-	const float RutLiftU[RutCols] = { 0.00f, 0.85f, 0.02f, 0.42f, 0.02f, 0.85f, 0.00f };
+	const float RutLiftU[RutCols] = { 0.00f, 0.40f, 0.02f, 0.18f, 0.02f, 0.40f, 0.00f }; // P84: 压低沙唇/沙脊，贴近真实压实车辙而非凸起彩带
 
 	// ----------------------------------------------------------------------------
 	// 函数：RutDepthCmForStage
@@ -135,26 +135,26 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 	// ── P68-3："添加更多的纵横交错的引导车辙"：纵向引导印痕 12 → 14 条（4 出发锚定 + 5 长疤痕 + 5 局部窗口），
 	//    另在下方新增每赛段 3~4 条“横穿/斜穿赛道”的横向印痕（与纵向印痕形成 X 形交汇，见 CrossCount）──
 	FRandomStream Rng(9100 + EvIdx * 37);
-	const int32 NumRuts = 14;
+	const int32 NumRuts = 10; // P84: 14→10（4出发锚定+3长+3局部），配合2m加密行距总顶点数反而下降且更像自然车辙
 	TArray<FRutDef> Ruts;
 	Ruts.SetNum(NumRuts);
 	for (int32 R = 0; R < NumRuts; ++R)
 	{
 		FRutDef& D = Ruts[R];
 		D.CenterN = Rng.FRandRange(-0.50f, 0.50f);
-		D.AmpN = Rng.FRandRange(0.35f, 0.95f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
+		D.AmpN = Rng.FRandRange(0.25f, 0.72f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
 		// ── P46 更弯：三层波长整体缩短（P26：900..1700 / 330..640 / 140..260m）──
-		D.Lam[0] = Rng.FRandRange(420.f, 820.f);
-		D.Lam[1] = Rng.FRandRange(140.f, 300.f);
+		D.Lam[0] = Rng.FRandRange(620.f, 1050.f); // P84 更自然的缓弯
+		D.Lam[1] = Rng.FRandRange(190.f, 380.f);
 		D.Lam[2] = Rng.FRandRange(55.f, 120.f);
 		D.Ph[0] = Rng.FRandRange(0.f, 6.2832f);
 		D.Ph[1] = Rng.FRandRange(0.f, 6.2832f);
 		D.Ph[2] = Rng.FRandRange(0.f, 6.2832f);
 		// ── P46 更宽：半宽 1.10..2.00m（P26 为 0.70..1.50m）；强度 0.44..0.80；深度系数 0.70..1.05；Dark 0.40..0.60 ──
-		D.HalfWCm = Rng.FRandRange(110.f, 200.f);
-		D.Strength = Rng.FRandRange(0.44f, 0.80f);
+		D.HalfWCm = Rng.FRandRange(85.f, 155.f); // P84 收窄，避免夸张宽疤
+		D.Strength = Rng.FRandRange(0.38f, 0.68f);
 		D.DepthScale = Rng.FRandRange(0.70f, 1.05f);
-		D.Dark = Rng.FRandRange(0.40f, 0.60f);
+		D.Dark = Rng.FRandRange(0.52f, 0.72f);
 		// ── P66 分区：0..3 出发锚定（从 0m 起、铺到 30..62% 全程）；4..7 长疤痕（近乎起点 → 80..100%）；8..11 局部窗口 ──
 		if (R < 4)
 		{
@@ -164,15 +164,15 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 			D.T1 = Rng.FRandRange(0.30f, 0.62f);
 			D.CenterN = (R - 1.5f) * 0.24f + Rng.FRandRange(-0.06f, 0.06f); // 约 -0.42 / -0.18 / +0.18 / +0.42
 			D.AmpN = Rng.FRandRange(0.35f, 0.75f) * (Rng.FRand() < 0.5f ? -1.f : 1.f);
-			D.Strength = FMath::Min(0.92f, D.Strength + 0.14f);
+			D.Strength = FMath::Min(0.78f, D.Strength + 0.10f);
 			D.DepthScale = FMath::Max(D.DepthScale, 0.82f);
 		}
-		else if (R < 9)
+		else if (R < 7)
 		{
 			// long scar (5 条): runs most of the route, starting near the grid (0..6 %) and ending anywhere in 80..100 %
 			D.T0 = Rng.FRandRange(0.0f, 0.06f);
 			D.T1 = Rng.FRandRange(0.80f, 1.0f);
-			D.Strength = FMath::Min(0.92f, D.Strength + 0.12f);
+			D.Strength = FMath::Min(0.78f, D.Strength + 0.08f);
 		}
 		else
 		{
@@ -200,7 +200,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 			const float A0 = FMath::Max(0.f, S0 - GS), A1 = FMath::Min(GL, S1 - GS);
 			if (A1 - A0 < 12.f) continue;
 			// ── P46：行距 4.0m（原 4.5m）；MarginM = 路面半宽 - 疤痕半宽 - 0.35m（至少 0.2m）：保证摆动的疤痕不超出路面 ──
-			const int32 Rows = FMath::Max(2, FMath::CeilToInt((A1 - A0) / 4.0f) + 1);
+			const int32 Rows = FMath::Max(2, FMath::CeilToInt((A1 - A0) / 2.0f) + 1); // P84 行距 4.0→2.0m，贴合地形折线
 			const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)) * 0.01f;
 			const float MarginM = FMath::Max(0.2f, Hwm - D.HalfWCm * 0.01f - 0.35f);
 			// ── P46：该赛段的断面深度 H（cm）= 赛道深度 × 印痕深度系数；半宽（cm）──
@@ -237,7 +237,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					//    另与粗网格高度+0.4cm 取大值兜底；沟底仅再抬高 0.9cm；沙唇/沙脊按断面抬升 + 断面坡度倾斜法线 ──
 					const float ZMesh = SinaiGridCmImpl(QX, QY);
 					const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
-					const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.9f;
+					const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.22f; // P84 紧贴地表
 					const float Lift = RutLiftU[J] * H;
 					Verts.Add(FVector(QX, QY, ZBase + Lift));
 					// ── 断面坡度（cm/cm）：中心差分 → 法线向坡面倾斜（迎光唇亮、背光沟暗）──
@@ -255,11 +255,11 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					switch (J)
 					{
 					case 0: Shade = 0.80f; EdgeFade = 0.55f; break;   // 最外缘：过渡到原地面
-					case 1: Shade = D.Dark * 1.22f; EdgeFade = 0.95f; break; // 外沙唇（提亮）
-					case 2: Shade = D.Dark * 0.55f; EdgeFade = 1.00f; break; // 外轮沟底（最暗）
-					case 3: Shade = D.Dark * 0.95f; EdgeFade = 0.90f; break; // 沟间沙脊
-					case 4: Shade = D.Dark * 0.55f; EdgeFade = 1.00f; break; // 内轮沟底（最暗）
-					case 5: Shade = D.Dark * 1.22f; EdgeFade = 0.95f; break; // 内沙唇（提亮）
+					case 1: Shade = D.Dark * 1.08f; EdgeFade = 0.95f; break; // 外沙唇（轻微提亮）
+					case 2: Shade = D.Dark * 0.66f; EdgeFade = 1.00f; break; // 外轮沟底（压实略暗）
+					case 3: Shade = D.Dark * 0.93f; EdgeFade = 0.90f; break; // 沟间沙脊
+					case 4: Shade = D.Dark * 0.66f; EdgeFade = 1.00f; break; // 内轮沟底（压实略暗）
+					case 5: Shade = D.Dark * 1.08f; EdgeFade = 0.95f; break; // 内沙唇（轻微提亮）
 					default: Shade = 0.80f; EdgeFade = 0.55f; break;  // 最外缘
 					}
 					Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
@@ -303,7 +303,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 		{
 			const float GS = StageStart[Stage], GL = StageLen[Stage];
 			if (GL < 40.f) continue;
-			const int32 NCross = (Stage == 0) ? 4 : 3;
+			const int32 NCross = (Stage == 0) ? 3 : 2; // P84: 减少横穿印痕，避免涂鸦感
 			const float Hwm = FFuelTerrain::SinaiRoadHalfWidthCm(FMath::Clamp(Stage, 0, FuelConst::SinaiStageCount - 1)) * 0.01f;
 			for (int32 K = 0; K < NCross; ++K)
 			{
@@ -320,13 +320,13 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 				const FVector XD = (RDir * Cs + RRt * Sn).GetSafeNormal();
 				const FVector XP(-XD.Y, XD.X, 0.f);
 				const float HalfLen = FMath::Clamp(Hwm * 1.02f / FMath::Max(0.30f, FMath::Abs(Sn)), 6.5f, 30.f);
-				const float HalfW = XRng.FRandRange(100.f, 160.f);
+				const float HalfW = XRng.FRandRange(80.f, 135.f);
 				const float Bow = XRng.FRandRange(-1.0f, 1.0f);
-				const float DepthScale = XRng.FRandRange(0.55f, 0.85f);
-				const float Dark = XRng.FRandRange(0.42f, 0.58f);
-				const float Str = XRng.FRandRange(0.55f, 0.80f);
+				const float DepthScale = XRng.FRandRange(0.50f, 0.78f);
+				const float Dark = XRng.FRandRange(0.52f, 0.68f);
+				const float Str = XRng.FRandRange(0.42f, 0.68f);
 				const float HBase = RutDepthCmForStage(Stage) * DepthScale;
-				const int32 Rows = FMath::Max(2, FMath::CeilToInt(2.f * HalfLen / 2.5f) + 1);
+				const int32 Rows = FMath::Max(2, FMath::CeilToInt(2.f * HalfLen / 1.5f) + 1); // P84 横穿行距 1.5m
 				TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
 				TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 				Verts.Reserve(Rows * RutCols); Normals.Reserve(Rows * RutCols); UVs.Reserve(Rows * RutCols);
@@ -346,7 +346,7 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						const float QX = QC.X + XP.X * Off, QY = QC.Y + XP.Y * Off;
 						const float ZMesh = SinaiGridCmImpl(QX, QY);
 						const float ZCoarse = SinaiCoarseMeshZCm(QX, QY) + 0.4f;
-						const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.9f;
+						const float ZBase = FMath::Max(ZMesh, ZCoarse) + 0.22f; // P84 紧贴地表
 						Verts.Add(FVector(QX, QY, ZBase + RutLiftU[J] * H));
 						const int32 Jm = FMath::Max(J - 1, 0), Jp = FMath::Min(J + 1, RutCols - 1);
 						const float DX = (RutT[Jp] - RutT[Jm]) * 2.f * HalfW;
@@ -357,11 +357,11 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						switch (J)
 						{
 						case 0: Shade = 0.80f; EdgeFade = 0.55f; break;
-						case 1: Shade = Dark * 1.22f; EdgeFade = 0.95f; break;
-						case 2: Shade = Dark * 0.55f; EdgeFade = 1.00f; break;
-						case 3: Shade = Dark * 0.95f; EdgeFade = 0.90f; break;
-						case 4: Shade = Dark * 0.55f; EdgeFade = 1.00f; break;
-						case 5: Shade = Dark * 1.22f; EdgeFade = 0.95f; break;
+						case 1: Shade = Dark * 1.08f; EdgeFade = 0.95f; break;
+						case 2: Shade = Dark * 0.66f; EdgeFade = 1.00f; break;
+						case 3: Shade = Dark * 0.93f; EdgeFade = 0.90f; break;
+						case 4: Shade = Dark * 0.66f; EdgeFade = 1.00f; break;
+						case 5: Shade = Dark * 1.08f; EdgeFade = 0.95f; break;
 						default: Shade = 0.80f; EdgeFade = 0.55f; break;
 						}
 						Shade = FMath::Clamp(Shade, 0.12f, 1.30f);

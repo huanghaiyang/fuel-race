@@ -127,7 +127,7 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	if (!F2D.Normalize()) F2D = FVector::ForwardVector;
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(F2D.Y, F2D.X));
 	RotQ = FRotator(0.f, Yaw, 0.f).Quaternion();
-	const float GZ = FFuelTerrain::HeightCm(Xcm, Ycm) * 0.01f;
+	const float GZ = (bShowroomGroundOverride ? ShowroomGroundZCm : FFuelTerrain::HeightCm(Xcm, Ycm)) * 0.01f;
 	// ── 质心落点：地面高度 + 悬挂有效自由长 + 轮半径 + 4cm 余量（输入 cm，内部米）──
 	PosM = FVector(Xcm * 0.01f, Ycm * 0.01f, GZ + EffRestLength() + Spec.WheelRadius + 0.04f);
 	VelM = FVector::ZeroVector;
@@ -216,6 +216,14 @@ void AFuelVehicle::SetFrozen(bool bInFrozen, bool bZeroVelocity)
 	}
 }
 
+// 函数：SetShowroomGroundZ（P84-12）—— 设置室内车房地面高度覆盖（cm）；<= -1e8 关闭覆盖 ──
+void AFuelVehicle::SetShowroomGroundZ(float InGroundZCm)
+{
+	bShowroomGroundOverride = InGroundZCm > -1e8f;
+	ShowroomGroundZCm = bShowroomGroundOverride ? InGroundZCm : 0.f;
+}
+
+// ----------------------------------------------------------------------------
 // 函数：SetPadLook —— 写入手柄右摇杆水平视角轴（-1..1），Tick 中平滑成 CamLookYawDeg ──
 void AFuelVehicle::SetPadLook(float InPadLookX)
 {
