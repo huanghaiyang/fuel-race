@@ -232,6 +232,8 @@ namespace FuelLocData
 		{ TEXT("FRAME RATE"), TEXT("帧率") },
 		{ TEXT("FRAME TIME"), TEXT("帧时间") },
 		{ TEXT("OUTPUT"), TEXT("输出分辨率") },
+		{ TEXT("RENDER"), TEXT("渲染分辨率") },
+		{ TEXT("OUTPUT %d x %d  //  TSR %.0f%%"), TEXT("输出 %d x %d  //  TSR %.0f%%") },
 		{ TEXT("%.1f MS"), TEXT("%.1f 毫秒") },
 		{ TEXT("ACTIVE RENDER FEATURES"), TEXT("当前渲染特性") },
 		{ TEXT("LUMEN GLOBAL ILLUMINATION"), TEXT("Lumen 全局光照") },

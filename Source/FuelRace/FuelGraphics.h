@@ -106,6 +106,8 @@ namespace FFuelGraphics
 	/** P63: per-frame budget correction - recompute r.ScreenPercentage once the real output viewport size is known / changes. */
 	// 函数：RefreshScreenBudget —— P63 每帧轻量校正：等输出视口真实像素落定 / 窗口缩放后按内部 3D 像素预算重算 r.ScreenPercentage ──
 	void RefreshScreenBudget();
+	// 函数：GetActiveScreenPercentage —— 返回当前生效的 r.ScreenPercentage（内部 3D 渲染分辨率相对输出视口的百分比）──
+	float GetActiveScreenPercentage();
 
 	/** Step the quality preset by Dir (-1 / +1). PRESET and individual rows (incl. GI / reflections / VSM / AA) are kept in sync. */
 	// 函数：CyclePreset —— 按方向 Dir(-1/+1) 切换画质预设，并让 PRESET 与各行（阴影/视距/特效/后处理/GI/反射/VSM/AA）保持同步 ──

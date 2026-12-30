@@ -676,15 +676,20 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 	P.Line(RX + 30.f, RY + 158.f, RX + RW - 30.f, RY + 158.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Live stats
-	// ── 实时统计三项：FRAME RATE（平滑 FPS）、FRAME TIME（平滑帧耗时毫秒）、OUTPUT（实际输出宽 x 高）──
+	// ── 实时统计三项：FRAME RATE（平滑 FPS）、FRAME TIME（平滑帧耗时毫秒）、RENDER（内部 3D 渲染像素尺寸 = 输出像素 × 生效 r.ScreenPercentage）──
+	//    P80：之前这里直接显示输出视口尺寸（无边框全屏在 4K 桌面上恒为 3840×2160），玩家选了 1080p 渲染分辨率后仍看到 4K，容易误以为“选 1080p 却渲染 4K”。
+	//    现在主读数改为实际内部 3D 渲染分辨率，下方小字同时标明输出分辨率与 TSR 超分比例。
 	const int32 OutW = FMath::RoundToInt(P.DW * P.S);
 	const int32 OutH = FMath::RoundToInt(P.DH * P.S);
+	const float ActivePct = FFuelGraphics::GetActiveScreenPercentage();
+	const int32 RenW = FMath::Max(1, FMath::RoundToInt(OutW * ActivePct / 100.f));
+	const int32 RenH = FMath::Max(1, FMath::RoundToInt(OutH * ActivePct / 100.f));
 	struct FStat { const TCHAR* Label; FString Value; FLinearColor Col; };
 	const FStat Stats[3] =
 	{
 		{ TEXT("FRAME RATE"), FFuelLoc::Tf(TEXT("%d FPS"), FMath::RoundToInt(SmoothedFPS)), HC::Paper },
 		{ TEXT("FRAME TIME"), FFuelLoc::Tf(TEXT("%.1f MS"), SmoothedFrameMs), HC::Paper },
-		{ TEXT("OUTPUT"), FString::Printf(TEXT("%d x %d"), OutW, OutH), Accent }
+		{ TEXT("RENDER"), FString::Printf(TEXT("%d x %d"), RenW, RenH), Accent }
 	};
 	for (int32 i = 0; i < 3; ++i)
 	{
@@ -693,6 +698,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(Tracked(FFuelLoc::T(Stats[i].Label)), SX + 13.f, RY + 176.f, 10.f, WithA(HC::Paper, 0.55f), 6);
 		P.Text(Stats[i].Value, SX - 2.f, RY + 194.f, 36.f, Stats[i].Col, 5);
 	}
+	P.Text(FFuelLoc::Tf(TEXT("OUTPUT %d x %d  //  TSR %.0f%%"), OutW, OutH, ActivePct), RX + 32.f, RY + 242.f, 10.5f, WithA(HC::Paper, 0.48f), 6, 0);
 	P.Line(RX + 30.f, RY + 262.f, RX + RW - 30.f, RY + 262.f, WithA(HC::Paper, 0.12f), 1.2f);
 
 	// Active render features (mirrors the 4 advanced rows: GI / reflections / VSM / TSR can each be switched OFF)
@@ -721,7 +727,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		{ TEXT("LUMEN REFLECTIONS"), AdvName(ReflQ), ReflQ > 0 },
 		{ TEXT("VIRTUAL SHADOW MAPS"), VSM ? FFuelLoc::T(TEXT("ON")) : FFuelLoc::T(TEXT("OFF")), VSM != 0 },
 		{ TEXT("ANTI-ALIASING (TSR)"), AdvName(AAQ), AAQ > 0 },
-		{ TEXT("TSR UPSCALING"), AAQ > 0 ? FFuelLoc::Tf(TEXT("%d%% SCREEN"), S->ResolutionScale) : FFuelLoc::T(TEXT("OFF")), AAQ > 0 },
+		{ TEXT("TSR UPSCALING"), AAQ > 0 ? FFuelLoc::Tf(TEXT("%d%% SCREEN"), FMath::RoundToInt(ActivePct)) : FFuelLoc::T(TEXT("OFF")), AAQ > 0 },
 		{ TEXT("VIEW DISTANCE SCALE"), FFuelGraphics::QualityName(S->ViewDistanceQuality) + TEXT("  ") + VDScale[FMath::Clamp(S->ViewDistanceQuality, 0, 3)], true },
 		{ TEXT("POST PROCESSING"), FFuelGraphics::QualityName(S->PostProcessQuality), true },
 		{ TEXT("VISUAL EFFECTS"), FFuelGraphics::QualityName(S->EffectsQuality), true },

@@ -328,6 +328,19 @@ void FFuelGraphics::RefreshScreenBudget()
 }
 
 // ----------------------------------------------------------------------------
+// 函数：GetActiveScreenPercentage —— 当前生效的 r.ScreenPercentage（内部 3D 渲染分辨率 / 输出视口，按轴线性百分比）：
+//   4K 桌面无边框全屏 + 选择 1920×1080 时输出仍为 3840×2160（保持 UI 原生锐利），该值=50，内部 3D 为 1920×1080 再由 TSR 放大到 4K 输出；
+//   车库遥测面板据此区分“渲染分辨率”和“输出分辨率”，避免把 4K 输出误读成 4K 渲染。
+float FFuelGraphics::GetActiveScreenPercentage()
+{
+	if (const IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+	{
+		return FMath::Clamp(CV->GetFloat(), 25.f, 100.f);
+	}
+	return 100.f;
+}
+
+// ----------------------------------------------------------------------------
 // 函数：Apply —— 把存档图形设置推送到引擎，是整个图形配置的落点：
 //   1) EnsureValid 后，除非为 CUSTOM(4) 否则用 QualityPreset 作为 Base，读取各单项级别；
 //   2) 写入 GUS 的视距/阴影/GI/反射/AA/纹理/特效/后处理/植被/着色/地形质量、分辨率缩放、垂直同步、帧率上限并 ApplyNonResolutionSettings；
