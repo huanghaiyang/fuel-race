@@ -283,6 +283,8 @@ public:
 	int32 GetCheckpointTotal() const;
 	void BuildStandings(TArray<AFuelVehicle*>& Out) const;
 	int32 GetPlayerPlace() const;
+	// P79：HUD/暂停页每帧查询名次的复用暂存，避免每次调用动态分配 TArray
+	mutable TArray<AFuelVehicle*> StandingsScratch;
 	// ── P72：赛事总车手数（玩家 + AI，夹 2..16）；AI 车数 = 总车手 - 1 ──
 	int32 GetDriversTotal() const;
 	int32 GetAICount() const;

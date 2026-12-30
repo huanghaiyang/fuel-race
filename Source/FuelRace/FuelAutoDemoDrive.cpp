@@ -101,9 +101,10 @@ void AFuelGameMode::AutoDemoRace(float Dt)
 			{
 				AutoStatB = 0.f;
 				const FVector PMT = Player->GetChassisWorldPosM();
-				UE_LOG(LogTemp, Log, TEXT("[FR-P23] t=%.1f kmh=%.0f gear=%d rpm=%.2f crush=%d static=%d knocked=%d seq=%d pos=(%.0f,%.0f)"),
+				UE_LOG(LogTemp, Log, TEXT("[FR-P23] t=%.1f kmh=%.0f gear=%d rpm=%.2f crush=%d static=%d knocked=%d seq=%d place=%d prog=%.3f pos=(%.0f,%.0f)"),
 					AutoStageTime, Player->GetSpeedKmh(), Player->GetGear(), Player->GetGearRatio(),
-					Player->QaCrushHits, Player->QaStaticHits, Player->QaKnockHits, Player->RaceSeq, PMT.X, PMT.Y);
+					Player->QaCrushHits, Player->QaStaticHits, Player->QaKnockHits, Player->RaceSeq,
+					GetPlayerPlace(), Player->RaceProgress, PMT.X, PMT.Y);
 			}
 		}
 		// Debug: periodic drive screenshots (`-AutoShotEvery=<sec>`): Drive_NNN_SEC.

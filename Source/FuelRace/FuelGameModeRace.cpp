@@ -336,18 +336,30 @@ void AFuelGameMode::CycleFreeRideWeather()
 void AFuelGameMode::BuildStandings(TArray<AFuelVehicle*>& Out) const
 {
 	Out.Reset();
+	Out.Reserve(AIVehicles.Num() + 1);
 	if (Player) Out.Add(Player);
 	for (AFuelVehicle* AI : AIVehicles) { if (AI) Out.Add(AI); }
-	Out.Sort([this](const AFuelVehicle& A, const AFuelVehicle& B)
+	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
+	const bool bOpenTie = Def.bOpen && Def.GateControls.Num() > 0;
+	auto TargetOf = [this, &Def, bOpenTie](const AFuelVehicle& V) -> FVector
+	{
+		if (bOpenTie)
+		{
+			const int32 Gate = Def.GateControls[FMath::Clamp(V.RaceSeq, 0, Def.GateControls.Num() - 1)];
+			return FFuelTracks::GateAnchorPosCm(SelectedEvent, Gate);
+		}
+		return FFuelTracks::ControlPosCm(SelectedEvent, GetNextControlForSeq(V.RaceSeq));
+	};
+	Out.Sort([this, &TargetOf](const AFuelVehicle& A, const AFuelVehicle& B)
 	{
 		if (A.bRaceFinished != B.bRaceFinished) return A.bRaceFinished;
 		if (A.bRaceFinished && B.bRaceFinished) return A.FinishTime < B.FinishTime;
 		if (FMath::Abs(A.RaceProgress - B.RaceProgress) > 1e-4f) return A.RaceProgress > B.RaceProgress;
-		// ── P78：起跑瞬间全部 RaceProgress=0 时按“距下一个目标控制点更近者在前”打破并列，使 HUD 名次与发车顺序一致 ──
-		const int32 NextCtrl = GetNextControlForSeq(0);
-		const FVector Target = FFuelTracks::ControlPosCm(SelectedEvent, NextCtrl);
-		const float DA = FVector::DistSquared2D(A.GetActorLocation(), Target);
-		const float DB = FVector::DistSquared2D(B.GetActorLocation(), Target);
+		// ── P79：并列时按各自“下一目标”的距离打破，不再错误地统一拿起点目标比较 ──
+		const FVector TA = TargetOf(A);
+		const FVector TB = TargetOf(B);
+		const float DA = FVector::DistSquared2D(A.GetActorLocation(), TA);
+		const float DB = FVector::DistSquared2D(B.GetActorLocation(), TB);
 		if (FMath::Abs(DA - DB) > 1.f) return DA < DB;
 		return A.GetActorLocation().X + A.GetActorLocation().Y < B.GetActorLocation().X + B.GetActorLocation().Y;
 	});
@@ -355,11 +367,11 @@ void AFuelGameMode::BuildStandings(TArray<AFuelVehicle*>& Out) const
 
 int32 AFuelGameMode::GetPlayerPlace() const
 {
-	TArray<AFuelVehicle*> List;
-	BuildStandings(List);
-	for (int32 i = 0; i < List.Num(); ++i)
+	StandingsScratch.Reset();
+	BuildStandings(StandingsScratch);
+	for (int32 i = 0; i < StandingsScratch.Num(); ++i)
 	{
-		if (List[i] == Player) return i + 1;
+		if (StandingsScratch[i] == Player) return i + 1;
 	}
 	return 1;
 }
@@ -639,24 +651,80 @@ void AFuelGameMode::UpdateRace(float Dt)
 	if (GoFlash > 0.f) GoFlash = FMath::Max(0.f, GoFlash - Dt);
 	const FFuelEventDef& Def = FFuelEvents::Get(SelectedEvent);
 	const int32 N = FMath::Max(1, Def.ControlMeters.Num());
+	const bool bOpenProg = Def.bOpen && Def.GateControls.Num() > 0;
+	const int32 CtrlN = Def.ControlMeters.Num();
 
-	TArray<AFuelVehicle*> Racers;
-	Racers.Add(Player);
-	for (AFuelVehicle* AI : AIVehicles) { if (AI) Racers.Add(AI); }
-
-	for (AFuelVehicle* V : Racers)
+	// P79：固定容量栈数组替代每帧 TArray 分配（车手上限 16）
+	AFuelVehicle* RacerPtrs[FuelConst::MaxDrivers];
+	int32 NumRacers = 0;
+	if (Player) RacerPtrs[NumRacers++] = Player;
+	for (AFuelVehicle* AI : AIVehicles)
 	{
+		if (AI && NumRacers < FuelConst::MaxDrivers) RacerPtrs[NumRacers++] = AI;
+	}
+
+	// P79 连续赛段进度：把车辆投影到“本赛段控制点折线”上得到 0..1 的连续比例。
+	// 旧实现只按到下一门距离 320m 内线性给分，长赛段 (>320m) 大部分时间 Frac=0，同赛段车辆进度完全相同，实时排名退化错乱。
+	auto ComputeStageFrac = [&Def, bOpenProg, CtrlN](int32 RaceSeq, const FVector& PP) -> float
+	{
+		if (CtrlN < 2) return 0.f;
+		const FVector2D PM(PP.X * 0.01f, PP.Y * 0.01f);
+		int32 PrevCtrl = 0, TargetCtrl = 0;
+		if (bOpenProg)
+		{
+			const int32 LastGate = Def.GateControls.Num() - 1;
+			const int32 Gi = FMath::Clamp(RaceSeq, 0, LastGate);
+			TargetCtrl = FMath::Clamp(Def.GateControls[Gi], 0, CtrlN - 1);
+			PrevCtrl = Gi > 0 ? FMath::Clamp(Def.GateControls[Gi - 1], 0, CtrlN - 1) : 0;
+		}
+		else
+		{
+			PrevCtrl = FMath::Clamp(RaceSeq, 0, CtrlN - 1);
+			TargetCtrl = (PrevCtrl + 1) % CtrlN;
+		}
+		if (PrevCtrl == TargetCtrl) return 0.995f;
+		float Acc = 0.f, BestAlong = 0.f, BestD2 = TNumericLimits<float>::Max();
+		int32 Cur = PrevCtrl;
+		for (int32 Step = 0; Step < CtrlN; ++Step)
+		{
+			int32 Next = 0;
+			if (bOpenProg)
+			{
+				if (Cur >= TargetCtrl) break;
+				Next = Cur + 1;
+			}
+			else
+			{
+				Next = (Cur + 1) % CtrlN;
+			}
+			const FVector2D A(Def.ControlMeters[Cur].X, Def.ControlMeters[Cur].Y);
+			const FVector2D B(Def.ControlMeters[Next].X, Def.ControlMeters[Next].Y);
+			const FVector2D AB = B - A;
+			const float Len2 = AB.SizeSquared();
+			const float Len = FMath::Sqrt(Len2);
+			const float T = Len2 > 1e-4f ? FVector2D::DotProduct(PM - A, AB) / Len2 : 0.f;
+			const float Along = Acc + T * Len;
+			const float TC = FMath::Clamp(T, 0.f, 1.f);
+			const float D2 = FVector2D::DistSquared(PM, A + AB * TC);
+			if (D2 < BestD2) { BestD2 = D2; BestAlong = Along; }
+			Acc += Len;
+			Cur = Next;
+			if (Cur == TargetCtrl) break;
+		}
+		if (Acc <= 1.f) return 0.f;
+		// 允许起跑格在控制点 0 后方产生小幅负值（clamp -0.05），保证发车顺序单调且过门不倒退
+		return FMath::Clamp(BestAlong / Acc, -0.05f, 0.995f);
+	};
+
+	for (int32 RI = 0; RI < NumRacers; ++RI)
+	{
+		AFuelVehicle* V = RacerPtrs[RI];
 		if (!V) continue;
 		if (V->CheckpointFlash > 0.f) V->CheckpointFlash = FMath::Max(0.f, V->CheckpointFlash - Dt * 1.8f);
 		if (V->bRaceFinished) continue;
-		const int32 Target = GetNextControlForSeq(V->RaceSeq);
-		// P56：开放赛的“到下一门距离”也按拱门锚点算（与触发中心一致），进度比例在拱门下达到峰值
-		const bool bOpenProg = Def.bOpen && Def.GateControls.Num() > 0;
-		const FVector CP = bOpenProg ? FFuelTracks::GateAnchorPosCm(SelectedEvent, Target) : FFuelTracks::ControlPosCm(SelectedEvent, Target);
+		// ── 赛程进度：开放(赛段+连续比例) / 闭环(圈×N+序号+连续比例)（P79 改为控制点折线投影，同时省去每车每帧一次地形高度采样）──
 		const FVector PP = V->GetActorLocation();
-		const float Dist = FVector2D::Distance(FVector2D(PP.X, PP.Y), FVector2D(CP.X, CP.Y));
-		// ── 赛程进度：到下一控制点距离在 320m 内按线性给 0..0.96 的比例；RaceProgress=开放(赛段+比例) / 闭环(圈×N+序号+比例) ──
-		const float Frac = FMath::Clamp(1.f - Dist / 32000.f, 0.f, 0.96f);
+		const float Frac = ComputeStageFrac(V->RaceSeq, PP);
 		V->RaceProgress = Def.bOpen ? ((float)V->RaceSeq + Frac) : ((float)V->RaceLap * N + (float)V->RaceSeq + Frac);
 		CheckRacerCheckpoint(V);
 		if (Flow != EFuelFlow::Racing) return; // player just finished
@@ -666,34 +734,50 @@ void AFuelGameMode::UpdateRace(float Dt)
 	// shake and a little body damage for the player; AI keep racing normally.
 	// ── P1：车与车接触——两两遍历所有车手，用 2D 胶囊（最小中心距 2.5m）做硬分离并交换动量 ──
 	CarContactCooldown = FMath::Max(0.f, CarContactCooldown - Dt);
-	for (int32 I = 0; I < Racers.Num(); ++I)
+	// P79：先缓存每车底盘位置/朝向/凸包半径，再以 O(1) 包围圆粗筛前置到凸包构造之前（原来每个 pair 都先构造两车凸包再筛）
+	FVector RacerPosCm[FuelConst::MaxDrivers];
+	FQuat RacerRotQ[FuelConst::MaxDrivers];
+	float RacerBoundCm[FuelConst::MaxDrivers];
+	for (int32 I = 0; I < NumRacers; ++I)
 	{
-		AFuelVehicle* A = Racers[I];
+		AFuelVehicle* V = RacerPtrs[I];
+		RacerPosCm[I] = V ? V->GetChassisWorldPosM() * 100.f : FVector::ZeroVector;
+		RacerRotQ[I] = V ? V->GetActorQuat() : FQuat::Identity;
+		RacerBoundCm[I] = V ? V->GetCollisionHullRadiusCm() : 0.f;
+	}
+	for (int32 I = 0; I < NumRacers; ++I)
+	{
+		AFuelVehicle* A = RacerPtrs[I];
 		if (!A) continue;
-		for (int32 J = I + 1; J < Racers.Num(); ++J)
+		for (int32 J = I + 1; J < NumRacers; ++J)
 		{
-			AFuelVehicle* B = Racers[J];
+			AFuelVehicle* B = RacerPtrs[J];
 			if (!B) continue;
-			const FVector PA = A->GetChassisWorldPosM() * 100.f;
-			const FVector PB = B->GetChassisWorldPosM() * 100.f;
-			// P75：优先用两车车身网格轮廓生成的低多边形凸包做 SAT 碰撞；任一车无凸包时回退旧的 2.5m 中心距胶囊
-			FuelCollision2D::FPoly HullA, HullB;
-			A->GetCollisionHullWorld2D(PA, A->GetActorQuat(), HullA);
-			B->GetCollisionHullWorld2D(PB, B->GetActorQuat(), HullB);
-			const bool bHullPair = HullA.Num() >= 3 && HullB.Num() >= 3;
+			const FVector PA = RacerPosCm[I];
+			const FVector PB = RacerPosCm[J];
+			const float BoundA = RacerBoundCm[I];
+			const float BoundB = RacerBoundCm[J];
+			const float DistSq = FVector2D::DistSquared(FVector2D(PA.X, PA.Y), FVector2D(PB.X, PB.Y));
+			// P75/P79：两车都有有效凸包时先做包围圆粗筛；仅可能相交的极少数 pair 才构造世界凸包
+			bool bHullPair = false;
 			FVector Nrm = FVector::ForwardVector;
 			float OverlapCm = 0.f;
-			if (bHullPair)
+			if (BoundA > 1.f && BoundB > 1.f)
 			{
-				const float BoundA = A->GetCollisionHullRadiusCm();
-				const float BoundB = B->GetCollisionHullRadiusCm();
-				if (FVector2D::DistSquared(FVector2D(PA.X, PA.Y), FVector2D(PB.X, PB.Y)) >= FMath::Square(BoundA + BoundB)) continue;
-				FVector2D N2(0.f, 0.f), Contact2(0.f, 0.f);
-				if (!FuelCollision2D::ConvexOverlap(HullA, HullB, N2, OverlapCm, Contact2)) continue;
-				// N2 为把 A 推离 B 的方向；此处约定 Nrm 指向 A→B（A 沿 -Nrm、B 沿 +Nrm 分离）
-				Nrm = FVector(-N2.X, -N2.Y, 0.f);
+				if (DistSq >= FMath::Square(BoundA + BoundB)) continue;
+				FuelCollision2D::FPoly HullA, HullB;
+				A->GetCollisionHullWorld2D(PA, RacerRotQ[I], HullA);
+				B->GetCollisionHullWorld2D(PB, RacerRotQ[J], HullB);
+				if (HullA.Num() >= 3 && HullB.Num() >= 3)
+				{
+					bHullPair = true;
+					FVector2D N2(0.f, 0.f), Contact2(0.f, 0.f);
+					if (!FuelCollision2D::ConvexOverlap(HullA, HullB, N2, OverlapCm, Contact2)) continue;
+					// N2 为把 A 推离 B 的方向；此处约定 Nrm 指向 A→B（A 沿 -Nrm、B 沿 +Nrm 分离）
+					Nrm = FVector(-N2.X, -N2.Y, 0.f);
+				}
 			}
-			else
+			if (!bHullPair)
 			{
 				FVector D = PB - PA; D.Z = 0.f;
 				// P0 hard 2D capsule separation: every frame, at any speed (including stationary overlap), split the
