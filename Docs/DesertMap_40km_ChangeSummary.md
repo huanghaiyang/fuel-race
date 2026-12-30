@@ -1809,3 +1809,42 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 4 车比赛 QA（`-Mode race -Tag p79race3 -AutoPreset=low -StartDrivers=4 -StartGridSlot=3`）：日志 `t=1.0 place=4 prog=-0.002` → `t=3.1 place=3 prog=0.008` → `t=4.1 place=1 prog=0.020` → `t=7.1 place=2 prog=0.058` → `t=15.2 place=3 prog=0.098`，进度全程连续递增、名次随超车实时变化（此前同赛段 `prog` 长期恒为 0）。
 - 16 车比赛 QA（`-Tag p79race16 -StartDrivers=16 -StartGridSlot=15`）：`Grid ready total=16 playerSlot=15 (P16)`；`t=1.0 place=16 prog=-0.016` → `t=2.0 place=14` → `t=3.1 place=9`；日志出现 `(hull)` 碰撞（粗筛/凸包路径正常）。
 - photo QA（`Screenshots/QA_p79photo2/SS01_Start.png`、`SS07_Mountain.png`；低预设沙暴）：发车区地面纹理连续，无浅色多边形碎块/硬边亮矩形；SS07 夜间沙暴车前无沙床穿出浅色块；比赛截图 `Screenshots/QA_p79race3/Auto_Race_01.png` 发车直道引导线为半透明浅灰带，无过曝纯白斑块。
+
+## P80 车辆金属质感/污渍系统 + 车车碰撞与腾空落地物理 + 风沙/雨滴车身音效 + 车辙亮片根因修复
+
+**需求**：① 车辆金属质感真正生效且不影响其他模型材质；② 车辆污渍系统（蒙尘、水渍等）；③ 修复车车碰撞都向同一方向偏转；④ 小碰撞量下允许摩擦碰撞、不互相弹开；⑤ 风沙/雨滴打击车身音效；⑥ 车辆飞起/落下更符合物理；⑦ 修复车尾行驶痕迹仍存在亮片。
+
+**根因与实现**：
+1. **金属质感（车辆专属 M_FuelVehiclePBR 重建，`Tools/upgrade_vehicle_surface_p80.py`）**
+   - 旧材质虽然带 `MetallicScale/MetallicAdd`，但车漆 ORM 蓝通道中位数为 0、粗糙度 G≈0.6（`Keep=(G-0.72)*12.5=0`），原厂金属质感参数 `MetallicAdd` 仅 0.15 → 实际金属度≈0.15，视觉等同亮面塑料。
+   - 用脚本整体重建 `M_FuelVehiclePBR` 为单一可验证链（BaseColor/ORM/Normal/Emissive 四贴图 + 参数）：`Metallic = saturate(B*MetallicScale + MetallicAdd) * (1-Keep)`、`Roughness = max(lerp(G*RoughnessScale,G,Keep),RoughnessMin)`；全局湿润度 `MPC_FuelWet.Wetness` 内联；新增车辆专属污渍参数 `DirtDust/DirtMud/WaterStain/DustColor/MudColor`（默认 0/中性，只被车辆 MID 使用，其他模型材质完全不受影响）。
+   - 六种车漆质感参数重标定（`FuelTypesData.cpp`）：METALLIC 1.40/0.88/0.30/0.05、CLEARCOAT 0.40/0.08/0.18/0.03、PEARL 1.00/0.62/0.35/0.06、SATIN 0.90/0.38/0.85/0.28、MATTE 0.20/0/1.15/0.60、NEON 0.30/0.05/0.60/0.15+自发光；车轮金属参数同步提高到 1.45/0.70/0.35/0.05（轮毂金属、轮胎橡胶由 Keep 掩码保留）。
+2. **车辆污渍系统（`FuelVehicle.h/.cpp/FuelVehiclePresentation.cpp`）**
+   - 每车状态 `DirtDust/DirtMud/WaterStain`（0..1），`UpdateDirt` 10Hz 节流、变化 >0.004 才写 MID（远景 AI 只累积不写 MID，回近景补齐）：
+     * 蒙尘：沙暴扬沙 + 路外沙地/打滑随车速累积，落地扬尘；下雨/湿润地面冲刷；
+     * 泥渍：雨天/湿地面路外行驶、打滑与落地飞溅累积，干地风干、大雨略冲淡；
+     * 水渍：雨天按雨量+湿润度快速覆盖，雨停后缓慢蒸发（约 40s）。
+   - 材质端：蒙尘按向上法线权重沉积（`VertexNormalWS.Z`）、泥渍偏侧面；污渍提高粗糙度（→0.92）并压低金属度（×(1-0.95*污渍)），水渍变暗变亮滑（Rough→Rough*0.22+0.02，BC×0.78）；蒙尘色取当前位置地表色并暖色收敛后下发 `DustColor`。换车/开赛在 `ConfigureVehicle` 清零。
+3. **车车碰撞方向 bug + 小碰撞摩擦不弹开（`FuelGameModeRace.cpp` 碰撞段、`FuelVehicleControl.cpp`）**
+   - 方向 bug：旧代码 `A->ApplyExternalPush(-Nrm, -Closing*0.45f, ...)` 双负相乘把 A 又推向 B；`YawKick` 固定 ±Closing*0.05 不看接触点，固定按 pair 顺序给符号 → 所有碰撞都同向偏。新版在 `ConvexOverlap` 返回的世界接触点 `Contact2`（胶囊回退取两车中点）算力臂 `rA/rB`，法向冲量 `Jn=(1+e)*Closing/(1/mA+1/mB+(rA×n)²/IA+(rB×n)²/IB)`，角冲量 `ΔωA=-Jn*(rA×n)/IA`、`ΔωB=+Jn*(rB×n)/IB`，左右/前后碰撞旋转方向由真实几何决定；`ApplyExternalPush` 移除 8% 垂直上抛（碰撞不再把车打飞）。
+   - 弹开修复：低恢复系数（小碰撞 e≈0.02，仅 >2m/s 渐升至 0.16，完全非弹性不反弹）；切向库仑摩擦 μ=0.28（`Jt=min(0.28Jn, Vt/Kt)`）实现并排擦碰“蹭而不弹”；移除 `else` 静止重叠每帧 ±0.6m/s 外推；位置纠偏低穿透仅 12%（高穿透至多 37%/车），同帧同步 RacerPosCm 避免多 pair 连锁重复推挤。
+4. **风沙/雨滴击打车身音效（`FuelVehicle.cpp`、`FuelVehiclePresentation.cpp`、`Tools/gen_body_audio_p80.py`、`import_body_audio_p80.py`）**
+   - 合成两段 4.0s 48kHz 立体声无缝循环：`SFX_BodySand`（900–6500Hz 风驱沙粒嘶鸣 + 1800–9000Hz 颗粒撞击 + 55–230Hz 车体鼓压，周期阵风调制）、`SFX_BodyRain`（650–7500Hz 雨幕 + 190滴/秒 1.3–5.5kHz 衰减雨点 + 140–420Hz 车顶/机盖闷响），FFT 频域成形+环形叠加，首尾零接缝；导入为 looping SoundWave。
+   - 车辆新增 `SandBodyAudio/RainBodyAudio` 循环层，`UpdateAudio` 读取 `World->GetSandstormIntensity()/GetRainAmount()`，音量随天气强度×(0.22+0.58×车速)、(0.34+0.32×车速) 调制，音高随车速 0.84–1.24；纳入现有 32 声道看门狗 `DriveLoop` 与 `StopAllAudio`。
+5. **车辆飞起/落下物理（`FuelVehiclePhysics.cpp`、`FuelVehicleInternal.h`、`FuelVehicle.h`、`FuelVehicleControl.cpp`）**
+   - 碰撞 Z 上抛移除（见 3）；空中自动找平不再起飞前 0.12s 硬扭车身，落点预测由固定 0.25s 改为按弹道方程 `t=(vz+sqrt(vz²+2g·h))/g` 预测真实着陆 XY；AirK/AirC 16/4→7/2.2、横摆风标 2.6/1.8/3.5→1.5/1.4/2.2，保留起跳角动量。
+   - 记录腾空最大下落速度 `AirImpactSpeedMps`，落地稳定窗口由固定 0.90s 改为 0.25..0.90s、稳定强度 0.25..1.0 按真实冲击缩放（轻跳侧滑/上弹/横摆衰减 6.5/2.7/1.5/s，重落地保持 P46 的 14/8/5/s 一致）。
+6. **车尾行驶痕迹亮片根因修复（`FuelSinaiRutDeform.cpp`、`Tools/build_rutdeform_material.py`、`M_RutDeform`）**
+   - 根因：车辙变形网格 `RutDeformMesh` 使用 `M_SinaiGroundBlend`（半透明**受光**材质 + T_PH_DuneSand + Tint/独立高光 Specular=0.30）叠加 0.5m 网格中心差分法线：它按自身贴图/独立光照着色，无法匹配下方地形/路面/发车垫（颜色亮块 + 高光闪点=车后亮片/马赛克）；P70/P79 只改高度采样，未解决材质层独立受光与异色问题。
+   - 修复：新建车辆车辙专用 `M_RutDeform`（`BLEND_Modulate + Unlit`，与 M_TireTrack 同思路）：顶点色 = 基于真实车辙高度场的调制系数（轮沟压暗约 ×0.72 偏暖、沙唇微亮 ×1.055，Alpha 由 |Δ| 羽化），材质输出 `lerp(1, VC.rgb*grain, VC.a)` 直接乘到已渲染的地面 SceneColor 上；无高光/无法线/无异色贴图，任何地表/时段/天气都贴合。顶点法线同步改为宏观地形法线 `NormalAt` + 仅车辙 Delta 梯度（不再把 0.5m 地形高频噪声带入法线）；真实 113×113 高度变形网格保留。
+   - 回退：`M_RutDeform` 缺失时仍回退旧 `M_SinaiGroundBlend`（RoughMul 1.9 / Specular 0 / MetalMul 0）。
+
+**验证**：
+- 构建：`.tmp/pf/p80_build1..3.log` → `Result: Succeeded / EXIT=0`（修复 C4456 变量 J 与循环 J 同名）。
+- 材质编译：`p80_mat4.log` `Success 0 error(s)`，检查脚本确认 MP_BASE_COLOR/MP_METALLIC/MP_ROUGHNESS/MP_NORMAL/MP_EMISSIVE/MP_AO 全部连到 P80Surf 链，参数 MetallicScale/Add、RoughnessScale/Min、DirtDust/DirtMud/WaterStain/DustColor/MudColor 存在；`M_RutDeform` 编译成功。
+- photo QA（`Screenshots/QA_p80photo/SS01_Start.png`）：车漆呈高光金属橙、发车区地面纹理正常；race 沙暴 QA（`p80race3`: `Auto_Race_02/03/04.png`）：车后车辙变为贴地暗色压痕（Modulate 嵌入地表），无浅色方块/亮片；车顶/车身在沙暴中逐渐蒙尘；25 FPS 不降。
+- 雷暴 race QA（`-StartWeather=2 -Tag p80rain`：`Auto_Race_01..04.png`）：雨中车身水膜变暗、25 FPS，`FuelAudio health loops registered=15 playing=8 failing=0` 新音效正常注册/播放，无加载缺失。
+- 碰撞：`p80race3/p80rain` 日志正常出现 `CAR CONTACT ... (hull)`；接触速度 1.3–13.9m/s 无 Z 上抛/翻飞，低闭合接触仅软纠偏+摩擦；无编译/运行错误。
+- 说明：`free` 模式 QA（`p80free`）在该机音频设备反复热插拔（WASAPI DeviceSwap）+ 2.7s/帧，未产出截图，与本次 race/photo QA 25 FPS 无关；未作为验收依据。
+- 材质 Nanite 使用标记：重建后的 `M_FuelVehiclePBR` 需显式 `MATUSAGE_NANITE`，脚本已补；`p80_build4.log` 编译成功，`p80race4` QA 日志无 `missing usage flag Nanite`/`Default Material` 警告、4 张截图完成（22–25 FPS，车漆金属橙/蒙尘正常、车后暗色压痕无亮片）。
+- 分辨率问询（“选 1080p 画质却显示渲染 4K”）：无边框/独占全屏下 P63/P74 设计为**输出固定桌面原生 4K（UI 保持原生锐利）**，玩家选的 1920×1080 通过 `r.ScreenPercentage=50%` 作为**内部 3D 渲染分辨率**（再由 TSR 放大到 4K 输出），并非按 4K 渲染。此前车库遥测面板的 `OUTPUT` 项直接显示输出视口 3840×2160，且 `TSR UPSCALING` 显示的是相对基准缩放（100%）而非生效的 50%，导致误读。修复：`FuelGraphics::GetActiveScreenPercentage()` 读取生效 `r.ScreenPercentage`；`FuelHudGarage.cpp` 主读数改为 `RENDER`（内部 3D 像素，如 1920×1080），下方小字标 `OUTPUT 3840 x 2160 // TSR 50%`，`TSR UPSCALING` 显示生效比例。
