@@ -95,9 +95,14 @@ void AFuelSinaiMap::InitRutDeform()
 	RutDeformLastRebuild = -100.0;
 	for (int32 W = 0; W < 4; ++W) bRutPrevValid[W] = false;
 
+	// P80：优先使用专用 M_RutDeform（BLEND_Modulate + Unlit，顶点色调制 SceneColor）——不再用半透明受光的
+// M_SinaiGroundBlend + T_PH_DuneSand（异色/独立受光/高光=车后亮片根因）；缺失时回退旧材质保证不崩。
+	UMaterialInterface* RutMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_RutDeform.M_RutDeform"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!RutMat) RutMat = GroundBlendMaster;
 	if (!GroundBlendMaster) GroundBlendMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGroundBlend.M_SinaiGroundBlend"), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	if (!GroundBlendMaster) GroundBlendMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
-	if (!GroundBlendMaster) return;
+	if (!RutMat && !GroundBlendMaster) GroundBlendMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_SinaiGround.M_SinaiGround"));
+	if (!RutMat) RutMat = GroundBlendMaster;
+	if (!RutMat) return;
 
 	// 初始空网格（所有顶点重合在原点、透明）——首次 UpdateRutDeform 会自动重定位重建
 	TArray<FVector> V; V.SetNumZeroed(RD_N * RD_N);
@@ -117,12 +122,19 @@ void AFuelSinaiMap::InitRutDeform()
 	}
 	RutDeformMesh->ClearAllMeshSections();
 	RutDeformMesh->CreateMeshSection_LinearColor(0, V, Tris, N, UV, C, T, false, false);
-	if (UMaterialInstanceDynamic* MID = MakeSurfaceMID(GroundBlendMaster, TEXT("T_PH_DuneSand"), TEXT("rutdef|dune"), 1.f, nullptr))
+	if (UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(RutMat, this))
 	{
-		// 关闭远距淡出（AlphaStartCm 极大）：变形地表只靠顶点 Alpha 羽化，不随距离溶解
-		MID->SetScalarParameterValue(TEXT("AlphaStartCm"), 100000.f);
-		MID->SetScalarParameterValue(TEXT("AlphaSpanCm"), 1000.f);
-		MID->SetScalarParameterValue(TEXT("UVScale"), 1.f);
+		if (RutMat == GroundBlendMaster)
+		{
+			// 兼容旧回退路径（M_SinaiGroundBlend）：旧参数仅在旧材质上设置
+			MID->SetTextureParameterValue(TEXT("Tex"), LoadObject<UTexture>(nullptr, TEXT("/Game/FuelRace/Textures/T_PH_DuneSand.T_PH_DuneSand"), nullptr, LOAD_NoWarn | LOAD_Quiet));
+			MID->SetScalarParameterValue(TEXT("AlphaStartCm"), 100000.f);
+			MID->SetScalarParameterValue(TEXT("AlphaSpanCm"), 1000.f);
+			MID->SetScalarParameterValue(TEXT("UVScale"), 1.f);
+			MID->SetScalarParameterValue(TEXT("RoughMul"), 1.9f);
+			MID->SetScalarParameterValue(TEXT("Specular"), 0.0f);
+			MID->SetScalarParameterValue(TEXT("MetalMul"), 0.0f);
+		}
 		RutDeformMesh->SetMaterial(0, MID);
 		RutDeformMID = MID;
 	}
@@ -299,16 +311,33 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 			const float X = OX + IX * RD_CellCm;
 			const int32 IXM = FMath::Max(IX - 1, 0), IXP = FMath::Min(IX + 1, RD_N - 1);
 			V[I] = FVector(X, Y, Z[I]);
-			// 法线：中心差分（世界 cm）
-			const float DZdX = (Z[IY * RD_N + IXP] - Z[IY * RD_N + IXM]) / FMath::Max(1.f, (IXP - IXM) * RD_CellCm);
-			const float DZdY = (Z[IYP * RD_N + IX] - Z[IYM * RD_N + IX]) / FMath::Max(1.f, (IYP - IYM) * RD_CellCm);
-			N[I] = FVector(-DZdX, -DZdY, 1.f).GetSafeNormal();
+			// P80 法线修复：旧版对 Z（0.5m 网格的地形细高 + 车辙）做中心差分，把地形 0.5m 级高频噪声带进法线，
+			// 而周围可见地形是 9.77m 网格的平滑法线 → 半透明车辙面片在阳光下出现高频明暗闪点（亮片）。
+			// 新法线 = 宏观地形法线(NormalAt,+/-1.4m 跨度) + 仅车辙偏移场 Delta 的梯度 → 车辙沟槽/沙唇立体自然，无高频闪光。
+			const FVector BaseN = FFuelTerrain::NormalAt(X, Y);
+			const float BaseSlopeX = BaseN.X / FMath::Max(BaseN.Z, 0.30f);
+			const float BaseSlopeY = BaseN.Y / FMath::Max(BaseN.Z, 0.30f);
+			const float DL = Z[IY * RD_N + IXM] - DBase[IY * RD_N + IXM];
+			const float DR = Z[IY * RD_N + IXP] - DBase[IY * RD_N + IXP];
+			const float DD = Z[IYM * RD_N + IX] - DBase[IYM * RD_N + IX];
+			const float DU = Z[IYP * RD_N + IX] - DBase[IYP * RD_N + IX];
+			const float DDeltaDx = (DR - DL) / FMath::Max(1.f, (IXP - IXM) * RD_CellCm);
+			const float DDeltaDy = (DU - DD) / FMath::Max(1.f, (IYP - IYM) * RD_CellCm);
+			N[I] = FVector(BaseSlopeX - DDeltaDx, BaseSlopeY - DDeltaDy, 1.f).GetSafeNormal();
 			UV[I] = FVector2D(X / 800.f, Y / 800.f); // 8m 一铺（T_PH_DuneSand 4K 混合沙）
 			const float Delta = Z[I] - (DBase[I] + RD_DatumCm);
 			const float Mag = FMath::Abs(Delta);
-			// Alpha 羽化：|偏移| 0.06..0.5cm 渐显，变形越大越实；无变形处完全透明（直接露出原地形）
+			// P80：M_RutDeform（Modulate+Unlit）使用顶点色调制其背后的真实地面 SceneColor：
+			//   Delta<0（轮沟）→ 压暗并略偏暖（压实沙），最深约 ×0.72；Delta>0（沙唇）→ 轻微提亮 ×1.055；
+			//   Alpha = |偏移| 0.06..0.5cm 羽化覆盖。颜色 = 地面自身颜色 × 系数 → 不再出现异色亮块/高光闪片。
+			const float GrooveN = FMath::Clamp(-Delta / 2.4f, 0.f, 1.f);
+			const float LipN = FMath::Clamp(Delta / 1.6f, 0.f, 1.f);
+			const float ModM = 1.f - 0.28f * GrooveN + 0.055f * LipN;
+			const float Warm = FMath::Clamp(GrooveN, 0.f, 1.f);
+			const FLinearColor ModCol(ModM * (1.f + 0.02f * Warm), ModM * 0.975f, ModM * (0.94f - 0.015f * Warm), 1.f);
 			const float A = FMath::Clamp((Mag - 0.06f) / 0.44f, 0.f, 1.f);
-			C[I] = FLinearColor(1.f, 1.f, 1.f, A * A * (3.f - 2.f * A));
+			const float AS = A * A * (3.f - 2.f * A);
+			C[I] = FLinearColor(ModCol.R, ModCol.G, ModCol.B, AS);
 		}
 	}
 	RutDeformMesh->UpdateMeshSection_LinearColor(0, V, N, UV, C, T, false);
