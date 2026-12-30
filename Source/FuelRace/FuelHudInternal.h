@@ -111,7 +111,26 @@ struct FFuelHudPainter
 	float S = 1.f;
 	float DW = 1920.f;
 	float DH = 1080.f;
+	// ── P84：游戏内 HUD 整体缩放/透明度（菜单保持原版）。ScaleForGameplay 缩小设计单位 S 后
+	//   DW/DH 增大，所有用 DW-x/DH-y/中心锚定的卡片自动向屏幕两侧/底部贴边，同时字号与控件整体缩小。──
+	float GlobalAlpha = 1.f;
 	FString FontDir;
+
+	const FLinearColor Fade(const FLinearColor& C) const
+	{
+		return GlobalAlpha >= 0.999f ? C : FLinearColor(C.R, C.G, C.B, C.A * GlobalAlpha);
+	}
+
+	void ScaleForGameplay(float Scale, float Alpha)
+	{
+		if (!Canvas) return;
+		S = FMath::Max(0.1f, S * FMath::Clamp(Scale, 0.5f, 1.f));
+		const float W = FMath::Max(1.f, Canvas->ClipX);
+		const float H = FMath::Max(1.f, Canvas->ClipY);
+		DW = W / S;
+		DH = H / S;
+		GlobalAlpha *= FMath::Clamp(Alpha, 0.f, 1.f);
+	}
 
 	// 函数：Init —— 绑定画布并计算缩放 S = min(宽/1920, 高/1080)，DW/DH 为缩放后的设计空间宽高；FontDir 指向引擎字体目录 ──
 	void Init(UCanvas* InCanvas)
@@ -161,7 +180,9 @@ struct FFuelHudPainter
 	void Tile(float x, float y, float w, float h, const FLinearColor& C) const
 	{
 		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
-		FCanvasTileItem T(FVector2D(x * S, y * S), FVector2D(w * S, h * S), C);
+		const FLinearColor Cf = Fade(C);
+		if (Cf.A <= 0.001f) return;
+		FCanvasTileItem T(FVector2D(x * S, y * S), FVector2D(w * S, h * S), Cf);
 		T.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(T);
 	}
@@ -180,8 +201,10 @@ struct FFuelHudPainter
 	void Line(float x1, float y1, float x2, float y2, const FLinearColor& C, float Thick = 1.5f) const
 	{
 		if (C.A <= 0.001f) return;
+		const FLinearColor Cf = Fade(C);
+		if (Cf.A <= 0.001f) return;
 		FCanvasLineItem L(FVector2D(x1 * S, y1 * S), FVector2D(x2 * S, y2 * S));
-		L.SetColor(C);
+		L.SetColor(Cf);
 		L.LineThickness = Thick * S;
 		Canvas->DrawItem(L);
 	}
@@ -190,7 +213,9 @@ struct FFuelHudPainter
 	void Disc(float cx, float cy, float R, const FLinearColor& C, int32 Sides = 24) const
 	{
 		if (R <= 0.01f || C.A <= 0.001f) return;
-		FCanvasNGonItem D(FVector2D(cx * S, cy * S), FVector2D(R * S, R * S), Sides, C);
+		const FLinearColor Cf = Fade(C);
+		if (Cf.A <= 0.001f) return;
+		FCanvasNGonItem D(FVector2D(cx * S, cy * S), FVector2D(R * S, R * S), Sides, Cf);
 		D.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(D);
 	}
@@ -242,6 +267,8 @@ struct FFuelHudPainter
 	{
 		(void)ShadowPx; (void)ShadowAlpha;
 		if (Str.IsEmpty()) return;
+		const FLinearColor Cf = Fade(C);
+		if (Cf.A <= 0.001f) return;
 		float PX = x * S;
 		const float PY = y * S;
 		if (Align == 2)
@@ -251,7 +278,7 @@ struct FFuelHudPainter
 		}
 		const FSlateFontInfo F = MakeFont(Px, Weight);
 		// FCanvasTextItem requires a non-null UFont for HasValidText(); the actual glyphs come from SlateFontInfo.
-		FCanvasTextItem Item(FVector2D(PX, PY), FText::FromString(Str), GEngine->GetMediumFont(), C);
+		FCanvasTextItem Item(FVector2D(PX, PY), FText::FromString(Str), GEngine->GetMediumFont(), Cf);
 		Item.SlateFontInfo = F;
 		if (Align == 1) Item.bCentreX = true;
 		// P61: no Item.EnableShadow(...) here — all HUD / menu text is drawn flat per user request.
@@ -259,7 +286,7 @@ struct FFuelHudPainter
 	}
 
 	// 函数：InkColor —— 保持 RGB 不变，把阿尔法夹到 0..1 ──
-	const FLinearColor InkColor(const FLinearColor& C, float A) const { return FLinearColor(C.R, C.G, C.B, FMath::Clamp(A, 0.f, 1.f)); }
+	const FLinearColor InkColor(const FLinearColor& C, float A) const { return FLinearColor(C.R, C.G, C.B, FMath::Clamp(A, 0.f, 1.f) * GlobalAlpha); }
 
 	// P9: gradients are now real per-vertex interpolated triangle strips (one batched draw, smooth in the interior of
 	// every cell) instead of stacks of translucent tiles: the old stepped version showed 30+ px vertical seams and
@@ -418,9 +445,9 @@ struct FFuelHudPainter
 	void AddTri(TArray<FCanvasUVTri>& T, const FVector2D& A, const FLinearColor& CA, const FVector2D& B, const FLinearColor& CB, const FVector2D& C, const FLinearColor& CC) const
 	{
 		FCanvasUVTri V;
-		V.V0_Pos = A; V.V0_UV = FVector2D(0.f, 0.f); V.V0_Color = CA;
-		V.V1_Pos = B; V.V1_UV = FVector2D(1.f, 0.f); V.V1_Color = CB;
-		V.V2_Pos = C; V.V2_UV = FVector2D(1.f, 1.f); V.V2_Color = CC;
+		V.V0_Pos = A; V.V0_UV = FVector2D(0.f, 0.f); V.V0_Color = Fade(CA);
+		V.V1_Pos = B; V.V1_UV = FVector2D(1.f, 0.f); V.V1_Color = Fade(CB);
+		V.V2_Pos = C; V.V2_UV = FVector2D(1.f, 1.f); V.V2_Color = Fade(CC);
 		T.Add(V);
 	}
 

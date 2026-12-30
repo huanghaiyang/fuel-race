@@ -107,7 +107,8 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 	//    EventEnv、Options，其余画主菜单 Root）──
 	case EFuelFlow::Menu:
 		// P5: no world has been built yet on the interactive title screens -> pure canvas desert-dusk backdrop.
-		if (!GM->World) DrawTitleBackdrop(P, GM);
+		// P84-12: when the indoor garage scene is the live 3D backdrop (garage page / after leaving it), keep the real render visible.
+		if (!GM->World && !GM->IsGarageSceneActive()) DrawTitleBackdrop(P, GM);
 		DrawMenuBackdrop(P, GM);
 		if (GM->Page == EFuelPage::Events) DrawEvents(P, GM);
 		else if (GM->Page == EFuelPage::Locations) DrawLocations(P, GM);
@@ -127,28 +128,37 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		// P7: while the entry gate is still draining the start-grid view, the loading screen stays on top and the
 		// 3-2-1 countdown is NOT shown (it only begins once bCountdownArmed == true).
 		if (GM->IsCountdownWarmup()) DrawLoading(P, GM);
-		else { DrawRaceHud(P, GM); DrawCountdown(P, GM); }
+		else { FFuelHudPainter PH = P; PH.ScaleForGameplay(0.86f, 0.82f); DrawRaceHud(PH, GM); DrawCountdown(P, GM); }
 		break;
 	// ── 比赛流程：比赛 HUD（名次/计时/进度/小地图/速度表/图例/逆行警示）+ 顶部横幅 ──
 	case EFuelFlow::Racing:
-		DrawRaceHud(P, GM);
-		DrawBanner(P, GM);
+	{
+		FFuelHudPainter PH = P; PH.ScaleForGameplay(0.86f, 0.82f);
+		DrawRaceHud(PH, GM);
+		DrawBanner(PH, GM);
 		break;
+	}
 	// ── 暂停流程：保留比赛 HUD 作背景；暂停页为 Options 时画选项界面，否则画暂停菜单 ──
 	case EFuelFlow::Paused:
-		DrawRaceHud(P, GM);
+	{
+		FFuelHudPainter PH = P; PH.ScaleForGameplay(0.86f, 0.82f);
+		DrawRaceHud(PH, GM);
 		if (GM->Page == EFuelPage::Options) DrawOptions(P, GM);
 		else DrawPause(P, GM);
 		break;
+	}
 	// ── 结算流程：显示结算大面板（时间/奖牌/奖金/排名/遥测）──
 	case EFuelFlow::Results:
 		DrawResults(P, GM);
 		break;
 	// ── 自由驾驶流程：自由 HUD（缓存追踪/冲刺/天气/小地图/速度表）+ 顶部横幅 ──
 	case EFuelFlow::FreeRide:
-		DrawFreeRideHud(P, GM);
-		DrawBanner(P, GM);
+	{
+		FFuelHudPainter PH = P; PH.ScaleForGameplay(0.86f, 0.82f);
+		DrawFreeRideHud(PH, GM);
+		DrawBanner(PH, GM);
 		break;
+	}
 	}
 #if !UE_BUILD_SHIPPING
 	// Dev QA grid readout: the id (A1..S20) of the 100 m cell the car is in, drawn small under the stage header so

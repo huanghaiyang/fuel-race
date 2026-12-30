@@ -677,9 +677,10 @@ void AFuelPlayerController::DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM)
 {
 	const FFuelEventDef& Def = FFuelEvents::Get(GM->SelectedEvent);
 	const float CX = P.DW * 0.5f, CY = P.DH * 0.46f;
-	const float Frac = FMath::Clamp(GM->CountdownTime / 3.9f, 0.f, 1.f);
+	const float Frac = FMath::Clamp(GM->CountdownTime / 3.0f, 0.f, 1.f);
 	const float CellFrac = FMath::Clamp(GM->CountdownTime - FMath::FloorToFloat(GM->CountdownTime), 0.f, 1.f);
-	const int32 Digit = FMath::Clamp(GM->CountdownInt, 1, 3);
+	// P84：数字直接由同一个 CountdownTime 推导（ceil：3.0→3、2.0→2、1.0→1），与语音/蜂鸣的整数秒切换同帧，杜绝数字先跳/语音滞后
+	const int32 Digit = FMath::Clamp(FMath::CeilToInt(GM->CountdownTime), 1, 3);
 	const FLinearColor Accent = Def.Accent;
 
 	// ── 全屏暗带：中段最深、上下渐隐，保证亮沙背景上数字与标题清晰 ──
@@ -741,7 +742,7 @@ void AFuelPlayerController::DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM)
 	const float W = FMath::Max(560.f, FMath::Max(TW, SW) + 190.f);
 	const float H = GM->BannerSub.IsEmpty() ? 76.f : 104.f;
 	const float X = P.DW * 0.5f - W * 0.5f;
-	const float Y = 108.f + (1.f - A) * 14.f;
+	const float Y = 184.f + (1.f - A) * 14.f;
 	const FLinearColor BC = GM->BannerColor;
 	const float Sk = 22.f;
 
@@ -879,10 +880,10 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	}
 
 	// ---- top-centre: stage clock tile ----
+	// ── P84：顶部中央让给路书；计时瓦片缩小移到左侧（名次卡正下方），与右侧天气卡对称向两边贴边 ──
 	{
-		// ── P59 中上计时瓦片：切角深墨平板 + 底部整宽强调色实心条 + ELAPSED 小标题 + 窄体大号计时 + BEST/GOLD 等宽小字 ──
-		const float CW = 380.f, CH = 88.f;
-		const float CX = P.DW * 0.5f, X = CX - CW * 0.5f, Y = 32.f;
+		const float CW = 340.f, CH = 88.f;
+		const float X = 36.f, CX = X + CW * 0.5f, Y = 136.f;
 		P.GlassCard(X, Y, CW, CH, 22.f, 1.f, FLinearColor::Transparent, 0.9f);
 		P.Tile(X + 20.f, Y + CH - 3.f, CW - 20.f, 3.f, Accent);
 		P.Text(Tracked(FFuelLoc::T(TEXT("ELAPSED"))), CX, Y + 7.f, 9.5f, WithA(HC::Paper, 0.55f), 6, 1, 0.f);
@@ -891,8 +892,8 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		P.Text(FFuelLoc::Tf(TEXT("BEST %s   //   GOLD %s"), Best > 0.f ? *FFuelText::FormatTime(Best) : TEXT("--:--.--"), *FFuelText::FormatTime(Def.ParGold)), CX, Y + 64.f, 11.f, WithA(HC::Paper, 0.58f), 6, 1, 1.f, 0.4f);
 	}
 
-	// P59：领航路书牌移到右上信息柱（天气卡正下方），不再与顶部横幅/计时瓦片重叠
-	DrawCopilotPanel(P, GM, P.DW - 36.f - 420.f, 130.f);
+	// P84：顶部中央放置领航路书（用户要求“中间上面放置路书”）；天气卡在右上，计时/名次卡在左上
+	DrawCopilotPanel(P, GM, P.DW * 0.5f - 210.f, 32.f);
 
 	// Weather chip top-right
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent);
@@ -908,12 +909,12 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 		{
 			Legend.Add({ TEXT("RT"), TEXT("THROTTLE") }); Legend.Add({ TEXT("LT"), TEXT("BRAKE") }); Legend.Add({ TEXT("LS"), TEXT("STEER") });
 			Legend.Add({ TEXT("A"), TEXT("DRIFT") }); Legend.Add({ TEXT("X"), TEXT("NITRO") }); Legend.Add({ TEXT("Y"), TEXT("CAMERA") });
-			Legend.Add({ TEXT("B"), TEXT("RECOVER") }); Legend.Add({ TEXT("START"), TEXT("PAUSE") });
+			Legend.Add({ TEXT("B"), TEXT("RECOVER") }); Legend.Add({ TEXT("L / D-PAD↑"), TEXT("LIGHTS") }); Legend.Add({ TEXT("START"), TEXT("PAUSE") });
 		}
 		else
 		{
 			Legend.Add({ TEXT("W/S"), TEXT("THROTTLE") }); Legend.Add({ TEXT("A/D"), TEXT("STEER") }); Legend.Add({ TEXT("SPACE"), TEXT("DRIFT") });
-			Legend.Add({ TEXT("SHIFT"), TEXT("NITRO") }); Legend.Add({ TEXT("C"), TEXT("CAMERA") }); Legend.Add({ TEXT("R"), TEXT("RECOVER") });
+			Legend.Add({ TEXT("SHIFT"), TEXT("NITRO") }); Legend.Add({ TEXT("C"), TEXT("CAMERA") }); Legend.Add({ TEXT("R"), TEXT("RECOVER") }); Legend.Add({ TEXT("L"), TEXT("LIGHTS") });
 			Legend.Add({ TEXT("ESC"), TEXT("PAUSE") });
 		}
 		DrawLegend(P, P.DW * 0.5f - LegendWidth(P, Legend) * 0.5f, P.DH - 44.f, Legend, true);
@@ -924,7 +925,7 @@ void AFuelPlayerController::DrawRaceHud(FFuelHudPainter& P, AFuelGameMode* GM)
 	if (!bCountdown && Pl->bWrongWay && GM->WrongWayTime > 0.35f && bRacing)
 	{
 		const float Blink = 0.55f + 0.45f * FMath::Abs(FMath::Sin((float)FPlatformTime::Seconds() * 8.f));
-		const float CW = 600.f, CH = 96.f, X = P.DW * 0.5f - CW * 0.5f, Y = 132.f;
+		const float CW = 600.f, CH = 96.f, X = P.DW * 0.5f - CW * 0.5f, Y = 184.f;
 		P.Parallelogram(X, Y, CW, CH, 20.f, FLinearColor(0.030f, 0.012f, 0.012f, 0.88f));
 		P.Parallelogram(X, Y, 16.f, CH, 20.f, WithA(HC::Red, Blink));
 		P.Parallelogram(X + CW - 16.f, Y, 16.f, CH, 20.f, WithA(HC::Red, Blink));
@@ -1010,7 +1011,7 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 
 	// ── 右侧信息柱：右上天气卡（附注切换天气按键）+ 其下领航路书牌；左下小地图(自由模式含缓存点) + 右下速度仪表簇 + 底部图例 ──
 	DrawWeatherChip(P, GM, P.DW - 36.f - 304.f, 32.f, 304.f, 86.f, Accent, FFuelLoc::T(bUsingGamepad ? TEXT("VIEW / RB  CYCLE WEATHER") : TEXT("V  CYCLE WEATHER")));
-	DrawCopilotPanel(P, GM, P.DW - 36.f - 420.f, 152.f);
+	DrawCopilotPanel(P, GM, P.DW * 0.5f - 210.f, 32.f);
 
 	DrawMinimap(P, GM, 40.f, P.DH - 26.f - 284.f, 284.f, true);
 	DrawSpeedo(P, GM);
