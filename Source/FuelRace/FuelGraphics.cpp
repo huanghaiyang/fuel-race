@@ -26,6 +26,7 @@
 #include "HAL/PlatformMisc.h"
 #include "FuelGraphicsInternal.h"
 #include "FuelShadowLOD.h"
+#include "FuelShadowRefresh.h"
 #include "FuelAudio.h"
 #if PLATFORM_WINDOWS
 #include "ReflexBlueprint.h" // P65：NVIDIA Reflex（引擎插件 Reflex 的 UReflexBlueprintLibrary）
@@ -603,6 +604,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// ── P81-1 阴影 LOD：按阴影画质档 + VSM 开关下发 VSM clipmap First/LastLevel、粗页层级、方向光/局部光分辨率偏置；
 	//    同时递增 generation，AFuelWorld::UpdateShadowLOD 下一帧把 CSM 级联/距离与相机高度/车速运行时 LOD 同步到光源组件 ──
 	FFuelShadowLOD::ApplyFromSettings(S);
+	// ── P81-2 阴影动态刷新频率控制：按阴影档位下发 VSM 静态页驻留阈值（LOW 24 / MEDIUM 32 / HIGH 48 / ULTRA 64 帧）──
+	FFuelShadowRefresh::ApplyFromSettings(S);
 
 	const TArray<FIntPoint>& R = Resolutions();
 	const FIntPoint SavedRes = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);

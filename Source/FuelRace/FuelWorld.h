@@ -967,6 +967,21 @@ private:
 	float ShadowLODCheckTimer = 0.f;
 	int8 SunShadowCasterState = -1;   // 1 太阳投影 / 0 不投影（夜间残余光只喂 SkyAtmosphere，不建方向光 VSM）
 	int8 MoonShadowCasterState = -1;  // 1 月亮投影 / 0 不投影（仅夜间且太阳不投影时启用，避免两张方向光 VSM 同时渲染）
+	// ── P81-2 阴影动态刷新频率控制状态：已写入组件的太阳/月亮方向与有效标记、刷新窗口累积器/间隔/频率、
+	//    平滑帧耗时（ms）、日志计时与刷新/保持帧计数器 ──
+	FVector AppliedSunLightDir = FVector::ZeroVector;
+	FVector AppliedMoonLightDir = FVector::ZeroVector;
+	bool bSunLightDirApplied = false;
+	bool bMoonLightDirApplied = false;
+	float ShadowRefreshAccum = 0.f;
+	float ShadowRefreshInterval = 0.25f;
+	float ShadowRefreshHz = 4.f;
+	float ShadowFrameMsSmoothed = 16.67f;
+	float ShadowRefreshLogTimer = 4.f;
+	uint32 ShadowRefreshFrames = 0;
+	uint32 ShadowSunRotationUpdates = 0;
+	uint32 ShadowMoonRotationUpdates = 0;
+	uint32 ShadowLightHeldFrames = 0;
 	// P71-2: EndPlay 重入守卫（Destroy 路径可能重复进入）；true 后清场逻辑只跑一次 ──
 	bool bEndPlayed = false;
 	float ParticleTime = 0.f;

@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "FuelWorld.h"
+#include "FuelShadowRefresh.h"
 #include "FuelSinaiMap.h"
 #include "FuelPrimeMap.h"
 #include "FuelSandstorm.h"
@@ -615,6 +616,19 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		Flash = FlashIntensity * FMath::Clamp(FlashTimer / 0.24f, 0.f, 1.f);
 	}
 
+	// ── P81-2 阴影动态刷新频率控制：太阳/月亮方向光旋转按自适应频率节流 ──
+	//   引擎 VSM 的 clipmap 缓存键 FClipmapCacheKey{LightDirection, FirstLevel} 对光照方向做精确比较，任何微小旋转都会让整张
+	//   方向光缓存失效并在下一帧全量重绘。昼夜时钟每帧推进太阳/月亮方向，以前每帧 SetWorldRotation（哪怕只转 0.004°）都打断缓存；
+	//   现在按 ComputeRefreshHz 计算刷新窗口（基准 4Hz，随 EnvTimeScale 升频，帧耗时高时自动降频），窗口之间保持方向不变复用
+	//   VSM 缓存；方向变化超过 MaxHoldAngleDeg(0.45°) 或 Dt=0 的即时设置调用（跳时/环境覆盖/瞬时天气）立即刷新，方向未变则不写组件。
+	ShadowRefreshHz = FFuelShadowRefresh::ComputeRefreshHz(EnvTimeScale, ShadowFrameMsSmoothed);
+	ShadowRefreshInterval = 1.f / FMath::Max(0.25f, ShadowRefreshHz);
+	const bool bRealFrame = (Dt > 0.f);
+	if (bRealFrame) ShadowRefreshAccum += Dt;
+	const bool bShadowRefreshInstant = !bRealFrame;
+	const bool bShadowRefreshDue = (ShadowRefreshAccum >= ShadowRefreshInterval);
+	bool bAnyLightRotated = false;
+
 	// ── 6) 写入渲染组件：太阳光（夜间保留 0.38·NightF 残余从地平线下照向 SkyAtmosphere，让夜空呈深蓝而非纯黑；-X 轴指向太阳）──
 	if (SunLight)
 	{
@@ -624,7 +638,28 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		SunLight->SetIntensity(SunLightI);
 		SunLight->SetLightColor(FMath::Lerp(CurSunColor, FLinearColor(0.78f, 0.86f, 1.0f), FMath::Clamp(Flash / 24.f, 0.f, 0.8f)), false);
 		// Directional light travels along its +X axis: aim -X at the sun.
-		SunLight->SetWorldRotation(FRotationMatrix::MakeFromX(-SunDir).Rotator());
+		// ── P81-2：方向未变（<0.002°）不写旋转；窗口到期但方向基本没变也不写（时间冻结时零更新）──
+		bool bPushSun = false;
+		if (!bSunLightDirApplied)
+		{
+			bPushSun = true;
+		}
+		else
+		{
+			const float SunAngDeg = FFuelShadowRefresh::DirectionAngleDeg(SunDir, AppliedSunLightDir);
+			if (SunAngDeg > 0.002f && (bShadowRefreshInstant || bShadowRefreshDue || SunAngDeg > FFuelShadowRefresh::MaxHoldAngleDeg))
+			{
+				bPushSun = true;
+			}
+		}
+		if (bPushSun)
+		{
+			SunLight->SetWorldRotation(FRotationMatrix::MakeFromX(-SunDir).Rotator());
+			AppliedSunLightDir = SunDir;
+			bSunLightDirApplied = true;
+			bAnyLightRotated = true;
+			if (bRealFrame) ++ShadowSunRotationUpdates;
+		}
 	}
 	// Moon roughly opposite the sun in the sky; clamp its elevation so it stays above the horizon (also drives the HUD moon disc).
 	// ── 月光：方向约与太阳相反并夹住高度角 ≥0.20（同时驱动 HUD 月盘）；夜晚强度 0.85·NightF，雷雨/暴风雪再减弱，低于 0.01 隐藏 ──
@@ -637,7 +672,35 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	{
 		MoonLight->SetVisibility(MoonI > 0.01f);
 		MoonLight->SetIntensity(MoonI);
-		MoonLight->SetWorldRotation(FRotationMatrix::MakeFromX(-MoonDirTo).Rotator());
+		if (MoonI > 0.01f)
+		{
+			// ── P81-2：月亮同样按刷新窗口节流；隐藏期间（MoonI<=0.01）不写旋转，下次可见首帧立即对齐（有效标记置 false）──
+			bool bPushMoon = false;
+			if (!bMoonLightDirApplied)
+			{
+				bPushMoon = true;
+			}
+			else
+			{
+				const float MoonAngDeg = FFuelShadowRefresh::DirectionAngleDeg(MoonDirTo, AppliedMoonLightDir);
+				if (MoonAngDeg > 0.002f && (bShadowRefreshInstant || bShadowRefreshDue || MoonAngDeg > FFuelShadowRefresh::MaxHoldAngleDeg))
+				{
+					bPushMoon = true;
+				}
+			}
+			if (bPushMoon)
+			{
+				MoonLight->SetWorldRotation(FRotationMatrix::MakeFromX(-MoonDirTo).Rotator());
+				AppliedMoonLightDir = MoonDirTo;
+				bMoonLightDirApplied = true;
+				bAnyLightRotated = true;
+				if (bRealFrame) ++ShadowMoonRotationUpdates;
+			}
+		}
+		else
+		{
+			bMoonLightDirApplied = false;
+		}
 	}
 	// ── P81-1 阴影 LOD · 天体光源阴影重要性筛选（带滞回）──
 	//   夜间太阳光仍有 0.38·NightF 残余强度喂 SkyAtmosphere 以维持深蓝夜空，但它已在地平线下、不贡献可见阴影；
@@ -664,6 +727,23 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		if (OldMoon != MoonShadowCasterState)
 		{
 			UE_LOG(LogTemp, Display, TEXT("[FR-SHADOW] caster moon=%d moonI=%.2f sunShadow=%d"), MoonShadowCasterState, MoonI, SunShadowCasterState);
+		}
+	}
+	// ── P81-2 刷新窗口收尾：本帧有任一天体光线旋转则清累积器；否则计入保持帧（VSM 缓存可复用）──
+	if (bAnyLightRotated) ShadowRefreshAccum = 0.f;
+	if (bRealFrame)
+	{
+		++ShadowRefreshFrames;
+		if (!bAnyLightRotated) ++ShadowLightHeldFrames;
+		ShadowRefreshLogTimer -= Dt;
+		if (ShadowRefreshLogTimer <= 0.f)
+		{
+			ShadowRefreshLogTimer = 4.f;
+			const float HeldPct = ShadowRefreshFrames > 0 ? (100.f * (float)ShadowLightHeldFrames / (float)ShadowRefreshFrames) : 0.f;
+			UE_LOG(LogTemp, Display,
+				TEXT("[FR-SHADOW] refresh hz=%.2f intervalMs=%.0f frameMs=%.1f sunUpdates=%u moonUpdates=%u held=%u/%u (%.0f%%) accum=%.3fs"),
+				ShadowRefreshHz, ShadowRefreshInterval * 1000.f, ShadowFrameMsSmoothed, ShadowSunRotationUpdates, ShadowMoonRotationUpdates,
+				ShadowLightHeldFrames, ShadowRefreshFrames, HeldPct, ShadowRefreshAccum);
 		}
 	}
 	if (SkyLight)

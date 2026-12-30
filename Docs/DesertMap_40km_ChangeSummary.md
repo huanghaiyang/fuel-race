@@ -1848,3 +1848,30 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 说明：`free` 模式 QA（`p80free`）在该机音频设备反复热插拔（WASAPI DeviceSwap）+ 2.7s/帧，未产出截图，与本次 race/photo QA 25 FPS 无关；未作为验收依据。
 - 材质 Nanite 使用标记：重建后的 `M_FuelVehiclePBR` 需显式 `MATUSAGE_NANITE`，脚本已补；`p80_build4.log` 编译成功，`p80race4` QA 日志无 `missing usage flag Nanite`/`Default Material` 警告、4 张截图完成（22–25 FPS，车漆金属橙/蒙尘正常、车后暗色压痕无亮片）。
 - 分辨率问询（“选 1080p 画质却显示渲染 4K”）：无边框/独占全屏下 P63/P74 设计为**输出固定桌面原生 4K（UI 保持原生锐利）**，玩家选的 1920×1080 通过 `r.ScreenPercentage=50%` 作为**内部 3D 渲染分辨率**（再由 TSR 放大到 4K 输出），并非按 4K 渲染。此前车库遥测面板的 `OUTPUT` 项直接显示输出视口 3840×2160，且 `TSR UPSCALING` 显示的是相对基准缩放（100%）而非生效的 50%，导致误读。修复：`FuelGraphics::GetActiveScreenPercentage()` 读取生效 `r.ScreenPercentage`；`FuelHudGarage.cpp` 主读数改为 `RENDER`（内部 3D 像素，如 1920×1080），下方小字标 `OUTPUT 3840 x 2160 // TSR 50%`，`TSR UPSCALING` 显示生效比例。
+
+## P81 阴影 LOD 技术 + 阴影动态刷新频率控制
+
+**需求**：实现 3A 级阴影 LOD 技术与阴影动态刷新频率控制，每实现一个关键优化技术单独提交代码。
+
+**根因与实现**：
+1. **阴影 LOD 技术（P81-1，提交 `d89bd61`）**
+   - 新增 `FuelShadowLOD.h/.cpp`，按阴影画质档下发 VSM clipmap LOD：`r.Shadow.Virtual.Clipmap.FirstLevel/LastLevel`、`FirstCoarseLevel/LastCoarseLevel`、`ResolutionLodBiasDirectional/Local` 与 CSM 回退级联参数：
+     * LOW：First=8 / Last=20（覆盖 21km）/ Coarse=15..17 / LocalBias=1.0 / CSM 2 级 150m；
+     * MEDIUM：First=7 / Last=21（42km）/ Coarse=15..18 / LocalBias=0.5 / CSM 3 级 220m；
+     * HIGH（默认）：First=6 / Last=22 / Coarse=15..18 / DirBias=LocalBias=0 / CSM 4 级 320m —— 与 UE 5.9 引擎默认完全一致，默认档不降观感；
+     * ULTRA：First=5（近景 VSM 分辨率再高一倍）/ Last=22 / CSM 6 级 400m。
+   - 运行时相机 LOD（`AFuelWorld::UpdateShadowLOD`，0.25s 采样）：相机高度（相机 Z − 玩家车 Z）>18m 进入航拍 LOD、<12m 退出，`FirstLevel +1`；玩家车速 >150 km/h 进入高速 LOD、<120 km/h 退出，`DirBias +0.25`；状态切换有 1s 冷却，只在状态变化时写 CVar（避免 VSM 缓存反复全失效）；`FFuelGraphics::Apply` 通过 generation 通知世界把 CSM 级联数/动态阴影距离同步到 SunLight/MoonLight。
+   - 天体光源阴影重要性筛选（`FuelWorldAtmosphere.cpp`，带滞回）：太阳降到地平线 -2.5° 以下关闭 SunLight 投影（升回 -0.5° 以上再开；夜间 0.38·NightF 残余仍喂 SkyAtmosphere 维持深蓝夜空但不建阴影）；月亮只在太阳不投影且 MoonI>0.05 时投影（MoonI<0.02 关闭），整夜仅保留一张方向光 VSM（原实现夜间太阳/月亮各一张）。
+   - 车灯局部阴影距离 LOD（`AFuelVehicle::SetHeadlightShadowLOD`）：车辆画质 ULTRA（Q=3，车灯投影开启）时，仅玩家车与相机 60m 内 AI 车保留大灯投影阴影；远处 AI 保留照明锥但不建 local VSM（避免每车两盏 SpotLight 各建一张局部阴影图）。
+2. **阴影动态刷新频率控制（P81-2）**
+   - 根因：UE 5.9 VSM 方向光缓存键 `FClipmapCacheKey{LightDirection, FirstLevel}` 对方向做精确比较（`VirtualShadowMapCacheManager.cpp::Update`），微小的 SunLight/MoonLight 旋转也会让整张方向光 VSM 缓存失效并走 uncached 全量重绘；原 `UpdateWeatherVisuals` 每帧对太阳/月亮无条件 `SetWorldRotation`（默认 24 分钟一天也每帧转 ~0.004°），导致方向光阴影缓存每帧被打断。
+   - 新增 `FuelShadowRefresh.h/.cpp`，并在 `UpdateWeatherVisuals` 中节流方向光旋转：`ComputeRefreshHz` 基准 4Hz × max(1, EnvTimeScale)，夹 4..30Hz；帧耗时（EMA 平滑）>26ms 降 25%、>34ms 减半、>60ms 再降 25%（下限 1.5Hz）。刷新窗口之间保持光照方向不变，让 VSM 缓存命中；方向夹角 <0.002° 不写 `SetWorldRotation`（时间冻结/EnvTimeScale=0 时零更新）；方向夹角 >0.45°（MaxHoldAngleDeg）立即刷新防止阴影明显滞后；`Dt=0` 的即时调用（`SetTimeOfDayHours` / `SetEnvOverride` / `SetWeather(bInstant)` 内部调用 `UpdateWeatherVisuals(0)`）立即刷新；月亮隐藏（MoonI≤0.01）期间不写旋转，下次可见首帧立即对齐。
+   - VSM 静态页驻留阈值 `r.Shadow.Virtual.Cache.FramesStaticThreshold` 按档下发（LOW 24 / MEDIUM 32 / HIGH 48 / ULTRA 64，引擎默认 100）：投影体连续 N 帧不再失效即转入静态缓存，之后静止几何的阴影片不再重复刷新。
+   - 遥测：`[FR-SHADOW] LOD base/runtime ...` 与 `[FR-SHADOW] refresh hz=... sunUpdates=... moonUpdates=... held=.../%` 每 4 秒输出，便于核验刷新频率与缓存保持率。
+
+**验证**：
+- 构建：`.tmp/pf/p81_build1.log`（P81-1）、`p81_build2.log`（P81-2）→ `Result: Succeeded / EXIT=0`。
+- HIGH 预设 race QA（`QA_p81lod/Auto_Race_01..04.png`）：日志 `LOD base tier=2 VSM=1 FirstLevel=6 LastLevel=22 ... gen=1`；`caster sun=1 -> 0`、`caster moon=0 -> 1`（傍晚切换只保留月亮投影）；运行时车速 152 km/h → `state=1 DirBias=0.25`，降到 115 km/h → `state=0 DirBias=0.00`；4 张截图正常（28–31 FPS），无 Error / 阴影警告。
+- HIGH 预设 race QA（`QA_p81refresh/Auto_Race_01..04.png`）：`FramesStaticThreshold=48 VSM=1`；遥测 `hz=3.00/2.00`（帧耗时 30.9–38.7ms 自动升降频）、`held=92–93%`（仅约 7–8% 帧写入光照旋转，此前每帧写入）；4 张截图正常（28 FPS，傍晚树影/车影正常），无 Error / 阴影警告。
+- HIGH 预设 perf QA（`-Mode perf -AutoPreset=high -AutoRaceTime=8 -Tag p81perfhigh`）：`PERF avg=32.56 ms (30.7 fps) gpu=24.36 ms cpu=8.19 ms frames=254 window=8.0s out=1920x1080 sp=100.0`；同窗口日志 `refresh hz=2.00..3.00 held=92–93%`，无运行时错误。
+- QA 运行备注：冷启动 Unreal ZenServer 需加载 1000 条历史会话（约 23–25s），超过 20s 会弹出 “Wait for ZenServer?” 模态框导致无人值守 QA 挂起；用 `.tmp/pf/run_qa_prewarm.ps1` 先预热 ZenServer（不修改项目/引擎代码）后正常，所有验证均在该脚本下完成。

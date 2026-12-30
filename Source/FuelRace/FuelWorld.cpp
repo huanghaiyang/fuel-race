@@ -698,6 +698,9 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	if (bSimPaused) return;
 	// P75：暂停菜单期间冻结整个世界模拟（昼夜时钟/自动天气/雨雪沙暴/粒子/尘效/残留物/环境音），恢复后从暂停瞬间原样继续
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
+	// ── P81-2：平滑帧耗时（ms，用未截断的 DeltaSeconds，EMA 0.08）供阴影动态刷新频率控制按帧预算自适应升降频 ──
+	const float RawFrameMs = FMath::Clamp(DeltaSeconds * 1000.f, 1.f, 250.f);
+	ShadowFrameMsSmoothed = FMath::Lerp(ShadowFrameMsSmoothed, RawFrameMs, 0.08f);
 	// ── 1) 昼夜时钟与天气日程  2) 阴影 LOD（画质档位/相机高度/车速/车灯距离）  3) 天气外观混合写入组件  4) 天气粒子（雨/雪/沙）──
 	UpdateDayCycle(Dt);
 	UpdateShadowLOD(Dt);
