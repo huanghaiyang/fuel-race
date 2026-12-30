@@ -376,50 +376,68 @@ return UV * float2(2.65, 1.85) + float2(-T * 0.09 + Seed * 5.13, -T * 0.24 + See
 
 
 SCREEN_FIELD = r"""
+// P86 性能/分布优化：屏幕雨滴由 3 层 52%~76% 每格存在 → 2 层、边缘多中间少（左右两侧密度约中心的 5~8 倍）、
+// 总量减少约 60%；hash 改为无 sin 的 frac 多项式 hash；每像素先做存在性预判，无雨珠时直接 return 跳过全部几何计算。
 float2 uv = float2(UV.x * Aspect, UV.y);
 float4 res = float4(0.0, 0.0, 0.0, 0.0);
+// 边缘偏向：屏幕左右两侧 edgeK→1，中间 1/3 区域 edgeK→0
+float edgeK = smoothstep(0.16, 0.94, abs(UV.x * 2.0 - 1.0));
+float amtK = lerp(0.55, 1.0, saturate(Amount));
 
-// ---- P66/P84 车辆动力学：dyn 为屏幕空间雨滴受力(+X右 +Y下)，spd 车速/气流，shk 颠簸；flow 为 C++ 积分出的水膜平流相位 ----
 float2 dyn = float2(DynX, DynY);
 float dmag = saturate(length(dyn));
 float spd = saturate(SpeedK);
 float shk = saturate(Shake);
 float2 flow = float2(FlowX, FlowY);
-// 主流动方向：前进时向下，转弯/侧滑时向弯外，腾空时变弱；用于拉长水珠与拖尾
 float2 fdir = normalize(float2(-dyn.x * 0.80, 0.32 + 0.92 * spd + dyn.y * 0.50));
 float2 fperp = float2(-fdir.y, fdir.x);
 float2 jit = float2(sin(T * 57.0), cos(T * 63.0)) * (0.0018 * shk);
 
-// ---- 1) 屏幕水珠（三层）：直接对纹理坐标做平流位移，水珠会真正滑过屏幕而不是停在固定格子里原地旋转 ----
-for (int L = 0; L < 3; L++)
+// —— 存在性预判（两层水珠 + 滑流列），用无 sin hash 提前决定本像素是否有任何雨滴 ——
+float2 g0 = (uv + flow) * 14.0 + jit * 14.0;
+float2 c0 = floor(g0);
+float3 p0 = frac(float3(c0.x, c0.y, c0.x) * 0.1031);
+p0 += dot(p0, p0.yzx + 33.33);
+float2 rnd0 = frac(float2((p0.x + p0.y) * p0.z, (p0.x + p0.z) * p0.y));
+float2 g1 = (uv + flow * 0.82) * 27.0 + jit * 27.0;
+float2 c1 = floor(g1);
+float3 p1 = frac(float3(c1.x, c1.y, c1.x) * 0.1031);
+p1 += dot(p1, p1.yzx + 33.33);
+float2 rnd1 = frac(float2((p1.x + p1.y) * p1.z, (p1.x + p1.z) * p1.y));
+float dens0 = (0.045 + 0.36 * edgeK) * amtK;
+float dens1 = (0.022 + 0.20 * edgeK) * amtK;
+bool e0 = rnd0.x < dens0;
+bool e1 = rnd1.x < dens1;
+float cols = 3.0;
+float colF = UV.x * Aspect * cols + FlowX * cols * 0.65 + dyn.x * 0.28;
+float col = floor(colF);
+float lx = frac(colF) - 0.5;
+float3 pc = frac(float3(col, 7.7, col) * 0.1031);
+pc += dot(pc, pc.yzx + 33.33);
+float2 crnd = frac(float2((pc.x + pc.y) * pc.z, (pc.x + pc.z) * pc.y));
+bool ef = crnd.x > 0.70 + 0.12 * Amount;
+if (!e0 && !e1 && !ef) return res;
+
+// ---- 1) 屏幕水珠（两层：大珠 + 细珠）：直接对纹理坐标做平流位移，水珠真正滑过屏幕 ----
+for (int L = 0; L < 2; L++)
 {
-    float sc = (L == 0) ? 14.0 : ((L == 1) ? 26.0 : (L == 2 ? 42.0 : 0.0));
-    if (sc <= 0.0) continue;
-    // 近层水珠（大珠）滑得更快，细雾层略慢，制造前后景深视差
-    float layerAdv = (L == 0) ? 1.00 : ((L == 1) ? 0.78 : 0.58);
-    float2 g = (uv + flow * float2(layerAdv, layerAdv * 0.86)) * sc;
-    g += jit * sc;
-    float2 cell = floor(g);
-    float2 f = frac(g) - 0.5;
-    float2 key = cell + float2(L * 31.7, L * 7.3);
-    float2 rnd = float2(frac(sin(dot(key, float2(127.1, 311.7))) * 43758.5453),
-                        frac(sin(dot(key + 17.37, float2(127.1, 311.7))) * 43758.5453));
-    float2 rnd2 = float2(frac(sin(dot(key + 41.3, float2(269.5, 183.3))) * 43758.5453),
-                         frac(sin(dot(key + 71.9, float2(269.5, 183.3))) * 43758.5453));
-    float dens = (L == 2) ? (0.84 - 0.18 * Amount) : (0.76 - 0.24 * Amount);
-    float exists = step(dens, rnd.x);
-    float rad = lerp(0.10, 0.23, rnd.y) * ((L == 0) ? 1.0 : ((L == 1) ? 0.66 : 0.40));
-    // 水珠在格内也有沿流动方向的缓慢位移（大珠拖得更长），叠加整层平流后连续滑动
+    float2 gg = (L == 0) ? g0 : g1;
+    float2 f = frac(gg) - 0.5;
+    float2 rnd = (L == 0) ? rnd0 : rnd1;
+    if ((L == 0 && !e0) || (L == 1 && !e1)) continue;
+    float layerAdv = (L == 0) ? 1.00 : 0.78;
+    // 第二组随机数由第一组廉价派生（省掉 4 次 sin hash）
+    float2 rnd2 = frac(float2(rnd.y * 7.31 + 0.37, rnd.x * 5.17 + 0.61));
+    float exists = 1.0;
+    float rad = lerp(0.085, 0.19, rnd.y) * ((L == 0) ? 1.0 : 0.62);
     float slide = (frac(T * (0.06 + 0.10 * rnd.x) + rnd2.y) - 0.5) * 0.24;
     float2 cen = (rnd2 - 0.5) * 0.30 + fdir * (slide * (0.45 + 0.55 * spd));
     float2 d = f - cen;
     float along = dot(d, fdir);
     float across = dot(d, fperp);
-    // 运动拉长：车速/侧向加速度越大，水珠沿流动方向拉得越长；腾空时变圆
     float stretch = 1.0 + (0.6 * spd + 2.2 * dmag + 0.25 * shk) * (0.55 + 0.45 * rnd2.x);
     float de = length(float2(across, along / max(stretch, 0.2)));
     float m = smoothstep(rad, rad * 0.50, de) * exists;
-    // 拖尾：只在有明显流动时出现，沿 -fdir 拖出渐细湿痕（长度随车速增长）
     float tailLen = rad * (0.25 + (1.0 + 3.8 * spd + 2.6 * dmag + 1.2 * shk) * (0.55 + 0.45 * rnd2.y));
     float tAlong = -along;
     float tq = saturate((tAlong - rad * 0.25) / max(tailLen, 0.001));
@@ -434,37 +452,27 @@ for (int L = 0; L < 3; L++)
     res.z = max(res.z, rim * exists * 0.15);
 }
 
-// ---- 2) 少量沿镜头滑落的水流（减少为单层 3 列、短拖尾；主体降雨改由上面的流动水珠表现） ----
-for (int R = 0; R < 1; R++)
+// ---- 2) 极少量沿镜头滑落的水流（单层 3 列，仅约 1/4 列激活；主体降雨由上面的流动水珠表现） ----
+if (ef)
 {
-    float cols = 3.0;
-    float colF = UV.x * Aspect * cols + FlowX * cols * 0.65 + dyn.x * 0.28;
-    float col = floor(colF);
-    float lx = frac(colF) - 0.5;
-    float2 crnd = float2(frac(sin(dot(float2(col, 7.7), float2(127.1, 311.7))) * 43758.5453),
-                         frac(sin(dot(float2(col, 19.1), float2(269.5, 183.3))) * 43758.5453));
-    // 只保留约 1/4 列形成稀疏滑流，避免满屏从上而下水柱
-    if (crnd.x > 0.70 + 0.12 * Amount)
-    {
-        float speed = 0.14 + 0.22 * crnd.y;
-        // 水珠头沿屏幕向下流；FlowY 平流相位叠加在时间上，转弯时随 FlowX 横移
-        float headY = 1.18 - frac(T * speed * 0.55 + crnd.x * 7.7 + FlowY * (0.85 + 0.6 * crnd.y) - dyn.y * 0.22);
-        float wob = sin(headY * 11.0 + crnd.x * 6.28) * 0.10 + sin(headY * 23.0 + crnd.y * 6.28) * 0.03;
-        float dx = lx - wob - dyn.x * 0.10 * (0.55 + 0.45 * crnd.y);
-        float dy = UV.y - headY;
-        float rhead = 0.095 + 0.035 * crnd.y;
-        float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy / (1.8 + 1.4 * saturate(dyn.y)))));
-        float trailLen = (0.13 + 0.20 * crnd.y) * (1.0 + 0.55 * dmag + 0.30 * spd);
-        float tmask = (dy > 0.0) ? saturate(1.0 - dy / max(trailLen, 0.001)) : 0.0;
-        float wT = lerp(0.055, 0.015, saturate(dy / max(trailLen, 0.001)));
-        float dxT = dx - dyn.x * 0.12 * saturate(dy / max(trailLen, 0.001));
-        float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask;
-        trail *= 0.50 + 0.50 * sin(dy * 88.0 + crnd.x * 20.0);
-        trail = max(trail, 0.0);
-        res.xy += float2(-dx * 1.8, -dy * 2.2) * (mh * 0.040 + trail * 0.018);
-        res.z = max(res.z, max(mh, trail * 0.35));
-        res.w += exp(-(dx * dx * 85.0 + (dy - rhead * 0.55) * (dy - rhead * 0.55) * 800.0)) * mh * 0.24;
-    }
+    float2 cr = crnd;
+    float speed = 0.14 + 0.22 * cr.y;
+    float headY = 1.18 - frac(T * speed * 0.55 + cr.x * 7.7 + FlowY * (0.85 + 0.6 * cr.y) - dyn.y * 0.22);
+    float wob = sin(headY * 11.0 + cr.x * 6.28) * 0.10 + sin(headY * 23.0 + cr.y * 6.28) * 0.03;
+    float dx = lx - wob - dyn.x * 0.10 * (0.55 + 0.45 * cr.y);
+    float dy = UV.y - headY;
+    float rhead = 0.095 + 0.035 * cr.y;
+    float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy / (1.8 + 1.4 * saturate(dyn.y)))));
+    float trailLen = (0.13 + 0.20 * cr.y) * (1.0 + 0.55 * dmag + 0.30 * spd);
+    float tmask = (dy > 0.0) ? saturate(1.0 - dy / max(trailLen, 0.001)) : 0.0;
+    float wT = lerp(0.055, 0.015, saturate(dy / max(trailLen, 0.001)));
+    float dxT = dx - dyn.x * 0.12 * saturate(dy / max(trailLen, 0.001));
+    float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask;
+    trail *= 0.50 + 0.50 * sin(dy * 88.0 + cr.x * 20.0);
+    trail = max(trail, 0.0);
+    res.xy += float2(-dx * 1.8, -dy * 2.2) * (mh * 0.040 + trail * 0.018);
+    res.z = max(res.z, max(mh, trail * 0.35));
+    res.w += exp(-(dx * dx * 85.0 + (dy - rhead * 0.55) * (dy - rhead * 0.55) * 800.0)) * mh * 0.24;
 }
 res.xy *= Amount;
 res.z = saturate(res.z) * Amount;
@@ -473,10 +481,9 @@ return res;
 """
 
 SCREEN_MIX = r"""
-float a = saturate(Mask);
-float3 c = lerp(Scene, Refr, a);
-c += float3(0.86, 0.92, 1.0) * High * 0.22;
-return c;
+// 单次 SceneColor 采样：offset 在无雨滴处为 0（采样原画面），有雨滴处直接在 UV+off 处折射，
+// 不再需要第二张全屏 SceneTexture + lerp（省掉一半全屏带宽）。
+return Refr + float3(0.86, 0.92, 1.0) * saturate(High) * 0.22;
 """
 
 
@@ -516,24 +523,16 @@ def build_screen_drops():
 
     off = b.mask(fld, '', (True, True, False, False), -900, -520)
     b.mask_connected = True
-    msk = b.mask(fld, '', (False, False, True, False), -900, -380)
     hi = b.mask(fld, '', (False, False, False, True), -900, -260)
-    # 基础画面（原 UV）
-    sc0 = b.e(unreal.MaterialExpressionSceneTexture, -700, -640)
-    sc0.set_editor_property('scene_texture_id', unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0)
-    sc0.set_editor_property('filtered', True)
-    b.connect_any(sp, ['ViewportUV', ''], sc0, ['UVs', 'UV'], 'sp->sc0')
-    # 折射画面（UV + offset）
+    # P86：单次 SceneColor 采样（UV + off，无雨滴处 off=0 即原画面），取消第二张全屏 SceneTexture 与 lerp
     ad = b.add(sp, ['ViewportUV', ''], off, '', -900, -680, 'uv+off')
     sc1 = b.e(unreal.MaterialExpressionSceneTexture, -700, -420)
     sc1.set_editor_property('scene_texture_id', unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0)
     sc1.set_editor_property('filtered', True)
     b.connect_any(ad, '', sc1, ['UVs', 'UV'], 'ad->sc1')
 
-    mix = b.custom('RainDropsMix', unreal.CustomMaterialOutputType.CMOT_FLOAT3, ['Scene', 'Refr', 'Mask', 'High'], SCREEN_MIX, -360, -420)
-    b.connect_any(sc0, ['Color', ''], mix, ['Scene'], 'sc0->mix')
+    mix = b.custom('RainDropsMix', unreal.CustomMaterialOutputType.CMOT_FLOAT3, ['Refr', 'High'], SCREEN_MIX, -360, -420)
     b.connect_any(sc1, ['Color', ''], mix, ['Refr'], 'sc1->mix')
-    b.connect_any(msk, '', mix, ['Mask'], 'msk->mix')
     b.connect_any(hi, '', mix, ['High'], 'hi->mix')
     MEL.connect_material_property(mix, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     finish(m, 'M_RainScreenDrops')

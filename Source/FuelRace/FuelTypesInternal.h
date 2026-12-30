@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // 文件：FuelTypesInternal.h
 // 所属模块：基础类型 / 地形引擎内部实现（仅 FuelTypes*.cpp 包含）
 // 文件职责（P17 从 FuelTypes.cpp 拆出的头内实现，全部 inline，放到具名命名空间
@@ -671,6 +671,58 @@ inline 	TArray<FVehicleSpec> BuildVehicles()
 		Viper.ColorNames = { TEXT("SIGNAL YELLOW"), TEXT("PLASMA MAGENTA"), TEXT("TOXIC TEAL"), TEXT("WHITEOUT WHITE"),
 			TEXT("MIDNIGHT BLUE"), TEXT("RACING CRIMSON"), TEXT("GLACIER CYAN"), TEXT("BRONZE SAND") };
 		V.Add(Viper);
+
+		// ═══════════════════════════════════════════════════════════════════════════════════════════════
+		// P86：接入 RawAssets/VehiclePack 的 5 台 Grab3D CC0 车辆（由 Tools/blender_normalize_vehiclepack.py
+		//   旋转车头 +X、轴距中点/轮心平面为网格原点后重新导入 /Game/FuelRace/Vehicles/Pack/<Short>/）。
+		//   物理尺寸（轴距半长/轮半径/半轮距）取归一化后的实测值；贴图为每车一套 T_Pack<Short>_{BC,N,ORM}。
+		//   每车固定原厂涂装（单一颜色项），避免切换颜色却无对应贴图图集。
+		// ═══════════════════════════════════════════════════════════════════════════════════════════════
+		auto AddPack = [&V](const TCHAR* Name, const TCHAR* ClassLabel, const TCHAR* Tagline, const TCHAR* ShortName,
+			float Mass, float EngineAccel, float BoostAccel, float TopSpeed, float Handling, float Grip,
+			float SpringK, float SpringC, float RestLength, float WheelRadius, float FrontAxle, float RearAxle, float TrackHalf,
+			float BoostCapacity, float RollInertia, float PitchInertia, float YawInertia,
+			const TCHAR* StatAccel, const TCHAR* StatSpeed, const TCHAR* StatGrip, const TCHAR* StatHandling,
+			const FLinearColor& Col, const TCHAR* ColName)
+		{
+			FVehicleSpec S;
+			S.Name = Name; S.ClassLabel = ClassLabel; S.Tagline = Tagline;
+			const FString Short(ShortName);
+			S.BodyAsset = FString::Printf(TEXT("/Game/FuelRace/Vehicles/Pack/%s/SM_Pack_%s.SM_Pack_%s"), *Short, *Short, *Short);
+			S.WheelAsset = FString::Printf(TEXT("/Game/FuelRace/Vehicles/Pack/%s/SM_PackWheel_%s.SM_PackWheel_%s"), *Short, *Short, *Short);
+			S.Mass = Mass; S.EngineAccel = EngineAccel; S.BoostAccel = BoostAccel; S.TopSpeed = TopSpeed;
+			S.Handling = Handling; S.Grip = Grip; S.SpringK = SpringK; S.SpringC = SpringC;
+			S.RestLength = RestLength; S.WheelRadius = WheelRadius; S.FrontAxle = FrontAxle; S.RearAxle = RearAxle; S.TrackHalf = TrackHalf;
+			S.BoostCapacity = BoostCapacity; S.RollInertia = RollInertia; S.PitchInertia = PitchInertia; S.YawInertia = YawInertia;
+			S.StatAccel = StatAccel; S.StatSpeed = StatSpeed; S.StatGrip = StatGrip; S.StatHandling = StatHandling;
+			S.Colors = { Col }; S.ColorNames = { ColName };
+			V.Add(S);
+		};
+		// 车辆 3：RALLY HATCH（B 组拉力掀背，轻快灵活；实测轴距 2.52m / 轮半径 0.34m / 半轮距 0.76m）
+		AddPack(TEXT("RALLY HATCH"), TEXT("GROUP B RALLY HATCH"), TEXT("Featherweight hot hatch. Gravel rocket."), TEXT("RallyHatch"),
+			1280.f, 12.0f, 7.8f, 82.8f, 1.08f, 1.06f, 27000.f, 4600.f, 0.42f, 0.34f, 1.2367f, -1.2833f, 0.76f,
+			95.f, 1600.f, 2700.f, 2000.f, TEXT("9.2"), TEXT("298"), TEXT("8.8"), TEXT("9.0"),
+			FLinearColor(0.82f, 0.07f, 0.04f), TEXT("RALLY CRIMSON"));
+		// 车辆 4：DUNE BUGGY（后置发动机沙丘越野车：最轻、加速最快；实测轴距 2.04m / 轮半径 0.33m / 半轮距 0.78m）
+		AddPack(TEXT("DUNE BUGGY"), TEXT("CLASS 1 DUNE BUGGY"), TEXT("Tube-frame flyweight. Explosive power."), TEXT("DuneBuggy"),
+			980.f, 12.6f, 8.4f, 81.5f, 1.16f, 0.97f, 22000.f, 3600.f, 0.44f, 0.33f, 0.9356f, -1.1044f, 0.78f,
+			88.f, 1200.f, 1900.f, 1500.f, TEXT("9.7"), TEXT("293"), TEXT("8.1"), TEXT("9.6"),
+			FLinearColor(0.95f, 0.48f, 0.03f), TEXT("DUNE AMBER"));
+		// 车辆 5：TRAIL BLAZER（90 年代硬派越野：高抓地稳；实测轴距 2.48m / 轮半径 0.38m / 半轮距 0.76m）
+		AddPack(TEXT("TRAIL BLAZER"), TEXT("90S OFF-ROAD 4X4"), TEXT("Ladder-frame 4x4. Unshakeable in rough."), TEXT("TrailBlazer"),
+			1850.f, 9.8f, 6.5f, 80.0f, 0.90f, 1.10f, 36000.f, 5800.f, 0.50f, 0.38f, 1.2277f, -1.2523f, 0.76f,
+			115.f, 2600.f, 4100.f, 3000.f, TEXT("7.8"), TEXT("288"), TEXT("9.4"), TEXT("7.6"),
+			FLinearColor(0.16f, 0.38f, 0.30f), TEXT("EXPEDITION GREEN"));
+		// 车辆 6：MONSTER TRUCK（巨轮怪兽卡车：最重、重心高、碾过障碍；实测轴距 2.90m / 轮半径 0.80m / 半轮距 1.16m）
+		AddPack(TEXT("MONSTER TRUCK"), TEXT("CRUSH MONSTER 4X4"), TEXT("1.6m tires. Nothing stops it."), TEXT("MonsterTruck"),
+			2900.f, 9.5f, 6.8f, 78.0f, 0.82f, 1.02f, 48000.f, 7600.f, 0.64f, 0.80f, 1.49f, -1.41f, 1.16f,
+			120.f, 4200.f, 6200.f, 5000.f, TEXT("7.6"), TEXT("281"), TEXT("8.6"), TEXT("7.1"),
+			FLinearColor(0.20f, 0.12f, 0.55f), TEXT("MONSTER VIOLET"));
+		// 车辆 7：PICKUP TRUCK（长轴距工作皮卡：高速稳定；实测轴距 3.32m / 轮半径 0.40m / 半轮距 0.795m）
+		AddPack(TEXT("PICKUP TRUCK"), TEXT("LONG-BED WORK PICKUP"), TEXT("Long-bed hauler. High-speed sweeps."), TEXT("PickupTruck"),
+			2100.f, 9.7f, 6.6f, 81.0f, 0.86f, 1.05f, 38000.f, 6200.f, 0.55f, 0.40f, 1.455f, -1.865f, 0.795f,
+			110.f, 2900.f, 4500.f, 3400.f, TEXT("7.7"), TEXT("292"), TEXT("8.7"), TEXT("7.4"),
+			FLinearColor(0.42f, 0.50f, 0.38f), TEXT("SAGE WORK TRUCK"));
 
 		return V;
 	}

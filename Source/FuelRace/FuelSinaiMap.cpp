@@ -260,6 +260,8 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	UpdateClothFlags(Dt);
 	UpdateRouteMarkers(Dt);
 	UpdateDevGridLabels();
+	// P86：平原地带风滚草（非山体/山坡）动态滚动更新
+	UpdateTumbleweeds(Dt);
 	// P24: runtime streamed desert scatter (generate / re-level / release cells around the camera on a budget).
 	UpdateScatterStream(Dt);
 }

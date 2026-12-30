@@ -371,29 +371,32 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const bool bHandbrake = bInHandbrake && bControlsEnabled;
 		// ── P50：每轮在各自接地点采样地表 Grip（赛道/路外沙地混合过渡、四轮附着不同），乘同一抓地倍率 ──
 		float MuWheel = 1.70f * FFuelTerrain::GripAt(WheelContactWorld[I].X, WheelContactWorld[I].Y) * GripMul;
-		if (!bFront && bHandbrake) MuWheel *= 0.40f;
+		if (!bFront && bHandbrake) MuWheel *= 0.55f; // P86：手刹后轴抓地从 0.40→0.55，保留可漂移但要可控，不再瞬间甩尾
 		// ── P46 强化转弯：前轮侧向抓地上浮 6%（车头更“咬”进弯心，后轴不变 → 抑制推头）──
 		// ── P61：前轮侧向上浮 6% → 14%（后轴仍 ÷1.06 不变）：车头更咬弯心、减少全油门出弯推头 ──
 		if (bFront) MuWheel *= 1.14f;
 		// ── P34u 落地抓地兜底：落地后的 0.65s 内，即使悬挂回弹让某轮 Fz 瞬时变低（软弹簧+阻尼回弹 → 轮胎卸载打滑），
 		//    该轮仍按至少 0.42g 的等效载荷提供侧向/纵向抓地，避免“落地瞬间轮子离地/卸载 → 整车横着滑出去” ──
 		// ── P46 落地侧滑加重修正：兜底载荷 0.42g → 0.70g（落地瞬间即使悬挂把轮子“卸”掉也保有七成载荷的侧向抓地）──
-		const float FzGrip = (LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.70f) : Fz;
+		const float FzGrip = ((LandingTractionT > 0.f) ? FMath::Max(Fz, TuneMass * 9.81f * 0.70f) : Fz)
+			+ TuneMass * 9.81f * 0.12f * FMath::Square(FMath::Clamp(FMath::Abs(VLong) / 42.f, 0.f, 1.15f)); // P86：高速气动下压力增载（42m/s ≈ +12% 抓地）
 		const float MaxLat = MuWheel * FzGrip;
 
 		// ── P50 纵向力需求（驱动前后 24%/26%、制动前 30%/后 20% ≤0.90×MaxLat、手刹、滚阻）：先算需求，再交给摩擦圆截断 ──
 		// ── P61：驱动偏置由前后 24%/26% 改为 20%/28%（总和仍 1.0，总驱动力不变）—— 给前轮多留 ~1/5 的摩擦圆侧向预算，
 		//    全油门转弯时前轮不再被纵向力吃满侧向抓地（转向困难的主因之一），后轮略多驱动也有助于车尾顺势带出弯 ──
 		float FLong = 0.f;
+		// P86：高速/大转角时把驱动扭矩更多交给后轴（前 0.20-0.12×SteerLoad、后 0.28+0.12×SteerLoad，总和仍 1.0）——
+		// 前轮摩擦圆留给侧向转向力，全油门进弯不再推头/掉速；直行时恢复 P61 的 20/28 偏置。
+		const float SteerLoad = FMath::Clamp(FMath::Abs(SteerAngleRad) / 0.42f, 0.f, 1.f);
+		const float DriveBias = bFront ? (0.20f - 0.12f * SteerLoad) : (0.28f + 0.12f * SteerLoad);
 		if (DriveCmd > 0.f)
 		{
-			const float Bias = bFront ? 0.20f : 0.28f;
-			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * Bias;
+			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * DriveBias;
 		}
 		else if (DriveCmd < 0.f)
 		{
-			const float Bias = bFront ? 0.20f : 0.28f;
-			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * Bias;
+			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * DriveBias;
 		}
 
 		// ── 制动力：前 30%/后 20% 分配，最大 26×M×偏置×刹车量，且不超过“一个子步内停下”的力（+8N 下限），避免倒车 ──
@@ -411,7 +414,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		if (bHandbrake && !bFront)
 		{
 			const float StopForce = FMath::Abs(VLong) * TuneMass * 0.25f / FMath::Max(Dt, 1e-4f);
-			const float FHand = FMath::Min(FMath::Abs(VLong) * TuneMass * 0.18f / FMath::Max(Dt, 1e-4f), StopForce + 8.f);
+			const float FHand = FMath::Min(FMath::Abs(VLong) * TuneMass * 0.10f / FMath::Max(Dt, 1e-4f), StopForce + 8.f); // P86：后轮手刹制动力 0.18→0.10，避免锁死后轴掀尾
 			FLong -= FMath::Sign(VLong) * FHand;
 		}
 
@@ -448,20 +451,35 @@ void AFuelVehicle::SimulateStep(float Dt)
 	//   目标横摆率 = 几何转弯率 v/L·tan(δ)，但不超过当前抓地能提供的侧向加速度上限（μg/v）——高速时不会甩头，
 	//   中低速打方向车头立刻进弯；制动时把反馈增益加大并把目标收回几何值：直刹时由路面横坡/载荷不均引起的横摆被迅速压回 0，
 	//   治“加速后一按刹车就侧弯甩尾”；手刹（漂移）时不介入，保留甩尾玩法。
-	if (Grounded >= 2 && bControlsEnabled && SpeedAbs > 1.5f && !bInHandbrake)
+	if (Grounded >= 2 && bControlsEnabled && SpeedAbs > 1.5f)
 	{
 		const float WheelBase = FMath::Max(Spec.FrontAxle - Spec.RearAxle, 0.5f);
 		const float YawNow = FVector::DotProduct(OmegaW, FVector::UpVector);
-		// ── P61：横摆闭环上限系数 0.95 → 1.00，比例增益 5 → 7，非制动角加速度上限 3.2 → 4.2 rad/s²（制动 10/6 → 10/6.5）——
-		//    打方向后车头到位更快，高速并线/切弯不再“打了方向车不走弯” ──
-		// ── P64 备注：曾试过把上限系数 1.00 降到 0.86 看高速甩尾是否来自后轴顶死摩擦圆，vdyn 轨迹证明不是
-		//    （150→173 km/h 满舵 1.7s 内 pathG 1.2~1.4g、滑移角 0.2°，第 1.9s 才因冲向散布岩石/树木被撞停）→ 保持 1.00 ──
-		const float YawCap = (Mu * 9.81f * 1.00f) / FMath::Max(SpeedAbs, 6.f);
+		// ── P61/P86：横摆闭环。手刹漂移同样启用闭环（上限 ×1.12、增益 4.0、角加速度上限 3.2，并带侧滑角包络），
+		//    按 A/Space 手刹时后轴仍可滑出、但横摆被限制在可控范围，不再原地翘尾/转 180°。──
+		const bool bHB = bInHandbrake;
+		const float YawCap = (Mu * 9.81f * (bHB ? 1.12f : 1.00f)) / FMath::Max(SpeedAbs, 6.f);
 		const float YawDes = FMath::Clamp((SpeedAlong / WheelBase) * FMath::Tan(SteerAngleRad), -YawCap, YawCap);
 		const bool bBrakingNow = BrakeCmd > 0.15f;
-		const float YawGain = bBrakingNow ? 10.f : 7.f;
-		const float YawCapAcc = bBrakingNow ? 6.5f : 4.2f;
-		TorqueSum += FVector::UpVector * (FMath::Clamp((YawDes - YawNow) * YawGain, -YawCapAcc, YawCapAcc) * Spec.YawInertia);
+		const float YawGain = bHB ? 4.0f : (bBrakingNow ? 10.f : 7.f);
+		const float YawCapAcc = bHB ? 3.2f : (bBrakingNow ? 6.5f : 4.2f);
+		float YawCorr = (YawDes - YawNow) * YawGain;
+		if (bHB)
+		{
+			// 手刹侧滑角包络（~24°起介入）：车头与速度方向夹角过大时把横摆拉回速度方向，防止甩尾失控
+			const FVector VH(VelM.X, VelM.Y, 0.f);
+			if (VH.SizeSquared2D() > 9.f)
+			{
+				const float VelYawErr = FMath::Atan2(Fwd2D.X * VH.Y - Fwd2D.Y * VH.X, FVector::DotProduct(Fwd2D, VH));
+				const float AbsErr = FMath::Abs(VelYawErr);
+				if (AbsErr > 0.42f)
+				{
+					const float K = FMath::Clamp((AbsErr - 0.42f) / 0.22f, 0.f, 1.f);
+					YawCorr = FMath::Lerp(YawCorr, FMath::Clamp((VelYawErr * 5.0f - YawNow) * 4.0f, -4.5f, 4.5f), K);
+				}
+			}
+		}
+		TorqueSum += FVector::UpVector * (FMath::Clamp(YawCorr, -YawCapAcc, YawCapAcc) * Spec.YawInertia);
 	}
 
 	// Anti-roll stabiliser: a soft restoring torque while at least two wheels are planted, so a

@@ -330,12 +330,13 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 			// P80：M_RutDeform（Modulate+Unlit）使用顶点色调制其背后的真实地面 SceneColor：
 			//   Delta<0（轮沟）→ 压暗并略偏暖（压实沙），最深约 ×0.72；Delta>0（沙唇）→ 轻微提亮 ×1.055；
 			//   Alpha = |偏移| 0.06..0.5cm 羽化覆盖。颜色 = 地面自身颜色 × 系数 → 不再出现异色亮块/高光闪片。
+			// P86：加深压实沟槽的乘性阴影（最深 ×0.60）并增强沙唇亮缘（×1.08），让实时车辙在追尾视角下读得出凹陷深度
 			const float GrooveN = FMath::Clamp(-Delta / 2.4f, 0.f, 1.f);
 			const float LipN = FMath::Clamp(Delta / 1.6f, 0.f, 1.f);
-			const float ModM = 1.f - 0.28f * GrooveN + 0.055f * LipN;
+			const float ModM = 1.f - 0.40f * GrooveN + 0.075f * LipN;
 			const float Warm = FMath::Clamp(GrooveN, 0.f, 1.f);
 			const FLinearColor ModCol(ModM * (1.f + 0.02f * Warm), ModM * 0.975f, ModM * (0.94f - 0.015f * Warm), 1.f);
-			const float A = FMath::Clamp((Mag - 0.06f) / 0.44f, 0.f, 1.f);
+			const float A = FMath::Clamp((Mag - 0.04f) / 0.32f, 0.f, 1.f);
 			const float AS = A * A * (3.f - 2.f * A);
 			C[I] = FLinearColor(ModCol.R, ModCol.G, ModCol.B, AS);
 		}

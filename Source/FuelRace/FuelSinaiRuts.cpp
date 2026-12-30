@@ -69,7 +69,7 @@ namespace
 	// ----------------------------------------------------------------------------
 	constexpr int32 RutCols = 7;
 	const float RutT[RutCols] = { 0.00f, 0.15f, 0.28f, 0.50f, 0.72f, 0.85f, 1.00f };
-	const float RutLiftU[RutCols] = { 0.00f, 0.40f, 0.02f, 0.18f, 0.02f, 0.40f, 0.00f }; // P84: 压低沙唇/沙脊，贴近真实压实车辙而非凸起彩带
+	const float RutLiftU[RutCols] = { 0.00f, 0.62f, 0.02f, 0.22f, 0.02f, 0.62f, 0.00f }; // P86：抬高沙唇（0.40→0.62）与沟间脊（0.18→0.22），配合乘性阴影读出真实凹陷深度
 
 	// ----------------------------------------------------------------------------
 	// 函数：RutDepthCmForStage
@@ -254,13 +254,13 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					float Shade = 1.f, EdgeFade = 1.f;
 					switch (J)
 					{
-					case 0: Shade = 0.80f; EdgeFade = 0.55f; break;   // 最外缘：过渡到原地面
-					case 1: Shade = D.Dark * 1.08f; EdgeFade = 0.95f; break; // 外沙唇（轻微提亮）
+					case 0: Shade = 0.80f; EdgeFade = 0.72f; break;   // 最外缘：过渡到原地面
+					case 1: Shade = D.Dark * 1.08f; EdgeFade = 1.00f; break; // 外沙唇（轻微提亮）
 					case 2: Shade = D.Dark * 0.66f; EdgeFade = 1.00f; break; // 外轮沟底（压实略暗）
-					case 3: Shade = D.Dark * 0.93f; EdgeFade = 0.90f; break; // 沟间沙脊
+					case 3: Shade = D.Dark * 0.93f; EdgeFade = 0.96f; break; // 沟间沙脊
 					case 4: Shade = D.Dark * 0.66f; EdgeFade = 1.00f; break; // 内轮沟底（压实略暗）
-					case 5: Shade = D.Dark * 1.08f; EdgeFade = 0.95f; break; // 内沙唇（轻微提亮）
-					default: Shade = 0.80f; EdgeFade = 0.55f; break;  // 最外缘
+					case 5: Shade = D.Dark * 1.08f; EdgeFade = 1.00f; break; // 内沙唇（轻微提亮）
+					default: Shade = 0.80f; EdgeFade = 0.72f; break;  // 最外缘
 					}
 					Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
 					const FLinearColor C = RutNeutralWarm(FFuelTerrain::ColorAt(QX, QY));
@@ -357,12 +357,12 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						switch (J)
 						{
 						case 0: Shade = 0.80f; EdgeFade = 0.55f; break;
-						case 1: Shade = Dark * 1.08f; EdgeFade = 0.95f; break;
+						case 1: Shade = Dark * 1.08f; EdgeFade = 1.00f; break;
 						case 2: Shade = Dark * 0.66f; EdgeFade = 1.00f; break;
-						case 3: Shade = Dark * 0.93f; EdgeFade = 0.90f; break;
+						case 3: Shade = Dark * 0.93f; EdgeFade = 0.96f; break;
 						case 4: Shade = Dark * 0.66f; EdgeFade = 1.00f; break;
-						case 5: Shade = Dark * 1.08f; EdgeFade = 0.95f; break;
-						default: Shade = 0.80f; EdgeFade = 0.55f; break;
+						case 5: Shade = Dark * 1.08f; EdgeFade = 1.00f; break;
+						default: Shade = 0.80f; EdgeFade = 0.72f; break;
 						}
 						Shade = FMath::Clamp(Shade, 0.12f, 1.30f);
 						const FLinearColor C = RutNeutralWarm(FFuelTerrain::ColorAt(QX, QY));

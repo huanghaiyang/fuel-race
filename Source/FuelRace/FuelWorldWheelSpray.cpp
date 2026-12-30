@@ -377,8 +377,13 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		const FLinearColor Mix = NeutralWarm(FMath::Lerp(G, FLinearColor(1.0f, 0.88f, 0.70f), 0.12f) * Lift);
 		const FLinearColor SunTint = NeutralWarm(FMath::Lerp(FLinearColor::White, CurSunColor, 0.40f));
 		const float L = DayL * StormL;
-		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f));
-		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor)); // P35: 0.16..0.42→0.30..0.62 沙粒更醒目
+		// P86：雨天把飞溅条带从干沙金调成深褐湿润泥沙色（保留昼夜/风暴亮度），并提高一点不透明度让湿泥可见
+		const float MudK = FMath::Clamp(RainAmount, 0.f, 1.f);
+		const FLinearColor DryCol(Mix.R * SunTint.R * L, Mix.G * SunTint.G * L, Mix.B * SunTint.B * L, 1.f);
+		const FLinearColor MudCol(0.30f * SunTint.R * L, 0.21f * SunTint.G * L, 0.14f * SunTint.B * L, 1.f);
+		const FLinearColor OutCol = FMath::Lerp(DryCol, MudCol, MudK * 0.90f);
+		GrainMID->SetVectorParameterValue(TEXT("BaseColor"), OutCol);
+		GrainMID->SetScalarParameterValue(TEXT("Opacity"), FMath::Lerp(0.30f, 0.62f, CurDayFactor) * (1.f + 0.30f * MudK)); // P35/P86：雨水泥沙更醒目
 	}
 	// ── P40 沙尘颜色匹配地面颜色（用户：“沙尘匹配地面颜色！”）：
 	//   旧 P36 调色把地面色相向暖白混 60%、再乘固定暖金 SunColor(0.84,0.48,0.24) → 沙丘/砾石/盐碱/红岩全被染成同一种棕金。

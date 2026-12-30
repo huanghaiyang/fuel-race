@@ -703,13 +703,19 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		// ── P47 加厚：尘团 Rate 上调 ~1.24×；新增第 4 类扬尘“竖直尘幕” VeilRate（贴地尘帘，见 FuelWorldDustVeil.cpp）──
 		// ── P64（用户：“压低车位沙尘，现在飞的漫天都是，影响视野”）：尘团 / 砾石 / 沙粒 / 涡街发射率统一下调（尘团 3600→3000、砾石 105→85、
 		//    沙粒 860→760、涡街 15→10），配合下面三层压低后的高度，尘云变矮变短但保持“贴地尘墙 + 中层翻卷 + 云顶絮团”的层次 ──
-		const float Rate = (80.f + 3000.f * SpeedQ + 520.f * SlipF + 320.f * PowF * ThrK) * CarK;
+		// P86（用户：“下雨天减少车尾沙尘，取而代之的是湿润的泥沙”）：雨天空气潮湿/地面含水，尘烟/砾石/沙粒按雨量重配比——
+		// 尘烟与尘幕大幅压减（重雨 -82%/-97%），硬砾石略减（-35%），泥沙条带（GrainRate）反增最多 +130% 表现湿泥飞溅。
+		const float RainW = FMath::Clamp(RainAmount, 0.f, 1.f);
+		const float DustRainK = 1.f - 0.82f * RainW;
+		const float GritRainK = 1.f - 0.35f * RainW;
+		const float GrainRainK = 1.f + 1.30f * RainW;
+		const float Rate = (80.f + 3000.f * SpeedQ + 520.f * SlipF + 320.f * PowF * ThrK) * CarK * DustRainK;
 		// ── P39 砾石 / 沙粒 / 涡街发射率同样改为车速主导 ──
-		const float GritRate = (4.f + 85.f * SpeedQ + 30.f * SlipF + 22.f * PowF * ThrK) * CarK;
-		const float GrainRate = (28.f + 760.f * SpeedQ + 190.f * SlipF + 110.f * PowF * ThrK) * CarK;
-		const float EddyRate = (1.0f + 10.f * SpeedQ + 2.f * PowF) * CarK;
+		const float GritRate = (4.f + 85.f * SpeedQ + 30.f * SlipF + 22.f * PowF * ThrK) * CarK * GritRainK;
+		const float GrainRate = (28.f + 760.f * SpeedQ + 190.f * SlipF + 110.f * PowF * ThrK) * CarK * GrainRainK;
+		const float EddyRate = (1.0f + 10.f * SpeedQ + 2.f * PowF) * CarK * DustRainK;
 		// P47c：竖直尘幕降为贴地低矮薄帘（p47b 实拍：大幕卡在低速起步时糊满镜头两侧 → 只当车后低处的一层薄尘帘）
-		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK;
+		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK * DustRainK * DustRainK;
 		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, VeilRate, Inten, SizeK });
 		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate; TotalVeil += VeilRate;
 	}

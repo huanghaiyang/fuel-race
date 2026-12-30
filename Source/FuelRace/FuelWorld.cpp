@@ -43,6 +43,8 @@
 #include "StaticMeshResources.h"
 #include "Rendering/PositionVertexBuffer.h"
 #include "Engine/Texture.h"
+#include "Engine/TextureCube.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
@@ -127,9 +129,16 @@ AFuelWorld::AFuelWorld()
 	SkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("SkyLight"));
 	SkyLight->SetupAttachment(SceneRoot);
 	SkyLight->SetMobility(EComponentMobility::Movable);
-	SkyLight->bRealTimeCapture = true;
-	SkyLight->SourceType = ESkyLightSourceType::SLS_CapturedScene;
-	SkyLight->SetIntensity(1.25f);
+	// P86：天空颜色与地面材质解耦——天光不再实时捕获 SkyAtmosphere 的蓝色天空/夜空，改用中性灰白环境立方体贴图
+	// （GrayLightTextureCube）+ 中性偏暖 LightColor，地面只受太阳/月亮方向光与环境亮度影响，不会被蓝天染蓝；
+	// 同时省掉每帧天空捕获开销。可见天空（SkyAtmosphere/云/星）外观不变。
+	SkyLight->bRealTimeCapture = false;
+	SkyLight->SourceType = ESkyLightSourceType::SLS_SpecifiedCubemap;
+	{
+		static ConstructorHelpers::FObjectFinder<UTextureCube> NeutralSkyCube(TEXT("/Engine/EngineResources/GrayLightTextureCube.GrayLightTextureCube"));
+		if (NeutralSkyCube.Succeeded()) SkyLight->Cubemap = NeutralSkyCube.Object;
+	}
+	SkyLight->SetIntensity(1.35f);
 
 	// ── 指数高度雾：开启体积雾（散射分布 0.35、消光 1.2、距离 120m），起始距离 12m，最大不透明度 0.98 ──
 	HeightFog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("HeightFog"));

@@ -87,6 +87,12 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_NamaqualandBoulders01V2"), 0.34f, 0.21f, 0.59f, 0.4750f, 1.20f, 3.35f, 0.22f, 16000.0f, 1, false, TEXT("T_FH_NamaqualandBoulders01_diff") },
 	};
 
+	// P86：植物根部沙堆——程序化生成的 2m 直径 × 0.30m 高沙丘（底心枢轴），由 Code 在各植物/棕榈实例
+	// 根部按植株冠幅比例附带实例化（不进随机选取池，无碰撞、不投影）；贴图 /Game/FuelRace/Textures/T_FH_SandMound_diff[_N]
+	inline const FFHScatterDef GFH_SandMound = {
+		TEXT("SM_FH_SandMound"), 2.00f, 0.30f, 2.00f, 1.0f, 1.0f, 1.0f, 0.10f, 16000.f, 1, false
+	};
+
 	// medium / large desert plants (alpha-masked foliage where Poly Haven ships an opacity map)
 	// ── 中大型沙漠植物：灌木（Shrub / Rooibos / Searsia / Othonna / Didelta）、箭袋树、花、枯树、树桩、棕榈树（谷地专用） ──
 	inline const FFHScatterDef GFH_Plants[] = {

@@ -66,18 +66,35 @@ void AFuelPlayerController::DrawGarage(FFuelHudPainter& P, AFuelGameMode* GM)
 
 	const int32 VC = FFuelVehicles::Count();
 	// ── 车辆卡：选中车 = 整卡实心品牌橙（深墨反白字 + 底部深墨细条），未选中 = 深墨 58% ──
-	const float CX = 76.f, CY = 232.f, CW = 540.f, CH = 152.f, Gap = 14.f;
+	// P86：车型扩到 8 台后，VC>4 自动切两列紧凑卡（4 行 × 2 列），避免列表越出屏幕/压住 LIVERY 面板。
+	const float CX = 76.f, CY = 232.f, CH = 152.f, Gap = 14.f;
+	const bool bCompact = VC > 4;
+	const float CW = bCompact ? 263.f : 540.f;
+	const float CardH = bCompact ? 114.f : CH;
+	const float RowGap = bCompact ? 10.f : Gap;
 	for (int32 i = 0; i < VC; ++i)
 	{
 		const FVehicleSpec& Sp = FFuelVehicles::Get(i);
-		const float Y = CY + i * (CH + Gap);
+		const float X = bCompact ? (CX + (i % 2) * (CW + 14.f)) : CX;
+		const float Y = bCompact ? (CY + (i / 2) * (CardH + RowGap)) : (CY + i * (CH + Gap));
 		const bool bSel = (GM->GarageVehicle == i);
-		P.Panel(CX, Y, CW, CH, bSel ? WithA(HC::Orange, 0.96f) : WithA(HC::Ink, 0.58f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, 0.f, FLinearColor::Transparent);
-		if (bSel) P.Parallelogram(CX + CW - 64.f, Y + 18.f, 12.f, 12.f, 5.f, HC::Ink);
-		P.Text(FString::Printf(TEXT("0%d"), i + 1), CX + 26.f, Y + 18.f, 13.f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
-		P.Text(FFuelLoc::T(Sp.Name), CX + 25.f, Y + 36.f, 38.f, bSel ? HC::Ink : WithA(HC::Paper, 0.74f), 5, 0, bSel ? 0.f : 1.5f, 0.45f);
-		P.Text(FFuelLoc::T(Sp.ClassLabel), CX + 28.f, Y + 88.f, 17.f, bSel ? WithA(HC::Ink, 0.86f) : WithA(HC::Orange, 0.92f), 6, 0, 1.f, 0.35f);
-		P.Text(FFuelLoc::T(Sp.Tagline), CX + 28.f, Y + 116.f, 14.f, bSel ? WithA(HC::Ink, 0.70f) : HC::Dim, 2);
+		P.Panel(X, Y, CW, CardH, bSel ? WithA(HC::Orange, 0.96f) : WithA(HC::Ink, 0.58f), bSel ? FLinearColor::Transparent : WithA(HC::Paper, 0.12f), 1.1f, 0.f, FLinearColor::Transparent);
+		if (bCompact)
+		{
+			if (bSel) P.Parallelogram(X + CW - 44.f, Y + 13.f, 9.f, 9.f, 4.f, HC::Ink);
+			P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 16.f, Y + 10.f, 10.5f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
+			P.Text(FFuelLoc::T(Sp.Name), X + 15.f, Y + 25.f, 25.f, bSel ? HC::Ink : WithA(HC::Paper, 0.74f), 5, 0, bSel ? 0.f : 1.0f, 0.4f);
+			P.Text(FFuelLoc::T(Sp.ClassLabel), X + 17.f, Y + 61.f, 12.5f, bSel ? WithA(HC::Ink, 0.86f) : WithA(HC::Orange, 0.92f), 6, 0, 0.6f, 0.3f);
+			P.Text(FFuelLoc::T(Sp.Tagline), X + 17.f, Y + 84.f, 10.f, bSel ? WithA(HC::Ink, 0.70f) : HC::Dim, 2);
+		}
+		else
+		{
+			if (bSel) P.Parallelogram(X + CW - 64.f, Y + 18.f, 12.f, 12.f, 5.f, HC::Ink);
+			P.Text(FString::Printf(TEXT("0%d"), i + 1), X + 26.f, Y + 18.f, 13.f, bSel ? WithA(HC::Ink, 0.75f) : HC::Faint, 6);
+			P.Text(FFuelLoc::T(Sp.Name), X + 25.f, Y + 36.f, 38.f, bSel ? HC::Ink : WithA(HC::Paper, 0.74f), 5, 0, bSel ? 0.f : 1.5f, 0.45f);
+			P.Text(FFuelLoc::T(Sp.ClassLabel), X + 28.f, Y + 88.f, 17.f, bSel ? WithA(HC::Ink, 0.86f) : WithA(HC::Orange, 0.92f), 6, 0, 1.f, 0.35f);
+			P.Text(FFuelLoc::T(Sp.Tagline), X + 28.f, Y + 116.f, 14.f, bSel ? WithA(HC::Ink, 0.70f) : HC::Dim, 2);
+		}
 	}
 
 	// Palette

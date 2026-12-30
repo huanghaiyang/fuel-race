@@ -312,6 +312,23 @@ protected:
 	void InitScatterStream();
 	// 每帧推进流式散布：按相机位置/速度预加载与生成新 cell、重分级（近密/中/远剪影）、释放后方 cell 并回收碰撞体/可碾压批次
 	void UpdateScatterStream(float Dt);
+	// ──【P86 风滚草】平原地带（非山体/山坡）低密度动态风滚草：单一 ISM 池，随风滚动、贴地/轻跃、离开相机自动回收重生 ──
+	void UpdateTumbleweeds(float Dt);
+	struct FTumbleweedState
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Axis = FVector(1.f, 0.f, 0.f);
+		float Radius = 45.f;
+		float AngleRad = 0.f;
+		float Speed = 0.f;
+		float Phase = 0.f;
+		float WanderSeed = 0.f;
+		bool bActive = false;
+	};
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> TumbleweedISM;
+	TArray<FTumbleweedState> Tumbleweeds;
+	bool bTumbleweedTried = false;
+	float TumbleweedSpawnAccum = 0.f;
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	// P2/P3 布料旗帜网格（所有旗帜共用一张 ProceduralMesh）

@@ -377,6 +377,10 @@ void AFuelVehicle::ApplyAppearance()
 		UTexture2D* TBC = LoadObject<UTexture2D>(nullptr, *BCPath);
 		UTexture2D* TN = LoadObject<UTexture2D>(nullptr, *NPath);
 		UTexture2D* TORM = LoadObject<UTexture2D>(nullptr, *ORMPath);
+		if (BCPath.Contains(TEXT("T_Pack")))
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FR-PACK] BuildPBR %s BC=%d N=%d ORM=%d master=%d"), *BCPath, TBC ? 1 : 0, TN ? 1 : 0, TORM ? 1 : 0, PBRMaster ? 1 : 0);
+		}
 		if (!TBC || !TN || !TORM) return nullptr;
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(PBRMaster, this);
 		MID->SetTextureParameterValue(TEXT("BaseColorTex"), TBC);
@@ -392,14 +396,22 @@ void AFuelVehicle::ApplyAppearance()
 		MID->SetScalarParameterValue(TEXT("RoughnessMin"), RoughnessMin);
 		return MID;
 	};
-	// ── 由 BodyAsset 名识别车型键 DuneReaper / RidgeBreaker / SandViper；同理由 WheelAsset 识别车轮键 Dune / Ridge / Viper ──
+	// ── 由 BodyAsset 名识别车型键 DuneReaper / RidgeBreaker / SandViper / Pack 五车；同理由 WheelAsset 识别车轮键 Dune / Ridge / Viper ──
 	FString CarKey;
 	if (Spec.BodyAsset.Contains(TEXT("DuneReaper"))) CarKey = TEXT("DuneReaper");
 	else if (Spec.BodyAsset.Contains(TEXT("RidgeBreaker"))) CarKey = TEXT("RidgeBreaker");
 	else if (Spec.BodyAsset.Contains(TEXT("SandViper"))) CarKey = TEXT("SandViper");
-	// ── 车轮键（对应 T_Wheel<Key>_BC/_N/_ORM 贴图）──
+	else if (Spec.BodyAsset.Contains(TEXT("RallyHatch"))) CarKey = TEXT("RallyHatch");
+	else if (Spec.BodyAsset.Contains(TEXT("DuneBuggy"))) CarKey = TEXT("DuneBuggy");
+	else if (Spec.BodyAsset.Contains(TEXT("TrailBlazer"))) CarKey = TEXT("TrailBlazer");
+	else if (Spec.BodyAsset.Contains(TEXT("MonsterTruck"))) CarKey = TEXT("MonsterTruck");
+	else if (Spec.BodyAsset.Contains(TEXT("PickupTruck"))) CarKey = TEXT("PickupTruck");
+	// ── P86：VehiclePack 车辆走 /Game/FuelRace/Vehicles/Pack/<Key>/Textures/T_Pack<Key>_{BC,N,ORM} 单套 PBR 贴图 ──
+	const bool bPackCar = Spec.BodyAsset.Contains(TEXT("/Vehicles/Pack/"));
+	// ── 车轮键（对应 T_Wheel<Key>_BC/_N/_ORM 贴图）；Pack 车与车身共用同一套贴图 ──
 	FString WheelKey;
-	if (Spec.WheelAsset.Contains(TEXT("Wheel_Dune"))) WheelKey = TEXT("Dune");
+	if (bPackCar) WheelKey = CarKey;
+	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Dune"))) WheelKey = TEXT("Dune");
 	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Ridge"))) WheelKey = TEXT("Ridge");
 	else if (Spec.WheelAsset.Contains(TEXT("Wheel_Viper"))) WheelKey = TEXT("Viper");
 
@@ -409,7 +421,16 @@ void AFuelVehicle::ApplyAppearance()
 	// ── 涂装序号；有车型键时加载 T_Car<Car>_BC_<涂装> + 共用 _N/_ORM/_E 组成 BodyPBR（图集缺失回退兜底路径）──
 	const int32 LiveryIdx = FMath::Clamp(ColorIndex, 0, MaxLiveryAtlas);
 	UMaterialInstanceDynamic* BodyPBR = nullptr;
-	if (CarKey.Len() > 0)
+	if (bPackCar && CarKey.Len() > 0)
+	{
+		// P86：Pack 车为单张贴图集（原厂涂装烘焙在 BC 内），不走 8 张涂装图集；ORM 为真实贴图，金属度按车漆适度增强。
+		const FString Base = FString::Printf(TEXT("/Game/FuelRace/Vehicles/Pack/%s/Textures/T_Pack%s"), *CarKey, *CarKey);
+		// LoadObject 需要完整对象路径 /Pkg/Obj.Obj；缺 .Name 会静默返回 nullptr 导致整车回退白色参数材质
+		auto PackObj = [&Base](const TCHAR* Suffix) { const FString N = Base + Suffix; return N + TEXT(".") + FPaths::GetCleanFilename(N); };
+		BodyPBR = BuildPBR(PackObj(TEXT("_BC")), PackObj(TEXT("_N")), PackObj(TEXT("_ORM")), FString(),
+			/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.24f, /*RoughnessScale*/ 0.86f, /*RoughnessMin*/ 0.24f);
+	}
+	else if (CarKey.Len() > 0 && !bPackCar)
 	{
 		const FString BCName = FString::Printf(TEXT("T_Car%s_BC_%d"), *CarKey, LiveryIdx);
 		BodyPBR = BuildPBR(TexPath(BCName),
@@ -421,8 +442,17 @@ void AFuelVehicle::ApplyAppearance()
 
 	// ── 材质槽分配：有 BodyPBR 则所有槽统一用它；无槽（引擎立方体）用单个参数化车漆；否则逐槽按部件名匹配材质 ──
 	TArray<FName> Slots = BodyMesh->GetMaterialSlotNames();
+	if (bPackCar)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[FR-PACK] key=%s PBR=%d slots=%d sections=%d"), *CarKey, BodyPBR ? 1 : 0, Slots.Num(), BodyMesh->GetStaticMesh() ? BodyMesh->GetStaticMesh()->GetNumSections(0) : -1);
+	}
 	if (BodyPBR)
 	{
+		// Pack 车 FBX 以 import_materials=False 导入时槽名数组可能为空（0 槽），此时仍需强制槽 0 套材质，否则显示默认灰白材质
+		if (Slots.Num() == 0)
+		{
+			BodyMesh->SetMaterial(0, BodyPBR);
+		}
 		for (int32 I = 0; I < Slots.Num(); ++I)
 		{
 			BodyMesh->SetMaterial(I, BodyPBR);
@@ -505,7 +535,7 @@ void AFuelVehicle::ApplyAppearance()
 	// QA A/B hook: FR_NO_PARTS=1 forces the single combined SM_<Car> mesh (skip modular assembly) so the frame cost of
 	// the 8-part assembly can be measured against the legacy merged mesh.
 	// ── QA A/B：环境变量 FR_NO_PARTS=1 时强制使用单个合并车身网格（跳过 8 件装配），用于测量分件装配相对旧合并网格的帧开销 ──
-	if (CarKey.Len() > 0 && !bBodyFallback && FPlatformMisc::GetEnvironmentVariable(TEXT("FR_NO_PARTS")).IsEmpty())
+	if (CarKey.Len() > 0 && !bPackCar && !bBodyFallback && FPlatformMisc::GetEnvironmentVariable(TEXT("FR_NO_PARTS")).IsEmpty())
 	{
 		// ── 逐槽加载 SM_<Car>_<Slot> 网格：找到则新建组件挂到 BodyRoot、无碰撞、Movable、投影、套 BodyPBR（否则参数化车漆兜底），失败槽跳过 ──
 		const int32 NumSlots = FuelParts::MeshSlotCount();
@@ -583,10 +613,20 @@ void AFuelVehicle::ApplyAppearance()
 	UMaterialInstanceDynamic* WheelPBR = nullptr;
 	if (WheelKey.Len() > 0)
 	{
-		WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
-			TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
-			TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
-			/*MetallicScale*/ 0.65f, /*MetallicAdd*/ 0.15f, /*RoughnessScale*/ 0.52f, /*RoughnessMin*/ 0.20f); // P85：轮毂改缎面铝合金（0.77 金属/0.31 粗糙），轮胎区 RoughKeep 仍保持 0 金属 + 0.86 粗糙
+		if (bPackCar)
+		{
+			const FString Base = FString::Printf(TEXT("/Game/FuelRace/Vehicles/Pack/%s/Textures/T_Pack%s"), *CarKey, *CarKey);
+			auto PackObjW = [&Base](const TCHAR* Suffix) { const FString N = Base + Suffix; return N + TEXT(".") + FPaths::GetCleanFilename(N); };
+			WheelPBR = BuildPBR(PackObjW(TEXT("_BC")), PackObjW(TEXT("_N")), PackObjW(TEXT("_ORM")), FString(),
+				/*MetallicScale*/ 1.0f, /*MetallicAdd*/ 0.10f, /*RoughnessScale*/ 0.90f, /*RoughnessMin*/ 0.22f);
+		}
+		else
+		{
+			WheelPBR = BuildPBR(TexPath(FString::Printf(TEXT("T_Wheel%s_BC"), *WheelKey)),
+				TexPath(FString::Printf(TEXT("T_Wheel%s_N"), *WheelKey)),
+				TexPath(FString::Printf(TEXT("T_Wheel%s_ORM"), *WheelKey)), FString(),
+				/*MetallicScale*/ 0.65f, /*MetallicAdd*/ 0.15f, /*RoughnessScale*/ 0.52f, /*RoughnessMin*/ 0.20f); // P85：轮毂改缎面铝合金（0.77 金属/0.31 粗糙），轮胎区 RoughKeep 仍保持 0 金属 + 0.86 粗糙
+		}
 	}
 	for (int32 W = 0; W < 4; ++W)
 	{

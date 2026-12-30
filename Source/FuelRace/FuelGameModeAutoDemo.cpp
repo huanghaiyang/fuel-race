@@ -85,6 +85,9 @@ void AFuelGameMode::AutoDemoGarage(float Dt)
 		AutoShotIdx = 0;
 		GarageVehicle = Save ? FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1) : 0;
 		GarageColor = Save ? FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1) : 0;
+		// QA hook: FR_QA_VEH=<idx> forces the showroom vehicle (P86 pack car inspection)
+		const FString QaVeh = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_VEH"));
+		if (!QaVeh.IsEmpty()) { GarageVehicle = FMath::Clamp(FCString::Atoi(*QaVeh), 0, FFuelVehicles::Count() - 1); GarageColor = 0; }
 		UE_LOG(LogTemp, Log, TEXT("[FuelRace] GARAGE QA start: world=%d player=%d (expect 0/0 before load)"), World ? 1 : 0, Player ? 1 : 0);
 		BeginLoading(EFuelLoadTarget::Garage);
 		return;

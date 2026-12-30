@@ -481,6 +481,7 @@ struct AFuelSinaiMap::FFuelScatterStream
 	// P47：动物遗骸/白骨独立候选池（不混入 IdsClut，避免随机杂物把骨头撒得到处都是）
 	TArray<int32> IdsBone;
 	int32 IdGiantRock01 = -1, IdGiantRock02 = -1; // P28: huge single-mesh boulders placed as landmarks on the far layer
+	int32 IdSandMound = -1; // P86: 植物根部沙堆（独立 Def，不进任何随机选取池，仅由 PlaceImpl/棕榈树流程附带实例化）
 
 	// ---- road segments of all four Sinai events, bucketed on a 500 m hash -------------------------------------
 	TArray<FRoadSeg> RoadSegs;
@@ -679,6 +680,8 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	// P53: all grass species now cast light shadows (two-sided masked shadow depth handled in CreateFHScatterComponent).
 	for (int32 I = 0; I < NumGrass; ++I) IdsGrass.Add(Add(GFH_Grass[I], KindGrass, 0.45f, 0.10f, false, true));
 	for (int32 I = 0; I < NumTrees; ++I) IdsTree.Add(Add(GFH_Trees[I], KindTree, 0.f, 0.03f, false, true));
+	// P86：植物根部沙堆定义（不进 Ids* 选取池；Add 后单独记录 DefId，供 PlaceImpl 附带实例化）
+	IdSandMound = Add(GFH_SandMound, KindClutter, 0.f, 0.02f, false, false);
 }
 
 // =================================================================================================
@@ -1039,6 +1042,19 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefI
 	}
 	// ── 写入该定义在本格的实例列表（统一缩放 XYZ=Sc）──
 	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, Z), FVector(Sc)));
+	// P86：沙漠植物根部沙尘堆积——按植株冠幅在根部附带一块程序化沙堆（底心枢轴，略沉入地面 3cm，
+	// 与坡面融合）；只给直立植物（翻倒/枯木不加），沙堆本身不参与碰撞/碾压且不投影。
+	if (IdSandMound >= 0 && DI.Kind == KindPlant && !bToppled && DefId != IdSandMound && Out.IsValidIndex(IdSandMound))
+	{
+		const float MSc = FMath::Clamp(0.52f * FootprintM * Sc, 0.32f, 1.55f);
+		const float MYaw = Rng.FRandRange(0.f, 360.f);
+		// 随机偏心 0..14cm，模拟迎风侧/根部沙堆不对称
+		const float MA = Rng.FRandRange(0.f, 6.2831853f);
+		const float MR = Rng.FRandRange(0.f, 14.f) * MSc;
+		const float MX = Xw + FMath::Cos(MA) * MR, MY = Yw + FMath::Sin(MA) * MR;
+		const float MZ = FFuelTerrain::HeightCm(MX, MY) - 3.f;
+		Out[IdSandMound].Add(FTransform(FRotator(0.f, MYaw, 0.f), FVector(MX, MY, MZ), FVector(MSc)));
+	}
 	return true;
 }
 
@@ -1178,6 +1194,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			PG.Sample((Xw - X0) / CellCm, (Yw - Y0) / CellCm, D, S);
 			// ── P28：双线性采样本点盐碱权重（0..1）──
 			const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm); // P28: sabkha weight 0..1
+			// P86：山坡 / 山体权重 HillK（0..1）——坡度 0.07→0.20 渐入、0.65→0.82 渐出（极陡崖壁不放）；
+			// 山坡/山体附近的植物（及碎石）相对平原显著增多，平缓沙丘（<0.07）保持原有稀疏沙坡逻辑。
+			const float HillK = SS(0.07f, 0.20f, S) * (1.f - SS(0.65f, 0.82f, S));
 
 			// P55 perf: the ValueNoise clump terms are evaluated lazily per biome (was 4 noise calls for every one of the
 			// 8000 candidates: the open plain needs none, shoulder / hollow only Gate, the dune only PatchS).  Same values,
@@ -1212,6 +1231,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				Wg = FMath::Lerp(0.42f, 0.26f, Blend); Wp = FMath::Lerp(0.045f, 0.17f, Blend); Wr = FMath::Lerp(0.065f, 0.100f, Blend);
 				Wc = FMath::Lerp(0.29f, 0.12f, Blend); Wb = FMath::Lerp(0.0020f, 0.0030f, Blend);
 				Mod = (1.f - 0.55f * SS(5.f, 45.f, Clr)) * (0.48f + 0.92f * GetGate()) * (1.f + 1.10f * Hf);
+				// P86：山坡/山体路肩——植物权重 ×(1+2.4×HillK)、碎石 ×(1+0.5×HillK)，总量适度上调
+				if (HillK > 0.f) { Wp *= (1.f + 2.4f * HillK); Wr *= (1.f + 0.5f * HillK); Mod *= (1.f + 0.35f * HillK); }
 			}
 			// ── 洼地底生物群（远离路带，D≥200cm）：密集植物 + 碎石沿凹陷地形形状分布，Mod = Hf × (0.45+0.80×Gate) ──
 			else if (D >= 200.f)
@@ -1219,13 +1240,22 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				// hollow-floor biome away from the ribbon: dense plants + gravel following the concave ground shape
 				Wg = 0.30f; Wp = 0.20f; Wr = 0.115f; Wc = 0.14f; Wb = 0.0035f;
 				Mod = Hf * (0.45f + 0.80f * GetGate());
+				// P86：洼地 + 山坡叠加区域植物同样加权
+				if (HillK > 0.f) { Wp *= (1.f + 1.5f * HillK); Wr *= (1.f + 0.4f * HillK); }
 			}
 			else
 			{
 				// P26 sand slope (needs PatchS >= 0.42) vs open desert plain (no clump noise at all)
 				// ── P26 沙坡（需 PatchS≥0.42）与开阔沙漠平原（不需要成簇噪声）──
-				const float PatchS = (S >= 0.035f && S <= 0.40f) ? GetPatchS() : 0.f;
-				if (PatchS >= 0.42f)
+				const float PatchS = (S >= 0.035f && S < 0.16f) ? GetPatchS() : 0.f;
+				if (HillK > 0.05f && S >= 0.07f)
+				{
+					// P86 山坡 / 山体生物群（非路肩、非深洼地）：植物占比与总量均明显高于平原（植物 0.20/0.58 ≈ 34%），
+					// 附带少量碎石与地被；成簇噪声仍用 GetGate，坡上自然成片。
+					Wg = 0.16f; Wp = 0.21f; Wr = 0.14f; Wc = 0.07f; Wb = 0.0025f;
+					Mod = (0.15f + 0.34f * GetGate()) * (0.40f + 0.60f * HillK);
+				}
+				else if (PatchS >= 0.42f)
 				{
 					// P26: sand slopes carry far fewer objects (only sparse grass tufts + a few pebbles; dunes stay open sand)
 					KindScale = 1.0f;
@@ -1279,18 +1309,18 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				if (SelGrass.Num() == 0) continue;
 				// ── 类型判定（同上，按预判的 KindSel 分支）：草再 50% 概率丢弃=密度减半（L0/L1 流一致仍保持嵌套）；各类型给最小净空 MinClr、额外坡容差 ExtraSlope、坡度上限 SlopeCap ──
 				if (CR.FRand() >= 0.5f) continue; // P26: grass density halved (identical stream for L0 / L1 -> still nested)
-				DefId = PickFrom(SelGrass, CR); MinClr = 3.0f; ExtraSlope = 46.f; SlopeCap = 0.62f;
+				DefId = PickFrom(SelGrass, CR); MinClr = 3.0f; ExtraSlope = 46.f; SlopeCap = HillK > 0.25f ? 0.72f : 0.62f;
 			}
 			else if (KindSel == 1)
 			{
 				if (SelPlant.Num() == 0) continue;
-				// ── 植物：净空 3.6m、坡度上限 0.55；岩石 3.0m/0.66；杂物 2.8m/0.70；巨石 3.8m/0.50 ──
-				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; ExtraSlope = 0.f; SlopeCap = 0.55f;
+				// ── 植物：净空 3.6m、坡度上限 0.55（P86：山坡/山体放宽到 0.68，让坡面长得出植物）；岩石 3.0m/0.66；杂物 2.8m/0.70；巨石 3.8m/0.50 ──
+				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; ExtraSlope = 0.f; SlopeCap = HillK > 0.25f ? 0.68f : 0.55f;
 			}
 			else if (KindSel == 2)
 			{
 				if (SelRock.Num() == 0) continue;
-				DefId = PickFrom(SelRock, CR); MinClr = 3.0f; ExtraSlope = 0.f; SlopeCap = 0.66f;
+				DefId = PickFrom(SelRock, CR); MinClr = 3.0f; ExtraSlope = 0.f; SlopeCap = HillK > 0.25f ? 0.72f : 0.66f;
 			}
 			else if (KindSel == 3)
 			{
@@ -1408,11 +1438,17 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			PG.Sample((Xw - X0) / CellCm, (Yw - Y0) / CellCm, D, S);
 			const float SaltW = PG.SampleSalt((Xw - X0) / CellCm, (Yw - Y0) / CellCm);
 			float Boost = 1.f;
-			// ── 远层增益：路廊 1.45×；洼地/干河床 max(0.70..1.60)×；沙坡 ×0.10（保持开阔）；盐碱 ×(1−0.8×盐度) ──
+			// P86：远层山坡/山体权重——山坡上有更多植物与碎石剪影（非山坡的沙坡仍保持稀疏 ×0.10）
+			const float HillKFar = SS(0.07f, 0.20f, S) * (1.f - SS(0.65f, 0.82f, S));
+			// ── 远层增益：路廊 1.45×；洼地/干河床 max(0.70..1.60)×；山坡 ×(0.72+0.98×HillK)；沙坡 ×0.10（保持开阔）；盐碱 ×(1−0.8×盐度) ──
 			if (Clr < 42.f) Boost = 1.45f; // road corridor
 			if (D >= 200.f) Boost = FMath::Max(Boost, 0.70f + 0.90f * FMath::Clamp((D - 200.f) / 380.f, 0.f, 1.1f)); // hollows / wadis
-			// ── P26 沙坡只留极少量远景剪影 ──
-			if (D < 200.f && S > 0.035f) Boost *= 0.10f; // P26: sand slopes stay open — only a few far silhouettes
+			// ── P26 沙坡只留极少量远景剪影；P86 山坡/山体则增密 ──
+			if (D < 200.f && S > 0.035f)
+			{
+				if (HillKFar > 0.15f) Boost *= (0.72f + 0.98f * HillKFar);
+				else Boost *= 0.10f; // P26: sand slopes stay open — only a few far silhouettes
+			}
 			Boost *= (1.f - 0.80f * SaltW); // P28: sabkha rocks only, sparse
 			const float P = FMath::Min(0.90f, BaseP * Boost * DensityMul);
 			if (R1 >= P) continue;
@@ -1421,17 +1457,19 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			float MinClr = 3.2f, SlopeCap = 0.60f;
 			// ── 远层类型：小石 55%；植物 27%（盐度>0.30 禁止）；巨石 18%；随后 Place 提交（无额外坡容差）──
 			// P60: 三条类型带宽度再分别乘对应池的平均密度（0.55×Dr / 0.27×Dp / 0.18×Db）；落在带外直接跳过 = 减量而不是被别的物种顶替
-			if (K < BandRock)
+			// P86：山坡上植物带 ×(1+0.9×HillK)、碎石带 ×(1+0.35×HillK) —— 山坡植被与树周碎石更密
+			const float BandPlantK = BandPlant * (1.f + 0.90f * HillKFar), BandRockK = BandRock * (1.f + 0.35f * HillKFar);
+			if (K < BandRockK)
 			{
 				if (SelRock.Num() == 0) continue;
-				DefId = PickFrom(SelRock, CR); MinClr = 3.2f; SlopeCap = 0.60f;
+				DefId = PickFrom(SelRock, CR); MinClr = 3.2f; SlopeCap = HillKFar > 0.25f ? 0.72f : 0.60f;
 			}
-			else if (K < BandRock + BandPlant)
+			else if (K < BandRockK + BandPlantK)
 			{
 				if (SelPlant.Num() == 0 || SaltW > 0.30f) continue; // P28: no plants on the salt pan (fades in over the edge)
-				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; SlopeCap = 0.55f;
+				DefId = PickFrom(SelPlant, CR); MinClr = 3.6f; SlopeCap = HillKFar > 0.25f ? 0.68f : 0.55f;
 			}
-			else if (K < BandRock + BandPlant + BandBould)
+			else if (K < BandRockK + BandPlantK + BandBould)
 			{
 				if (SelBould.Num() == 0) continue;
 				DefId = PickFrom(SelBould, CR); MinClr = 3.8f; SlopeCap = 0.50f;
@@ -1524,6 +1562,29 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 						Out[DefId].Add(FTransform(FRotator(GR.FRandRange(-2.f, 2.f), GR.FRandRange(0.f, 360.f), GR.FRandRange(-2.f, 2.f)),
 							// ── 直立棕榈：Pitch/Roll ±2° 轻微随机，Z = 周边最低点 − Sink×H×Sc（统一缩放，不再人为拉高）──
 							FVector(X, Y, ZLo - Df.Sink * Df.H * Sc * 100.f), FVector(Sc, Sc, Sc))); // P28: uniform, authored height
+					}
+					// P86：树木周围的碎石相对更多——每棵棕榈根部 2..4 块碎石（半径 1.2..5.2m 环带，独立随机流不扰动林木序列）
+					if (SelRock.Num() > 0)
+					{
+						FRandomStream RKRP((int32)(HashCellSeed(CX, CY, 0x7B20u + (uint32)K * 131u) & 0x7fffffffu));
+						const int32 NScree = 2 + RKRP.RandRange(0, 2);
+						for (int32 RK = 0; RK < NScree; ++RK)
+						{
+							const float RA = RKRP.FRandRange(0.f, 6.2831853f);
+							const float RR = RKRP.FRandRange(120.f, 520.f);
+							const float RX = X + FMath::Cos(RA) * RR, RY = Y + FMath::Sin(RA) * RR;
+							if (RX < GMinX || RX > GMaxX || RY < GMinY || RY > GMaxY) continue;
+							const int32 RId = PickFrom(SelRock, RKRP);
+							if (RId < 0) continue;
+							Place(Defs[RId], RId, RX, RY, ClearanceM(RX, RY), 3.0f, 0.f, 0.68f, PG, X0, Y0, CellCm, Out, RKRP);
+						}
+					}
+					// P86：棕榈树干根部沙尘堆积（直立树才加；直径约 2.4..4.0m，略沉入地面）
+					if (!bToppled && IdSandMound >= 0 && Out.IsValidIndex(IdSandMound))
+					{
+						const float MSc = FMath::Clamp(1.15f + 0.22f * Sc, 1.10f, 2.00f);
+						const float MZ = FFuelTerrain::HeightCm(X, Y) - 4.f;
+						Out[IdSandMound].Add(FTransform(FRotator(0.f, GR.FRandRange(0.f, 360.f), 0.f), FVector(X, Y, MZ), FVector(MSc)));
 					}
 				}
 			}
@@ -1658,6 +1719,8 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		Cell.Instances += Xf.Num();
 		AddedTotal += Xf.Num();
 		if (!W) continue;
+		// P86：根部沙堆纯装饰（无碰撞、不可碾压、不投影）
+		if (DefId == IdSandMound) continue;
 		const FDefInfo& DI = Defs[DefId];
 		// ── 实心碰撞：树（细树干圆柱 + 可撞倒记录）与实心岩石（0.58×半占地圆柱）逐实例申请动态圆形碰撞槽 ──
 		if (DI.Kind == KindTree || DI.bSolidRock)

@@ -784,16 +784,9 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		// 正午沙暴的 CurSkyColor 本身已是暖沙色（1,.84,.68），无需再偏色。
 		// 保留天空大气/云层/曝光观感，只把“照亮地面的天光颜色”在天光被 NightSkyColor 拉蓝的阶段，
 		// 等亮度混向暖沙反弹色，去掉沙地/盐壳/砾石上的蓝灰染色。
-		FLinearColor SkyLightTint = CurSkyColor;
-		if (TargetWeather == EFuelWeather::Sandstorm && (NightF > 0.001f || GoldF > 0.001f))
-		{
-			const float SkyLum = CurSkyColor.GetLuminance();
-			const FLinearColor SandBounce(1.00f, 0.93f, 0.80f, 1.f);
-			FLinearColor WarmTint = SandBounce * (SkyLum / FMath::Max(0.001f, SandBounce.GetLuminance()));
-			WarmTint.A = 1.f;
-			SkyLightTint = FMath::Lerp(CurSkyColor, WarmTint, FMath::Clamp(NightF * 1.2f + GoldF * 0.25f, 0.f, 1.f));
-		}
-		SkyLightTint.A = 1.f;
+		// P86：天光颜色固定为中性偏暖沙地反弹色（不再跟随 CurSkyColor / 夜空蓝）——天空颜色不影响地面材质，
+		// 只有太阳/月亮方向光（以及星光/云层在天空中的可见外观）参与照明；地面亮度仍随 CurSkyIntensity 昼夜/天气变化。
+		const FLinearColor SkyLightTint(1.00f, 0.95f, 0.88f, 1.f);
 		SkyLight->SetLightColor(SkyLightTint);
 	}
 	// ── 天空大气：Mie/Rayleigh 以地球默认值为基准乘天气倍率（避免过厚橙色雾霾）；写入空气透视倍率与尘埃散射颜色（正午中性→金色时刻琥珀）──

@@ -1233,6 +1233,9 @@ void AFuelGameMode::ReturnToMenu(EFuelPage InPage)
 	{
 		GarageVehicle = Save ? FMath::Clamp(Save->SelectedVehicle, 0, FFuelVehicles::Count() - 1) : 0;
 		GarageColor = Save ? FMath::Clamp(Save->SelectedColor, 0, FFuelVehicles::Get(GarageVehicle).Colors.Num() - 1) : 0;
+		// QA hook: FR_QA_VEH=<idx> forces the showroom vehicle (P86 pack car inspection)
+		const FString QaVeh = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_VEH"));
+		if (!QaVeh.IsEmpty()) { GarageVehicle = FMath::Clamp(FCString::Atoi(*QaVeh), 0, FFuelVehicles::Count() - 1); GarageColor = 0; }
 		ConfigureShowroom(true);
 	}
 	else if (InPage == EFuelPage::Events || InPage == EFuelPage::Locations)
