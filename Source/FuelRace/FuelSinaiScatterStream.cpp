@@ -1080,9 +1080,11 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefI
 // 函数：FFuelScatterStream::PlaceCliff（P88 真实地貌山体崖壁）
 // 作用：在远层陡坡/山体上定向放置 PolyForge 扫掠崖壁块（mountainside / coastal_cliff_02）：
 //   1) 只接受坡度 ≥0.20（海岸崖块 0.16）、盐度 ≤0.25、海拔合适且离路足够远的候选点；
-//   2) 用 ±Gd 高程差分求下坡方向，把模型岩面（本地 +Y）旋转到正对下坡，让开口背面朝山体内部；
-//   3) 沿崖体实际朝向采样 9 个地面点取最低高度，再按高度/进深额外下沉，确保崖脚埋入坡面、不悬空；
-//   4) 轻微随机偏航/侧倾，避免重复感；仍登记为实心岩石碰撞。
+//   2) 用 ±Gd 高程差分求下坡方向，岩面（本地 +Y）朝向下坡并随坡度后仰 0~35°（约 0.75×坡角），
+//      本地 +Z 沿坡向上；再做少量偏航/滚转抖动；
+//   3) 只接受崖体后方 terrain 继续抬升的凹坡（防止封口背面从山脊背面探出成平板），沿足迹采样 9 点取最低地面，
+//      再按高度 15%（至少 1.6m）+ 进深 6% 深埋，确保崖脚埋入坡面、只露出中部岩层露头；
+//   4) 仍登记为实心岩石碰撞（巨石轮廓使用同一碰撞登记）。
 // ----------------------------------------------------------------------------
 bool AFuelSinaiMap::FFuelScatterStream::PlaceCliff(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, bool bCoastal,
 	const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const
@@ -1096,7 +1098,7 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceCliff(const FDefInfo& DI, int32 Def
 	float Dp, Sp;
 	PG.Sample((Xw - CellX0) / CellCm, (Yw - CellY0) / CellCm, Dp, Sp);
 	// 坡度：只落在山体/山坡陡面，沙丘平缓面保持开阔；海岸崖壁允许略缓
-	if (Sp < (bCoastal ? 0.16f : 0.22f) || Sp > 1.35f) return false;
+	if (Sp < (bCoastal ? 0.18f : 0.22f) || Sp > 1.35f) return false;
 	if (PG.SampleSalt((Xw - CellX0) / CellCm, (Yw - CellY0) / CellCm) > 0.25f) return false;
 	const float Zc = SinaiH(Xw, Yw);
 	if (Zc < 120.f) return false; // 海/滩地
@@ -1109,9 +1111,19 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceCliff(const FDefInfo& DI, int32 Def
 	const float GMag = FMath::Sqrt(Gx * Gx + Gy * Gy);
 	if (GMag < (bCoastal ? 0.14f : 0.20f) || GMag > 1.50f) return false;
 	const float Dx = -Gx / GMag, Dy = -Gy / GMag; // 下坡单位向量（指向低处）
-	// 模型本地 +Y 为岩面正方向：绕 Z 旋转后 +Y → (-sinYaw, cosYaw)，令其等于 (Dx,Dy)
-	const float FaceYawDeg = FMath::RadiansToDegrees(FMath::Atan2(-Dx, Dy));
-	FRotator Rot(0.f, FaceYawDeg + Rng.FRandRange(-6.f, 6.f), Rng.FRandRange(-2.5f, 2.5f));
+	// P88 贴坡朝向：岩面（本地 +Y）朝向下坡，并随坡度向后仰 0~35°（坡度越陡后仰越多，约 0.75×坡角），
+	// 让崖顶靠入山体、崖脚探出坡面；本地 +Z 沿坡向上并随之后仰。不会是“平铺在地面”的岩板，也避免直立薄板穿帮。
+	const float SlopeAng = FMath::Atan(GMag);
+	const float Lean = FMath::Min(FMath::DegreesToRadians(35.f), 0.75f * SlopeAng);
+	const float Cl = FMath::Cos(Lean), Sl = FMath::Sin(Lean);
+	const FVector Nrm(Dx * Cl, Dy * Cl, Sl);
+	const FVector UpW(0.f, 0.f, 1.f);
+	FVector Upslope = (UpW - Nrm * FVector::DotProduct(UpW, Nrm)).GetSafeNormal();
+	if (Upslope.IsNearlyZero()) Upslope = FVector(0.f, 0.f, 1.f);
+	const FQuat QAlign = FRotationMatrix::MakeFromZY(Upslope, Nrm).ToQuat();
+	const FQuat QYaw(FVector(0.f, 0.f, 1.f), FMath::DegreesToRadians(Rng.FRandRange(-10.f, 10.f)));
+	const FQuat QRoll(FVector(0.f, 1.f, 0.f), FMath::DegreesToRadians(Rng.FRandRange(-4.f, 4.f)));
+	const FRotator Rot = (QAlign * QYaw * QRoll).Rotator();
 	// 沿朝向下坡的椭圆足迹采样 9 点，取最低地面作为崖脚基准（避免下坡侧悬空）
 	const float Hx = Df.W * Sc * 50.f; // 半宽 cm（沿等高线）
 	const float Hy = Df.D * Sc * 50.f; // 半进深 cm（沿坡向）
@@ -1125,15 +1137,21 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceCliff(const FDefInfo& DI, int32 Def
 	GS(-Dx * Hy * 0.75f + Rx * Hx * 0.65f, -Dy * Hy * 0.75f + Ry * Hx * 0.65f);
 	GS(-Dx * Hy * 0.75f - Rx * Hx * 0.65f, -Dy * Hy * 0.75f - Ry * Hx * 0.65f);
 	if (ZLo < 40.f) return false;
-	// 额外下沉：高度的 7.5%（至少 1.6m）+ 进深的 6%，确保下坡侧崖脚不露底、背侧深埋山体
+	// 凹坡校验：崖体后方（上坡方向）地形必须继续抬升到崖体中上部，保证封口背面埋在山体里、
+	// 不会从山脊/凸坡背面探出成一块悬空的平板；只接受山体连续抬升的坡面。
 	const float Hcm = Df.H * Sc * 100.f;
-	const float Z = ZLo - FMath::Max(160.f, 0.075f * Hcm) - 0.06f * Hy;
+	const float BehindDist = FMath::Max(Hy * 1.4f, 0.45f * FootCm);
+	const float ZBehind = SinaiH(Xw - Dx * BehindDist, Yw - Dy * BehindDist);
+	if (ZBehind < Zc + 0.20f * Hcm) return false;
+	// 额外下沉：高度的 15%（至少 1.6m）+ 进深的 6%，配合后仰把崖脚/切边压入坡面，只露出中部岩层露头
+	const float Z = ZLo - FMath::Max(160.f, 0.15f * Hcm) - 0.06f * Hy;
 	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, Z), FVector(Sc)));
 	static const bool bCliffLog = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_CLIFF_LOG")).IsEmpty();
 	if (bCliffLog)
 	{
-		UE_LOG(LogTemp, Display, TEXT("[FR-CLIFF] %s at (%.0f,%.0f,%.0f) sc=%.2f yaw=%.0f slope=%.2f sink=%.0f"),
-			Df.Mesh, Xw, Yw, Z, Sc, Rot.Yaw, GMag, Zc - Z);
+		const FVector FrontW = QAlign.RotateVector(FVector(0.f, 1.f, 0.f));
+		UE_LOG(LogTemp, Display, TEXT("[FR-CLIFF] %s at (%.0f,%.0f,%.0f) sc=%.2f pitch=%.0f yaw=%.0f roll=%.0f slope=%.2f sink=%.0f front=(%.2f,%.2f,%.2f)"),
+			Df.Mesh, Xw, Yw, Z, Sc, Rot.Pitch, Rot.Yaw, Rot.Roll, GMag, Zc - Z, FrontW.X, FrontW.Y, FrontW.Z);
 	}
 	return true;
 }
@@ -1711,7 +1729,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			for (int32 I = 1; I < 4; ++I)
 			{
 				const int32 K = J * PG.N + I;
-				if (PG.Slope[K] < 0.24f || PG.Salt[K] > 0.24f) continue;
+				if (PG.Slope[K] < 0.26f || PG.Salt[K] > 0.24f) continue;
 				const float Xw = X0 + I * PG.Step, Yw = Y0 + J * PG.Step;
 				if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
 				const float Zc = SinaiH(Xw, Yw);

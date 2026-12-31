@@ -2030,11 +2030,14 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 纹理：2K diff/normal/ARM 已导入，`FuelFHAlbedoGain.inl` 新增 `T_FH_Mountainside_diff=2.698`、`T_FH_CoastalCliff02_diff=3.806`（按岩石类 0.30 目标反照率校准）。
 
 **P88-2 远层定向放置（`FuelSinaiScatterStream.cpp::PlaceCliff`）**
-- `FuelSinaiScatterDefs.h` 新增 `GFH_MountainCliffs`（独立崖壁池，不进普通岩石随机池）；`ScatterPerAsset.ini` 新增 `SM_FH_Mountainside[2.40..6.00, d=0.45]`、`SM_FH_CoastalCliff02[0.90..2.10, d=0.15]`。
-- 每个 300m 远层格只从 5×5 探测网格中坡度 ≥0.24、盐度 ≤0.24、海拔 >1.2m 的陡坡节点选点（最多 2 块，节点间距 ≥126m）；用 ±Gd 高程差分求下坡方向，把模型本地 +Y 岩面旋转到正对下坡、开口/封口背面压入山体；沿崖体足迹采样 9 个地面点取最低点再按高度 7.5%（至少 1.6m）+进深 6% 下沉；离路净空 `20m + 0.5×足迹`。海岸崖块仅用于海拔 <90m 的陡坡。
+- `FuelSinaiScatterDefs.h` 新增 `GFH_MountainCliffs`（独立崖壁池，不进普通岩石随机池）；`ScatterPerAsset.ini` 新增 `SM_FH_Mountainside[1.80..4.00, d=0.45]`、`SM_FH_CoastalCliff02[0.60..1.30, d=0.10]`。
+- 每个 300m 远层格只从 5×5 探测网格中坡度 ≥0.26、盐度 ≤0.24、海拔 >1.2m 的陡坡节点选点（最多 2 块，节点间距 ≥126m）；用 ±Gd 高程差分求下坡方向，**岩面（本地 +Y）朝向下坡并随坡度后仰 0~35°（约 0.75×坡角）**，本地 +Z 沿坡向上，再加 ±10° 偏航与 ±4° 滚转抖动（`FRotationMatrix::MakeFromZY`）。已用非对称标记网格实测确认“Blender +Y → UE -Y”，故岩面正方向为 UE 本地 +Y。
+- 凹坡校验：要求崖体后方（上坡方向）地形继续抬升到崖体中上部（`ZBehind ≥ Zc + 0.20×H`），避免封口背面从山脊/凸坡背面探出成悬浮平板；沿足迹 9 点采样取最低点，再按高度 15%（至少 1.6m）+ 进深 6% 深埋，只露出中部岩层露头；离路净空 `20m + 0.5×足迹`。海岸崖块仅用于海拔 <90m 的陡坡。
 - 崖壁保留实心岩石动态碰撞（`bSolidRock=true`），实例进入现有 HISM 流式系统，远层绘制距离 2.2km。
 
-**P88 验证（已做）**
-- 构建 `.tmp/pf/p88_build3.log`：`Result: Succeeded / EXIT=0`。
-- 无头逻辑验证（桌面锁屏期间以 `-NullRHI` 运行，跳过渲染）：Q10 首轮放置 3 块；陡坡格 AM23 首轮 94 块（tries=95，全部为坡度 0.28~0.95 的山体崖块，scale 2.63~5.72，sink 4.8~12.6m），传送 AM23 后累计 108 块；`cell jump` 与 `AutoDemo finished` 正常，无崩溃/卡死。
-- **待做**：桌面处于锁屏（LogonUI 10:26 启动），渲染帧被系统节流，尚未取得真实渲染的崖壁外观截图（正面朝向/材质/密度需解锁后跑 `-Mode cell -Cell AM23` 定点 QA 复核）。
+**P88 验证**
+- 构建 `.tmp/pf/p88_build10.log`：`Result: Succeeded / EXIT=0`（最终代码）。FBX 复检 `.tmp/pf/cliff_audit_final.log`：两块崖壁 boundary=0 / nonmanifold=0；Blender 正/背预览确认封口完整并已下沉到背面内部。
+- 桌面解锁后实机渲染 QA：
+  - `Screenshots/QA_p88cell1`（AM23 默认视角）、`QA_p88cell9`（沿山脊视角，初版直立布置，发现薄板/切边问题后改为后仰+深埋）。
+  - `Screenshots/QA_p88small`、`QA_p88mid`、`QA_p88final`（AM23 `-CellYaw=-40` 最终方案）：日志无 Error/Fatal，陡坡格 `P88 cliffs: placed=68 tries=286`，坡面上可见嵌入沙丘的棕褐色岩层露头（正面岩石纹理正常、未见悬浮切边/背面封口平板）。
+- 说明：PolyHaven 这两套崖壁原模型是薄扫描壳，放大到 2.4~6× 立在沙丘上会像“竖板”；最终改为 1.8~4.0× 并后仰深埋，定位为山体陡坡上的岩层露头/小崖壁，而非独立巨山。若后续需要更大的完整山体，需要额外引入真正的体积型山体资产或用岩层材质+地形雕刻处理。
