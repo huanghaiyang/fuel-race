@@ -17,6 +17,7 @@
 #include "FuelHudInternal.h"
 #include "FuelTypes.h"
 #include "Engine/World.h"
+#include "Misc/Paths.h"
 
 namespace
 {
@@ -105,7 +106,7 @@ void AFuelPlayerController::DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM
 	P.Line(Cx + 9.f, Cy, Cx + 25.f, Cy, WithA(CatCol, 0.9f), 2.f);
 	P.Line(Cx, Cy - 25.f, Cx, Cy - 9.f, WithA(CatCol, 0.9f), 2.f);
 	P.Line(Cx, Cy + 9.f, Cx, Cy + 25.f, WithA(CatCol, 0.9f), 2.f);
-	P.Text(FString::Printf(TEXT("M 标记问题 · 当前分类 [%s]"), FuelDevCategoryName(DevCategoryIndex)),
+	P.Text(FString::Printf(TEXT("M 标记问题并自动截屏 · 当前分类 [%s]"), FuelDevCategoryName(DevCategoryIndex)),
 		Cx, Cy + 34.f, 12.5f, WithA(HC::Paper, 0.80f), 2, 1);
 
 	// ======================= 3) 左上开发者信息面板 =======================
@@ -121,7 +122,7 @@ void AFuelPlayerController::DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM
 	const FString CellName = FFuelTerrain::SinaiGridNameCm(DevCamLoc.X, DevCamLoc.Y);
 	const FString Row1 = FString::Printf(TEXT("相机  X %.0f m   Y %.0f m   海拔 %.1f m   网格 %s"),
 		DevCamLoc.X * 0.01f, DevCamLoc.Y * 0.01f, DevCamLoc.Z * 0.01f, *CellName);
-	const FString Row2 = FString::Printf(TEXT("速度 %.1f m/s（Shift ×4）   标记 %d 个 · 显示%s   当前分类 [%s]"),
+	const FString Row2 = FString::Printf(TEXT("速度 %.0f m/s（Shift ×8 加速）   标记 %d 个 · 显示%s   当前分类 [%s]"),
 		DevSpeedMps, DevMarkers.Num(), bDevShowMarkers ? TEXT("开") : TEXT("关"), FuelDevCategoryName(DevCategoryIndex));
 	P.Text(Row1, TX, PY + 46.f, 14.f, HC::Paper, 2);
 	P.Text(Row2, TX, PY + 68.f, 14.f, WithA(HC::Paper, 0.88f), 2);
@@ -129,7 +130,7 @@ void AFuelPlayerController::DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM
 
 	const FLinearColor HintCol = WithA(HC::Dim, 0.96f);
 	P.Text(FText::FromString(TEXT("WASD 移动 · 鼠标 环视 · Space / E 上升 · Ctrl / Q 下降")).ToString(), TX, PY + 103.f, 12.5f, HintCol, 2);
-	P.Text(FText::FromString(TEXT("Shift 加速 · 滚轮 调速 · M 添加标记 · N 切换分类")).ToString(), TX, PY + 126.f, 12.5f, HintCol, 2);
+	P.Text(FText::FromString(TEXT("Shift 加速 ×8 · 滚轮 调速 · M 标记并截屏 · N 切换分类")).ToString(), TX, PY + 126.f, 12.5f, HintCol, 2);
 	P.Text(FText::FromString(TEXT("[ / ] 轮换并跳转标记 · Delete 删除 · G 显隐标记 · F2 画质")).ToString(), TX, PY + 149.f, 12.5f, HintCol, 2);
 
 	// ======================= 4) 选中标记详情卡 =======================
@@ -152,9 +153,10 @@ void AFuelPlayerController::DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM
 			return Lines;
 		}();
 		const int32 ShowLines = FMath::Min(3, NoteLines.Num());
+		const bool bHasShot = !Sel->Shot.IsEmpty();
 		const float CX = PX;
 		const float CY = PY + PH + 10.f;
-		const float CH = 98.f + ShowLines * 20.f;
+		const float CH = 98.f + (bHasShot ? 20.f : 0.f) + ShowLines * 20.f;
 		P.Panel(CX, CY, PW, CH, PanelFill, WithA(Col, 0.48f), 1.5f, 4.f, Col);
 		P.Text(FString::Printf(TEXT("标记 #%d   %s"), Sel->Id, *Sel->Category), CX + 18.f, CY + 10.f, 16.f, Col, 6);
 		P.Text(Sel->CreatedAt, CX + PW - 16.f, CY + 13.f, 11.5f, WithA(HC::Dim, 0.95f), 6, 2);
@@ -164,23 +166,29 @@ void AFuelPlayerController::DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM
 			Sel->Pos.X * 0.01f, Sel->Pos.Y * 0.01f, Sel->bGrounded ? TEXT("落点：地表射线命中") : TEXT("落点：视线前方（未命中地面）"));
 		P.Text(Line1, CX + 18.f, CY + 38.f, 13.f, HC::Paper, 2);
 		P.Text(Line2, CX + 18.f, CY + 58.f, 12.5f, WithA(HC::Paper, 0.78f), 2);
+		float DivY = CY + 80.f;
+		if (bHasShot)
+		{
+			P.Text(FString::Printf(TEXT("截图：%s"), *FPaths::GetCleanFilename(Sel->Shot)), CX + 18.f, CY + 78.f, 12.f, WithA(HC::Cyan, 0.90f), 2);
+			DivY += 20.f;
+		}
 		if (ShowLines > 0)
 		{
-			P.Tile(CX + 16.f, CY + 80.f, PW - 32.f, 1.f, WithA(HC::Paper, 0.12f));
+			P.Tile(CX + 16.f, DivY, PW - 32.f, 1.f, WithA(HC::Paper, 0.12f));
 			for (int32 I = 0; I < ShowLines; ++I)
 			{
-				P.Text(NoteLines[I], CX + 18.f, CY + 88.f + I * 20.f, 13.f, WithA(HC::Paper, 0.94f), 2);
+				P.Text(NoteLines[I], CX + 18.f, DivY + 8.f + I * 20.f, 13.f, WithA(HC::Paper, 0.94f), 2);
 			}
 			if (NoteLines.Num() > ShowLines)
 			{
-				P.Text(TEXT("…"), CX + PW - 20.f, CY + 88.f + (ShowLines - 1) * 20.f, 13.f, HC::Dim, 2, 2);
+				P.Text(TEXT("…"), CX + PW - 20.f, DivY + 8.f + (ShowLines - 1) * 20.f, 13.f, HC::Dim, 2, 2);
 			}
 		}
 	}
 
 	// ======================= 5) 底部按键提示条 =======================
 	{
-		const FString Bar = FText::FromString(TEXT("F9 / Esc 退出自由视角  ·  M 标记问题  ·  N 分类  ·  [ / ] 跳转标记  ·  Delete 删除  ·  G 显隐标记  ·  F2 画质")).ToString();
+		const FString Bar = FText::FromString(TEXT("F9 / Esc 退出自由视角  ·  M 标记并截屏  ·  N 分类  ·  [ / ] 跳转标记  ·  Delete 删除  ·  G 显隐标记  ·  F2 画质")).ToString();
 		const float BW = P.TextW(Bar, 12.5f, 2) + 36.f;
 		const float BX = DW * 0.5f - BW * 0.5f;
 		const float BY = DH - 42.f;

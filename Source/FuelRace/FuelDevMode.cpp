@@ -3,12 +3,15 @@
 // 所属模块：开发者模式（自由视角漫游 / 问题标记 / 数据落盘 / 控制台命令）
 // 文件职责：
 //   - 自由视角相机：F9 进入/退出，独立 ACameraActor 作为 ViewTarget（不改车辆相机与 HUD 常规逻辑）；
-//     WASD 平移、鼠标环视、Space/E 上升、Ctrl/Q/C 下降、Shift 加速、滚轮调速；退出时恢复玩家车为 ViewTarget。
+//     WASD 平移、鼠标环视、Space/E 上升、Ctrl/Q/C 下降、Shift 加速（×8）、滚轮调速（默认 100 m/s，5..3000 m/s）；
+//     退出时恢复玩家车为 ViewTarget。
 //   - 问题标记：M 在准星方向做地形解析射线步进（命中地面则落在岩面/沙面，未命中取前方 50m 视线点），
-//     记录分类、备注、QA 网格单元、海拔、离赛道距离、相机机位与时间；N 轮换分类，Delete 删除选中/最近，
+//     记录分类、备注、QA 网格单元、海拔、离赛道距离、相机机位与时间；同时自动把当前画面截屏到
+//     数据文件同级 Shots/ 目录并记录路径到标记的 shot 字段；N 轮换分类，Delete 删除选中/最近，
 //     [ / ] 轮换选中并把相机跳回保存机位，G 显隐标记，F2 仍保留画质循环。
 //   - 持久化：JSON 落盘到 Saved/DevMode/sinai_issues.json（可用 -DevDataFile=<路径> 覆盖），写临时文件后原子替换；
 //     新增/删除/清空/分类切换立即保存，漫游中每 2 秒与 EndPlay 时保存相机位姿；加载损坏文件时改名备份不丢原数据。
+//     JSON version=2（旧版 v1 的默认 12 m/s 速度自动升级为新默认 100 m/s）。
 //   - 控制台命令：FuelDev [0|1]、FuelDevSpeed <m/s>、FuelDevMark <备注>、FuelDevGoto <id>、FuelDevClear、FuelDevList。
 //   - 合成输入接口 DevSetSyntheticInput：供 AutoMode=36（dev）自动化 QA 驱动自由相机漫游。
 // 说明：所有功能仅在非 Shipping 构建生效（Shipping 下为空实现）。
@@ -34,11 +37,27 @@
 #include "Misc/CommandLine.h"
 #include "HAL/FileManager.h"
 #include "Engine/World.h"
+#include "UnrealClient.h"
 
 #if !UE_BUILD_SHIPPING
 
 namespace
 {
+	// ── 自由相机速度档位：40km 地图漫游默认 100 m/s（约 360 km/h），Shift ×8，滚轮 1.25× 连续调节 ──
+	constexpr float FuelDevSpeedDefault = 100.f;
+	constexpr float FuelDevSpeedMin = 5.f;
+	constexpr float FuelDevSpeedMax = 3000.f;
+	constexpr float FuelDevShiftBoost = 8.f;
+	constexpr float FuelDevWheelFactor = 1.25f;
+
+	// ── 标记自动截图目录：与数据文件同级的 Shots/（默认 Saved/DevMode/Shots）──
+	FString FuelDevResolveShotsDir(const FString& DataFile)
+	{
+		FString Dir = FPaths::GetPath(DataFile);
+		if (Dir.IsEmpty()) Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("DevMode"));
+		return FPaths::ConvertRelativePathToFull(FPaths::Combine(Dir, TEXT("Shots")));
+	}
+
 	// ── 数据文件默认路径 / 命令行覆盖（-DevDataFile=<绝对或相对路径>）──
 	void FuelDevResolveDataFile(FString& OutFile)
 	{
@@ -126,10 +145,18 @@ void AFuelPlayerController::LoadDevData()
 	// ── 设置与上次相机 ──
 	double Num = 0.0;
 	if (Root->TryGetNumberField(TEXT("nextId"), Num)) DevNextMarkerId = FMath::Max(1, (int32)Num);
+	// v1 的默认速度只有 12 m/s，40km 地图漫游过慢；读取旧文件时升级为新默认速度，v2 起按玩家滚轮/命令设置的值恢复
+	int32 FileVersion = 1;
+	Root->TryGetNumberField(TEXT("version"), Num);
+	FileVersion = FMath::Max(1, (int32)Num);
+	if (FileVersion < 2) DevSpeedMps = FuelDevSpeedDefault;
 	const TSharedPtr<FJsonObject>* Settings = nullptr;
 	if (Root->TryGetObjectField(TEXT("settings"), Settings) && Settings && Settings->IsValid())
 	{
-		if ((*Settings)->TryGetNumberField(TEXT("speedMps"), Num)) DevSpeedMps = FMath::Clamp((float)Num, 1.f, 300.f);
+		if (FileVersion >= 2 && (*Settings)->TryGetNumberField(TEXT("speedMps"), Num))
+		{
+			DevSpeedMps = FMath::Clamp((float)Num, FuelDevSpeedMin, FuelDevSpeedMax);
+		}
 		int32 CatIdx = 0;
 		if ((*Settings)->TryGetNumberField(TEXT("categoryIndex"), Num)) CatIdx = FMath::Clamp((int32)Num, 0, FuelDevCategoryCount() - 1);
 		DevCategoryIndex = CatIdx;
@@ -169,6 +196,7 @@ void AFuelPlayerController::LoadDevData()
 			O->TryGetStringField(TEXT("note"), M.Note);
 			O->TryGetStringField(TEXT("cell"), M.Cell);
 			O->TryGetStringField(TEXT("createdAt"), M.CreatedAt);
+			O->TryGetStringField(TEXT("shot"), M.Shot);
 			if (O->TryGetNumberField(TEXT("stage"), D)) M.StageIdx = (int32)D;
 			if (O->TryGetNumberField(TEXT("offRouteM"), D)) M.OffRouteM = (float)D;
 			O->TryGetBoolField(TEXT("grounded"), M.bGrounded);
@@ -201,7 +229,7 @@ void AFuelPlayerController::SaveDevData(bool bLog)
 {
 	if (!bDevDataLoaded) LoadDevData();
 	TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
-	Root->SetNumberField(TEXT("version"), 1);
+	Root->SetNumberField(TEXT("version"), 2);
 	Root->SetStringField(TEXT("map"), TEXT("Sinai"));
 	Root->SetStringField(TEXT("savedAt"), FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S")));
 	Root->SetNumberField(TEXT("nextId"), DevNextMarkerId);
@@ -235,6 +263,7 @@ void AFuelPlayerController::SaveDevData(bool bLog)
 		O->SetNumberField(TEXT("stage"), M.StageIdx);
 		O->SetNumberField(TEXT("offRouteM"), M.OffRouteM);
 		O->SetStringField(TEXT("createdAt"), M.CreatedAt);
+		O->SetStringField(TEXT("shot"), M.Shot);
 		O->SetBoolField(TEXT("grounded"), M.bGrounded);
 		O->SetNumberField(TEXT("x"), M.Pos.X);
 		O->SetNumberField(TEXT("y"), M.Pos.Y);
@@ -341,9 +370,9 @@ bool AFuelPlayerController::EnterDevMode()
 	RumbleLow = RumbleHigh = RumbleImpulseLow = RumbleImpulseHigh = 0.f;
 
 	bDevMode = true;
-	DevToast(FString::Printf(TEXT("开发者模式已开启 · WASD 漫游 · M 标记问题 · F9 退出（已有标记 %d 个）"), DevMarkers.Num()), 3.2f);
-	UE_LOG(LogTemp, Display, TEXT("[FuelDev] enter dev mode at (%.0f,%.0f,%.0f) yaw=%.1f pitch=%.1f flow=%d file=%s"),
-		DevCamLoc.X, DevCamLoc.Y, DevCamLoc.Z, DevCamRot.Yaw, DevCamRot.Pitch, (int32)GM->Flow, *DevDataFile);
+	DevToast(FString::Printf(TEXT("开发者模式已开启 · WASD 漫游 %.0f m/s（Shift 加速） · M 标记并截屏 · F9 退出（已有标记 %d 个）"), DevSpeedMps, DevMarkers.Num()), 3.4f);
+	UE_LOG(LogTemp, Display, TEXT("[FuelDev] enter dev mode at (%.0f,%.0f,%.0f) yaw=%.1f pitch=%.1f speed=%.0f flow=%d file=%s"),
+		DevCamLoc.X, DevCamLoc.Y, DevCamLoc.Z, DevCamRot.Yaw, DevCamRot.Pitch, DevSpeedMps, (int32)GM->Flow, *DevDataFile);
 	return true;
 }
 
@@ -408,20 +437,29 @@ int32 AFuelPlayerController::AddDevMarkerAtView(const FVector& ViewLoc, const FR
 	M.CamPos = ViewLoc;
 	M.CamYaw = Rot.Yaw;
 	M.CamPitch = Rot.Pitch;
-	M.CreatedAt = FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S"));
+	const FDateTime Now = FDateTime::Now();
+	M.CreatedAt = Now.ToString(TEXT("%Y-%m-%d %H:%M:%S"));
 	int32 NearStage = 0;
 	float NearDist = 0.f;
 	FFuelTerrain::SinaiNearest(Pos.X, Pos.Y, NearStage, NearDist);
 	M.StageIdx = NearStage;
 	M.OffRouteM = NearDist * 0.01f;
 
+	// ── 标记即截屏：把当前画面（含开发者标记/坐标 HUD，便于定位）异步写入数据文件同级 Shots/ 目录 ──
+	const FString ShotsDir = FuelDevResolveShotsDir(DevDataFile);
+	IFileManager::Get().MakeDirectory(*ShotsDir, true);
+	const FString ShotName = FString::Printf(TEXT("issue_%04d_%s.png"), M.Id, *Now.ToString(TEXT("%Y%m%d_%H%M%S")));
+	M.Shot = FPaths::ConvertRelativePathToFull(FPaths::Combine(ShotsDir, ShotName));
+	FScreenshotRequest::RequestScreenshot(M.Shot, true, false);
+	UE_LOG(LogTemp, Display, TEXT("[FuelDev] marker #%d screenshot requested: %s"), M.Id, *M.Shot);
+
 	DevMarkers.Add(M);
 	DevSelectedMarker = M.Id;
 	SaveDevData(true);
-	DevToast(FString::Printf(TEXT("已标记问题 #%d · %s · %s · 海拔 %.0f m%s"),
-		M.Id, *M.Category, *M.Cell, M.AltM, M.bGrounded ? TEXT("") : TEXT("（视线点）")), 3.0f);
-	UE_LOG(LogTemp, Display, TEXT("[FuelDev] marker #%d added cat=%s cell=%s pos=(%.0f,%.0f,%.0f) alt=%.1fm grounded=%d offRoute=%.1fm note=%s"),
-		M.Id, *M.Category, *M.Cell, M.Pos.X, M.Pos.Y, M.Pos.Z, M.AltM, M.bGrounded ? 1 : 0, M.OffRouteM, *M.Note);
+	DevToast(FString::Printf(TEXT("已标记问题 #%d · %s · %s · 海拔 %.0f m · 已截屏%s"),
+		M.Id, *M.Category, *M.Cell, M.AltM, M.bGrounded ? TEXT("") : TEXT("（视线点）")), 3.2f);
+	UE_LOG(LogTemp, Display, TEXT("[FuelDev] marker #%d added cat=%s cell=%s pos=(%.0f,%.0f,%.0f) alt=%.1fm grounded=%d offRoute=%.1fm shot=%s note=%s"),
+		M.Id, *M.Category, *M.Cell, M.Pos.X, M.Pos.Y, M.Pos.Z, M.AltM, M.bGrounded ? 1 : 0, M.OffRouteM, *M.Shot, *M.Note);
 	return M.Id;
 }
 
@@ -559,16 +597,16 @@ void AFuelPlayerController::TickDevMode(float Dt)
 	// ── 滚轮调速（QA 无操作时忽略）──
 	if (WasInputKeyJustPressed(EKeys::MouseScrollUp))
 	{
-		DevSpeedMps = FMath::Clamp(DevSpeedMps * 1.25f, 1.f, 300.f);
-		DevToast(FString::Printf(TEXT("漫游速度 %.1f m/s"), DevSpeedMps), 1.6f);
+		DevSpeedMps = FMath::Clamp(DevSpeedMps * FuelDevWheelFactor, FuelDevSpeedMin, FuelDevSpeedMax);
+		DevToast(FString::Printf(TEXT("漫游速度 %.0f m/s"), DevSpeedMps), 1.6f);
 	}
 	else if (WasInputKeyJustPressed(EKeys::MouseScrollDown))
 	{
-		DevSpeedMps = FMath::Clamp(DevSpeedMps / 1.25f, 1.f, 300.f);
-		DevToast(FString::Printf(TEXT("漫游速度 %.1f m/s"), DevSpeedMps), 1.6f);
+		DevSpeedMps = FMath::Clamp(DevSpeedMps / FuelDevWheelFactor, FuelDevSpeedMin, FuelDevSpeedMax);
+		DevToast(FString::Printf(TEXT("漫游速度 %.0f m/s"), DevSpeedMps), 1.6f);
 	}
 	const bool bBoost = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
-	const float SpeedCm = DevSpeedMps * 100.f * (bBoost ? 4.f : 1.f);
+	const float SpeedCm = DevSpeedMps * 100.f * (bBoost ? FuelDevShiftBoost : 1.f);
 
 	FVector MoveLocal(Fwd, Rgt, Up);
 	if (MoveLocal.SizeSquared() > 1.f) MoveLocal.Normalize();
@@ -657,13 +695,13 @@ void AFuelPlayerController::FuelDev(int32 Enable)
 	}
 }
 
-// 函数：FuelDevSpeed（Exec）—— 设置自由相机移动速度（米/秒，1..300）──
+// 函数：FuelDevSpeed（Exec）—— 设置自由相机移动速度（米/秒，5..3000）──
 void AFuelPlayerController::FuelDevSpeed(float MetersPerSec)
 {
-	DevSpeedMps = FMath::Clamp(MetersPerSec, 1.f, 300.f);
+	DevSpeedMps = FMath::Clamp(MetersPerSec, FuelDevSpeedMin, FuelDevSpeedMax);
 	SaveDevData(true);
-	DevToast(FString::Printf(TEXT("漫游速度 %.1f m/s"), DevSpeedMps), 1.8f);
-	UE_LOG(LogTemp, Display, TEXT("[FuelDev] speed set %.1f m/s"), DevSpeedMps);
+	DevToast(FString::Printf(TEXT("漫游速度 %.0f m/s"), DevSpeedMps), 1.8f);
+	UE_LOG(LogTemp, Display, TEXT("[FuelDev] speed set %.0f m/s"), DevSpeedMps);
 }
 
 // 函数：FuelDevMark（Exec）—— 在当前视角准星处添加问题标记（备注文本作为参数）──

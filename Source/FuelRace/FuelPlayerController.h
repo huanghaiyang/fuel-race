@@ -66,7 +66,7 @@ public:
 	UFUNCTION(Exec)
 	// 函数：FuelDev（Exec 控制台命令）—— 开发者模式开关：`FuelDev` 切换，`FuelDev 1` 进入自由视角，`FuelDev 0` 退出 ──
 	void FuelDev(int32 Enable = -1);
-	/** Set free-camera speed in metres per second (1..300): `FuelDevSpeed 20`. */
+	/** Set free-camera speed in metres per second (5..3000): `FuelDevSpeed 200`. */
 	UFUNCTION(Exec)
 	void FuelDevSpeed(float MetersPerSec);
 	/** Drop an issue marker at the current view crosshair with a note: `FuelDevMark 贴图接缝`. */
@@ -158,7 +158,7 @@ private:
 	int32 DevSelectedMarker = 0;
 	int32 DevCategoryIndex = 0;
 	bool bDevShowMarkers = true;
-	float DevSpeedMps = 12.f;
+	float DevSpeedMps = 100.f;
 	float DevSaveAccum = 0.f;
 	bool bDevDataLoaded = false;
 	FString DevDataFile;

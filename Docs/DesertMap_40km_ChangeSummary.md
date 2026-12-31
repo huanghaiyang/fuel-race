@@ -2088,3 +2088,10 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 根因：UE 视口在 `SceneViewport.cpp` 生成鼠标轴时执行 `MouseDelta.Y -= CursorDelta.Y`（屏幕坐标 Y 向下为正，取反后 `MouseY` 向上为正），因此 `GetInputMouseDelta` 返回的 `MouseDY` 上移为正；`TickDevMode` 原实现按“下移为正”误加了负号 `-MouseDY * 0.16f`，导致 Pitch 整轴反向（水平 Yaw 正常）。引擎 `DefaultPawn` 的 `LookUp` 绑定也是 `MouseY * -1`，可交叉印证。
 - 修复：`FuelDevMode.cpp::TickDevMode` 改为 `LookPitch = MouseDY * 0.16f + DevQAPitchRate * Dt`（`FRotator::Pitch` 正值为抬头），并补注释说明符号约定；合成输入 `DevQAPitchRate`（正值为抬头）不受影响。
 - 验证：`.tmp/p90_build5.log` 构建成功；`run_qa.ps1 -Mode dev -Cell AJ23 -Tag p90mouse -TimeoutSec 200 -Extra '-unattended -nosplash -DevDataFile=...\p90_mouseqa.json'` 正常完成：自由相机移动 18.9m / 偏航 30.3°、标记 #1 保存与 `FuelDevGoto` 误差 0.00m、退出 `active=0`（日志 `.tmp/p90mouse_qa.log`、`Saved/Logs/FuelRace.log`）。
+
+**P90-4 自由视角提速 + 标记自动截屏**
+- 速度：默认漫游速度 12 → 100 m/s（约 360 km/h），Shift 加速 ×4 → ×8（800 m/s），滚轮每格 ×1.25，范围 5..3000 m/s；`FuelDevSpeed` 同步放宽到 5..3000；进入提示与 HUD 文案同步更新。`DevSpeedMps` 默认值改在 `FuelPlayerController.h`。
+- 旧数据迁移：JSON `version` 升到 2；读取 v1 文件时忽略旧的 12 m/s 默认速度，自动改用 100 m/s（v2 起按保存值恢复并钳制到 5..3000）。
+- 标记自动截屏：`AddDevMarkerAtView` 在生成标记时立即调用 `FScreenshotRequest::RequestScreenshot(..., bShowUI=true)`，保存到数据文件同级的 `Shots/`（默认 `Saved/DevMode/Shots/`，QA 为 `.tmp/Shots/`），文件名 `issue_<4位编号>_<YYYYMMDD_HHMMSS>.png`；路径写入标记 `shot` 字段（JSON）并在 HUD 选中详情卡显示文件名，Toast 提示“已截屏”。截图包含开发者 HUD/标记/坐标与 Toast，便于直接定位问题；文件异步落盘，删除标记不删除截图。
+- 改动文件：`FuelDevMode.h/.cpp`、`FuelHudDev.cpp`、`FuelPlayerController.h`、`FuelAutoDemoDev.cpp`（Stage 4 增加自动截图落盘校验日志）。
+- 验证：`.tmp/p90_build7.log` 构建成功（build6 因 `DivY` 为 const 编译失败已修）；`run_qa.ps1 -Mode dev -Cell AJ23 -Tag p90devspeed -TimeoutSec 200 -Extra '-unattended -nosplash -DevDataFile=...\p90_mouseqa.json'`：旧 v1 文件加载日志 `speed=100.0 m/s`；自由相机 1s 前进 97.7 m、偏航 18.9°；标记 #2 自动截图 `D:/sgames/fuel-race/.tmp/Shots/issue_0002_20261231_165742.png`（1920×1080，实测文件存在且 HUD/详情卡/Toast/截图文件名正常）；`goto` 误差 0.00 m；JSON `version=2`、`settings.speedMps=100`、marker 含 `shot` 路径；退出 `active=0`。日志 `.tmp/p90devspeed_qa.log`、`Saved/Logs/FuelRace.log`。

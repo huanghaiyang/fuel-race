@@ -8,7 +8,7 @@
 //       Stage 2：稳定 0.8s 截 Dev_01_FreeCam（验证开发者 HUD/准星/已有标记显示），记录起始相机位姿并注入合成输入
 //                （前进 1 + 上升 0.35 + 偏航 18°/s）；
 //       Stage 3：1.0s 后校验相机位移/转向，停止合成输入 → FuelDevMark("QA 自动标记：...") 添加标记并打印数量/数据文件；
-//       Stage 4：稳定 0.7s 截 Dev_02_Marker（验证世界标记 + 选中详情卡）；
+//       Stage 4：稳定 0.7s → 校验标记自动截图文件已落盘 → 截 Dev_02_Marker（验证世界标记 + 选中详情卡）；
 //       Stage 5：FuelDevGoto(刚添加的标记 id) 跳回保存机位并验证相机回到标记相机位附近；
 //       Stage 6：FuelDev(0) 退出开发者模式并记录 active=0 / 标记数 / 数据文件存在；
 //       Stage 7：稳定 0.7s 截 Dev_03_AfterExit（验证 ViewTarget 恢复为玩家车、常规 HUD 恢复）；
@@ -155,11 +155,21 @@ void AFuelGameMode::AutoDemoDev(float Dt)
 		return;
 	}
 
-	// Stage 4：稳定 0.7s → 截 Dev_02_Marker（世界标记 + 选中详情卡）
+	// Stage 4：稳定 0.7s → 校验标记自动截图已落盘 → 截 Dev_02_Marker（世界标记 + 选中详情卡）
 	if (AutoStage == 4)
 	{
 		if (AutoStageTime >= 0.7f)
 		{
+			if (PC->GetDevMarkerCount() > 0)
+			{
+				const FFuelDevMarker& LastM = PC->GetDevMarkers().Last();
+				const bool bShotExists = !LastM.Shot.IsEmpty() && IFileManager::Get().FileExists(*LastM.Shot);
+				UE_LOG(LogTemp, Display, TEXT("[P90QA] marker #%d auto shot exists=%d path=%s"), LastM.Id, bShotExists ? 1 : 0, *LastM.Shot);
+				if (!bShotExists)
+				{
+					UE_LOG(LogTemp, Error, TEXT("[P90QA] marker auto screenshot missing: %s"), *LastM.Shot);
+				}
+			}
 			TakeShot(TEXT("Dev_02_Marker"));
 			AutoStage = 5;
 			AutoStageTime = 0.f;

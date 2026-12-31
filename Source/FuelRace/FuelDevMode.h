@@ -24,6 +24,7 @@ struct FFuelDevMarker
 	int32 StageIdx = -1;     // 0-based nearest stage index (-1 = unknown)
 	float OffRouteM = -1.f;  // distance to nearest route sample (metres, -1 = unknown)
 	FString CreatedAt = FString();
+	FString Shot = FString(); // auto screenshot path captured when the marker was placed (empty if unavailable)
 	FVector Pos = FVector::ZeroVector; // world cm (ground hit, or look point if grounded == false)
 	float AltM = 0.f;        // Pos.Z in metres
 	bool bGrounded = false;  // true when Pos is a terrain ray hit
