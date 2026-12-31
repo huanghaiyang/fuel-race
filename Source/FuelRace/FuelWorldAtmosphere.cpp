@@ -296,12 +296,12 @@ AFuelWorld::FWeatherParams AFuelWorld::MakeWeatherParams(EFuelWeather W) const
 	// ── 晴：{ 太阳 8.0 / (1,0.92,0.82)、天光 1.42、雾 0.0022、风 (80,40)、云覆盖 -0.28 散状高积云 } ──
 	case EFuelWeather::Clear:
 		// P0 canyon lighting: brighter sky fill + slightly lifted exposure so shadowed slot walls (SS3) stop crushing to black.
-		P.SunIntensity = 8.0f; P.SunColor = FLinearColor(1.f, 0.92f, 0.82f); P.SunPitch = -33.f; P.SunYaw = -52.f;
-		P.SkyIntensity = 1.42f; P.SkyColor = FLinearColor(0.82f, 0.89f, 1.f);
+		P.SunIntensity = 8.6f; P.SunColor = FLinearColor(1.f, 0.93f, 0.83f); P.SunPitch = -33.f; P.SunYaw = -52.f;
+		P.SkyIntensity = 1.52f; P.SkyColor = FLinearColor(0.82f, 0.89f, 1.f);
 		P.FogDensity = 0.0017f; P.FogColor = FLinearColor(0.62f, 0.73f, 0.89f); P.FogFalloff = 0.16f; // P63 清晰度：0.0022→0.0017（近中景少一层灰雾）；P69 雾色偏冷蓝，地平线更干净
 		// P69 强化天空观感：Rayleigh 1.35 → 1.95（天顶更深邃的钴蓝渐变，越往高处越蓝）、Mie 0.5 → 0.28（压掉整片发白的灰雾感，只在
 		// 太阳方向留一圈暖色日晕）、云量 -0.28 → -0.02 且密度 0.0075 → 0.015（晴空出现成团、顶部受光/底部带影的立体积云）。
-		P.MieScale = 0.25f; P.RayleighScale = 1.65f; P.ExposureBias = 0.30f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
+		P.MieScale = 0.25f; P.RayleighScale = 1.65f; P.ExposureBias = 0.36f; P.HeadlightFactor = 0.f; P.Grip = 1.f;
 		P.WindX = 80.f; P.WindY = 40.f;
 		// P10 fair-weather deck: scattered high cumulus, bright warm-white
 		P.CloudCoverage = -0.34f; P.CloudDensity = 0.016f; P.CloudAlbedo = FLinearColor(1.0f, 1.0f, 1.0f, 0.55f); P.CloudStorm = 0.f;
@@ -508,11 +508,11 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurCloudAlbedo = FMath::Lerp(CurCloudAlbedo, TgtParams.CloudAlbedo, A);
 	CurCloudStorm = FMath::Lerp(CurCloudStorm, TgtParams.CloudStorm, A);
 
-	// ---- 24h solar geometry: Sinai 29.5N, December declination -21 deg (sunrise ~06:45, sunset ~17:00 local) ----
+	// P91-3 晴日沙漠白昼：赤纬 -21°(12月) 会让太阳 17:00 前落山、上午 8:24 高度角仅 17°，晴天清早/傍晚整体偏暗发灰。
+	// 改用西奈春秋季代表赤纬 -12°：日出约 06:25、日落约 17:35、8:24 高度角 23.5°、正午 48°，白昼更长更亮。
 	FVector SD;
 	float ElevDeg = 0.f;
-	// ── 2) 24h 太阳几何：西奈 29.5°N、12 月赤纬 -21°（日出约 06:45、日落约 17:00 当地时间）──
-	FuelWorldLocal::SunDirectionFromHour(TimeOfDayHours, 29.5f, -21.f, SD, ElevDeg);
+	FuelWorldLocal::SunDirectionFromHour(TimeOfDayHours, 29.5f, -12.f, SD, ElevDeg);
 	SunDir = SD.GetSafeNormal();
 	SunElevationDeg = ElevDeg;
 
@@ -542,7 +542,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurSunColor = FMath::Lerp(CurParams.SunColor, GoldenSun, GoldF * 0.85f);
 	CurSunIntensity = CurParams.SunIntensity * SunUpF;
 	CurSkyColor = FMath::Lerp(CurParams.SkyColor, NightSkyColor, NightF * 0.85f);
-	CurSkyIntensity = FMath::Lerp(0.30f, CurParams.SkyIntensity, DayF); // P14: night sky fill 0.055 -> 0.115 (moonlit blue, not black; still far below day 0.50)
+	CurSkyIntensity = FMath::Lerp(0.44f, CurParams.SkyIntensity, DayF); // P91-3: 夜间天光 0.30 -> 0.44，晴夜沙丘仍保有月光轮廓不再死黑
 	const FLinearColor FogCol = FMath::Lerp(CurParams.FogColor, GoldenFog, GoldF * 0.5f);
 	// ── P83-1 沙暴黄昏/夜间去蓝：沙尘暴悬浮的是赭色沙尘，不能沿用晴夜/月光的蓝色 NightFog ──
 	// 此前 17:26 后 NightF 快速升高，0.060 高密度沙暴雾被混成蓝灰 NightFog(0.044,0.058,0.108)，
@@ -554,7 +554,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	CurFogColorFinal = FMath::Lerp(FogCol, NightFogUse, NightF);
 	CurFogDensityFinal = CurParams.FogDensity * FMath::Lerp(1.25f, 1.f, DayF) + NightF * 0.0009f;
 	// ── P14 夜间曝光：压暗 1.3 EV（原 2.1 EV 过暗）——夜晚保持深蓝可读且能看见星星 ──
-	CurExposureFinal = CurParams.ExposureBias - NightF * 0.60f; // P14: night stop-down 2.1 -> 1.3 EV (keeps night dark-blue but readable, stars visible)
+	CurExposureFinal = CurParams.ExposureBias - NightF * 0.42f; // P91-3: 夜间压暗 0.60 -> 0.42 EV，晴夜仍能看清沙地但明显暗于白昼
 	CurRayleighFinal = CurParams.RayleighScale * FMath::Lerp(0.85f, 1.f, DayF);
 	CurMieFinal = CurParams.MieScale * (1.f + GoldF * 0.35f + NightF * 0.25f);
 
@@ -690,7 +690,7 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 	// ── 月光：方向约与太阳相反并夹住高度角 ≥0.20（同时驱动 HUD 月盘）；夜晚强度 0.85·NightF，雷雨/暴风雪再减弱，低于 0.01 隐藏 ──
 	const FVector MoonDirTo = FVector(-SunDir.X, -SunDir.Y, FMath::Max(0.20f, -SunDir.Z)).GetSafeNormal();
 	MoonDir = MoonDirTo;
-	float MoonI = 0.85f * NightF; // P14: moon key 0.16 -> 0.30 (readable moonlit dunes; still far below the old 0.65 that washed night out to blue noon)
+	float MoonI = 1.05f * NightF; // P91-3: 月光 0.85 -> 1.05，提升晴夜可见度
 	if (TargetWeather == EFuelWeather::Thunder) MoonI *= 0.35f;
 	else if (TargetWeather == EFuelWeather::Blizzard) MoonI *= 0.5f;
 	if (MoonLight)

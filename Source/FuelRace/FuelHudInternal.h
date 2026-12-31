@@ -821,7 +821,9 @@ inline void DrawWeatherChip(const FFuelHudPainter& P, AFuelGameMode* GM, float X
 	DrawWeatherIcon(P, X + 44.f, Y + H * 0.5f, Wx, Accent);
 	P.Text(Tracked(FFuelLoc::T(TEXT("WEATHER  //  LIVE"))), X + 80.f, Y + 9.f, 9.5f, WithA(HC::Paper, 0.48f), 6, 0, 1.f, 0.45f);
 	P.Text(GM->World->GetTimeString(), X + W - 18.f, Y + 9.f, 11.5f, WithA(HC::Paper, 0.62f), 6, 2, 1.f, 0.45f);
-	P.Text(FFuelText::WeatherName(Wx), X + 79.f, Y + 23.f, 25.f, HC::Paper, 5, 0, 1.5f, 0.5f);
+	// P91-3：晴天但太阳已落山时显示“晴朗夜空 / CLEAR NIGHT”，避免夜间晴天仍写“晴朗天空”让人误以为白昼变暗
+	const bool bClearNight = (Wx == EFuelWeather::Clear && GM->World->GetSunElevationDeg() < -1.f);
+	P.Text(bClearNight ? FFuelLoc::T(TEXT("CLEAR NIGHT")) : FFuelText::WeatherName(Wx), X + 79.f, Y + 23.f, 25.f, HC::Paper, 5, 0, 1.5f, 0.5f);
 	const float Grip = FMath::Clamp(GM->World ? GM->World->GetWeatherGrip() : 1.f, 0.f, 1.f);
 	const int32 GripPct = FMath::RoundToInt(Grip * 100.f);
 	P.Text(FFuelLoc::Tf(TEXT("GRIP %d%%"), GripPct), X + W - 18.f, Y + H - 32.f, 12.5f, Accent, 6, 2, 1.f, 0.4f);

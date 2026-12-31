@@ -847,7 +847,7 @@ private:
 	// ──【昼夜与天气日程】当前游戏时刻 [0,24)、一天对应的现实分钟数（默认 24）、时间流速倍率（P28，0 冻结）、
 	// 4 小时自动天气日程开关、已过天数（种子）、当前 4 小时天气槽（0..5）、太阳高度角/方向、月亮方向与月相角 ──
 	float TimeOfDayHours = 8.5f;       // game hours [0,24)
-	float DayMinutes = 24.f;           // real minutes per full 24h cycle (1 real second = 1 game minute at 24)
+	float DayMinutes = 96.f;           // real minutes per full 24h cycle (P91-3: 24 -> 96 so a clear morning stays daylight through a full event; 1 real second = 15 game seconds)
 	float EnvTimeScale = 1.f;          // P28: Event Setup "TIME SPEED" multiplier (0 = clock frozen)
 	bool bDynamicWeather = true;       // 4-hour auto weather schedule (Clear / Sandstorm / Thunder)
 	bool bSimPaused = false;           // P75: paused via pause menu -> World/SinaiMap/Sandbox tick frozen until resume

@@ -967,7 +967,9 @@ void AFuelPlayerController::DrawFreeRideHud(FFuelHudPainter& P, AFuelGameMode* G
 	P.Parallelogram(40.f, 30.f, 6.f, 78.f, 10.f, Accent);
 	P.Text(FFuelLoc::T(TEXT("FREE RIDE // PRIME RIDGE")), 62.f, 28.f, 11.f, Accent, 6, 0, 1.2f, 0.6f);
 	P.Text(FFuelLoc::T(TEXT("OPEN WORLD")), 60.f, 43.f, 52.f, HC::Paper, 5, 0, 2.5f, 0.55f);
-	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, *FFuelText::WeatherName(Wx)), 62.f, 106.f, 16.f, WithA(HC::Paper, 0.76f), 2, 0, 1.5f, 0.6f);
+	// P91-3：自由驾驶 HUD 顶部天气行同样区分白昼晴天与晴夜
+	const bool bClearNightTitle = (Wx == EFuelWeather::Clear && GM->World->GetSunElevationDeg() < -1.f);
+	P.Text(FString::Printf(TEXT("%s  //  %s"), *Pl->CurrentZone, bClearNightTitle ? *FFuelLoc::T(TEXT("CLEAR NIGHT")) : *FFuelText::WeatherName(Wx)), 62.f, 106.f, 16.f, WithA(HC::Paper, 0.76f), 2, 0, 1.5f, 0.6f);
 
 	// cache tracker tile
 	// ── 燃料缓存追踪瓦片：切角深墨平板（左侧强调色条）；标题 FUEL CACHES、n/12 窄体计数、12 个直角进度块（已收集为实心橙）；下方最近缓存距离(青)或全部收集(绿) ──

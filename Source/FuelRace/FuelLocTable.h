@@ -398,6 +398,7 @@ namespace FuelLocData
 
 		// ---------------------------------------------------------------- weather / biome / surface names
 		{ TEXT("CLEAR SKIES"), TEXT("晴朗天空") },
+		{ TEXT("CLEAR NIGHT"), TEXT("晴朗夜空") },
 		{ TEXT("SANDSTORM"), TEXT("沙尘暴") },
 		{ TEXT("THUNDERSTORM"), TEXT("雷暴") },
 		{ TEXT("BLIZZARD"), TEXT("暴风雪") },
