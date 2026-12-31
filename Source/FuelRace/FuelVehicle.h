@@ -169,6 +169,16 @@ public:
 	FVector GetWheelWorldLocation(int32 Index) const;
 	bool IsWheelGrounded(int32 Index) const { return Index >= 0 && Index < 4 && bWheelContact[Index]; }
 	FVector GetChassisWorldPosM() const { return PosM; }
+	// P91 QA：空中姿态测试读取车身姿态/腾空时间；QaLaunchAir 将车抬到空中并给初速度
+	FQuat GetChassisQuat() const { return RotQ; }
+	float GetAirborneTimer() const { return AirborneTimer; }
+	// P91 QA 遥测：前轮转角、接地轮数、偏航角速度（供 vdyn 转向轨迹诊断）
+	float GetSteerAngleRad() const { return SteerAngleRad; }
+	int32 GetGroundedCount() const { return NumGrounded; }
+	float GetYawRate() const { return OmegaW.Z; }
+	// P91 QA：vdyn 纯操控台架测试时跳过世界静态碰撞体（树木/岩石/围栏），避免圆圈轨迹撞上散布物污染甩尾指标
+	bool bQaSkipWorldCollision = false;
+	void QaLaunchAir(float HeightM, const FVector& InVelM);
 	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
 	TArray<FVector2D> CollisionHullLocalCm;
 	// ── P84：由真实车身网格底部顶点栅格化出的地形碰撞探针（**BodyRoot 本地** cm，含 Z）。崎岖路面/高海拔陡坡上
@@ -343,6 +353,16 @@ private:
 	float CamYawSmoothed = 0.f;
 	float CamAnchorZ = 0.f;
 	float CamLiftCm = 0.f;
+	// P91: 追尾镜头非线性过渡状态（临界阻尼弹簧：速度缓动 / 纵向加速度缓动 / 距离与 FOV 缓动）
+	float CamSpeedEase = 0.f;
+	float CamSpeedEaseVel = 0.f;
+	float CamAccelSmoothed = 0.f;
+	float CamPrevForwardSpeed = 0.f;
+	bool bHasCamSpeedPrev = false;
+	float CamDistEase = 0.f;
+	float CamDistEaseVel = 0.f;
+	float CamFovEase = 0.f;
+	float CamFovEaseVel = 0.f;
 	// P23: right-stick look-around (degrees), smoothed in Tick
 	float PadLookX = 0.f;
 	float CamLookYawDeg = 0.f;

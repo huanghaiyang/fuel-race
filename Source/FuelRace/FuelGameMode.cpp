@@ -145,6 +145,7 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("exit") || ModeStr == TEXT("exittour")) AutoMode = 34; // P71-2: exit-event scene destroy + rebuild QA tour
 		else if (ModeStr == TEXT("garage")) AutoMode = 35; // P84-12: dedicated indoor garage load path QA (no world, light workshop only)
 		else if (ModeStr == TEXT("dev")) AutoMode = 36; // P90: developer mode free-roam + issue marker persistence QA
+		else if (ModeStr == TEXT("oasis")) AutoMode = 37; // P91: valley grove oasis pond visual QA
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

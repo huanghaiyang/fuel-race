@@ -150,6 +150,32 @@ void AFuelVehicle::PlaceAtWorld(const FVector& GroundPosCm, const FVector& Forwa
 }
 
 // ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::QaLaunchAir
+// 作用：P91 QA 专用——把已摆放在地面上的车垂直抬升 HeightM 并赋予初速度 InVelM（米/秒），清零角速度/腾空/落地窗口，
+//   用于 vdyn 的空中姿态子测试（W 抬头 / D 右倾）；不改变任何正常驾驶逻辑。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::QaLaunchAir(float HeightM, const FVector& InVelM)
+{
+	PosM.Z += HeightM;
+	VelM = InVelM;
+	OmegaW = FVector::ZeroVector;
+	AirborneTimer = 0.f;
+	AirTime = 0.f;
+	AirImpactSpeedMps = 0.f;
+	LandingTractionT = 0.f;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		WheelSusp[I] = EffRestLength();
+		bWheelContact[I] = false;
+		bWheelGroundValid[I] = false;
+		bWheelTireValid[I] = false;
+		WheelSlip[I] = 0.f;
+	}
+	SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::TeleportPhysics);
+	for (int32 I = 0; I < 4; ++I) UpdateWheelVisual(I);
+}
+
+// ----------------------------------------------------------------------------
 // 函数：AFuelVehicle::RecoverToTrack
 // 作用：翻车/卡死/出界后自动归位：在最近赛道采样点基础上 bBehind 则后退 3 点、否则前进 2 点（避免回到原位立即再次翻），
 //   取该点位置与切线方向调用 PlaceOnGround（瞬切镜头），并清空滞空时间。
@@ -258,8 +284,20 @@ void AFuelVehicle::SetShowroomMode(bool bInShowroom, bool bInGarageOrbit)
 // 函数：CycleCamera —— 在 3 种镜头模式间循环（0 追尾 / 1 引擎盖 / 2 远景），并置 bHasCamState=false 让镜头瞬切 ──
 void AFuelVehicle::CycleCamera()
 {
+	const int32 PrevMode = CameraMode;
 	CameraMode = (CameraMode + 1) % 3;
-	bHasCamState = false;
+	// P91：仅从引擎盖(2)切回追尾或首次需要重置镜头状态；近/远追尾(0↔1)之间保留偏航/高度锚点，
+	// 由距离/高度/FOV 的临界阻尼过渡平滑切换，不再瞬跳。
+	if (CameraMode == 2 || PrevMode == 2)
+	{
+		bHasCamState = false;
+		bSnapCamera = PrevMode == 2;
+	}
+	else
+	{
+		// 0↔1：保留缓动状态，由临界阻尼平滑过渡距离/高度/FOV
+		bSnapCamera = false;
+	}
 }
 
 // 函数：SetTargetControl —— 记录当前检查点目标的赛道控制点索引（HUD 导航与逆行检测使用）──

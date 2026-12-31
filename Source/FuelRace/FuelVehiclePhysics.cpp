@@ -370,11 +370,11 @@ void AFuelVehicle::SimulateStep(float Dt)
 
 		const bool bHandbrake = bInHandbrake && bControlsEnabled;
 		// ── P50：每轮在各自接地点采样地表 Grip（赛道/路外沙地混合过渡、四轮附着不同），乘同一抓地倍率 ──
-		float MuWheel = 1.70f * FFuelTerrain::GripAt(WheelContactWorld[I].X, WheelContactWorld[I].Y) * GripMul;
-		if (!bFront && bHandbrake) MuWheel *= 0.55f; // P86：手刹后轴抓地从 0.40→0.55，保留可漂移但要可控，不再瞬间甩尾
-		// ── P46 强化转弯：前轮侧向抓地上浮 6%（车头更“咬”进弯心，后轴不变 → 抑制推头）──
-		// ── P61：前轮侧向上浮 6% → 14%（后轴仍 ÷1.06 不变）：车头更咬弯心、减少全油门出弯推头 ──
-		if (bFront) MuWheel *= 1.14f;
+		// ── P91 抓地平衡：四轮基准 μ 与整车中心 Mu 对齐（1.70→1.82）；前轮侧向仅 +6%（原 +14%）。
+		//    旧版“前轮 +14%、后轮不加 + 转向时驱动 83% 压给后轴”是 P86 绕桩 3 秒甩尾 180°（spin=1）的根因。──
+		float MuWheel = 1.82f * FFuelTerrain::GripAt(WheelContactWorld[I].X, WheelContactWorld[I].Y) * GripMul;
+		if (!bFront && bHandbrake) MuWheel *= 0.55f; // 手刹后轴抓地 ×0.55，保留可漂移但要可控
+		if (bFront) MuWheel *= 1.06f;
 		// ── P34u 落地抓地兜底：落地后的 0.65s 内，即使悬挂回弹让某轮 Fz 瞬时变低（软弹簧+阻尼回弹 → 轮胎卸载打滑），
 		//    该轮仍按至少 0.42g 的等效载荷提供侧向/纵向抓地，避免“落地瞬间轮子离地/卸载 → 整车横着滑出去” ──
 		// ── P46 落地侧滑加重修正：兜底载荷 0.42g → 0.70g（落地瞬间即使悬挂把轮子“卸”掉也保有七成载荷的侧向抓地）──
@@ -386,10 +386,10 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P61：驱动偏置由前后 24%/26% 改为 20%/28%（总和仍 1.0，总驱动力不变）—— 给前轮多留 ~1/5 的摩擦圆侧向预算，
 		//    全油门转弯时前轮不再被纵向力吃满侧向抓地（转向困难的主因之一），后轮略多驱动也有助于车尾顺势带出弯 ──
 		float FLong = 0.f;
-		// P86：高速/大转角时把驱动扭矩更多交给后轴（前 0.20-0.12×SteerLoad、后 0.28+0.12×SteerLoad，总和仍 1.0）——
-		// 前轮摩擦圆留给侧向转向力，全油门进弯不再推头/掉速；直行时恢复 P61 的 20/28 偏置。
+		// ── P91 驱动偏置回归平衡：直行前后 27%/21%，转向时前轴再 +3%、后轴 −3%（前 62.5% / 后 37.5%）。
+		//    P86 的“后轴 40%/轮（83% 总驱动）”在 0.5 油门满舵时吃光后轮摩擦圆、触发甩尾；改为前轴多驱动既帮车头入弯又保住后轴侧向余量。──
 		const float SteerLoad = FMath::Clamp(FMath::Abs(SteerAngleRad) / 0.42f, 0.f, 1.f);
-		const float DriveBias = bFront ? (0.20f - 0.12f * SteerLoad) : (0.28f + 0.12f * SteerLoad);
+		const float DriveBias = bFront ? (0.27f + 0.03f * SteerLoad) : (0.21f - 0.03f * SteerLoad);
 		if (DriveCmd > 0.f)
 		{
 			if (!(bHandbrake && !bFront)) FLong += DriveAccel * TuneMass * DriveBias;
@@ -458,19 +458,32 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P61/P86：横摆闭环。手刹漂移同样启用闭环（上限 ×1.12、增益 4.0、角加速度上限 3.2，并带侧滑角包络），
 		//    按 A/Space 手刹时后轴仍可滑出、但横摆被限制在可控范围，不再原地翘尾/转 180°。──
 		const bool bHB = bInHandbrake;
-		const float YawCap = (Mu * 9.81f * (bHB ? 1.12f : 1.00f)) / FMath::Max(SpeedAbs, 6.f);
+		// ── P91：非手刹横向目标上限 1.00→0.90×μg，给轮胎摩擦圆留 10% 余量（1.0×μg 在 75km/h 满舵需要两轴同时 100% 饱和，内轮稍一卸载就甩尾）──
+		const float YawCap = (Mu * 9.81f * (bHB ? 1.04f : 0.90f)) / FMath::Max(SpeedAbs, 6.f);
 		const float YawDes = FMath::Clamp((SpeedAlong / WheelBase) * FMath::Tan(SteerAngleRad), -YawCap, YawCap);
 		const bool bBrakingNow = BrakeCmd > 0.15f;
 		const float YawGain = bHB ? 4.0f : (bBrakingNow ? 10.f : 7.f);
 		const float YawCapAcc = bHB ? 3.2f : (bBrakingNow ? 6.5f : 4.2f);
 		float YawCorr = (YawDes - YawNow) * YawGain;
-		if (bHB)
+		const FVector VH(VelM.X, VelM.Y, 0.f);
+		const bool bHasVH = VH.SizeSquared() > 16.f;
+		const float VelYawErr = bHasVH ? FMath::Atan2(Fwd2D.X * VH.Y - Fwd2D.Y * VH.X, FVector::DotProduct(Fwd2D, VH)) : 0.f;
+		if (!bHB)
+		{
+			// ── P91 转向 ESC：非手刹时监控车身航向与速度方向的夹角 β（≈6° 死区外介入），
+			//    朝速度方向施加反横摆力矩并随 β 增大而增强，抵消后轴侧滑（甩尾/翘尾）；手刹漂移不介入。──
+			const float AbsB = FMath::Abs(VelYawErr);
+			if (AbsB > 0.10f)
+			{
+				const float Excess = FMath::Sign(VelYawErr) * (AbsB - 0.10f);
+				YawCorr += FMath::Clamp(Excess * 16.f, -4.8f, 4.8f);
+			}
+		}
+		else
 		{
 			// 手刹侧滑角包络（~24°起介入）：车头与速度方向夹角过大时把横摆拉回速度方向，防止甩尾失控
-			const FVector VH(VelM.X, VelM.Y, 0.f);
-			if (VH.SizeSquared2D() > 9.f)
+			if (bHasVH)
 			{
-				const float VelYawErr = FMath::Atan2(Fwd2D.X * VH.Y - Fwd2D.Y * VH.X, FVector::DotProduct(Fwd2D, VH));
 				const float AbsErr = FMath::Abs(VelYawErr);
 				if (AbsErr > 0.42f)
 				{
@@ -525,19 +538,39 @@ void AFuelVehicle::SimulateStep(float Dt)
 			}
 			TorqueSum += RightAxis * TorqueP;
 		}
-		else if (Grounded == 0 && PF.AirK > 0.f && AirborneTimer > 0.12f)
+		else if (Grounded == 0)
 		{
-			// P80 空中姿态 Finding：起飞前 0.12s 不强扭车身（保留起跳角动量，短坎小跳更自然）；之后按弹道落点时间
-			// 解 t = (vz + sqrt(vz² + 2g·h))/g 预测实际着陆 XY，再朝落点地形法线柔和调平（AirK 16→7、AirC 4→2.2）。
-			const float GroundZ = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
-			const float H = FMath::Max(PosM.Z - GroundZ - 0.35f, 0.05f);
-			const float Vz = VelM.Z;
-			const float TLand = FMath::Clamp((Vz + FMath::Sqrt(FMath::Max(Vz * Vz + 2.f * 9.81f * H, 0.f))) / 9.81f, 0.06f, 1.2f);
-			const FVector Predict = PosM + FVector(VelM.X, VelM.Y, 0.f) * TLand;
-			const FVector GNA = FFuelTerrain::NormalAt(Predict.X * 100.f, Predict.Y * 100.f);
-			const float SinPitch = FVector::DotProduct(BodyFwd, GNA);
-			const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
-			TorqueSum += RightAxis * ((PitchExcess * PF.AirK - PitchRate * PF.AirC) * Spec.PitchInertia);
+			// ── P91 空中姿态控制（玩家）：腾空时 W/油门=抬头、S/刹车=压头，A/D=左/右倾斜（绕车体前轴滚转）。
+			//    采用目标角速度 + PD 限幅；有手动输入时完全接管（不再被自动找平顶回去），无输入时保留 P80 落点自动找平。──
+			const float AirPitchIn = FMath::Clamp(ThrottleSmoothed - BrakeSmoothed, -1.f, 1.f);
+			const float AirRollIn = FMath::Clamp(SteerSmoothed, -1.f, 1.f);
+			const float AirManual = FMath::Max(FMath::Abs(AirPitchIn), FMath::Abs(AirRollIn));
+			const bool bPlayerAirCtl = bControlsEnabled && !bAIControlled && !bAutoPilot && AirManual > 0.08f && AirborneTimer > 0.06f;
+			const float AirPitchRate = FVector::DotProduct(OmegaW, RightAxis);
+			if (bPlayerAirCtl)
+			{
+				const FVector FwdAxis = RotQ.GetForwardVector();
+				const float AirRollRate = FVector::DotProduct(OmegaW, FwdAxis);
+				// 符号：绕 Right 正转=压头 → 抬头取负；绕 Fwd 正转=右轮抬起=左倾 → 右倾取负。
+				const float PitchTarget = -AirPitchIn * 1.55f;
+				const float RollTarget = -AirRollIn * 1.30f;
+				TorqueSum += RightAxis * (FMath::Clamp((PitchTarget - AirPitchRate) * 6.5f, -5.5f, 5.5f) * Spec.PitchInertia);
+				TorqueSum += FwdAxis * (FMath::Clamp((RollTarget - AirRollRate) * 6.5f, -6.5f, 6.5f) * Spec.RollInertia);
+			}
+			else if (PF.AirK > 0.f && AirborneTimer > 0.12f)
+			{
+				// P80 空中姿态 Finding：起飞前 0.12s 不强扭车身（保留起跳角动量，短坎小跳更自然）；之后按弹道落点时间
+				// 解 t = (vz + sqrt(vz² + 2g·h))/g 预测实际着陆 XY，再朝落点地形法线柔和调平（AirK 16→7、AirC 4→2.2；P91 再减半防抢手动姿态）。
+				const float GroundZ = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
+				const float H = FMath::Max(PosM.Z - GroundZ - 0.35f, 0.05f);
+				const float Vz = VelM.Z;
+				const float TLand = FMath::Clamp((Vz + FMath::Sqrt(FMath::Max(Vz * Vz + 2.f * 9.81f * H, 0.f))) / 9.81f, 0.06f, 1.2f);
+				const FVector Predict = PosM + FVector(VelM.X, VelM.Y, 0.f) * TLand;
+				const FVector GNA = FFuelTerrain::NormalAt(Predict.X * 100.f, Predict.Y * 100.f);
+				const float SinPitch = FVector::DotProduct(BodyFwd, GNA);
+				const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
+				TorqueSum += RightAxis * ((PitchExcess * PF.AirK * 0.7f - AirPitchRate * PF.AirC * 0.9f) * Spec.PitchInertia);
+			}
 		}
 	}
 
@@ -680,6 +713,13 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// 落地横摆收敛：抑制落地时车身被不平衡地面“拧”出的横摆角速度
 		const float YawLand = FVector::DotProduct(OmegaW, FVector::UpVector);
 		OmegaW -= FVector::UpVector * (YawLand * (1.f - FMath::Exp(-YawRate * Dt)));
+		// ── P91 落地防翘尾：落地窗口内对俯仰/横滚角速度追加 4~10/s 阻尼，吸收触地瞬间前后轴不平衡冲击造成的尾跳 ──
+		const FVector LRight = RotQ.GetRightVector();
+		const FVector LFwd = RotQ.GetForwardVector();
+		const float LPitch = FVector::DotProduct(OmegaW, LRight);
+		const float LRoll = FVector::DotProduct(OmegaW, LFwd);
+		OmegaW -= LRight * (LPitch * (1.f - FMath::Exp(-(4.f + 6.f * LS) * Dt)));
+		OmegaW -= LFwd * (LRoll * (1.f - FMath::Exp(-(3.f + 4.f * LS) * Dt)));
 	}
 	else if (BrakeCmd > 0.15f && SpeedAbs > 6.f && Grounded >= 2 && !bInHandbrake)
 	{
@@ -818,7 +858,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 	// ── 场景碰撞：调用 AFuelWorld::ResolveVehicleCollisions（静态碰撞体推开回弹、可撞飞小道具被抛飞、触发镜头抖动与玩家碰撞日志）；随后在非 AI/非展厅/未冻结时调用 ResolveCrushables 碾平草丛/碎石/小灌木（轻微减速+镜头微震）──
 	if (AFuelGameMode* GM2 = GetWorld()->GetAuthGameMode<AFuelGameMode>())
 	{
-		if (AFuelWorld* W = GM2->World)
+		if (AFuelWorld* W = (bQaSkipWorldCollision ? nullptr : GM2->World))
 		{
 			const float HalfW = Spec.TrackHalf + 0.10f;
 			const AFuelWorld::FFuelVehicleHit Hit = W->ResolveVehicleCollisions(PosM, VelM, OmegaW, RotQ, HalfW, Spec.FrontAxle, Spec.RearAxle, TuneMass,

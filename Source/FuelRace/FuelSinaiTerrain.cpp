@@ -480,7 +480,15 @@ void AFuelSinaiMap::BuildSea()
 			const int32 A = Verts.Num();
 			// Outer deep-water ring 4 cm below the inner sea grid to avoid coplanar z-fighting.
 			Verts.Add(FVector(X0, Y0, -4.f)); Verts.Add(FVector(X1, Y0, -4.f)); Verts.Add(FVector(X0, Y1, -4.f)); Verts.Add(FVector(X1, Y1, -4.f));
-			for (int32 K = 0; K < 4; ++K) { Normals.Add(FVector::UpVector); UVs.Add(FVector2D::ZeroVector); Colors.Add(Col); }
+			// ── 顶点色 rgba（离岸距离分带；A=离岸距离/16km 供 M_Sea 泡沫/浅滩）──
+			for (int32 K = 0; K < 4; ++K)
+			{
+				Normals.Add(FVector::UpVector);
+				UVs.Add(FVector2D::ZeroVector);
+				Colors.Add(Col);
+				// P91：显式切线 +X/+Y（海面 PMC UV 退化，若不写切线 SLW 波浪法线无法从世界空间转到切线空间）
+				Tangents.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+			}
 			Tris.Add(A); Tris.Add(A + 2); Tris.Add(A + 1);
 			Tris.Add(A + 1); Tris.Add(A + 2); Tris.Add(A + 3);
 		};
@@ -548,6 +556,7 @@ void AFuelSinaiMap::BuildSea()
 	const int32 NumSea = VertKeys.Num();
 	Verts.SetNumUninitialized(BaseIdx + NumSea); Normals.SetNumUninitialized(BaseIdx + NumSea);
 	UVs.SetNumUninitialized(BaseIdx + NumSea); Colors.SetNumUninitialized(BaseIdx + NumSea);
+	Tangents.SetNumUninitialized(BaseIdx + NumSea);
 	// ── 并行计算每个海面顶点的位置、离岸距离（UV.x 公里数）与颜色 ──
 	ParallelFor(NumSea, [&](int32 VIdx)
 	{
@@ -558,8 +567,9 @@ void AFuelSinaiMap::BuildSea()
 		const int32 Idx = BaseIdx + VIdx;
 		Verts[Idx] = FVector(OX + LXM * 100.f, LYM * 100.f, 0.f);
 		Normals[Idx] = FVector::UpVector;
+		Tangents[Idx] = FProcMeshTangent(FVector(1.f, 0.f, 0.f), false);
 		const float SDist = ShoreDistM(LXM, LYM);
-		UVs[Idx] = FVector2D(SDist * 0.001f, 0.f);   // km to shore for foam bands in M_Sea
+		UVs[Idx] = FVector2D(SDist * 0.001f, 0.f);   // km to shore (kept for QA / legacy)
 		Colors[Idx] = SeaColor(SDist);
 	});
 	for (int32 IY = 0; IY < Cells; ++IY)

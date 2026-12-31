@@ -166,20 +166,36 @@ void AFuelVehicle::UpdateCamera(float Dt)
 	}
 	else
 	{
-		// ---- P23 chase camera: RIGIDLY attached to the car so accelerating / braking can never pump the view
-		// fore and aft.  (The old world-space VInterpTo lagged behind the accelerating car, the car slid forward in
-		// frame, then the lagged camera overshot when the car braked -> the "camera rocks back and forth" bug.)
-		// Only the orbit yaw (swinging in behind the car), the vertical body height and the terrain clearance are
-		// smoothed; XY follows the chassis with zero lag.
-		// ── P23 追尾相机（刚性挂车）：XY 零滞后跟随底盘，只平滑环绕偏航、垂直锚点高度与地形避障；距离/高度/前视点随镜头模式（远/近）与速度占比 0..1.15 变化；FOV=TunedFOV-6/-15+速度×6+氮气9（P1 可调 FOV，默认 82 与原 76/67 一致）──
+		// ---- P91 chase camera: rigid XY follow + non-linear critically damped transitions for accel/decel ----
+		// The camera never lags the chassis in XY (no fore/aft pumping bug), but the speed framing (distance / height /
+		// FOV), longitudinal acceleration kick and yaw swing are driven through critically damped springs and a
+		// smoothstep/pow shaped response instead of linear Lerp. Accelerating eases the camera out and widens FOV,
+		// braking eases it gently back in with zero overshoot; small yaw corrections stay calm while a sharp heading
+		// change swings in fast and settles softly.
 		const float TopMs = FMath::Max(GetSpec().TopSpeed * Tuning.TopSpeed, 1.f);
 		const float Speed = VelM.Size();
 		const float SpeedFrac = FMath::Clamp(Speed / TopMs, 0.f, 1.15f);
-		const float Dist = (CameraMode == 0 ? 830.f : 1250.f) + SpeedFrac * 120.f;
-		const float Height = CameraMode == 0 ? 305.f : 480.f;
-		const float Ahead = CameraMode == 0 ? 440.f : 220.f;
-		// P1: player-tunable FOV (default 82 reproduces the original 76 / 67 chase framing exactly).
-		FOV = (CameraMode == 0 ? TunedFOV - 6.f : TunedFOV - 15.f) + SpeedFrac * 6.f + (bBoosting ? 9.f : 0.f);
+
+		// Exact critically damped spring: x'' = -2ω x' - ω² x, no overshoot, smooth S-curve start/stop.
+		auto CritDamp = [](float Cur, float Target, float& Vel, float Omega, float Step) -> float
+		{
+			const float X0 = Cur - Target;
+			const float E = FMath::Exp(-Omega * Step);
+			const float NewX = (X0 + (Vel + Omega * X0) * Step) * E;
+			Vel = (Vel - Omega * (Vel + Omega * X0) * Step) * E;
+			return Target + NewX;
+		};
+
+		// Longitudinal acceleration (m/s²) from chassis forward speed, low-pass filtered so bumps / shifts do not kick.
+		const float RawAccel = bHasCamSpeedPrev ? (ForwardSpeed - CamPrevForwardSpeed) / FMath::Max(Dt, 1e-3f) : 0.f;
+		CamPrevForwardSpeed = ForwardSpeed;
+		bHasCamSpeedPrev = true;
+		// Signed non-linear accel shape: small inputs barely move the camera, hard throttle/brake gets faster response.
+		const float AccelShaped = FMath::Sign(RawAccel) * FMath::Pow(FMath::Clamp(FMath::Abs(RawAccel) / 14.f, 0.f, 1.4f), 0.72f);
+
+		const float BaseDist = CameraMode == 0 ? 830.f : 1250.f;
+		const float BaseHeight = CameraMode == 0 ? 305.f : 480.f;
+		const float BaseFov = CameraMode == 0 ? TunedFOV - 6.f : TunedFOV - 15.f;
 
 		FVector Heading = GetForward2D();
 		// ── 高速前进时航向混合 22% 实际速度方向（漂移时镜头略微跟随滑行方向）──
@@ -187,7 +203,7 @@ void AFuelVehicle::UpdateCamera(float Dt)
 		{
 			Heading = (Heading * 0.78f + VelM.GetSafeNormal2D() * 0.22f).GetSafeNormal();
 		}
-		// ── 目标偏航 = 航向偏航 + 右摇杆视角偏航；首次/瞬切（bSnap）直接对齐，否则偏航 4.6/s、高度锚点 12/s 指数平滑 ──
+		// ── 目标偏航 = 航向偏航 + 右摇杆视角偏航；首次/瞬切（bSnap）直接对齐 ──
 		const float TargetYaw = FMath::Atan2(Heading.Y, Heading.X) + FMath::DegreesToRadians(CamLookYawDeg);
 		const bool bSnap = !bHasCamState || bSnapCamera;
 		if (bSnap)
@@ -195,13 +211,60 @@ void AFuelVehicle::UpdateCamera(float Dt)
 			CamYawSmoothed = TargetYaw;
 			CamAnchorZ = CarPosCm.Z;
 			CamLiftCm = 0.f;
+			CamSpeedEase = FMath::Pow(FMath::Clamp(SpeedFrac, 0.f, 1.f), 0.85f);
+			CamSpeedEaseVel = 0.f;
+			CamAccelSmoothed = 0.f;
+			CamDistEase = BaseDist;
+			CamDistEaseVel = 0.f;
+			CamFovEase = BaseFov;
+			CamFovEaseVel = 0.f;
 		}
 		else
 		{
+			// ── 非线性偏航过渡：小误差慢速收敛更稳，大误差快速甩入后柔和收尾（近似欧拉缓出）──
 			const float DeltaYaw = FMath::FindDeltaAngleRadians(CamYawSmoothed, TargetYaw);
-			CamYawSmoothed += DeltaYaw * (1.f - FMath::Exp(-4.6f * Dt));
-			CamAnchorZ = FMath::Lerp(CamAnchorZ, CarPosCm.Z, 1.f - FMath::Exp(-12.f * Dt));
+			const float AbsYawErr = FMath::Abs(DeltaYaw);
+			const float YawRate = 2.4f + 7.8f * FMath::Pow(FMath::Clamp(AbsYawErr / 0.9f, 0.f, 1.f), 1.35f);
+			CamYawSmoothed += DeltaYaw * (1.f - FMath::Exp(-YawRate * Dt));
+
+			// ── 速度缓动：加速用更硬的 ω（0.20s 级），减速/刹车更软（0.34s 级），S 曲线缓入缓出 ──
+			const float TargetSpeedEase = FMath::Pow(FMath::Clamp(SpeedFrac, 0.f, 1.15f), 0.82f);
+			const float SpeedOmega = (TargetSpeedEase >= CamSpeedEase ? 10.5f : 6.4f);
+			CamSpeedEase = CritDamp(CamSpeedEase, TargetSpeedEase, CamSpeedEaseVel, SpeedOmega, Dt);
+
+			// ── 纵向加速度：先低通，再非线性整形；加速轻拉远/扩 FOV，刹车（负值）带回一点 ──
+			CamAccelSmoothed = FMath::Lerp(CamAccelSmoothed, AccelShaped, 1.f - FMath::Exp(-7.5f * Dt));
 		}
+		// Vertical anchor: critically damped, response stiffens with speed (less lag at speed, soft at rest).
+		// Recompute cleanly outside the bSnap branch because CritDamp mutates a velocity state not tracked for Z; use
+		// an exact exponential with speed-dependent rate (non-linear settling curve, no overshoot).
+		if (!bSnap)
+		{
+			const float ZRate = 8.f + 8.f * FMath::Clamp(CamSpeedEase, 0.f, 1.f);
+			CamAnchorZ += (CarPosCm.Z - CamAnchorZ) * (1.f - FMath::Exp(-ZRate * Dt));
+		}
+
+		// Framing targets combine the eased speed curve with the shaped acceleration kick:
+		const float DistTarget = BaseDist + CamSpeedEase * 150.f + CamAccelSmoothed * 34.f;
+		const float HeightTarget = BaseHeight + CamSpeedEase * 26.f + FMath::Max(0.f, CamAccelSmoothed) * 10.f;
+		const float FovTarget = BaseFov + CamSpeedEase * 7.5f + CamAccelSmoothed * 2.6f + (bBoosting ? 9.f : 0.f);
+		if (bSnap)
+		{
+			CamDistEase = DistTarget;
+			CamFovEase = FovTarget;
+		}
+		else
+		{
+			const float FrameOmega = (DistTarget >= CamDistEase ? 7.6f : 5.2f);
+			CamDistEase = CritDamp(CamDistEase, DistTarget, CamDistEaseVel, FrameOmega, Dt);
+			const float FovOmega = (FovTarget >= CamFovEase ? 8.5f : 6.0f);
+			CamFovEase = CritDamp(CamFovEase, FovTarget, CamFovEaseVel, FovOmega, Dt);
+		}
+		const float Dist = CamDistEase;
+		const float Height = FMath::Max(HeightTarget, BaseHeight);
+		const float Ahead = CameraMode == 0 ? 440.f : 220.f;
+		FOV = CamFovEase;
+
 		const FVector CamDir(FMath::Cos(CamYawSmoothed), FMath::Sin(CamYawSmoothed), 0.f);
 		const FVector Anchor(CarPosCm.X, CarPosCm.Y, CamAnchorZ);
 		FVector DesiredPos = Anchor - CamDir * Dist + FVector(0.f, 0.f, Height);

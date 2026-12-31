@@ -31,6 +31,7 @@
 
 #include "FuelGameMode.h"
 #include "FuelWorld.h"
+#include "FuelSinaiMap.h"
 #include "FuelSandbox.h"
 #include "FuelVehicle.h"
 #include "FuelPlayerController.h"
@@ -93,6 +94,7 @@ void AFuelGameMode::AutoDemoPhoto(float Dt)
 		TEXT("SS09_Gravel"), TEXT("SS10_City"), TEXT("SS10_Finish"), TEXT("SS10_FinishLine")
 	};
 	const int32 ShotCount = 12;
+	static bool bQaCleared = false; // P91：photo QA 只在首次进入 Racing 时强制晴天一次
 	if (AutoStage == 0)
 	{
 		AutoEvent = 0;
@@ -110,6 +112,8 @@ void AFuelGameMode::AutoDemoPhoto(float Dt)
 	{
 		if (Flow == EFuelFlow::Racing && Player)
 		{
+			// P91 QA：锁定晴天，避免沙尘暴雾霾遮住红海与地表岩石贴图验证
+			if (!bQaCleared) { bQaCleared = true; if (World) { World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); } }
 			if (AutoShotIdx < ShotCount)
 			{
 				if (AutoStageTime <= 0.f)
@@ -199,6 +203,8 @@ void AFuelGameMode::AutoDemoCell(float Dt)
 	{
 		// Wait out the 3.9 s start countdown; only then teleport and let the camera/HUD settle for a couple of seconds.
 		if (Flow != EFuelFlow::Racing || !Player) return;
+		static bool bQaCellCleared = false;
+		if (!bQaCellCleared) { bQaCellCleared = true; if (World) { World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); } }
 		if (AutoStageTime <= 0.f)
 		{
 			AutoStageTime = 2.4f;
@@ -524,6 +530,8 @@ void AFuelGameMode::AutoDemoOverview(float Dt)
 	if (AutoStage == 1)
 	{
 		if (Flow != EFuelFlow::Racing) return;
+		static bool bQaOvCleared = false;
+		if (!bQaOvCleared) { bQaOvCleared = true; if (World) { World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); } }
 		// ── 首次进入 Stage 1：在红海海岸上空生成自由相机（Sinai 原点西侧 12km、高 6.5km、俯角 -18°、朝向 45°）并设为视角 ──
 		if (!OverviewCam)
 		{
@@ -1253,6 +1261,8 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 	static float HsV0 = 0.f, HsPeakG = 0.f, HsSumG = 0.f, HsSumT = 0.f, HsT06 = -1.f, HsT10 = -1.f, HsYawAcc = 0.f, HsYaw1 = 0.f, HsYaw3 = 0.f;
 	static float HsMinV = 0.f, HsSlip = 0.f, HsPeakSlip = 0.f, HsVEnd = 0.f, HsDropG = 0.f;
 	static float HsTraceNext = 0.f;
+	static float TnTraceNext = 0.f;
+	static float AirPeakT = 0.f;
 
 	auto ResetAtSpot = [this]()
 	{
@@ -1270,7 +1280,7 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 		if (!VehEnv.IsEmpty()) GarageVehicle = FMath::Clamp(FCString::Atoi(*VehEnv), 0, FFuelVehicles::Count() - 1);
 		AutoEvent = 0;
 		StartEvent(0);
-		if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); }
+		if (Player) { Player->SetAutoPilot(false); Player->SetControlsEnabled(false); Player->SetFrozen(true); Player->bQaSkipWorldCollision = true; }
 		AutoStage = 1; AutoStageTime = 0.f; AutoShotIdx = 0;
 		return;
 	}
@@ -1422,6 +1432,7 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 				}
 				TnPeakG = 0.f; TnSumG = 0.f; TnSumT = 0.f; TnMinV = 1e9f; TnSlip = 0.f; TnPeakSlip = 0.f;
 				TnPathPeakG = 0.f; TnPathSumG = 0.f; TnPathSumT = 0.f;
+				TnTraceNext = 0.25f;
 				Sub = 2; SubT = 0.f;
 			}
 			return;
@@ -1453,6 +1464,15 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 			TnSlip = FMath::Max(TnSlip, SlipDeg);
 		}
 		TnPeakSlip = FMath::Max(TnPeakSlip, Player->GetWheelSlipMax());
+		// ── P91 转向轨迹诊断（每 0.25s 一行）：速度 / 车身侧滑角 / 偏航率 / 前轮转角 / 接地轮数 / 最大轮滑 ──
+		if (SubT >= TnTraceNext)
+		{
+			TnTraceNext += 0.25f;
+			const float TraceSlip = V > 1.5f ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(V2 / V, F), -1.f, 1.f))) : 0.f;
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn trace t=%.2f v=%.0f slip=%.1f yawRate=%.2f steer=%.1f gnd=%d wslip=%.2f"),
+				SubT, V * 3.6f, TraceSlip, Player->GetYawRate(), FMath::RadiansToDegrees(Player->GetSteerAngleRad()),
+				Player->GetGroundedCount(), Player->GetWheelSlipMax());
+		}
 		if (SubT >= 3.0f)
 		{
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN turn v0=%.0f peakLatG=%.2f avgLatG=%.2f pathPeakG=%.2f pathAvgG=%.2f minV=%.0f endV=%.0f slipDeg=%.1f peakSlip=%.2f spin=%d"),
@@ -1550,10 +1570,142 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 			// P58：全部测试合计的护板探针遥测（平路正常驾驶应为 0 次穿透 / 0 g 护板力）
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN probe steps=%d pen=%.1fcm upG=%.1f bodyPen=%.1f"), Player->QaProbeSteps, Player->QaProbeMaxPenCm, Player->QaMaxUpAccelG, Player->QaMaxBodyPenCm);
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN done"));
-			Sub = 3;
+			// ── P91 空中姿态子测试（Stage6）：抬升 14m + 前飞 26m/s，分别检测 W(油门) 抬头与 D(转向) 右倾 ──
+			ResetAtSpot();
+			AirPeakT = 0.f; Sub = 0; SubT = 0.f;
+			AutoStage = 6; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 6)
+	{
+		auto Launch = [this](float Th, float St)
+		{
+			Player->SetFrozen(false);
+			Player->SetControlsEnabled(true);
+			Player->PlaceOnGround(SpotP.X, SpotP.Y, SpotDir, true);
+			Player->SetFrozen(false);
+			Player->SetControlsEnabled(true);
+			Player->QaLaunchAir(14.f, FVector(SpotDir.X * 26.f, SpotDir.Y * 26.f, 2.f));
+			Player->SetScriptedInput(Th, 0.f, St, false, false);
+			AirPeakT = 0.f;
+		};
+		if (Sub == 0)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f) { Launch(1.f, 0.f); Sub = 1; SubT = 0.f; }
+			return;
+		}
+		if (Sub == 1)
+		{
+			SubT += Dt;
+			AirPeakT = FMath::Max(AirPeakT, Player->GetAirborneTimer());
+			const FVector F = Player->GetChassisQuat().GetForwardVector();
+			const float PitchDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(F.Z, -1.f, 1.f)));
+			if (SubT >= 0.90f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN air pitch airT=%.2f pitchDeg=%.1f (W=抬头, 正值为抬头)"), AirPeakT, PitchDeg);
+				ResetAtSpot(); Sub = 2; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 2)
+		{
+			SubT += Dt;
+			if (SubT >= 0.30f) { Launch(0.f, 1.f); Sub = 3; SubT = 0.f; }
+			return;
+		}
+		if (Sub == 3)
+		{
+			SubT += Dt;
+			AirPeakT = FMath::Max(AirPeakT, Player->GetAirborneTimer());
+			const FVector R = Player->GetChassisQuat().GetRightVector();
+			const float RollDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(-R.Z, -1.f, 1.f)));
+			if (SubT >= 0.90f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN air roll airT=%.2f rollDeg=%.1f (D=右倾, 正值为右倾)"), AirPeakT, RollDeg);
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN alldone"));
+				Sub = 4;
+				ExitAutoDemo();
+			}
+			return;
+		}
+		return;
+	}
+	if (AutoStage > 6) ExitAutoDemo();
+}
+// ----------------------------------------------------------------------------
+// 函数：AutoDemoOasis（AutoMode=37，P91）—— 低洼树丛绿洲水池实机 QA
+// 流程：StartEvent(0) 冻结玩家 → 等初始流式散布登记首个绿洲池塘（World->GetSinaiMapQA()->OasisPonds）→
+//   把车摆到池塘南侧 24m 面向池心 → 等近层细胞重建/水面着色稳定 4s → 截 Oasis_Pond 后退出。
+//   日志：[FuelRace] OASIS pond=(x,y,z) R=... park=... dist=...m
+// ----------------------------------------------------------------------------
+void AFuelGameMode::AutoDemoOasis(float Dt)
+{
+	static FVector PondP = FVector::ZeroVector;
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		AutoStage = 1; AutoStageTime = 0.f;
+		return;
+	}
+	if (!World || !Player) return;
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		static bool bQaOasisCleared = false;
+		if (!bQaOasisCleared) { bQaOasisCleared = true; World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); }
+		AutoStageTime += Dt;
+		AFuelSinaiMap* SM = World->GetSinaiMapQA();
+		if (SM && SM->OasisPonds.Num() > 0)
+		{
+			PondP = SM->OasisPonds[0];
+			// 停顿 1.2s 等初始地形/散布稳定，然后传送到池塘正南 24m 处面向池心
+			if (AutoStageTime >= 1.2f)
+			{
+				const float ParkX = PondP.X, ParkY = PondP.Y - 2400.f;
+				FVector Dir(PondP.X - ParkX, PondP.Y - ParkY, 0.f);
+				Dir = Dir.GetSafeNormal2D();
+				Player->PlaceOnGround(ParkX, ParkY, Dir, true);
+				Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] OASIS pond=(%.0f,%.0f,%.0f) park=(%.0f,%.0f) dist=24m pending=%d"),
+					PondP.X, PondP.Y, PondP.Z, ParkX, ParkY, SM->OasisPonds.Num());
+				AutoStage = 2; AutoStageTime = 0.f;
+			}
+			return;
+		}
+		if (AutoStageTime >= 14.f)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[FuelRace] OASIS no pond registered within 14s"));
 			ExitAutoDemo();
 		}
 		return;
 	}
-	if (AutoStage > 5) ExitAutoDemo();
+	if (AutoStage == 2)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime <= Dt) return;
+		if (AutoStageTime >= 4.0f)
+		{
+			// 传送后近层细胞可能已重建水面：再核一次列表并记录离池塘最近的水面/树木日志
+			AFuelSinaiMap* SM = World->GetSinaiMapQA();
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] OASIS shot t=%.2f ponds=%d distToPond=%.1fm"), AutoStageTime,
+				SM ? SM->OasisPonds.Num() : -1, FVector::Dist2D(Player->GetChassisWorldPosM() * 100.f, PondP) / 100.f);
+			TakeShot(TEXT("Oasis_Pond"));
+			AutoStage = 3; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.0f) ExitAutoDemo();
+	}
 }

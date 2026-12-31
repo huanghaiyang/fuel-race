@@ -90,6 +90,8 @@
 #include "FuelTypesInternal.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "ProceduralMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
@@ -428,6 +430,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 		TArray<int32> SlotIdx;        // pooled HISM slots owned by this cell
 		TArray<int32> CrushBatchIds;  // crush batches registered in AFuelWorld
 		TArray<int32> ColliderSlots;  // pooled solid collider slots owned by this cell
+		// P91：低洼树丛绿洲水池组件（每格最多 1 个；释放格子时销毁）
+		TArray<TObjectPtr<UProceduralMeshComponent>> WaterComps;
 		int32 Instances = 0;
 	};
 
@@ -1265,6 +1269,137 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	}
 
 	// =================================================================================================
+	// P91 绿洲水池（近层 + 远层共用）：在树丛洼地站点按同一确定性算法建池。
+	//   旧版只在远层建池，玩家接近后该格切换为近层 → 池被卸载消失；现在两层都用相同种子求同一站点，
+	//   L1→L0 追加遍（bAppend）不重复建池；近层虽不种棕榈，但池面保持存在。
+	//   Grove.Rng 保存已消费完“站点 + 池色”随机数后的流状态，远层接续它种树，随机序列与旧版一致。
+	// =================================================================================================
+	struct FGroveSite
+	{
+		bool bHas = false;
+		float PX = 0.f, PY = 0.f, PF = 0.f, R = 0.f;
+		int32 Num = 0;
+		bool bPond = false;
+		float PondR = 0.f, PondZ = 0.f;
+		FRandomStream Rng;
+	};
+	FGroveSite Grove;
+	{
+		int32 BestI = -1;
+		float BestScore = -1.f;
+		for (int32 J = 0; J < PG.N; ++J)
+		{
+			for (int32 I = 0; I < PG.N; ++I)
+			{
+				const int32 Idx = J * PG.N + I;
+				if (PG.D[Idx] < 420.f) continue;
+				if (PG.Salt[Idx] > 0.05f) continue;
+				const float NX = X0 + I * PG.Step, NY = Y0 + J * PG.Step;
+				const float Vd = ValleyDepthCm(NX, NY);
+				if (Vd < 75.f) continue;
+				const float Score = PG.D[Idx] + Vd * 0.5f;
+				if (Score > BestScore) { BestScore = Score; BestI = Idx; }
+			}
+		}
+		if (BestI >= 0)
+		{
+			FRandomStream GR((int32)(HashCellSeed(CX, CY, 0x77A1u) & 0x7fffffffu));
+			const int32 GI = BestI % PG.N, GJ = BestI / PG.N;
+			Grove.PX = X0 + GI * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
+			Grove.PY = Y0 + GJ * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
+			Grove.PF = FMath::Clamp((PG.D[BestI] - 420.f) / 420.f, 0.f, 1.f);
+			Grove.Num = GR.RandRange(2, 3) + (GR.FRand() < Grove.PF ? 1 : 0);
+			Grove.R = GR.FRandRange(900.f, 1900.f);
+			Grove.bHas = true;
+			if (!bAppend && Map)
+			{
+				// P91：低洼树丛绿洲水池——以树丛中心为圆心、GroveR×0.62 为半径，水位取“中心地形+55cm”与“池岸 8 点均值−8cm”的较小值；
+				//    只在真实凹陷（池岸比中心高 ≥16cm）时生成，水面用 M_OasisWater（Single Layer Water）+ 径向顶点色 A=depth(0 岸..1 心) 做岸边白沫。
+				const float Zc = SinaiH(Grove.PX, Grove.PY);
+				const float TestR = Grove.R * 0.62f;
+				float BankSum = 0.f, BankMin = 1.e9f;
+				for (int32 A = 0; A < 8; ++A)
+				{
+					const float Ang = A * 0.78539816f;
+					const float Zb = SinaiH(Grove.PX + FMath::Cos(Ang) * TestR, Grove.PY + FMath::Sin(Ang) * TestR);
+					BankSum += Zb; BankMin = FMath::Min(BankMin, Zb);
+				}
+				const float BankAvg = BankSum * 0.125f;
+				const float WZ = FMath::Min(Zc + 55.f, BankAvg - 8.f);
+				// P91-3：绿洲池只出现在低海拔洼地（中心高程 <40m）；高海拔山体树丛不再生成水池，避免水面切出山坡形成青色薄片。
+				const bool bPondOk = (BankAvg - Zc > 16.f && WZ > Zc + 6.f && TestR > 250.f && Zc < 4000.f);
+				if (bPondOk)
+				{
+					Grove.bPond = true; Grove.PondR = TestR; Grove.PondZ = WZ;
+					UProceduralMeshComponent* Pond = NewObject<UProceduralMeshComponent>(Map);
+					Pond->bUseAsyncCooking = false;
+					Pond->SetMobility(EComponentMobility::Movable);
+					Pond->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Pond->SetCastShadow(false);
+					TArray<FVector> PV; TArray<int32> PT; TArray<FVector> PN; TArray<FVector2D> PUV; TArray<FLinearColor> PC; TArray<FProcMeshTangent> PTan;
+					const int32 PondRings = 5, PondSegs = 28;
+					const float MeshR = TestR * 1.08f; // P91：收窄到 1.08×岸半径，避免水面伸出洼地边缘太多
+					PV.Add(FVector(0.f, 0.f, 0.f)); PN.Add(FVector::UpVector); PUV.Add(FVector2D(0.5f, 0.5f));
+					PC.Add(FLinearColor(1.f, 1.f, 1.f, 1.f)); PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+					for (int32 R = 1; R <= PondRings; ++R)
+					{
+						const float RF = (float)R / (float)PondRings;
+						const float Depth = FMath::Clamp(1.f - RF, 0.f, 1.f);
+						for (int32 S = 0; S < PondSegs; ++S)
+						{
+							const float Ang = (float)S * (6.2831853f / (float)PondSegs);
+							const float Rad = MeshR * RF;
+							PV.Add(FVector(FMath::Cos(Ang) * Rad, FMath::Sin(Ang) * Rad, 0.f));
+							PN.Add(FVector::UpVector);
+							PUV.Add(FVector2D(0.5f + 0.5f * RF * FMath::Cos(Ang), 0.5f + 0.5f * RF * FMath::Sin(Ang)));
+							PC.Add(FLinearColor(1.f, 1.f, 1.f, Depth));
+							PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+						}
+					}
+					auto RingIdx = [PondSegs](int32 R, int32 S) { return 1 + (R - 1) * PondSegs + (S % PondSegs); };
+					for (int32 S = 0; S < PondSegs; ++S)
+					{
+						PT.Add(0); PT.Add(RingIdx(1, S + 1)); PT.Add(RingIdx(1, S));
+					}
+					for (int32 R = 1; R < PondRings; ++R)
+					{
+						for (int32 S = 0; S < PondSegs; ++S)
+						{
+							const int32 A0 = RingIdx(R, S), A1 = RingIdx(R, S + 1);
+							const int32 B0 = RingIdx(R + 1, S), B1 = RingIdx(R + 1, S + 1);
+							PT.Add(A0); PT.Add(A1); PT.Add(B0);
+							PT.Add(A1); PT.Add(B1); PT.Add(B0);
+						}
+					}
+					Pond->CreateMeshSection_LinearColor(0, PV, PT, PN, PUV, PC, PTan, false, false);
+					if (UMaterialInterface* WM = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_OasisWater.M_OasisWater")))
+					{
+						UMaterialInstanceDynamic* WMID = UMaterialInstanceDynamic::Create(WM, Pond);
+						const float Hue = GR.FRandRange(0.9f, 1.12f);
+						WMID->SetVectorParameterValue(TEXT("ShallowColor"), FLinearColor(0.035f * Hue, 0.30f * Hue, 0.24f * Hue, 1.f));
+						WMID->SetVectorParameterValue(TEXT("DeepColor"), FLinearColor(0.010f, 0.105f * Hue, 0.10f, 1.f));
+						Pond->SetMaterial(0, WMID);
+					}
+					Map->AddInstanceComponent(Pond);
+					Pond->RegisterComponent();
+					if (USceneComponent* Root = Map->GetRootComponent()) Pond->AttachToComponent(Root, FAttachmentTransformRules::KeepWorldTransform);
+					Pond->SetWorldLocation(FVector(Grove.PX, Grove.PY, WZ));
+					Cell.WaterComps.Add(Pond);
+					bool bKnown = false;
+					for (const FVector& OP : Map->OasisPonds)
+					{
+						if (FMath::Abs(OP.X - Grove.PX) < 50.f && FMath::Abs(OP.Y - Grove.PY) < 50.f) { bKnown = true; break; }
+					}
+					if (!bKnown) Map->OasisPonds.Add(FVector(Grove.PX, Grove.PY, WZ));
+					UE_LOG(LogTemp, Display, TEXT("[FR-OASIS] cell=(%d,%d) layer=%s center=(%.0f,%.0f) R=%.0f Zc=%.0f bankAvg=%.0f bankMin=%.0f WZ=%.0f verts=%d"),
+						CX, CY, bNear ? TEXT("near") : TEXT("far"), Grove.PX, Grove.PY, TestR, Zc, BankAvg, BankMin, WZ, PV.Num());
+				}
+			}
+			Grove.Rng = GR;
+		}
+	}
+
+	// =================================================================================================
 	// NEAR layer: dense scenery around the camera ("L0" full density, "L1" = 27 % subset of the same stream)
 	// =================================================================================================
 	if (bNear)
@@ -1579,37 +1714,17 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 
 		// ---- valley tree grove: the deepest valley-floor probe node of this far cell carries one grove -------
 		// ── 远层谷地棕榈林：在本格 5×5 探测节点里选一个“洼地深度≥420cm、盐度≤0.05、ValleyDepth≥75cm”得分最高（D+0.5×谷深）的节点，撒 2..3(+1，按洼地强度概率) 棵树，半径 0.9..1.9m 环带随机分布 ──
-		if (SelTree.Num() > 0)
+		if (SelTree.Num() > 0 && Grove.bHas)
 		{
-			int32 BestI = -1;
-			float BestScore = -1.f;
-			for (int32 J = 0; J < PG.N; ++J)
-			{
-				for (int32 I = 0; I < PG.N; ++I)
-				{
-					const int32 Idx = J * PG.N + I;
-					// ── 只考虑足够深的洼地节点 ──
-					if (PG.D[Idx] < 420.f) continue;
-					// ── P28：盐碱盘及边缘绝不生成树林 ──
-					if (PG.Salt[Idx] > 0.05f) continue; // P28: never a grove on / at the edge of the sabkha pan
-					const float NX = X0 + I * PG.Step, NY = Y0 + J * PG.Step;
-					const float Vd = ValleyDepthCm(NX, NY);
-					if (Vd < 75.f) continue; // valley / basin floor only (not a hillside gully or dune slope)
-					const float Score = PG.D[Idx] + Vd * 0.5f;
-					if (Score > BestScore) { BestScore = Score; BestI = Idx; }
-				}
-			}
-			if (BestI >= 0)
-			{
-				FRandomStream GR((int32)(HashCellSeed(CX, CY, 0x77A1u) & 0x7fffffffu));
-				const int32 GI = BestI % PG.N, GJ = BestI / PG.N;
-				const float PX = X0 + GI * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
-				const float PY = Y0 + GJ * PG.Step + GR.FRandRange(-PG.Step * 0.4f, PG.Step * 0.4f);
-				const float PF = FMath::Clamp((PG.D[BestI] - 420.f) / 420.f, 0.f, 1.f);
-				// P26: tree count halved (was 4-6 + 2); height doubled below (dunes' tall fan palms / acacias: 18-48 m)
-				// ── P26 树数量已减半；棕榈林中心在选中节点附近 ±0.4 步长抖动，PF=洼地强度归一值 ──
-				const int32 Num = GR.RandRange(2, 3) + (GR.FRand() < PF ? 1 : 0);
-				const float GroveR = GR.FRandRange(900.f, 1900.f); // P25: wider grove footprint for 15-24 m canopies
+			FRandomStream& GR = Grove.Rng;
+			const float PX = Grove.PX;
+			const float PY = Grove.PY;
+			const float PF = Grove.PF;
+			const int32 Num = Grove.Num;
+			const float GroveR = Grove.R;
+			const float PondR = Grove.PondR;
+			const float PondZ = Grove.PondZ;
+			const bool bPond = Grove.bPond;
 				for (int32 K = 0; K < Num; ++K)
 				{
 					// P30 (user: "棕榈树和枯树、树墩的数量都减半"): drop every other slot -> palm grove tree count is
@@ -1617,7 +1732,9 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					// ── P30（用户：“棕榈树和枯树、树墩的数量都减半”）：逐棵 50% 概率跳过（确定性抽取，同格结果可复现）──
 					if (GR.FRand() < 0.5f) continue;
 					const float Ang = GR.FRandRange(0.f, 6.2832f);
-					const float Rd = FMath::Sqrt(GR.FRand()) * GroveR;
+					float Rd = FMath::Sqrt(GR.FRand()) * GroveR;
+					// P91：有绿洲水池时树改种在池岸外圈（不泡在水里）
+					if (bPond) Rd = PondR * 1.12f + 90.f + Rd * 0.55f;
 					const float X = PX + FMath::Cos(Ang) * Rd, Y = PY + FMath::Sin(Ang) * Rd;
 					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
 					// P60: 棕榈树池平均密度门控（D<1 时按倍率少种树）× PickFrom(w×d) → 每棵树的期望数量 = 基线 × Density；
@@ -1685,7 +1802,6 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 						Out[IdSandMound].Add(FTransform(FRotator(0.f, GR.FRandRange(0.f, 360.f), 0.f), FVector(X, Y, MZ), FVector(MSc)));
 					}
 				}
-			}
 		}
 
 		// ---- P28 landmark boulders: the two big authored rock faces (RockFace01/02, ~5 m tall at FBX scale 1.0) are
@@ -2024,6 +2140,17 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 		// ── 注销本格的碾压批次并批量释放动态碰撞槽 ──
 		for (const int32 BatchId : Cell.CrushBatchIds) Map->Host->UnregisterCrushableBatch(BatchId);
 		if (Cell.ColliderSlots.Num() > 0) Map->Host->ReleaseDynamicColliders(Cell.ColliderSlots);
+	}
+	if (Map && !Cell.WaterComps.IsEmpty())
+	{
+		for (UProceduralMeshComponent* WC : Cell.WaterComps)
+		{
+			if (!WC) continue;
+			Map->RemoveInstanceComponent(WC);
+			WC->UnregisterComponent();
+			WC->DestroyComponent();
+		}
+		Cell.WaterComps.Reset();
 	}
 	LiveInstances -= Cell.Instances;
 	Cell.Instances = 0;

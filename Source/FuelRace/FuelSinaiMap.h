@@ -116,6 +116,8 @@ public:
 	// 开发用 QA 网格显示开关（首次显示时懒构建；并同步显隐全部 A1..S20 文本标签）
 	void SetDevGridVisible(bool bVisible);
 	bool IsDevGridVisible() const { return bDevGridVisible; }
+	// P91 QA/诊断：已生成的绿洲水池世界坐标（cm；XYZ=水面中心）。仅用于 QA 传送到池边截图与日志核对。
+	TArray<FVector> OasisPonds;
 
 protected:
 	friend class AFuelWorld; // P5 staged build: AFuelWorld::RunBuildStep drives the sub-builders one step per frame

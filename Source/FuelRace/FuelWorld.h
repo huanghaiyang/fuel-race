@@ -409,6 +409,8 @@ public:
 	// 延迟释放的树碰撞体槽位列表（避免在碰撞求解过程中直接回收槽位，Tick 末统一处理）
 	TArray<int32> DeferredTreeFree;
 	int32 GetCrushableCount() const { return CrushableItemCount; }
+	// P91 QA：调试用西奈地图访问器（oasis 巡游读取已生成池塘坐标）
+	AFuelSinaiMap* GetSinaiMapQA() const { return SinaiMap; }
 
 protected:
 	// ──【组件】根组件；SinaiMap 西奈地图子 Actor；PrimeMap 主世界（Prime Ridge）子 Actor ──

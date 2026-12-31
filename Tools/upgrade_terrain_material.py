@@ -450,16 +450,29 @@ albedo = albedo * (1.0 - {w}) + lc * {w};
 '''
 
 ALBEDO_ROCK = r'''
-// ---- slope rock: sunlit ochre sandstone, dual projection (XY + side), lifted from dark chocolate to desert tan
-// P82-1: flat sand pixels have slope == 0; skip the three rock texture fetches instead of sampling and lerping by 0.
+// ---- P91 高海拔山体三向岩石全覆盖：face(顶面 RockFace XY) / side(中坡 RockFace 侧投影) / cliff(陡壁 T_Sinai_Cliff 竖向投影)
+//      三向权重按地形法线 Nz 平滑划分并归一化：Nz>=0.93 纯 face，0.78..0.93 过渡，0.60..0.78 侧投影，<0.60 混入 cliff，<0.34 纯 cliff。
+//      RockFace 与 Cliff 均为真实 4K 扫描贴图；高海拔处 mtnRock=smoothstep→1，不再被沙地 mask 削出斑块。
 if (slope > 0.0002) {{
 float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmRk = pmT - pSign * (hRk * ParallaxDepth * 1.6);
-float3 rTop = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
+float3 nWk = normalize(NormalWS);
+float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
+float rwFace = smoothstep(0.78, 0.93, Nz);
+float rwSide = saturate(1.0 - rwCliff - rwFace);
+float3 rFace = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
-float3 rTex = lerp(rTop, rSide, saturate((1.0 - Nz) * 2.2));
+float invCliff = 1.0 / max(CliffTile, 1.0);
+float2 cuvY = float2(P.y * 0.01, P.z * 0.01) * invCliff;   // wall whose normal is along X (spans Y,Z)
+float2 cuvX = float2(lx, P.z * 0.01) * invCliff;           // wall whose normal is along Y (spans X,Z)
+float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
+float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
+float3 cWallX = Texture2DSample(CliffTexObj, CliffTexObjSampler, cuvY).rgb;
+float3 cWallY = Texture2DSample(CliffTexObj, CliffTexObjSampler, cuvX).rgb;
+float3 rCliff = cWallX * cwx + cWallY * cwy;
+float3 rTex = rFace * rwFace + rSide * rwSide + rCliff * rwCliff;
 float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
-rTex = lerp(rTex, rLum.xxx, 0.48);
+rTex = lerp(rTex, rLum.xxx, lerp(0.48, 0.22, rwCliff));
 float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340), farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
@@ -474,8 +487,8 @@ mRock = lerp(mRock, float3(0.250, 0.205, 0.160), 0.30);
 mRock = lerp(mRock, float3(0.245, 0.200, 0.160), farF * 0.50);
 float mStrata = saturate(0.86 + 0.16 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
                               + 0.08 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
-mRock *= mStrata * 1.36;
-// cavities keep the scan's dark crevices (local luminance contrast) instead of washing them out
+mRock *= mStrata * lerp(1.36, 1.50, rwCliff);
+// cavities keep the scans' dark crevices (local luminance contrast) instead of washing them out
 float mCav = saturate((rLum - 0.045) / 0.17);
 mRock *= lerp(0.72, 1.10, mCav);
 albedo = lerp(albedo, mRock, mtnLook * slope);
@@ -585,14 +598,36 @@ n = normalize(lerp(n, ln, {w}));
 '''
 
 NORMAL_ROCK = r'''
-// P82-1: flat sand has slope == 0; skip the rock height/NR fetches instead of blending by 0.
+// P91：岩石法线三向混合（face=RockFace 顶投影 / side=RockFace 侧投影 / cliff=T_Sinai_Cliff 竖向双投影）。
+// 法线贴图原始采样为 0..1 编码，这里手工 *2-1 解码 XY 并重建 Z；cliff 贴图切向 U/V 分别对应墙面水平/竖直方向。
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmNk = pmT - pSign * (hNk * ParallaxDepth * 1.6);
-float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
+float3 nFace = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
-float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
+float3 nWk = normalize(NormalWS);
+float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
+float rwFace = smoothstep(0.78, 0.93, Nz);
+float rwSide = saturate(1.0 - rwCliff - rwFace);
+float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
+float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
+float invCliffN = 1.0 / max(CliffTile, 1.0);
+float2 cuvNY = float2(P.y * 0.01, P.z * 0.01) * invCliffN;
+float2 cuvNX = float2(lx, P.z * 0.01) * invCliffN;
+float2 nxyX = Texture2DSample(CliffNObj, CliffNObjSampler, cuvNY).rg * 2.0 - 1.0;
+float2 nxyY = Texture2DSample(CliffNObj, CliffNObjSampler, cuvNX).rg * 2.0 - 1.0;
+float3 cnX = float3(nxyX, sqrt(saturate(1.0 - dot(nxyX, nxyX))));
+float3 cnY = float3(nxyY, sqrt(saturate(1.0 - dot(nxyY, nxyY))));
+// 切向→世界（平面切空间）：X 墙面法线 ±X，U→+Y，V→+Z；Y 墙面法线 ±Y，U→+X，V→+Z
+float3 nCWX = float3(sign(nWk.x) * cnX.z, cnX.x, cnX.y);
+float3 nCWY = float3(cnY.x, sign(nWk.y) * cnY.z, cnY.y);
+float3 nCliffW = normalize(nCWX * cwx + nCWY * cwy);
+// 符号校正：墙面法线的水平指向必须与地形法线水平分量一致（背坡法线反号）
+float3 wFlat = float3(nWk.x, nWk.y, 0.0);
+float3 cFlat = float3(nCliffW.x, nCliffW.y, 0.0);
+nCliffW = (dot(wFlat, cFlat) < 0.0) ? float3(-nCliffW.x, -nCliffW.y, abs(nCliffW.z)) : nCliffW;
+float3 nRock = normalize(nFace * rwFace + nSide * rwSide + nCliffW * rwCliff);
 // P89-B: mountain rock faces keep stronger relief so facets still catch the sun from a few hundred metres away
 nRock.xy *= 1.0 + 0.40 * saturate(mtnRock);
 nRock = normalize(nRock);
@@ -657,14 +692,25 @@ ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
 '''
 
 PBR_ROCK = r'''
-// P82-1: flat sand has slope == 0; skip the rock NR fetches instead of blending by 0.
+// P91：粗糙度 / AO 三向岩石混合（face/side=RockFace_NR；cliff 用同一 CliffTexObj 的亮度推 Rough/AO，省 1 个采样器）。
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pmT * invT);
 float4 nrSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT));
-float rockSide = saturate((1.0 - Nz) * 2.2);
-float rRock = lerp(nrTop.b, nrSide.b, rockSide);
-float aRock = lerp(nrTop.a, nrSide.a, rockSide);
+float3 nWk = normalize(NormalWS);
+float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
+float rwFace = smoothstep(0.78, 0.93, Nz);
+float rwSide = saturate(1.0 - rwCliff - rwFace);
+float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
+float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
+float invCliffR = 1.0 / max(CliffTile, 1.0);
+float3 crX = Texture2DSample(CliffTexObj, CliffTexObjSampler, float2(P.y * 0.01, P.z * 0.01) * invCliffR).rgb;
+float3 crY = Texture2DSample(CliffTexObj, CliffTexObjSampler, float2(lx, P.z * 0.01) * invCliffR).rgb;
+float cLum = dot(crX * cwx + crY * cwy, float3(0.299, 0.587, 0.114));
+float rCliff = lerp(0.92, 0.60, saturate(cLum * 1.55));
+float aCliff = saturate(0.58 + 0.55 * cLum);
+float rRock = nrTop.b * rwFace + nrSide.b * rwSide + rCliff * rwCliff;
+float aRock = nrTop.a * rwFace + nrSide.a * rwSide + aCliff * rwCliff;
 rr = lerp(rr, rRock, slope);
 ao = lerp(ao, aRock, slope);
 }}
@@ -814,7 +860,9 @@ ROCK_MASK = r'''
 float mtnAlt = saturate((P.z * 0.01 - RockAltLow) / max(RockAltHigh - RockAltLow, 1.0));
 float mtnNoise = (E0 * 2.0 + E1) * RockAltBreak * (mtnAlt * (1.0 - mtnAlt) * 4.0);
 float mtnRock = smoothstep(0.0, 1.0, saturate(mtnAlt + mtnNoise));
-mtnRock *= (1.0 - saturate(spDeposit * RockDepositCut)) * inMap;
+// P91 高海拔全覆盖：沉积沙层只在山脚过渡带（mtnAlt<0.65）允许削减岩石；mtnAlt≥0.65 之后山体 100% 岩石贴图，不再露沙斑块
+float mtnDepositCut = saturate(spDeposit * RockDepositCut) * (1.0 - smoothstep(0.30, 0.65, mtnAlt));
+mtnRock *= (1.0 - mtnDepositCut) * inMap;
 float slope = saturate(max((1.0 - Nz) * RockSharp - RockBias, mtnRock));
 '''
 
@@ -835,8 +883,8 @@ def cell2(name):
 
 
 def main():
-    names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'SinaiSplatA', 'SinaiSplatB',
-             ATLAS_TEX]
+    names = ['T_Sinai_Grain', 'T_Sinai_Grain_NR', 'T_PH_RockFace', 'T_PH_RockFace_NR', 'T_Sinai_Cliff', 'T_Sinai_Cliff_N',
+             'SinaiSplatA', 'SinaiSplatB', ATLAS_TEX]
     for L in LAYERS:
         names += [L[1], L[2], L[1] + '_NR']
     # dedupe preserving order
@@ -893,6 +941,8 @@ def main():
     p_rhigh = scalar_param(mat, 'RockAltHigh', 580.0, -2600, -240)
     p_rbreak = scalar_param(mat, 'RockAltBreak', 0.22, -2600, -180)
     p_rcut = scalar_param(mat, 'RockDepositCut', 1.25, -2600, -120)
+    # P91: cliff (T_Sinai_Cliff) world tile in metres for the 3-way rock coverage
+    p_clifftile = scalar_param(mat, 'CliffTile', 6.0, -2600, -60)
     rock_alt_in = [('RockAltLow', p_rlow), ('RockAltHigh', p_rhigh), ('RockAltBreak', p_rbreak),
                    ('RockDepositCut', p_rcut)]
     p_voidfill = scalar_param(mat, 'VoidFill', 0.82, -2600, -260)
@@ -946,6 +996,9 @@ def main():
     splatB_node = tex_obj_param(mat, 'SplatBTex', texs['SinaiSplatB'], COLOR, -2600, 1060)
     grain_node = tex_obj_param(mat, 'GrainTexObj', texs['T_Sinai_Grain'], COLOR, -2600, 1120)
     rock_node = tex_obj_param(mat, 'RockTexObj', texs['T_PH_RockFace'], COLOR, -2600, 1180)
+    # P91: 3-way rock coverage cliff textures (albedo + normal; roughness/AO derived from cliff albedo luminance)
+    cliff_node = tex_obj_param(mat, 'CliffTexObj', texs['T_Sinai_Cliff'], COLOR, -2600, 1240)
+    cliff_n_node = tex_obj_param(mat, 'CliffNObj', texs['T_Sinai_Cliff_N'], NORM, -2100, 1240)
     # P20 height atlas sampler: import_height_maps.py stores it TC_GRAYSCALE + sRGB off, which requires the
     # LinearGrayscale sampler type (MaterialExpressions.cpp: TC_Grayscale && !SRGB -> SAMPLERTYPE_LinearGrayscale).
     GRAY = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
@@ -963,10 +1016,10 @@ def main():
         log('atlas sampler probe: %s' % ex)
     log('atlas sampler type: %s' % GRAY)
     atlas_node = tex_obj_param(mat, 'HeightAtlas', texs[ATLAS_TEX], GRAY, -2900, 1240)
-    alb_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainTexObj', 'RockTexObj']
+    alb_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainTexObj', 'RockTexObj', 'CliffTexObj']
     alb_conns = [('WorldPos', wp), ('NormalWS', nws),
                  ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
-                 ('GrainTexObj', grain_node), ('RockTexObj', rock_node)]
+                 ('GrainTexObj', grain_node), ('RockTexObj', rock_node), ('CliffTexObj', cliff_node)]
     # albedo texture object params (name = <tex>Obj for both primary and secondary); the coverage/opacity mask is
     # stored in the albedo alpha channel (P10), so the crevice fill costs zero extra samplers
     y = 1040
@@ -982,9 +1035,9 @@ def main():
             y -= 55
     alb_inputs += ['VoidFill']
     alb_conns += [('VoidFill', p_voidfill)]
-    alb_inputs += ['Boost', 'RockBoost', 'RockTile', 'RockSharp', 'RockBias', 'Depth']
-    alb_conns += [('Boost', p_boost), ('RockBoost', p_rboost), ('RockTile', p_rtile), ('RockSharp', p_rsharp),
-                  ('RockBias', p_rbias), ('Depth', depth_node)]
+    alb_inputs += ['Boost', 'RockBoost', 'RockTile', 'CliffTile', 'RockSharp', 'RockBias', 'Depth']
+    alb_conns += [('Boost', p_boost), ('RockBoost', p_rboost), ('RockTile', p_rtile), ('CliffTile', p_clifftile),
+                  ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
     alb_inputs += [nm for nm, _ in rock_alt_in]
     alb_conns += rock_alt_in
     alb_inputs += [nm for nm, _ in wind_in]
@@ -1013,13 +1066,13 @@ def main():
         prim_order.append(tp)
         y -= 55
     # normal custom node
-    nrm_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj'] + [tn + 'NObj' for tn in prim_order]
+    nrm_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj', 'CliffNObj'] + [tn + 'NObj' for tn in prim_order]
     nrm_conns = [('WorldPos', wp), ('NormalWS', nws),
                  ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
-                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr)]
+                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr), ('CliffNObj', cliff_n_node)]
     nrm_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
-    nrm_inputs += ['RockTile', 'RockSharp', 'RockBias', 'Depth']
-    nrm_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
+    nrm_inputs += ['RockTile', 'CliffTile', 'RockSharp', 'RockBias', 'Depth']
+    nrm_conns += [('RockTile', p_rtile), ('CliffTile', p_clifftile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
     nrm_inputs += [nm for nm, _ in rock_alt_in]
     nrm_conns += rock_alt_in
     nrm_inputs += [nm for nm, _ in wind_in]
@@ -1059,12 +1112,12 @@ def main():
     for nm, tp, ts, pt, st, tint, gain in LAYERS:
         rgh_code += PBR_LAYER.format(p=tp, pt='%.2f' % pt, rs='%.2f' % RSEC[nm], aos='%.2f' % AOSEC[nm], w='w' + nm)
     rgh_code += PBR_ROCK
-    rgh_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj'] + [tn + 'NObj' for tn in prim_order]
+    rgh_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj', 'CliffTexObj'] + [tn + 'NObj' for tn in prim_order]
     rgh_conns = [('WorldPos', wp), ('NormalWS', nws), ('SplatATex', splatA_node), ('SplatBTex', splatB_node),
-                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr)]
+                 ('GrainNObj', grain_nr), ('RockNObj', rock_nr), ('CliffTexObj', cliff_node)]
     rgh_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
-    rgh_inputs += ['RockTile', 'RockSharp', 'RockBias', 'AOStrength', 'AOCavity']
-    rgh_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias),
+    rgh_inputs += ['RockTile', 'CliffTile', 'RockSharp', 'RockBias', 'AOStrength', 'AOCavity']
+    rgh_conns += [('RockTile', p_rtile), ('CliffTile', p_clifftile), ('RockSharp', p_rsharp), ('RockBias', p_rbias),
                   ('AOStrength', p_ao_str), ('AOCavity', p_ao_cav)]
     rgh_inputs += [nm for nm, _ in rock_alt_in]
     rgh_conns += rock_alt_in
