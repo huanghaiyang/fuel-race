@@ -2082,3 +2082,9 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - QA（新增 `-AutoDemo -AutoMode=dev [-Cell=AJ23] [-DevDataFile=...]`，真实输入注入 + 校验）：`run_qa.ps1 -Mode dev -Cell AJ23 -Tag p90final -Extra '-unattended -nosplash -DevDataFile=D:\sgames\fuel-race\.tmp\p90_devqa_final.json'` → 134s 正常退出（alive=False）。日志：AJ23 落位 (3750000,-250000,76006，海拔 760m)；自由相机合成输入 1s 移动 13.9m、偏航 22.6°；准星标记 `#1 cell=AJ23 alt=723.2m grounded=1`；`saved 1 marker(s)`；`FuelDevGoto #1` 相机误差 0.00m；退出后 `active=0`、常规 HUD 恢复。截图 `Screenshots/QA_p90final/Dev_01_FreeCam.png`、`Dev_02_Marker.png`、`Dev_03_AfterExit.png`（视觉检查 HUD/标记/详情卡/提示条正常）。
 - 跨进程落盘：`QA_p90dev3` 首次创建文件 1 条（`nextId=2`），`QA_p90dev4` 再次启动日志 `[FuelDev] loaded 1 marker(s) ... (nextId=2, speed=12.0 m/s)`，加载的 #1 标记在 `Dev_01_FreeCam.png` 正常投影显示，新增 `#2` 后保存 2 条（`nextId=3`，`cell` 均为 AJ23、海拔 723m）；`QA_p90dev1c/p90dev2` 另验证 A1 起点海平面场景。
 - 备注：`run_qa.ps1` 的 `-Cell` 之前只对 `cell` 模式透传，已扩展到 `dev`；启动编辑器需带 `-unattended -nosplash`（本次前两次未带参启动停在 ZenServer 等待，带参后稳定完成，与代码无关）。
+
+**P90-3 鼠标上下视角方向修复**
+- 现象：开发者模式自由视角中鼠标上下移动与镜头抬低相反。
+- 根因：UE 视口在 `SceneViewport.cpp` 生成鼠标轴时执行 `MouseDelta.Y -= CursorDelta.Y`（屏幕坐标 Y 向下为正，取反后 `MouseY` 向上为正），因此 `GetInputMouseDelta` 返回的 `MouseDY` 上移为正；`TickDevMode` 原实现按“下移为正”误加了负号 `-MouseDY * 0.16f`，导致 Pitch 整轴反向（水平 Yaw 正常）。引擎 `DefaultPawn` 的 `LookUp` 绑定也是 `MouseY * -1`，可交叉印证。
+- 修复：`FuelDevMode.cpp::TickDevMode` 改为 `LookPitch = MouseDY * 0.16f + DevQAPitchRate * Dt`（`FRotator::Pitch` 正值为抬头），并补注释说明符号约定；合成输入 `DevQAPitchRate`（正值为抬头）不受影响。
+- 验证：`.tmp/p90_build5.log` 构建成功；`run_qa.ps1 -Mode dev -Cell AJ23 -Tag p90mouse -TimeoutSec 200 -Extra '-unattended -nosplash -DevDataFile=...\p90_mouseqa.json'` 正常完成：自由相机移动 18.9m / 偏航 30.3°、标记 #1 保存与 `FuelDevGoto` 误差 0.00m、退出 `active=0`（日志 `.tmp/p90mouse_qa.log`、`Saved/Logs/FuelRace.log`）。

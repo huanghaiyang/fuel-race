@@ -547,8 +547,10 @@ void AFuelPlayerController::TickDevMode(float Dt)
 
 	float MouseDX = 0.f, MouseDY = 0.f;
 	GetInputMouseDelta(MouseDX, MouseDY);
+	// UE 视口对鼠标 Y 做了取反（SceneViewport: MouseDelta.Y -= CursorDelta.Y），
+	// 因此 GetInputMouseDelta 的 MouseDY 向上为正；Pitch 正值为抬头，直接相加即为“鼠标上移→视角上抬”。
 	const float LookYaw = MouseDX * 0.16f + DevQAYawRate * Dt;
-	const float LookPitch = -MouseDY * 0.16f + DevQAPitchRate * Dt;
+	const float LookPitch = MouseDY * 0.16f + DevQAPitchRate * Dt;
 	DevCamRot.Yaw += LookYaw;
 	DevCamRot.Pitch = FMath::Clamp(DevCamRot.Pitch + LookPitch, -85.f, 85.f);
 	DevCamRot.Roll = 0.f;
