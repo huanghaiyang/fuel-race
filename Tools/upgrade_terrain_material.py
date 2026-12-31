@@ -452,7 +452,6 @@ albedo = albedo * (1.0 - {w}) + lc * {w};
 ALBEDO_ROCK = r'''
 // ---- slope rock: sunlit ochre sandstone, dual projection (XY + side), lifted from dark chocolate to desert tan
 // P82-1: flat sand pixels have slope == 0; skip the three rock texture fetches instead of sampling and lerping by 0.
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
 float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmRk = pmT - pSign * (hRk * ParallaxDepth * 1.6);
@@ -465,6 +464,21 @@ float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340), farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
 albedo = lerp(albedo, rockCol, slope);
+// P89-B: altitude-driven mountain massif uses its own rock-face palette. The legacy `farA` fade blended the rock
+// 80 % into a pale sand-tan constant by 540 m, and RockBoost (1.68) pushed the already warm-brown RockFace scan to
+// sand brightness, so whole mountains read as smooth dunes from the cockpit. Keep a grey-brown rock tone and real
+// texture contrast at distance instead (still fades gently so no shimmer at the horizon).
+float mtnLook = saturate(mtnRock);
+float3 mRock = lerp(rTex, rLum.xxx, 0.30);
+mRock = lerp(mRock, float3(0.250, 0.205, 0.160), 0.30);
+mRock = lerp(mRock, float3(0.245, 0.200, 0.160), farF * 0.50);
+float mStrata = saturate(0.86 + 0.16 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
+                              + 0.08 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
+mRock *= mStrata * 1.36;
+// cavities keep the scan's dark crevices (local luminance contrast) instead of washing them out
+float mCav = saturate((rLum - 0.045) / 0.17);
+mRock *= lerp(0.72, 1.10, mCav);
+albedo = lerp(albedo, mRock, mtnLook * slope);
 }}
 // P3: ripple shading - crests a touch brighter / warmer, troughs cooler, strongest on low slopes
 float ripT = saturate(ripH * 0.5 + 0.5);
@@ -572,7 +586,6 @@ n = normalize(lerp(n, ln, {w}));
 
 NORMAL_ROCK = r'''
 // P82-1: flat sand has slope == 0; skip the rock height/NR fetches instead of blending by 0.
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float hNk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
@@ -580,12 +593,15 @@ float2 pmNk = pmT - pSign * (hNk * ParallaxDepth * 1.6);
 float3 nTop = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nRock = lerp(nTop, nSide, saturate((1.0 - Nz) * 2.2));
+// P89-B: mountain rock faces keep stronger relief so facets still catch the sun from a few hundred metres away
+nRock.xy *= 1.0 + 0.40 * saturate(mtnRock);
+nRock = normalize(nRock);
 n = normalize(lerp(n, nRock, slope));
 }}
 // P3/P6: add the ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y); rP is the live across-wind normal
 // P10: tilt scale 0.90 -> 0.46 (the steep lee faces of the 0.44 m ripples were shading to black at low sun)
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
-n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - 0.93 * farF));
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.40, saturate(mtnRock)) * farF));
 return n * 0.5 + 0.5;
 '''
 
@@ -642,7 +658,6 @@ ao = lerp(ao, lerp(nrp.a, {aos}, selBase), {w});
 
 PBR_ROCK = r'''
 // P82-1: flat sand has slope == 0; skip the rock NR fetches instead of blending by 0.
-float slope = saturate((1.0 - Nz) * RockSharp - RockBias);
 if (slope > 0.0002) {{
 float invT = 1.0 / max(RockTile, 1.0);
 float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pmT * invT);
@@ -699,7 +714,7 @@ wWadi *= 0.60; wRubble *= 0.55; wGravel *= 0.75;
 wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 float flatNz = saturate((Nz - 0.90) / 0.08);
-float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap;
+float sandW = saturate(wDune + wCoast * 0.80 + wSalt * 0.10 + wBase * 0.45) * flatNz * inMap * (1.0 - slope);
 float2 wd = WindDir.xy;
 float wdl = length(wd);
 wd = wdl > 0.001 ? wd / wdl : float2(0.848, 0.530);
@@ -778,6 +793,42 @@ PBR_HEAD = p18_inject(PBR_HEAD, 'PBR_HEAD')
 EMISSIVE_SPINDRIFT = p18_inject(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
 
 
+# P89 mountain rock-face coverage. The real DEM is a 40 km height field: its mountain slopes are gentle at
+# 19.5 m cells (median 4.5 deg, 99th pct 22 deg), while the legacy slope-rock mask only starts at 25.1 deg
+# (RockBias 0.34 / RockSharp 3.6) -> 99.4 % of terrain above 100 m never sampled T_PH_RockFace at all.
+# Add an altitude-driven mountain mask (noise-warped contour, fully opaque above RockAltHigh) in the shared
+# head so albedo / normal / roughness / AO / emissive all see the same rock coverage. Raw sand deposit weights
+# (dune / coast / salt) captured before the P1 palette rebalance keep dune ergs and salt flats on their own layers.
+def capture_deposit(src, label):
+    anchor = 'wDune *= inMap; wCoast *= inMap; wCanyon *= inMap; wWadi *= inMap; wSalt *= inMap; wGravel *= inMap; wRubble *= inMap;'
+    assert src.count(anchor) == 1, 'P89 deposit anchor mismatch in ' + label
+    return src.replace(anchor, anchor + '\nfloat spDeposit = max(wDune, max(wCoast, wSalt));')
+
+ALBEDO_HEAD = capture_deposit(ALBEDO_HEAD, 'ALBEDO_HEAD')
+NORMAL_HEAD = capture_deposit(NORMAL_HEAD, 'NORMAL_HEAD')
+PBR_HEAD = capture_deposit(PBR_HEAD, 'PBR_HEAD')
+EMISSIVE_SPINDRIFT = capture_deposit(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
+
+ROCK_MASK = r'''
+// ---- P89 mountain rock-face coverage (shared by albedo / normal / PBR / emissive) ----
+float mtnAlt = saturate((P.z * 0.01 - RockAltLow) / max(RockAltHigh - RockAltLow, 1.0));
+float mtnNoise = (E0 * 2.0 + E1) * RockAltBreak * (mtnAlt * (1.0 - mtnAlt) * 4.0);
+float mtnRock = smoothstep(0.0, 1.0, saturate(mtnAlt + mtnNoise));
+mtnRock *= (1.0 - saturate(spDeposit * RockDepositCut)) * inMap;
+float slope = saturate(max((1.0 - Nz) * RockSharp - RockBias, mtnRock));
+'''
+
+def inject_rock_mask(src, label):
+    anchor = 'wGravel *= wI18; wRubble *= wI18; wBase *= wI18;'
+    assert src.count(anchor) == 1, 'P89 rock-mask anchor mismatch in ' + label
+    return src.replace(anchor, anchor + '\n' + ROCK_MASK)
+
+ALBEDO_HEAD = inject_rock_mask(ALBEDO_HEAD, 'ALBEDO_HEAD')
+NORMAL_HEAD = inject_rock_mask(NORMAL_HEAD, 'NORMAL_HEAD')
+PBR_HEAD = inject_rock_mask(PBR_HEAD, 'PBR_HEAD')
+EMISSIVE_SPINDRIFT = inject_rock_mask(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
+
+
 def cell2(name):
     c, r = CELL[name]
     return ('%d.0' % c, '%d.0' % r)
@@ -835,6 +886,15 @@ def main():
     p_rtile = scalar_param(mat, 'RockTile', 32.0, -2600, -560)
     p_rsharp = scalar_param(mat, 'RockSharp', 3.6, -2600, -460)
     p_rbias = scalar_param(mat, 'RockBias', 0.34, -2600, -360)
+    # P89 mountain rock-face coverage (altitude in metres; see ROCK_MASK)
+    # DEM altitude bands: coastline / erg < 120 m, foothill plateaus 120-420 m (salt basin, south dune maze),
+    # mountain massif 420-580 m transition, > 580 m full rock face (all summits up to 1274 m).
+    p_rlow = scalar_param(mat, 'RockAltLow', 420.0, -2600, -300)
+    p_rhigh = scalar_param(mat, 'RockAltHigh', 580.0, -2600, -240)
+    p_rbreak = scalar_param(mat, 'RockAltBreak', 0.22, -2600, -180)
+    p_rcut = scalar_param(mat, 'RockDepositCut', 1.25, -2600, -120)
+    rock_alt_in = [('RockAltLow', p_rlow), ('RockAltHigh', p_rhigh), ('RockAltBreak', p_rbreak),
+                   ('RockDepositCut', p_rcut)]
     p_voidfill = scalar_param(mat, 'VoidFill', 0.82, -2600, -260)
     # P18 natural-transition tunables (shared by all four custom nodes; see P18_TRANSITION)
     p_erode = scalar_param(mat, 'Erode', 0.62, -2600, -1520)
@@ -925,6 +985,8 @@ def main():
     alb_inputs += ['Boost', 'RockBoost', 'RockTile', 'RockSharp', 'RockBias', 'Depth']
     alb_conns += [('Boost', p_boost), ('RockBoost', p_rboost), ('RockTile', p_rtile), ('RockSharp', p_rsharp),
                   ('RockBias', p_rbias), ('Depth', depth_node)]
+    alb_inputs += [nm for nm, _ in rock_alt_in]
+    alb_conns += rock_alt_in
     alb_inputs += [nm for nm, _ in wind_in]
     alb_conns += wind_in
     alb_inputs += ['OpBlend', 'Erode', 'Sharp', 'Apron']
@@ -958,6 +1020,8 @@ def main():
     nrm_conns += [(tn + 'NObj', nr_nodes[tn]) for tn in prim_order]
     nrm_inputs += ['RockTile', 'RockSharp', 'RockBias', 'Depth']
     nrm_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias), ('Depth', depth_node)]
+    nrm_inputs += [nm for nm, _ in rock_alt_in]
+    nrm_conns += rock_alt_in
     nrm_inputs += [nm for nm, _ in wind_in]
     nrm_conns += wind_in
     nrm_inputs += ['Erode', 'Sharp', 'Apron']
@@ -974,6 +1038,10 @@ def main():
                 ('Depth', depth_node), ('WindPhase', w_phase), ('WindStrength', w_strength), ('WindLight', w_light),
                 ('WindDir', w_dir), ('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
     em_inputs += ['Erode', 'Sharp', 'Apron']
+    em_inputs += ['RockSharp', 'RockBias']
+    em_conns += [('RockSharp', p_rsharp), ('RockBias', p_rbias)]
+    em_inputs += [nm for nm, _ in rock_alt_in]
+    em_conns += rock_alt_in
     log('em_inputs=%d %s' % (len(em_inputs), em_inputs))
     custom_e = add_custom(mat, EMISSIVE_SPINDRIFT, em_inputs, em_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT3, -900, 900, preamble=SAND_PREAMBLE)
     MEL.connect_material_property(custom_e, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
@@ -998,6 +1066,8 @@ def main():
     rgh_inputs += ['RockTile', 'RockSharp', 'RockBias', 'AOStrength', 'AOCavity']
     rgh_conns += [('RockTile', p_rtile), ('RockSharp', p_rsharp), ('RockBias', p_rbias),
                   ('AOStrength', p_ao_str), ('AOCavity', p_ao_cav)]
+    rgh_inputs += [nm for nm, _ in rock_alt_in]
+    rgh_conns += rock_alt_in
     rgh_inputs += ['Erode', 'Sharp', 'Apron']
     rgh_conns += [('Erode', p_erode), ('Sharp', p_sharp), ('Apron', p_apron)]
     # P51 植被地面湿润：MPC_FuelWet 两个标量 + 三个强度标量参数

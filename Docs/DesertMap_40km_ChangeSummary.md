@@ -2041,3 +2041,22 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   - `Screenshots/QA_p88cell1`（AM23 默认视角）、`QA_p88cell9`（沿山脊视角，初版直立布置，发现薄板/切边问题后改为后仰+深埋）。
   - `Screenshots/QA_p88small`、`QA_p88mid`、`QA_p88final`（AM23 `-CellYaw=-40` 最终方案）：日志无 Error/Fatal，陡坡格 `P88 cliffs: placed=68 tries=286`，坡面上可见嵌入沙丘的棕褐色岩层露头（正面岩石纹理正常、未见悬浮切边/背面封口平板）。
 - 说明：PolyHaven 这两套崖壁原模型是薄扫描壳，放大到 2.4~6× 立在沙丘上会像“竖板”；最终改为 1.8~4.0× 并后仰深埋，定位为山体陡坡上的岩层露头/小崖壁，而非独立巨山。若后续需要更大的完整山体，需要额外引入真正的体积型山体资产或用岩层材质+地形雕刻处理。
+
+---
+
+## P89：山体全表面覆盖岩石 Face（海拔驱动岩石遮罩 + 山体独立岩石调色）
+
+**P89-1 根因排查（只读诊断）**
+- 旧岩石坡度公式 `saturate((1-Nz)*RockSharp - RockBias)`（RockSharp=3.6 / RockBias=0.34）在 25.1° 以下恒为 0；真实 DEM 山体在 19.5m 格距下坡度平缓（>100m 区域坡度中位 10.5°、99 分位 37.7°），旧公式只能覆盖约 10% 山体，山体几乎全是沙/砾石层。
+- P89 在 `Tools/upgrade_terrain_material.py` 为 ALBEDO / NORMAL / PBR / EMISSIVE 四个共享 head 注入同一个 `slope`：`max(旧坡度岩石, mtnRock)`，其中 `mtnRock` 由海拔（`RockAltLow=420m`→`RockAltHigh=580m`，E0/E1 噪声扰动 `RockAltBreak=0.22`）驱动，并用原始沙沉积权重 `max(wDune,wCoast,wSalt)*RockDepositCut(1.25)` 排除沙丘/海岸/盐盘，避免低海拔沙地误盖岩石。
+- 材质诊断（临时把 albedo 输出改为 `float4(mtnAlt, spDeposit, P.z*1e-5, slope)`，`Screenshots/QA_p89dbg1/Cell_AJ23.png`）：AJ23（地形实际海拔 798m）输出 R=1 / G=0 → `mtnRock=1`、`spDeposit=0`，证明海拔岩石遮罩已生效；此前截图仍像沙丘是**岩石外观被冲淡**：① `ALBEDO_ROCK` 的 `farA` 在 60~540m 把岩石色按 80% 混到浅沙色常量 `(0.60,0.47,0.34)`；② `RockBoost=1.68` 把偏棕的 `T_PH_RockFace`（均值 sRGB≈0.51/0.41/0.31）抬到接近沙子的亮度；③ `NORMAL` 末尾 `1-0.93*farF` 在 540m 把法线细节压平，远景失去岩面起伏。
+
+**P89-2 山体岩石 Face 外观修复**
+- `ALBEDO_ROCK`：海拔 `mtnRock` 覆盖区改用独立的灰褐岩石色（去饱和 0.30、向 `(0.250,0.205,0.160)` 收拢，远景只向深灰褐 `(0.245,0.200,0.160)` 混 50%），叠加低频地层明暗（`mStrata`）与基于 `rLum` 的裂隙凹陷保留（`mCav`），整体增益 1.36；不再经过 `farA` 浅沙色常量与 `RockBoost=1.68`。旧陡坡岩石路径保持原样。
+- `NORMAL_ROCK`：山体岩石法线 XY 增益 1.40，且远景法线衰减轻量：`lerp(0.93, 0.40, saturate(mtnRock)) * farF`（仍保留约 60% 法线细节到 540m 之外）。
+- 参数默认值：`RockAltLow=420`、`RockAltHigh=580`、`RockAltBreak=0.22`、`RockDepositCut=1.25`。
+
+**P89 验证**
+- 材质重建 `.tmp/pf/p89_material_build6.log`：`Success - 0 error(s), 1 warning(s)`；资产 `Content/FuelRace/Materials/M_SinaiTerrain.uasset`。
+- 实机 cell QA `Screenshots/QA_p89mtn6/Cell_AJ23.png`（AJ23，X=3750000,Y=-2500m，海拔 798m，`-CellYaw=360`）：整片山坡（含数百米外远坡）均显示灰褐 `T_PH_RockFace` 岩石裂纹与法线起伏，不再呈浅色沙纹。
+- photo QA `Screenshots/QA_p89photo6/SS01..SS10`：SS06_SaltFlat（391m 盐盘）恢复浅色盐壳/沙地、SS08_Maze（165m 沙丘迷宫）保持沙丘棕沙，无低海拔误盖回归；SS01/SS02/SS03/SS04/SS05/SS09 正常。
