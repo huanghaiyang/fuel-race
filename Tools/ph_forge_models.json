@@ -6834,5 +6834,69 @@
   "alpha_tex": "T_FH_WildRooibosBush_diff_alpha",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\wild_rooibos_bush\\2k_gltf\\wild_rooibos_bush_2k.gltf",
   "src_node": "SM_FH_WildRooibosBushV5"
+ },
+ {
+  "id": "coastal_cliff_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastalCliff02",
+  "tex": "T_FH_CoastalCliff02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastalCliff02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coastal_cliff_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 943284,
+  "width_m": 40.928,
+  "height_m": 10.053,
+  "depth_m": 8.648,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coastal_cliff_02\\2k_gltf\\coastal_cliff_02_2k.gltf"
+ },
+ {
+  "id": "mountainside",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Mountainside",
+  "tex": "T_FH_Mountainside_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Mountainside_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "mountainside",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 153472,
+  "width_m": 10.209,
+  "height_m": 10.522,
+  "depth_m": 5.247,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\mountainside\\2k_gltf\\mountainside_2k.gltf"
  }
 ]

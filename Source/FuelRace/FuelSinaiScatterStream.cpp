@@ -480,6 +480,9 @@ struct AFuelSinaiMap::FFuelScatterStream
 	TArray<int32> IdsGrass, IdsPlant, IdsClut, IdsRockSmall, IdsRockAll, IdsTree;
 	// P47：动物遗骸/白骨独立候选池（不混入 IdsClut，避免随机杂物把骨头撒得到处都是）
 	TArray<int32> IdsBone;
+	// P88：山体崖壁 / 岩面独立通道（仅远层定向贴坡放置，不进入普通岩石随机池）
+	TArray<int32> IdsCliff;
+	int32 IdCliffMountain = -1, IdCliffCoast = -1;
 	int32 IdGiantRock01 = -1, IdGiantRock02 = -1; // P28: huge single-mesh boulders placed as landmarks on the far layer
 	int32 IdSandMound = -1; // P86: 植物根部沙堆（独立 Def，不进任何随机选取池，仅由 PlaceImpl/棕榈树流程附带实例化）
 
@@ -495,6 +498,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 	// P66-8：每池最多保留的空闲 HISM 槽数 + 已销毁的超额槽累计计数（超限即销毁组件，不再无限囤积空闲槽）
 	static constexpr int32 MaxFreeSlotsPerPool = 6;
 	int32 DestroyedSlots = 0;
+	int32 CliffTries = 0;   // P88 diagnostics: candidate attempts / accepted cliff placements
+	int32 CliffPlaced = 0;
 
 	// ---- tunables ----------------------------------------------------------------------------------------------
 	float BudgetMs = 4.0f;
@@ -564,6 +569,9 @@ struct AFuelSinaiMap::FFuelScatterStream
 	// 函数：PlaceImpl —— Place 的实际实现（全 const，可在 const 环境调用）
 	bool PlaceImpl(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
 		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
+	// 函数：PlaceCliff —— P88 山体崖壁定向放置（只上陡坡/山坡、岩面朝下坡、底部按坡面最低点深埋，防浮空/防薄壳背面外露）──
+	bool PlaceCliff(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, bool bCoastal,
+		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
 	// 函数：AcquireSlot —— 从池中取一个 (DefId, CullCm) 的 HISM 槽，无空闲则新建 ──
 	int32 AcquireSlot(AFuelSinaiMap* Map, int32 DefId, float CullCm);
 	/** P28: bAppend = a streamed L1 cell is being upgraded in place (append the L0-only candidates to the existing
@@ -601,8 +609,9 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 {
 	using namespace FuelScatterDefs;
 	Defs.Reset();
-	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset(); IdsBone.Reset();
+	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset(); IdsBone.Reset(); IdsCliff.Reset();
 	IdGiantRock01 = IdGiantRock02 = -1; // P31: let a tune file change rock sizes -> re-resolve the giant-rock ids
+	IdCliffMountain = IdCliffCoast = -1;
 	NumTuneMatched = 0;
 	// ── 局部 Add：登记一个定义；P31 默认按 P29 规则（5 倍线性上限 + 定义自身比例），若 ScatterPerAsset.ini 有同名段则覆盖 ──
 	auto Add = [this](const FFHScatterDef& Df, uint8 Kind, float CrushF, float Flatten, bool bSolidRock, bool bCastShadow, bool bSlabRock = false) -> int32
@@ -653,6 +662,15 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 		// ── 岩石选取池：{0,3,4,8,9} 铺地小石/鹅卵石，{0..5,8,9} 勾画洼地边缘的岩石池 ──
 		if (I == 0 || I == 3 || I == 4 || I == 8 || I == 9) IdsRockSmall.Add(DefId);
 		if (I <= 5 || I == 8 || I == 9) IdsRockAll.Add(DefId);
+	}
+	// P88：山体崖壁 / 岩面（PolyForge 新资产），独立登记为实心岩石并保留独立 Id，由远层崖壁通道定向放置
+	for (int32 I = 0; I < NumMountainCliffs; ++I)
+	{
+		const FFHScatterDef& Df = GFH_MountainCliffs[I];
+		const int32 DefId = Add(Df, KindRock, 0.f, 0.10f, true, true);
+		IdsCliff.Add(DefId);
+		if (FCString::Stricmp(Df.Mesh, TEXT("SM_FH_Mountainside")) == 0) IdCliffMountain = DefId;
+		else if (FCString::Stricmp(Df.Mesh, TEXT("SM_FH_CoastalCliff02")) == 0) IdCliffCoast = DefId;
 	}
 	for (int32 I = 0; I < NumPlants; ++I)
 	{
@@ -1054,6 +1072,68 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefI
 		const float MX = Xw + FMath::Cos(MA) * MR, MY = Yw + FMath::Sin(MA) * MR;
 		const float MZ = FFuelTerrain::HeightCm(MX, MY) - 3.f;
 		Out[IdSandMound].Add(FTransform(FRotator(0.f, MYaw, 0.f), FVector(MX, MY, MZ), FVector(MSc)));
+	}
+	return true;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：FFuelScatterStream::PlaceCliff（P88 真实地貌山体崖壁）
+// 作用：在远层陡坡/山体上定向放置 PolyForge 扫掠崖壁块（mountainside / coastal_cliff_02）：
+//   1) 只接受坡度 ≥0.20（海岸崖块 0.16）、盐度 ≤0.25、海拔合适且离路足够远的候选点；
+//   2) 用 ±Gd 高程差分求下坡方向，把模型岩面（本地 +Y）旋转到正对下坡，让开口背面朝山体内部；
+//   3) 沿崖体实际朝向采样 9 个地面点取最低高度，再按高度/进深额外下沉，确保崖脚埋入坡面、不悬空；
+//   4) 轻微随机偏航/侧倾，避免重复感；仍登记为实心岩石碰撞。
+// ----------------------------------------------------------------------------
+bool AFuelSinaiMap::FFuelScatterStream::PlaceCliff(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, bool bCoastal,
+	const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const
+{
+	const FFHScatterDef& Df = *DI.D;
+	if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) return false;
+	const float Sc = FMath::Lerp(DI.ScaleMin, DI.ScaleMax, FMath::Pow(Rng.FRand(), 0.72f));
+	const float FootCm = FMath::Max(Df.W, Df.D) * Sc * 100.f;
+	// 离路净空：崖体半占地 + 20m，保证不侵入赛道路面与出弯缓冲区
+	if (Clr < 20.f + 0.50f * FootCm * 0.01f) return false;
+	float Dp, Sp;
+	PG.Sample((Xw - CellX0) / CellCm, (Yw - CellY0) / CellCm, Dp, Sp);
+	// 坡度：只落在山体/山坡陡面，沙丘平缓面保持开阔；海岸崖壁允许略缓
+	if (Sp < (bCoastal ? 0.16f : 0.22f) || Sp > 1.35f) return false;
+	if (PG.SampleSalt((Xw - CellX0) / CellCm, (Yw - CellY0) / CellCm) > 0.25f) return false;
+	const float Zc = SinaiH(Xw, Yw);
+	if (Zc < 120.f) return false; // 海/滩地
+	if (bCoastal && Zc > 9000.f) return false; // 海岸崖块只用于低海拔崖壁
+	if (!bCoastal && Zc < 450.f) return false; // 山体崖块只在高于约 4.5m 的丘陵/山体
+	// 细尺度高程差分：下坡方向（崖面朝外的一侧）
+	const float Gd = FMath::Clamp(FootCm * 0.22f, 900.f, 2600.f);
+	const float Gx = (SinaiH(Xw + Gd, Yw) - SinaiH(Xw - Gd, Yw)) / (2.f * Gd);
+	const float Gy = (SinaiH(Xw, Yw + Gd) - SinaiH(Xw, Yw - Gd)) / (2.f * Gd);
+	const float GMag = FMath::Sqrt(Gx * Gx + Gy * Gy);
+	if (GMag < (bCoastal ? 0.14f : 0.20f) || GMag > 1.50f) return false;
+	const float Dx = -Gx / GMag, Dy = -Gy / GMag; // 下坡单位向量（指向低处）
+	// 模型本地 +Y 为岩面正方向：绕 Z 旋转后 +Y → (-sinYaw, cosYaw)，令其等于 (Dx,Dy)
+	const float FaceYawDeg = FMath::RadiansToDegrees(FMath::Atan2(-Dx, Dy));
+	FRotator Rot(0.f, FaceYawDeg + Rng.FRandRange(-6.f, 6.f), Rng.FRandRange(-2.5f, 2.5f));
+	// 沿朝向下坡的椭圆足迹采样 9 点，取最低地面作为崖脚基准（避免下坡侧悬空）
+	const float Hx = Df.W * Sc * 50.f; // 半宽 cm（沿等高线）
+	const float Hy = Df.D * Sc * 50.f; // 半进深 cm（沿坡向）
+	const float Rx = -Dy, Ry = Dx;     // 等高线方向单位向量
+	float ZLo = Zc;
+	auto GS = [&](float FX, float FY) { ZLo = FMath::Min(ZLo, SinaiH(Xw + FX, Yw + FY)); };
+	GS(Dx * Hy, Dy * Hy); GS(-Dx * Hy, -Dy * Hy);
+	GS(Rx * Hx * 0.78f, Ry * Hx * 0.78f); GS(-Rx * Hx * 0.78f, -Ry * Hx * 0.78f);
+	GS(Dx * Hy * 0.75f + Rx * Hx * 0.65f, Dy * Hy * 0.75f + Ry * Hx * 0.65f);
+	GS(Dx * Hy * 0.75f - Rx * Hx * 0.65f, Dy * Hy * 0.75f - Ry * Hx * 0.65f);
+	GS(-Dx * Hy * 0.75f + Rx * Hx * 0.65f, -Dy * Hy * 0.75f + Ry * Hx * 0.65f);
+	GS(-Dx * Hy * 0.75f - Rx * Hx * 0.65f, -Dy * Hy * 0.75f - Ry * Hx * 0.65f);
+	if (ZLo < 40.f) return false;
+	// 额外下沉：高度的 7.5%（至少 1.6m）+ 进深的 6%，确保下坡侧崖脚不露底、背侧深埋山体
+	const float Hcm = Df.H * Sc * 100.f;
+	const float Z = ZLo - FMath::Max(160.f, 0.075f * Hcm) - 0.06f * Hy;
+	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, Z), FVector(Sc)));
+	static const bool bCliffLog = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_CLIFF_LOG")).IsEmpty();
+	if (bCliffLog)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[FR-CLIFF] %s at (%.0f,%.0f,%.0f) sc=%.2f yaw=%.0f slope=%.2f sink=%.0f"),
+			Df.Mesh, Xw, Yw, Z, Sc, Rot.Yaw, GMag, Zc - Z);
 	}
 	return true;
 }
@@ -1613,6 +1693,58 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					{
 						const float Xw = X0 + (NI + 0.5f) * PG.Step, Yw = Y0 + (NJ + 0.5f) * PG.Step;
 						Place(Defs[DefId], DefId, Xw, Yw, ClearanceM(Xw, Yw), 55.f, 0.f, 0.26f, PG, X0, Y0, CellCm, Out, RR);
+					}
+				}
+			}
+		}
+
+		// ---- P88：真实地貌山体崖壁 / 岩面（PolyForge: mountainside + coastal_cliff_02，均已封口为水密闭合网格）----
+		// 每个远格最多放 2 块：只从探测网格的陡坡节点（坡度 ≥0.24、非盐斑、海拔>1.2m）里选点，岩面正对下坡、
+		// 背面压入山体，补充高度场渲染不出的小尺度岩层、裂隙与陡坎（让山体不再是光滑的沙包/圆锥）。受 Density 门控。
+		if (IdCliffMountain >= 0 || IdCliffCoast >= 0)
+		{
+			FRandomStream CR((int32)(HashCellSeed(CX, CY, 0xC11Fu) & 0x7fffffffu));
+			// 只从探测网格里陡度 ≥0.24 的山坡节点选点（不再盲撒→几乎全被坡度过滤），按陡度从高到低
+			struct FCliffNode { float X, Y, Z, Sp; };
+			TArray<FCliffNode> Nodes;
+			for (int32 J = 1; J < 4; ++J)
+			for (int32 I = 1; I < 4; ++I)
+			{
+				const int32 K = J * PG.N + I;
+				if (PG.Slope[K] < 0.24f || PG.Salt[K] > 0.24f) continue;
+				const float Xw = X0 + I * PG.Step, Yw = Y0 + J * PG.Step;
+				if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
+				const float Zc = SinaiH(Xw, Yw);
+				if (Zc < 120.f) continue;
+				Nodes.Add({ Xw, Yw, Zc, PG.Slope[K] });
+			}
+			Nodes.Sort([](const FCliffNode& A, const FCliffNode& B) { return A.Sp > B.Sp; });
+			TArray<FVector2D> UsedXY;
+			const float MinSep2 = FMath::Square(0.42f * CellCm);
+			for (int32 NI = 0, Placed = 0; NI < Nodes.Num() && Placed < 2; ++NI)
+			{
+				const FCliffNode& Nd = Nodes[NI];
+				bool bTooClose = false;
+				for (const FVector2D& U : UsedXY) if (FVector2D::DistSquared(U, FVector2D(Nd.X, Nd.Y)) < MinSep2) { bTooClose = true; break; }
+				if (bTooClose) continue;
+				const bool bPickCoastal = IdCliffCoast >= 0 && (IdCliffMountain < 0 || (Nd.Z < 9000.f && CR.FRand() < 0.45f));
+				const int32 DefId = bPickCoastal ? IdCliffCoast : IdCliffMountain;
+				if (DefId < 0) continue;
+				const float Dens = FMath::Clamp(Defs[DefId].Density, 0.f, 2.f);
+				if (Dens <= 0.f || CR.FRand() >= FMath::Min(1.f, 0.85f * Dens)) continue;
+				// 在陡坡节点附近做 4 次小幅抖动，避开正好压在路段/盐斑上的点
+				for (int32 K = 0; K < 4 && Placed < 2; ++K)
+				{
+					const float Xw = Nd.X + CR.FRandRange(-0.30f, 0.30f) * PG.Step;
+					const float Yw = Nd.Y + CR.FRandRange(-0.30f, 0.30f) * PG.Step;
+					if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
+					++CliffTries;
+					if (PlaceCliff(Defs[DefId], DefId, Xw, Yw, ClearanceM(Xw, Yw), bPickCoastal, PG, X0, Y0, CellCm, Out, CR))
+					{
+						++Placed;
+						++CliffPlaced;
+						UsedXY.Add(FVector2D(Xw, Yw));
+						break;
 					}
 				}
 			}
@@ -2221,5 +2353,6 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		S.ProfProbeSec = S.ProfCandSec = S.ProfPlaceSec = S.ProfCommitSec = 0.0;
 		S.ProfCells = S.ProfSegs = S.ProfPlaceCalls = S.ProfPlaceOk = S.ProfAddedInst = 0;
 		S.UpgradesSinceLog = 0; S.UpMinDistCm = 1e9f; S.UpMaxDistCm = 0.f;
+		UE_LOG(LogTemp, Display, TEXT("[FR-SCATTER] P88 cliffs: placed=%d tries=%d (mountain=%d coastal=%d)"), S.CliffPlaced, S.CliffTries, S.IdCliffMountain, S.IdCliffCoast);
 	}
 }

@@ -2018,3 +2018,23 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 车房 `Screenshots/QA_p85garage1/Garage_01..04.png`：原厂金属橙/钴蓝车漆恢复色相与宽高光层次、不再液态镜面；轮胎位于轮拱内不顶翼子板；`GARAGE QA -> race: flow=1 world=1 garageActive=0 ai=3 player=1`。
 - 赛事 `Screenshots/QA_p85race1/Auto_Race_01..04.png`：发车与行驶中车身姿态正常、四轮贴地不穿轮拱，`AutoDemo finished shots=4`。
 
+
+---
+
+## P88：真实地貌山体崖壁（PolyForge 新资产、全闭合水密网格、远层定向贴坡）
+
+**P88-1 资产与完整闭合**
+- 通过本地 PolyForge（`D:\sgames\assets-all`，REST `8787`）下载 2 个山体崖壁/岩面模型（2K glTF）：`mountainside`（约 10.21×10.52×5.25m，154,500 tri）与 `coastal_cliff_02`（40.93×10.05×8.65m，945,540 tri），只导入这 2 个新增资产（`FR_PHFH_ONLY`）。
+- 原始扫描为单面壳（边界：mountainside 1028 条、coastal_cliff_02 2256 条）。`ArtSource/Blender/ph_forge_gltf2fbx.py` 新增 `PH_CLOSE_HOLES` 闭合步骤：焊接重合点→沿每条边界环向背面中心收 6 圈环带→中心扇形封口→重算法线；每圈封口环沿 `-front` 轴向岩体内部下沉（`PH_CLOSE_DEPTH`，默认 1.2m），把封口埋进山体内部、避免在正面凹缝处出现平面三角片；拒绝留下任何开口或非流形边。
+- FBX 复检（Blender 重导入+焊点）：`SM_FH_Mountainside` boundary=0 / nonmanifold=0（166,836 faces）；`SM_FH_CoastalCliff02` boundary=0 / nonmanifold=0（972,612 faces）。两者 Nanite 已启用并作为水密实体参与阴影与 HISM 批次。
+- 纹理：2K diff/normal/ARM 已导入，`FuelFHAlbedoGain.inl` 新增 `T_FH_Mountainside_diff=2.698`、`T_FH_CoastalCliff02_diff=3.806`（按岩石类 0.30 目标反照率校准）。
+
+**P88-2 远层定向放置（`FuelSinaiScatterStream.cpp::PlaceCliff`）**
+- `FuelSinaiScatterDefs.h` 新增 `GFH_MountainCliffs`（独立崖壁池，不进普通岩石随机池）；`ScatterPerAsset.ini` 新增 `SM_FH_Mountainside[2.40..6.00, d=0.45]`、`SM_FH_CoastalCliff02[0.90..2.10, d=0.15]`。
+- 每个 300m 远层格只从 5×5 探测网格中坡度 ≥0.24、盐度 ≤0.24、海拔 >1.2m 的陡坡节点选点（最多 2 块，节点间距 ≥126m）；用 ±Gd 高程差分求下坡方向，把模型本地 +Y 岩面旋转到正对下坡、开口/封口背面压入山体；沿崖体足迹采样 9 个地面点取最低点再按高度 7.5%（至少 1.6m）+进深 6% 下沉；离路净空 `20m + 0.5×足迹`。海岸崖块仅用于海拔 <90m 的陡坡。
+- 崖壁保留实心岩石动态碰撞（`bSolidRock=true`），实例进入现有 HISM 流式系统，远层绘制距离 2.2km。
+
+**P88 验证（已做）**
+- 构建 `.tmp/pf/p88_build3.log`：`Result: Succeeded / EXIT=0`。
+- 无头逻辑验证（桌面锁屏期间以 `-NullRHI` 运行，跳过渲染）：Q10 首轮放置 3 块；陡坡格 AM23 首轮 94 块（tries=95，全部为坡度 0.28~0.95 的山体崖块，scale 2.63~5.72，sink 4.8~12.6m），传送 AM23 后累计 108 块；`cell jump` 与 `AutoDemo finished` 正常，无崩溃/卡死。
+- **待做**：桌面处于锁屏（LogonUI 10:26 启动），渲染帧被系统节流，尚未取得真实渲染的崖壁外观截图（正面朝向/材质/密度需解锁后跑 `-Mode cell -Cell AM23` 定点 QA 复核）。

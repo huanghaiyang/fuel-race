@@ -25,6 +25,7 @@ import json
 import os
 import time
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -176,6 +177,99 @@ def bake_world(obj):
     obj.data.update()
 
 
+def close_holes_fan(obj):
+    """P88: turn a one-sided scan shell into a fully closed (watertight) solid for mountain cliffs.
+    Welds coincident vertices, walks every clean boundary loop, and caps it with a triangle fan to a centre
+    point pushed 0.5 m behind the front face (the cap sits inside the mountain, so it is never the visible face).
+    Returns (boundary_before, boundary_after, nonmanifold_after, added_tris) and raises if not fully closed."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+    bnd = [e for e in bm.edges if len(e.link_faces) == 1]
+    before = len(bnd)
+    if bnd:
+        bset = set(bnd)
+        seen = set()
+        loops = []
+        for e in bnd:
+            if e in seen:
+                continue
+            start = e.verts[0]
+            cur = e.verts[1]
+            loop = [start, cur]
+            seen.add(e)
+            bad = False
+            while cur != start:
+                nxt = None
+                for e2 in cur.link_edges:
+                    if e2 in bset and e2 not in seen:
+                        nxt = e2
+                        break
+                if nxt is None:
+                    bad = True
+                    break
+                seen.add(nxt)
+                cur = nxt.other_vert(cur)
+                loop.append(cur)
+                if len(loop) > len(bnd) + 4:
+                    bad = True
+                    break
+            if bad:
+                raise RuntimeError('non-loop boundary on %s (cannot close watertight)' % obj.name)
+            if loop[-1] == start:
+                loop = loop[:-1]
+            loops.append(loop)
+        front = Vector((0.0, 0.0, 0.0))
+        for f in bm.faces:
+            front += f.normal * f.calc_area()
+        if front.length > 1e-9:
+            front.normalize()
+        added = 0
+        rings_n = int(os.environ.get('PH_CLOSE_RINGS', '6'))
+        rings_n = max(1, min(10, rings_n))
+        cap_depth = float(os.environ.get('PH_CLOSE_DEPTH', '1.2'))
+        cap_depth = max(0.0, min(4.0, cap_depth))
+        bm.normal_update()
+        for loop in loops:
+            n = len(loop)
+            if n < 3:
+                continue
+            c = Vector((0.0, 0.0, 0.0))
+            for v in loop:
+                c += v.co
+            c = c / float(n) - front * 0.5
+            # P88 close cap: shrink the boundary loop toward the back-centre in several rings, then close the tiny
+            # inner ring with a fan.  Avoids giant 40 m fan triangles which make UE's static-mesh/Nanite build stall;
+            # the result is still a watertight 2-manifold (every edge has exactly 2 faces) with sane triangle sizes.
+            prev_ring = list(loop)
+            # P88: recess every cap ring uniformly behind the rock surface along the mesh's front axis.  A purely
+            # planar fan (no recess) left flat "flange" wedges bridging concave crevices on the visible face; the
+            # uniform push-back keeps the same clean topology as the fast planar cap but hides it inside the cliff.
+            for r in range(1, rings_n + 1):
+                t = float(r) / float(rings_n + 1)
+                dip = cap_depth * (t ** 0.55)
+                ring = [bm.verts.new(v.co.lerp(c, t) - front * dip) for v in loop]
+                for i in range(n):
+                    v0 = prev_ring[i]; v1 = prev_ring[(i + 1) % n]
+                    w0 = ring[i]; w1 = ring[(i + 1) % n]
+                    bm.faces.new((v0, v1, w1))
+                    bm.faces.new((v0, w1, w0))
+                    added += 2
+                prev_ring = ring
+            cv = bm.verts.new(c - front * (cap_depth * 1.35))
+            for i in range(n):
+                bm.faces.new((cv, prev_ring[i], prev_ring[(i + 1) % n]))
+                added += 1
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.normal_update()
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    after = sum(1 for e in bm.edges if len(e.link_faces) == 1)
+    nonm = sum(1 for e in bm.edges if len(e.link_faces) > 2)
+    bm.free()
+    return before, after, nonm, (added if bnd else 0)
+
+
 def export_fbx(obj, name, rec):
     mn, mx = bounds_world(obj)
     cx = (mn[0] + mx[0]) * 0.5
@@ -248,6 +342,13 @@ def convert(rec):
     obj = bpy.context.view_layer.objects.active
     obj.name = name
     obj.data.name = name
+    # P88：山体崖壁要求完整闭合——按需把扫描单面壳封成水密实体（边界边=0、非流形边=0）
+    close_ids = [s for s in os.environ.get('PH_CLOSE_HOLES', '').split(',') if s]
+    if rec['id'] in close_ids:
+        b0, b1, nm, added = close_holes_fan(obj)
+        print('PHFBX CLOSED %-28s boundary %d -> %d nonmanifold=%d added_tris=%d' % (name, b0, b1, nm, added), flush=True)
+        if b1 != 0 or nm != 0:
+            raise RuntimeError('mesh %s is not watertight after closing (boundary=%d nonmanifold=%d)' % (name, b1, nm))
     # P48：PH_NO_DECIMATE=1 时不做减面，直接导出原始全精度网格
     if not NO_DECIMATE:
         obj = decimate_model(obj, DECIMATE_MAX_TRIS)

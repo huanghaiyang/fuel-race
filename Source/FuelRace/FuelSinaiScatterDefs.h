@@ -87,6 +87,14 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_NamaqualandBoulders01V2"), 0.34f, 0.21f, 0.59f, 0.4750f, 1.20f, 3.35f, 0.22f, 16000.0f, 1, false, TEXT("T_FH_NamaqualandBoulders01_diff") },
 	};
 
+	// P88：真实地貌山体崖壁（本地 PolyForge 新下载的 mountainside / coastal_cliff_02，10.5m / 10.05m 高岩块）。
+	// 与 P14 弃用的 NamaqualandCliff 薄壳不同，这两块岩体本身有约 5.25m / 8.65m 厚的扫描体量；仍按“岩面朝下坡、
+	// 背面深埋山体、按足迹最低点加重下沉”定向放置，避免任何浮空或背面穿帮。由远层独立崖壁通道定向放置。
+	inline const FFHScatterDef GFH_MountainCliffs[] = {
+		{ TEXT("SM_FH_Mountainside"),    10.21f, 10.52f, 5.25f, 1.00f, 1.00f, 2.00f, 0.24f, 110000.f, 1, false },
+		{ TEXT("SM_FH_CoastalCliff02"),  40.93f, 10.05f, 8.65f, 0.35f, 1.00f, 2.00f, 0.22f, 110000.f, 1, false },
+	};
+
 	// P86：植物根部沙堆——程序化生成的 2m 直径 × 0.30m 高沙丘（底心枢轴），由 Code 在各植物/棕榈实例
 	// 根部按植株冠幅比例附带实例化（不进随机选取池，无碰撞、不投影）；贴图 /Game/FuelRace/Textures/T_FH_SandMound_diff[_N]
 	inline const FFHScatterDef GFH_SandMound = {
@@ -334,6 +342,7 @@ namespace FuelScatterDefs
 
 	// 各资产表的条目数量（编译期常量，供散布流式系统循环使用）
 	inline constexpr int32 NumRocks = UE_ARRAY_COUNT(GFH_Rocks);
+	inline constexpr int32 NumMountainCliffs = UE_ARRAY_COUNT(GFH_MountainCliffs);
 	inline constexpr int32 NumPlants = UE_ARRAY_COUNT(GFH_Plants);
 	inline constexpr int32 NumTrees = UE_ARRAY_COUNT(GFH_Trees);
 	inline constexpr int32 NumGrass = UE_ARRAY_COUNT(GFH_Grass);

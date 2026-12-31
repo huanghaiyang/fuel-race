@@ -204,6 +204,9 @@ def build_foliage_material(default_alpha):
 
 def main():
     recs = json.load(open(MANIFEST, 'r', encoding='utf-8'))
+    only = [s for s in os.environ.get('FR_PHFH_ONLY', '').split(',') if s]
+    if only:
+        recs = [r for r in recs if r.get('id') in only]
     only = os.environ.get('FR_PHFH_ONLY', '')
     if only:
         ids = set(only.split(','))

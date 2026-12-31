@@ -27,7 +27,7 @@ ROCKS = {'boulder_01', 'namaqualand_boulder_02', 'namaqualand_boulder_03', 'nama
          'namaqualand_boulder_05', 'namaqualand_boulder_06', 'namaqualand_boulders_01',
          'namaqualand_cliff_01', 'namaqualand_cliff_02', 'namaqualand_rocks_01', 'namaqualand_stones_01',
          'rock_07', 'rock_09', 'sand_rocks_small_01', 'stone_01', 'bark_debris_01',
-         'rock_face_01', 'rock_face_02'}
+         'rock_face_01', 'rock_face_02', 'mountainside', 'coastal_cliff_02'}
 ITEMS = {'wooden_barrels_01', 'wooden_crate_01', 'wooden_crate_02', 'old_military_crate', 'barrel_03',
          'ceramic_pot', 'brass_pot_01', 'wooden_bucket_01'}
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FuelRaceAssetPrep/1.0'}
@@ -90,9 +90,15 @@ def fetch_alpha(aid, res, dst):
 
 
 def main():
+    only = [s for s in os.environ.get('PH_ONLY_PREP', '').split(',') if s]
     manifest = []
     ids = sorted(d for d in os.listdir(LIB)
                  if os.path.isdir(os.path.join(LIB, d)) and d != 'ArmChair_01')
+    if only:
+        ids = [d for d in ids if d in only]
+        old = json.load(open(MANIFEST, 'r', encoding='utf-8')) if os.path.exists(MANIFEST) else []
+        drop = {'SM_FH_' + camel(a) for a in only}
+        manifest = [r for r in old if r.get('mesh') not in drop and r.get('id') not in only]
     for aid in ids:
         gf, gdir, res = find_gltf(aid)
         if not gf:
@@ -189,6 +195,14 @@ def main():
         print('%-26s %-5s %-5s %7d tris  %.2fx%.2fx%.2f m  tex=%d mats=%d  alpha=%s/%s' % (
             aid, res, kind, tris, rec['width_m'], rec['height_m'], rec['depth_m'], len(texs), len(mats),
             ','.join(alpha_modes), has_alpha))
+    if only:
+        # partial update: keep prior manifest untouched, replace only the requested asset records
+        old = json.load(open(MANIFEST, 'r', encoding='utf-8')) if os.path.exists(MANIFEST) else []
+        drop_mesh = {r['mesh'] for r in manifest} | {'SM_FH_' + camel(a) for a in only}
+        merged = [r for r in old if r.get('mesh') not in drop_mesh and r.get('id') not in only]
+        by_id = {r['id']: r for r in manifest}
+        merged.extend(r for r in manifest if r['id'] in by_id)
+        manifest = merged
     json.dump(manifest, open(MANIFEST, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     print('MANIFEST %s : %d models' % (MANIFEST, len(manifest)))
 

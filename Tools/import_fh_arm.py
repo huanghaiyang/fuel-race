@@ -49,6 +49,9 @@ def import_one(name):
 
 def main():
     files = sorted(glob.glob(os.path.join(SRC, 'T_FH_*_arm.png')))
+    only = [s for s in os.environ.get('FR_ARM_ONLY', '').split(',') if s]
+    if only:
+        files = [f for f in files if any(os.path.basename(f).startswith(n) for n in only)]
     ok = 0
     for f in files:
         n = os.path.splitext(os.path.basename(f))[0]

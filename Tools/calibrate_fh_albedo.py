@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXDIR = os.path.join(ROOT, 'RawAssets', 'Textures', 'Sinai')
 OUT = os.path.join(ROOT, 'Source', 'FuelRace', 'FuelFHAlbedoGain.inl')
 
-ROCK_KEYS = ('Boulder', 'Cliff', 'Rock', 'Stone')
+ROCK_KEYS = ('Boulder', 'Cliff', 'Mountain', 'Rock', 'Stone')
 ITEM_KEYS = ('Crate', 'Barrel', 'Pot', 'Bucket')
 
 
