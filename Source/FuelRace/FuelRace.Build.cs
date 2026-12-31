@@ -33,7 +33,10 @@ public class FuelRace : ModuleRules
 			"AssetRegistry",
 			// P7 strict entry gate: FShaderPipelineCache::NumPrecompilesRemaining (RenderCore) + PSO precache (RHI)
 			"RenderCore",
-			"RHI"
+			"RHI",
+			// P90 developer mode: issue markers / camera pose persisted as JSON under Saved/DevMode
+			"Json",
+			"JsonUtilities"
 		});
 		// ── P65 NVIDIA RTX Reflex：引擎自带插件（Engine/Plugins/Runtime/Nvidia/Reflex，.uproject 内已启用）提供
 		//    UReflexBlueprintLibrary（睡眠限帧低延迟 / 延迟标记 / 延迟读数），仅 Win64 客户端模块 ──

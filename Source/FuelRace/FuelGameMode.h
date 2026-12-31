@@ -456,6 +456,7 @@ void AutoDemoTree(float Dt);
 	void AutoDemoPauseFps(float Dt); // P67: 暂停菜单→恢复掉帧复现探针（AutoMode 33 pausefps）
 	void AutoDemoExitTour(float Dt); // P71-2: 退出赛事销毁场景 + 重建 QA 巡游（AutoMode 34 exit）
 	void AutoDemoGarage(float Dt); // P84-12: 独立室内车房加载路径 QA（AutoMode 35 garage：无世界 → BeginLoading(Garage) → 车房截图）
+	void AutoDemoDev(float Dt); // P90: 开发者模式 QA（AutoMode 36 dev：自由相机漫游 + 标记 + JSON 落盘 + 退出恢复）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

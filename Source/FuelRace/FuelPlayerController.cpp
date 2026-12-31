@@ -75,6 +75,27 @@ void AFuelPlayerController::BeginPlay()
 	bShowMouseCursor = false;
 	FInputModeGameOnly Mode;
 	SetInputMode(Mode);
+#if !UE_BUILD_SHIPPING
+	// P90：启动时加载开发者模式标记/设置（不存在的文件将在首次保存时创建）
+	LoadDevData();
+#endif
+}
+
+// 函数：EndPlay —— 控制器结束时（退赛/关进程）若处于开发者模式则保存标记、设置与最后相机位姿 ──
+void AFuelPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+#if !UE_BUILD_SHIPPING
+	// P90：控制器结束（退赛/关进程）时落盘标记与相机位姿；世界正在销毁，只保存不再切 ViewTarget / 销毁相机
+	if (bDevMode)
+	{
+		if (!DevCamLoc.IsNearlyZero()) { DevLastCamLoc = DevCamLoc; DevLastCamRot = DevCamRot; }
+		bDevMode = false;
+		DevCamActor = nullptr;
+		SaveDevData(false);
+	}
+	else if (bDevDataLoaded) SaveDevData(false);
+#endif
+	Super::EndPlay(EndPlayReason);
 }
 
 // 函数：AFuelHUD::DrawHUD —— 引擎 HUD 回调：把当前 Canvas 交给玩家控制器的 DrawFuelHUD 执行即时绘制 ──
@@ -95,6 +116,12 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 	if (!GM || !InCanvas) return;
 	FFuelHudPainter P;
 	P.Init(InCanvas);
+	// P90：开发者模式开启时用专用叠加层（自由相机读数/准星/世界标记/问题详情/按键提示）替换常规赛车 HUD
+	if (bDevMode)
+	{
+		DrawDevOverlay(P, GM);
+		return;
+	}
 	// P2: sun / moon discs projected from the world lighting state (follows the 24h clock + weather)
 	// P27: sun / moon are now rendered by the M_FuelCelestial post-process blendable (limb-darkened sun, phased moon,
 	// terrain-occluded via depth mask) — the old flat 2D HUD discs read as fake and are no longer drawn.

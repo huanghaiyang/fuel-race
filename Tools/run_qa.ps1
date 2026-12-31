@@ -21,7 +21,7 @@ try {
     Remove-Item $shotDir -Recurse -ErrorAction SilentlyContinue
     $t0 = Get-Date
     $argList = @('D:\sgames\fuel-race\FuelRace.uproject', '-game', '-AutoDemo', "-AutoMode=$Mode", '-windowed', '-ResX=1920', '-ResY=1080', "-AutoShotDir=$shotDir")
-    if ($Mode -eq 'cell') { $argList += "-Cell=$Cell" }
+    if ($Mode -eq 'cell' -or $Mode -eq 'dev') { $argList += "-Cell=$Cell" }
     if ($Extra) { $argList += $Extra.Split(' ') }
     $p = Start-Process $env:UE_EDITOR_CMD -ArgumentList $argList -PassThru
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -30,7 +30,7 @@ try {
     if ($alive) { $p.Kill() }
     $elapsed = [int]((Get-Date) - $t0).TotalSeconds
     "mode=$Mode cell=$Cell tag=$Tag elapsed=$elapsed alive=$alive" | Out-File -Encoding utf8 $done
-    Select-String -Path Saved\Logs\FuelRace.log -Pattern 'World built|DevGrid built|cell jump|Screenshot requested|AutoDemo finished|PERF |SPLIT |SPRINT |UPGRADE |RESULT |CAR CONTACT|\[P58QA\]|Fatal|Error:' |
+    Select-String -Path Saved\Logs\FuelRace.log -Pattern 'World built|DevGrid built|cell jump|Screenshot requested|AutoDemo finished|PERF |SPLIT |SPRINT |UPGRADE |RESULT |CAR CONTACT|\[P58QA\]|\[P90QA\]|\[FuelDev\]|Fatal|Error:' |
         ForEach-Object { $_.Line.Trim() } | Select-Object -Last 18 | Out-File -Encoding utf8 -Append $done
 } finally {
     try { $mutex.ReleaseMutex() } catch {}

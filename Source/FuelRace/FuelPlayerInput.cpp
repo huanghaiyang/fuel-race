@@ -117,6 +117,8 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		{
 			if (Pad.IsVirtual()) Pad.SetVirtual(false);
 			Pad.Poll(Dt);
+			// P90：AutoMode=36（dev）等自动巡游在开发者模式下仍需驱动自由相机
+			if (bDevMode) TickDevMode(Dt);
 			return;
 		}
 	}
@@ -124,6 +126,18 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 	{
 		Pad.Poll(Dt);
 	}
+	// P90：F9 切换开发者模式（仅交互游玩；自动巡游由 AutoMode=36 的脚本调 FuelDev 开启）；开启后自由相机接管输入并直接返回
+	if (!GM->bAutoDemo && WasInputKeyJustPressed(EKeys::F9))
+	{
+		FuelDev(bDevMode ? 0 : 1);
+	}
+	if (bDevMode)
+	{
+		if (!GM->bAutoDemo) Pad.StopRumble();
+		TickDevMode(Dt);
+		return;
+	}
+
 	// P1: live-apply the saved driving options (deadzone, FOV, sensitivity, assist) every frame.
 	// ── P1：每帧实时应用存档中的驾驶选项：手柄摇杆/扳机死区；非菜单/结算时把 FOV、转向灵敏度、驾驶辅助推给玩家车（调节即生效）──
 	if (GM->Save)

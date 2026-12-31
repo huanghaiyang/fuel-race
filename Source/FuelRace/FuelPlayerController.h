@@ -21,6 +21,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/HUD.h"
 #include "FuelGamepad.h"
+#include "FuelDevMode.h"
 #include "FuelPlayerController.generated.h"
 
 class AFuelGameMode;
@@ -45,6 +46,7 @@ public:
 	AFuelPlayerController();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void PlayerTick(float DeltaTime) override;
 	// 函数：DrawFuelHUD —— HUD 绘制总入口：按游戏流程（Menu/Loading/Countdown/Racing/Paused/Results/FreeRide）与菜单页面分派到各 Draw* 函数（实现见 FuelPlayerController.cpp）──
 	void DrawFuelHUD(UCanvas* InCanvas);
@@ -58,6 +60,44 @@ public:
 	UFUNCTION(Exec)
 	// 函数：FuelGrid（Exec 控制台命令）—— 开发用：显示/隐藏 QA 网格矩阵与单元标签（`FuelGrid 0` 隐藏）──
 	void FuelGrid(int32 Show = 1);
+
+	// ---- P90 developer mode: free-roam camera + issue markers persisted to JSON (non-shipping) ----
+	/** Toggle / set developer free-roam mode: `FuelDev` toggles, `FuelDev 1` enters, `FuelDev 0` exits. */
+	UFUNCTION(Exec)
+	// 函数：FuelDev（Exec 控制台命令）—— 开发者模式开关：`FuelDev` 切换，`FuelDev 1` 进入自由视角，`FuelDev 0` 退出 ──
+	void FuelDev(int32 Enable = -1);
+	/** Set free-camera speed in metres per second (1..300): `FuelDevSpeed 20`. */
+	UFUNCTION(Exec)
+	void FuelDevSpeed(float MetersPerSec);
+	/** Drop an issue marker at the current view crosshair with a note: `FuelDevMark 贴图接缝`. */
+	UFUNCTION(Exec)
+	void FuelDevMark(const FString& Note);
+	/** Focus an existing marker (teleports the free camera to its saved pose): `FuelDevGoto 3`. */
+	UFUNCTION(Exec)
+	void FuelDevGoto(int32 MarkerId);
+	/** Delete all issue markers and save. */
+	UFUNCTION(Exec)
+	void FuelDevClear();
+	/** Log every saved issue marker. */
+	UFUNCTION(Exec)
+	void FuelDevList();
+
+	// ── 开发者模式公开状态/接口（HUD 与 AutoMode=36 自动化 QA 使用；实现见 FuelDevMode.cpp）──
+	bool bDevMode = false;
+	bool IsDevModeActive() const { return bDevMode; }
+	int32 GetDevMarkerCount() const { return DevMarkers.Num(); }
+	const FString& GetDevDataFile() const { return DevDataFile; }
+	const TArray<FFuelDevMarker>& GetDevMarkers() const { return DevMarkers; }
+	int32 GetDevSelectedMarker() const { return DevSelectedMarker; }
+	int32 GetDevCategoryIndex() const { return DevCategoryIndex; }
+	bool GetDevShowMarkers() const { return bDevShowMarkers; }
+	float GetDevSpeedMps() const { return DevSpeedMps; }
+	FVector GetDevCamLoc() const { return DevCamLoc; }
+	FRotator GetDevCamRot() const { return DevCamRot; }
+	/** Synthetic free-camera input for automated QA: Fwd/Right/Up in [-1,1], yaw/pitch rates in deg/s. */
+	void DevSetSyntheticInput(float Fwd, float Right, float Up, float YawRate, float PitchRate);
+	void LoadDevData();
+	void SaveDevData(bool bLog);
 
 	/** True while the XInput gamepad was the last device used (HUD switches its button prompts accordingly). */
 	// ── 最近一次输入设备是否为手柄（HUD 据此切换键鼠/手柄按键提示）；以下为选项页显示的平滑帧率与帧耗时读数 ──
@@ -101,6 +141,43 @@ private:
 	void DrawSpeedo(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawCountdown(FFuelHudPainter& P, AFuelGameMode* GM);
 	void DrawBanner(FFuelHudPainter& P, AFuelGameMode* GM);
+	// P90：开发者模式 HUD 叠加层（准星、世界内标记、顶部信息面板、选中标记详情卡、底部按键提示与 Toast；实现见 FuelHudDev.cpp）
+	void DrawDevOverlay(FFuelHudPainter& P, AFuelGameMode* GM);
+
+	// ---- P90 开发者模式运行状态（自由相机、标记、提示、落盘）----
+	// ── 自由相机实体（ACameraActor）与位姿/速度；DevLastCam* 用于落盘 lastCamera ──
+	TWeakObjectPtr<AActor> DevCamActor;
+	FVector DevCamLoc = FVector::ZeroVector;
+	FVector DevCamVel = FVector::ZeroVector;
+	FRotator DevCamRot = FRotator::ZeroRotator;
+	FVector DevLastCamLoc = FVector::ZeroVector;
+	FRotator DevLastCamRot = FRotator::ZeroRotator;
+	// ── 标记与设置：DevNextMarkerId 单调递增；DevSelectedMarker 为 0 表示无选中 ──
+	TArray<FFuelDevMarker> DevMarkers;
+	int32 DevNextMarkerId = 1;
+	int32 DevSelectedMarker = 0;
+	int32 DevCategoryIndex = 0;
+	bool bDevShowMarkers = true;
+	float DevSpeedMps = 12.f;
+	float DevSaveAccum = 0.f;
+	bool bDevDataLoaded = false;
+	FString DevDataFile;
+	// ── Toast 提示与 QA 合成输入 ──
+	FString DevToastText;
+	double DevToastUntil = 0.0;
+	float DevQAForward = 0.f, DevQARight = 0.f, DevQAUp = 0.f;
+	float DevQAYawRate = 0.f, DevQAPitchRate = 0.f;
+	// ── 开发者模式内部实现（FuelDevMode.cpp）──
+	const FString& ResolveDevDataFile();
+	void DevToast(const FString& Text, float Seconds = 2.4f);
+	bool EnterDevMode();
+	void ExitDevMode();
+	int32 AddDevMarkerAtView(const FVector& ViewLoc, const FRotator& ViewRot, const FString& Note);
+	int32 AddDevMarker(const FString& Note);
+	bool DevDeleteSelectedMarker();
+	bool DevFocusMarker(FFuelDevMarker& Marker);
+	void DevCycleMarker(int32 Dir);
+	void TickDevMode(float Dt);
 
 	// Rumble bookkeeping
 	// ── 震动记账：低/高频马达当前强度与冲击脉冲、上一帧滞空时间与前进速度（检测起飞/落地）、上次检查点闪光（检测通过检查点）──

@@ -2060,3 +2060,25 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 材质重建 `.tmp/pf/p89_material_build6.log`：`Success - 0 error(s), 1 warning(s)`；资产 `Content/FuelRace/Materials/M_SinaiTerrain.uasset`。
 - 实机 cell QA `Screenshots/QA_p89mtn6/Cell_AJ23.png`（AJ23，X=3750000,Y=-2500m，海拔 798m，`-CellYaw=360`）：整片山坡（含数百米外远坡）均显示灰褐 `T_PH_RockFace` 岩石裂纹与法线起伏，不再呈浅色沙纹。
 - photo QA `Screenshots/QA_p89photo6/SS01..SS10`：SS06_SaltFlat（391m 盐盘）恢复浅色盐壳/沙地、SS08_Maze（165m 沙丘迷宫）保持沙丘棕沙，无低海拔误盖回归；SS01/SS02/SS03/SS04/SS05/SS09 正常。
+
+---
+
+## P90：开发者模式（自由视角漫游 + 问题标记 + JSON 落盘）
+
+**P90-1 功能与操作**
+- 入口：比赛中/自由驾驶/倒计时按 `F9` 进入或退出（`Esc` 也可退出），或控制台 `FuelDev [1|0]`（无参数切换）。进入时生成独立 `ACameraActor` 设为 ViewTarget，车辆输入/视角清零并停手柄震动；退出时恢复玩家车为 ViewTarget 并销毁自由相机，常规赛车 HUD 恢复。
+- 自由相机（默认 12 m/s，1..300 m/s）：`WASD`/方向键平移、鼠标环视、`Space/E` 上升、`Ctrl/Q/C` 下降、`Shift` 加速 ×4、滚轮调速；地图边界内活动，相机 Z 被限制在地形高度 +70cm 以上；`F2` 仍循环画质预设。
+- 问题标记：`M` 在屏幕准星方向做地形解析射线步进（`FFuelTerrain::HeightCm`，最长 2km，命中后 14 次二分细化；平视/仰视未命中时落在视线前方 50m 并标记 `grounded=false`），记录编号、分类、备注、QA 网格单元（`SinaiGridNameCm`）、海拔、离最近赛段路线距离、赛段、世界坐标、放置时相机机位与时间戳。`N` 在大类间轮换（视觉/地形/车辆/物理/UI/其他）；`Delete` 删除选中或最近一条；`[`/`]` 按列表轮换选中并把相机跳回该标记保存的机位；`G` 显隐世界标记。
+- 控制台命令：`FuelDevSpeed <m/s>`、`FuelDevMark <备注>`、`FuelDevGoto <id>`、`FuelDevClear`、`FuelDevList`（全部仅非 Shipping 生效）。
+- HUD（`FuelHudDev.cpp::DrawDevOverlay`，开启时替代常规 HUD）：中心分类色准星与提示、世界标记投影（菱形编号 + 分类色 + 网格 + 当前相机距离，右侧放不下自动翻到左侧，选中高亮并画引导线）、左上开发者面板（相机坐标/海拔/网格、速度、标记数量与显隐、当前分类、三行操作提示）、选中标记详情卡（分类/时间/网格/海拔/离路线/赛段/坐标/落点类型/WrapText 备注最多 3 行）、底部提示条与 Toast。
+
+**P90-2 数据落盘**
+- 默认 `Saved/DevMode/sinai_issues.json`（可用命令行 `-DevDataFile=<路径>` 覆盖；相对路径按工程目录解析，QA 使用 `.tmp/` 独立文件）。JSON 字段：`version=1`、`map="Sinai"`、`savedAt`、`nextId`、`settings{speedMps,categoryIndex,category,showMarkers}`、`lastCamera{camX,camY,camZ,camYaw,camPitch}`、`markers[]`（`id/category/note/cell/stage/offRouteM/createdAt/grounded/x/y/z/altM/camX/camY/camZ/camYaw/camPitch`）。
+- 写入：`ForceUTF8WithoutBOM` 写 `<file>.tmp` 后 `IFileManager::Move` 原子替换；新增/删除/清空/分类切换/调速立即保存，漫游中约每 2 秒保存相机位姿（不刷日志），`ExitDevMode`/`EndPlay` 落盘；`BeginPlay` 加载，解析失败把原文件改名为 `.corrupt` 备份并告警，不覆盖原数据。
+- 改动文件：新增 `FuelDevMode.h/.cpp`、`FuelHudDev.cpp`、`FuelAutoDemoDev.cpp`；修改 `FuelPlayerController.h/.cpp`（BeginPlay/EndPlay/DrawFuelHUD 分派、状态字段）、`FuelPlayerInput.cpp`（F9/Dev 输入接管，自动巡游分支允许 TickDevMode）、`FuelRace.Build.cs`（+Json/JsonUtilities）、`FuelGameMode.h/.cpp`/`FuelGameModeAutoDemo.cpp`（AutoMode=36 `dev`）、`Tools/run_qa.ps1`（dev 模式透传 `-Cell` 并汇总 `[P90QA]/[FuelDev]` 日志）。
+
+**P90 验证**
+- 构建：`.tmp/p90_build4.log` `Result: Succeeded / EXIT=0`（此为最终代码；首次 build1 缺 `FuelWorld.h` 与 `UWorld::IsWorldBuilt` 误用已修，build2/build3 通过）。
+- QA（新增 `-AutoDemo -AutoMode=dev [-Cell=AJ23] [-DevDataFile=...]`，真实输入注入 + 校验）：`run_qa.ps1 -Mode dev -Cell AJ23 -Tag p90final -Extra '-unattended -nosplash -DevDataFile=D:\sgames\fuel-race\.tmp\p90_devqa_final.json'` → 134s 正常退出（alive=False）。日志：AJ23 落位 (3750000,-250000,76006，海拔 760m)；自由相机合成输入 1s 移动 13.9m、偏航 22.6°；准星标记 `#1 cell=AJ23 alt=723.2m grounded=1`；`saved 1 marker(s)`；`FuelDevGoto #1` 相机误差 0.00m；退出后 `active=0`、常规 HUD 恢复。截图 `Screenshots/QA_p90final/Dev_01_FreeCam.png`、`Dev_02_Marker.png`、`Dev_03_AfterExit.png`（视觉检查 HUD/标记/详情卡/提示条正常）。
+- 跨进程落盘：`QA_p90dev3` 首次创建文件 1 条（`nextId=2`），`QA_p90dev4` 再次启动日志 `[FuelDev] loaded 1 marker(s) ... (nextId=2, speed=12.0 m/s)`，加载的 #1 标记在 `Dev_01_FreeCam.png` 正常投影显示，新增 `#2` 后保存 2 条（`nextId=3`，`cell` 均为 AJ23、海拔 723m）；`QA_p90dev1c/p90dev2` 另验证 A1 起点海平面场景。
+- 备注：`run_qa.ps1` 的 `-Cell` 之前只对 `cell` 模式透传，已扩展到 `dev`；启动编辑器需带 `-unattended -nosplash`（本次前两次未带参启动停在 ZenServer 等待，带参后稳定完成，与代码无关）。
