@@ -1,0 +1,47 @@
+{
+ "slug": "tumbleweed",
+ "triangles": 14798,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "tumbleweed.glb",
+   "bytes": 1173544
+  },
+  "blend": {
+   "name": "tumbleweed.blend",
+   "bytes": 1146668
+  },
+  "fbx": {
+   "name": "tumbleweed.fbx",
+   "bytes": 2033084
+  },
+  "obj": {
+   "name": "tumbleweed-obj.zip",
+   "bytes": 1087453
+  },
+  "usdz": {
+   "name": "tumbleweed.usdz",
+   "bytes": 1654556
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "0.776 x 0.778 x 0.669",
+  "triangles": 14798,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-10-25",
+  "real_size": "tumbleweed, about 80 cm across and 68 cm tall",
+  "notes": "loose ball of thin, dry, curved twigs in beige and light brown tones with short side twigs, a few thicker branches in the core and the broken off stem stump. Slightly flattened at the bottom so it rests stable on the ground. No moving parts. Front faces -Y",
+  "set": "Cozy Wild West Kit"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

@@ -83,6 +83,8 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	// P71-B 清场：退出赛事/销毁场景时清空 tile 队列与缓存、复位 MPC 下沉标量与物理高度矩形，保证新世界从头激活
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	// QA：在指定地面点直接放置一株真实风滚草（Grab3D CC0 模型近景验收用）
+	void QaSpawnTumbleweedAt(const FVector& GroundPos, float RadiusCm);
 
 	/** Builds the whole map. Host must be the AFuelWorld that owns this map (shared prop / collider services). */
 	// 一次性同步构建整张西奈地图（旧路径/自动化用）：地形 → 走廊 → 远景 → 海 → 道路 → 叠加层 → 摆件 → 装饰；-BuildDevGrid 时再建 QA 网格
@@ -320,7 +322,8 @@ protected:
 	{
 		FVector Pos = FVector::ZeroVector;
 		FVector Axis = FVector(1.f, 0.f, 0.f);
-		float Radius = 45.f;
+		float Radius = 45.f;     // 目标球半径（cm，XY 包围半径）
+		float CenterZ = 39.f;    // 实例枢轴（模型原点在底部）到几何中心的局部 Z 偏移（cm）
 		float AngleRad = 0.f;
 		float Speed = 0.f;
 		float Phase = 0.f;
@@ -331,6 +334,9 @@ protected:
 	TArray<FTumbleweedState> Tumbleweeds;
 	bool bTumbleweedTried = false;
 	float TumbleweedSpawnAccum = 0.f;
+	// 真实风滚草模型（grab3d CC0，14,798 tris，2K PBR）的静态网格包围参数：枢轴在底部中心
+	float TumbleweedMeshRadiusXY = 38.82f;
+	float TumbleweedMeshCenterZ = 33.45f;
 
 	// P2: Verlet cloth flags (Jakobsen 2001 "Advanced Character Physics"): one procedural mesh for every rally flag.
 	// P2/P3 布料旗帜网格（所有旗帜共用一张 ProceduralMesh）

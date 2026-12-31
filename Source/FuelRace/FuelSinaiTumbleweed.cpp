@@ -43,6 +43,12 @@ void AFuelSinaiMap::UpdateTumbleweeds(float Dt)
 			UE_LOG(LogTemp, Warning, TEXT("[FR-TUMBLEWEED] SM_FH_Tumbleweed missing; dynamic tumbleweeds disabled"));
 			return;
 		}
+		// P91-2：真实风滚草模型（Grab3D CC0，14,798 三角，2K BaseColor/Normal/Roughness，约 0.78×0.78×0.67m，
+		// 枢轴位于底部中心）。缓存包围尺寸：XY 半径用于把实例缩放到目标大小，中心高度用于绕球心纯滚动。
+		const FBoxSphereBounds MB = Mesh->GetBounds();
+		TumbleweedMeshRadiusXY = FMath::Max(FMath::Max(MB.BoxExtent.X, MB.BoxExtent.Y), 1.f);
+		TumbleweedMeshCenterZ = FMath::Max(MB.Origin.Z, 1.f);
+		UE_LOG(LogTemp, Display, TEXT("[FR-TUMBLEWEED] mesh bounds rxy=%.2fcm centerZ=%.2fcm height=%.2fcm"), TumbleweedMeshRadiusXY, TumbleweedMeshCenterZ, MB.BoxExtent.Z * 2.f);
 		UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(this, NAME_None);
 		AddInstanceComponent(ISM);
 		ISM->SetupAttachment(SceneRoot);
@@ -106,11 +112,14 @@ void AFuelSinaiMap::UpdateTumbleweeds(float Dt)
 		const FVector Axis = FVector::CrossProduct(FVector(Dir.X, Dir.Y, 0.f), FVector::UpVector).GetSafeNormal();
 		if (!Axis.IsNearlyZero()) T.Axis = Axis;
 		SlopeAt(T.Pos.X, T.Pos.Y, GZ);
-		// 随滚动/颠簸的轻微弹跳（风速越大跳得越高），中心高度 = 地面 + 半径 + 弹跳
+		// 随滚动/颠簸的轻微弹跳（风速越大跳得越高），中心高度 = 地面 + 模型几何半高 + 弹跳
 		const float Hop = FMath::Abs(FMath::Sin(T.Phase * 1.37f + Seed * 9.1f)) * 9.f * FMath::Clamp(WindSpd / 450.f, 0.35f, 1.2f);
-		T.Pos.Z = GZ + T.Radius + Hop;
+		T.Pos.Z = GZ + T.CenterZ + Hop;
 		const FQuat Rot(T.Axis, T.Phase);
-		TumbleweedISM->UpdateInstanceTransform(I, FTransform(Rot, T.Pos, FVector(T.Radius / 50.f)), true, false, true);
+		// 模型枢轴在底部中心：按旋转后的中心偏移反推实例原点，保证绕几何球心纯滚动而不扫入地面/浮空
+		const FVector InstLoc = T.Pos - Rot.RotateVector(FVector(0.f, 0.f, T.CenterZ));
+		const float InstScale = T.Radius / FMath::Max(TumbleweedMeshRadiusXY, 1.f);
+		TumbleweedISM->UpdateInstanceTransform(I, FTransform(Rot, InstLoc, FVector(InstScale)), true, false, true);
 		bAnyChanged = true;
 		++ActiveCnt;
 	}
@@ -139,7 +148,8 @@ void AFuelSinaiMap::UpdateTumbleweeds(float Dt)
 			T.Phase = FMath::FRandRange(0.f, 6.2831853f);
 			T.WanderSeed = FMath::FRandRange(0.f, 1.f);
 			T.Axis = FVector(0.f, -1.f, 0.f);
-			T.Pos = FVector(X, Y, GZ + T.Radius);
+			T.CenterZ = TumbleweedMeshCenterZ * (T.Radius / FMath::Max(TumbleweedMeshRadiusXY, 1.f));
+			T.Pos = FVector(X, Y, GZ + T.CenterZ);
 			T.Speed = 200.f;
 			++ActiveCnt;
 			bPlaced = true;
@@ -147,4 +157,29 @@ void AFuelSinaiMap::UpdateTumbleweeds(float Dt)
 	}
 	if (TumbleweedSpawnAccum > 1.f) TumbleweedSpawnAccum = FMath::Fmod(TumbleweedSpawnAccum, 1.f);
 	if (bAnyChanged && TumbleweedISM) TumbleweedISM->MarkRenderStateDirty();
+}
+
+void AFuelSinaiMap::QaSpawnTumbleweedAt(const FVector& GroundPos, float RadiusCm)
+{
+	using namespace FuelTumbleweedLocal;
+	if (!bTumbleweedTried) UpdateTumbleweeds(0.001f);
+	if (!TumbleweedISM) return;
+	int32 Slot = INDEX_NONE;
+	for (int32 I = 0; I < Tumbleweeds.Num(); ++I) if (!Tumbleweeds[I].bActive) { Slot = I; break; }
+	if (Slot == INDEX_NONE) return;
+	FTumbleweedState& T = Tumbleweeds[Slot];
+	T.bActive = true;
+	T.Radius = RadiusCm;
+	T.CenterZ = TumbleweedMeshCenterZ * (T.Radius / FMath::Max(TumbleweedMeshRadiusXY, 1.f));
+	T.AngleRad = 0.f;
+	T.Phase = 0.f;
+	T.WanderSeed = 0.37f;
+	T.Axis = FVector(0.f, -1.f, 0.f);
+	T.Speed = 180.f;
+	T.Pos = GroundPos + FVector(0.f, 0.f, T.CenterZ);
+	const FQuat Rot(T.Axis, T.Phase);
+	const FVector InstLoc = T.Pos - Rot.RotateVector(FVector(0.f, 0.f, T.CenterZ));
+	const float InstScale = T.Radius / FMath::Max(TumbleweedMeshRadiusXY, 1.f);
+	TumbleweedISM->UpdateInstanceTransform(Slot, FTransform(Rot, InstLoc, FVector(InstScale)), true, false, true);
+	TumbleweedISM->MarkRenderStateDirty();
 }

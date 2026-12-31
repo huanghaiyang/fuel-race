@@ -457,9 +457,15 @@ if (slope > 0.0002) {{
 float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2({rcx}, {rcy}))).r - 0.5;
 float2 pmRk = pmT - pSign * (hRk * ParallaxDepth * 1.6);
 float3 nWk = normalize(NormalWS);
-float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
-float rwFace = smoothstep(0.78, 0.93, Nz);
-float rwSide = saturate(1.0 - rwCliff - rwFace);
+// P91-2: 禁止出现单独的 side/cliff/face：三向权重不再有硬阈值分区，每个投影始终保留基础占比（>=0.15）后归一化，
+//       任何山体像素都是三向岩石的连续叠加；且三张贴图统一到同一暖砂岩色阶，消除灰/黄“补丁”边界。
+float wfRaw = smoothstep(0.58, 0.95, Nz);
+float wcRaw = 1.0 - smoothstep(0.28, 0.72, Nz);
+float rwCliff = max(wcRaw, 0.18);
+float rwFace = max(wfRaw, 0.18);
+float rwSide = max(1.0 - wfRaw - wcRaw, 0.22);
+float rwSum = max(rwCliff + rwFace + rwSide, 1e-4);
+rwCliff /= rwSum; rwFace /= rwSum; rwSide /= rwSum;
 float3 rFace = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk / RockTile).rgb;
 float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, float2((lx + ly) * 0.7071 / RockTile, P.z * 0.01 / RockTile)).rgb;
 float invCliff = 1.0 / max(CliffTile, 1.0);
@@ -472,8 +478,10 @@ float3 cWallY = Texture2DSample(CliffTexObj, CliffTexObjSampler, cuvX).rgb;
 float3 rCliff = cWallX * cwx + cWallY * cwy;
 float3 rTex = rFace * rwFace + rSide * rwSide + rCliff * rwCliff;
 float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
-rTex = lerp(rTex, rLum.xxx, lerp(0.48, 0.22, rwCliff));
-float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340), farA * 0.80);
+// 统一暖砂岩色阶：以亮度为主 + 固定砂岩色相，使 cliff(RockFace 之外) 与 RockFace/侧投影不再出现两种岩色拼接
+float3 rockTone = float3(1.04, 0.93, 0.80);
+rTex = lerp(rTex, rLum * rockTone, 0.60);
+float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340) * rockTone, farA * 0.80);
 rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
 rockCol *= RockBoost;
 albedo = lerp(albedo, rockCol, slope);
@@ -482,15 +490,15 @@ albedo = lerp(albedo, rockCol, slope);
 // sand brightness, so whole mountains read as smooth dunes from the cockpit. Keep a grey-brown rock tone and real
 // texture contrast at distance instead (still fades gently so no shimmer at the horizon).
 float mtnLook = saturate(mtnRock);
-float3 mRock = lerp(rTex, rLum.xxx, 0.30);
-mRock = lerp(mRock, float3(0.250, 0.205, 0.160), 0.30);
-mRock = lerp(mRock, float3(0.245, 0.200, 0.160), farF * 0.50);
-float mStrata = saturate(0.86 + 0.16 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
-                              + 0.08 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
-mRock *= mStrata * lerp(1.36, 1.50, rwCliff);
+float3 mRock = lerp(rockCol, rLum * rockTone, 0.45);
+mRock = lerp(mRock, float3(0.215, 0.175, 0.140) * rockTone, 0.26);
+mRock = lerp(mRock, float3(0.210, 0.170, 0.140) * rockTone, farF * 0.50);
+float mStrata = saturate(0.80 + 0.22 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
+                              + 0.12 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
+mRock *= mStrata * lerp(1.04, 1.14, rwCliff);
 // cavities keep the scans' dark crevices (local luminance contrast) instead of washing them out
 float mCav = saturate((rLum - 0.045) / 0.17);
-mRock *= lerp(0.72, 1.10, mCav);
+mRock *= lerp(0.52, 1.14, mCav);
 albedo = lerp(albedo, mRock, mtnLook * slope);
 }}
 // P3: ripple shading - crests a touch brighter / warmer, troughs cooler, strongest on low slopes
@@ -607,9 +615,14 @@ float2 pmNk = pmT - pSign * (hNk * ParallaxDepth * 1.6);
 float3 nFace = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, pmNk * invT)));
 float3 nSide = normalize(FR_UnpackNR(Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT))));
 float3 nWk = normalize(NormalWS);
-float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
-float rwFace = smoothstep(0.78, 0.93, Nz);
-float rwSide = saturate(1.0 - rwCliff - rwFace);
+// P91-2：与 albedo 一致的三向软权重（所有投影始终参与，无单独分区）
+float wfRaw = smoothstep(0.58, 0.95, Nz);
+float wcRaw = 1.0 - smoothstep(0.28, 0.72, Nz);
+float rwCliff = max(wcRaw, 0.18);
+float rwFace = max(wfRaw, 0.18);
+float rwSide = max(1.0 - wfRaw - wcRaw, 0.22);
+float rwSum = max(rwCliff + rwFace + rwSide, 1e-4);
+rwCliff /= rwSum; rwFace /= rwSum; rwSide /= rwSum;
 float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
 float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
 float invCliffN = 1.0 / max(CliffTile, 1.0);
@@ -698,9 +711,14 @@ float invT = 1.0 / max(RockTile, 1.0);
 float4 nrTop = Texture2DSample(RockNObj, RockNObjSampler, pmT * invT);
 float4 nrSide = Texture2DSample(RockNObj, RockNObjSampler, float2((lx + ly) * 0.7071 * invT, P.z * 0.01 * invT));
 float3 nWk = normalize(NormalWS);
-float rwCliff = 1.0 - smoothstep(0.34, 0.60, Nz);
-float rwFace = smoothstep(0.78, 0.93, Nz);
-float rwSide = saturate(1.0 - rwCliff - rwFace);
+// P91-2：与 albedo 一致的三向软权重（所有投影始终参与，无单独分区）
+float wfRaw = smoothstep(0.58, 0.95, Nz);
+float wcRaw = 1.0 - smoothstep(0.28, 0.72, Nz);
+float rwCliff = max(wcRaw, 0.18);
+float rwFace = max(wfRaw, 0.18);
+float rwSide = max(1.0 - wfRaw - wcRaw, 0.22);
+float rwSum = max(rwCliff + rwFace + rwSide, 1e-4);
+rwCliff /= rwSum; rwFace /= rwSum; rwSide /= rwSum;
 float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
 float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
 float invCliffR = 1.0 / max(CliffTile, 1.0);

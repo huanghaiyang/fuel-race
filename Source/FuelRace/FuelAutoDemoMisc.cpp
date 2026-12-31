@@ -1709,3 +1709,75 @@ void AFuelGameMode::AutoDemoOasis(float Dt)
 		if (AutoStageTime > 1.0f) ExitAutoDemo();
 	}
 }
+
+// P91-2：真实风滚草模型近景 QA（AutoMode=38 tumble）：起跑后晴天 10:00，在车前 7m 的平地放置一株 42cm 半径风滚草，
+// 停 0.45s 让它自然滚动一小段后截 Tumbleweed_Close，验证真实网格/2K 贴图/滚动姿态/枢轴高度。
+void AFuelGameMode::AutoDemoTumble(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		AutoStage = 1; AutoStageTime = 0.f;
+		return;
+	}
+	if (!World || !Player) return;
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		static bool bQaTumbleCleared = false;
+		if (!bQaTumbleCleared) { bQaTumbleCleared = true; World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); }
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 1.4f)
+		{
+			// 远离发车格与 AI 车辆：向右平移 45m 的平坦砾石地停放，相机/悬挂稳定后再放风滚草
+			const FVector PPos0 = Player->GetChassisWorldPosM() * 100.f;
+			FVector Fwd0 = Player->GetActorForwardVector(); Fwd0.Z = 0.f; Fwd0 = Fwd0.GetSafeNormal();
+			Player->PlaceOnGround(PPos0.X + 4500.f, PPos0.Y, Fwd0, true);
+			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+			AutoStage = 4; AutoStageTime = 0.f;
+			return;
+		}
+		return;
+	}
+	if (AutoStage == 4)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 1.6f) return;
+		{
+			AFuelSinaiMap* SM = World->GetSinaiMapQA();
+			const FVector PPos = Player->GetChassisWorldPosM() * 100.f;
+			FVector Fwd = Player->GetActorForwardVector(); Fwd.Z = 0.f; Fwd = Fwd.GetSafeNormal();
+			const FVector Right(-Fwd.Y, Fwd.X, 0.f);
+			const FVector SpawnXY = PPos + Fwd * 520.f + Right * 230.f;
+			const float GZ = FFuelTerrain::HeightCm(SpawnXY.X, SpawnXY.Y);
+			if (SM) SM->QaSpawnTumbleweedAt(FVector(SpawnXY.X, SpawnXY.Y, GZ), 46.f);
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] TUMBLE spawn=(%.0f,%.0f,%.0f) player=(%.0f,%.0f,%.0f) dist=5.7m"), SpawnXY.X, SpawnXY.Y, GZ, PPos.X, PPos.Y, PPos.Z);
+			AutoStage = 2; AutoStageTime = 0.f; AutoPhase = 0;
+		}
+		return;
+	}
+	if (AutoStage == 2)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 0.08f && AutoPhase == 0) { AutoPhase = 1; TakeShot(TEXT("Tumbleweed_Close")); }
+		if (AutoStageTime >= 0.70f && AutoPhase == 1)
+		{
+			AutoPhase = 2;
+			TakeShot(TEXT("Tumbleweed_Roll"));
+			AutoStage = 3; AutoStageTime = 0.f;
+		}
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.0f) ExitAutoDemo();
+	}
+}
