@@ -24,6 +24,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "FuelSinaiInternal.h"
 #include "FuelTypesInternal.h"
+#include "Async/ParallelFor.h"
 
 namespace
 {
@@ -256,7 +257,7 @@ void AFuelSinaiMap::UpdateRutDeform(float Dt)
 		RutPatchCenter = FVector2D(FMath::GridSnap(Focus.X, RD_CellCm), FMath::GridSnap(Focus.Y, RD_CellCm));
 		bRutDeformDirty = true;
 	}
-	if (bRutDeformDirty && (bNeedRecenter || Now - RutDeformLastRebuild > 0.07))
+	if (bRutDeformDirty && (bNeedRecenter || Now - RutDeformLastRebuild > 0.14))
 	{
 		RutDeformLastRebuild = Now;
 		bRutDeformDirty = false;
@@ -289,40 +290,62 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 	TArray<FLinearColor>& C = RutScratchC;
 	TArray<FProcMeshTangent>& T = RutScratchT;
 	TArray<float>& Z = RutScratchZ;
-	// 第一遍：每顶点只采样一次地形基高（原实现第二遍又重复采样 2 次 → 4 次/顶点），同时累加车辙偏移得到高度网格
-	for (int32 IY = 0; IY < RD_N; ++IY)
+	// ── P96b：把 RutDeltaCm 哈希表按窗口一次性拷入局部稠密网格（(RD_N+1)²，格心对齐 0.5m），
+	//    顶点恒在 4 个格心的正中间（TX=TY=0.5），直接用 0.25*(四邻) 取代每顶点 4 次 TMap 查找（原 12769×4=5.1 万次）──
+	constexpr int32 DW = RD_N + 1;
+	TArray<float>& DeltaDense = RutScratchDelta;
+	DeltaDense.SetNumZeroed(DW * DW);
+	const int32 CellX0 = FMath::FloorToInt(OX / RD_CellCm - 0.5f);
+	const int32 CellY0 = FMath::FloorToInt(OY / RD_CellCm - 0.5f);
+	for (const auto& KV : RutDeltaCm)
+	{
+		const int32 CXc = static_cast<int32>(KV.Key >> 32);
+		const int32 CYc = static_cast<int32>(KV.Key & 0xffffffffu);
+		const int32 LX = CXc - CellX0, LY = CYc - CellY0;
+		if (static_cast<uint32>(LX) < static_cast<uint32>(DW) && static_cast<uint32>(LY) < static_cast<uint32>(DW))
+		{
+			DeltaDense[LY * DW + LX] = KV.Value;
+		}
+	}
+	// 主线程预热高度场懒加载单例，之后行并行只读采样（与 BuildTerrain / FuelSandboxWind 同一约定）
+	FFuelTerrain::SinaiMeshHeightCm(OX, OY);
+	// 第一遍（行并行）：每顶点采样一次地形基高 + 局部车辙偏移 → 高度网格 Z
+	ParallelFor(RD_N, [&](int32 IY)
 	{
 		const float Y = OY + IY * RD_CellCm;
+		const float* DR0 = &DeltaDense[IY * DW];
+		const float* DR1 = &DeltaDense[(IY + 1) * DW];
 		for (int32 IX = 0; IX < RD_N; ++IX)
 		{
 			const int32 I = IY * RD_N + IX;
 			const float X = OX + IX * RD_CellCm;
 			DBase[I] = FMath::Max(FFuelTerrain::SinaiMeshHeightCm(X, Y), SinaiCoarseMeshZCm(X, Y) + 0.4f);
-			Z[I] = DBase[I] + RD_DatumCm + RdSample(RutDeltaCm, X, Y);
+			const float D = 0.25f * (DR0[IX] + DR0[IX + 1] + DR1[IX] + DR1[IX + 1]);
+			Z[I] = DBase[I] + RD_DatumCm + D;
 		}
-	}
-	for (int32 IY = 0; IY < RD_N; ++IY)
+	});
+	// 第二遍（行并行）：顶点/法线/UV/顶点色。
+	// P96b：基底法线改由已采样的 0.5m 基高网格 ±3 格（±1.5m，≈原 NormalAt 的 ±1.4m 跨度）中心差分求斜率，
+	//   省掉每顶点 4 次额外高度场采样（原每重建 12769×6≈7.7 万次高度查询 → 现 1.3 万次，且 16 线程并行）
+	ParallelFor(RD_N, [&](int32 IY)
 	{
-		const float Y = OY + IY * RD_CellCm;
-		const int32 IYM = FMath::Max(IY - 1, 0), IYP = FMath::Min(IY + 1, RD_N - 1);
+		const int32 IYm = FMath::Max(IY - 3, 0), IYp = FMath::Min(IY + 3, RD_N - 1);
+		const float SpanY = FMath::Max(1, IYp - IYm) * RD_CellCm;
 		for (int32 IX = 0; IX < RD_N; ++IX)
 		{
+			const int32 IXm = FMath::Max(IX - 3, 0), IXp = FMath::Min(IX + 3, RD_N - 1);
+			const float SpanX = FMath::Max(1, IXp - IXm) * RD_CellCm;
 			const int32 I = IY * RD_N + IX;
-			const float X = OX + IX * RD_CellCm;
-			const int32 IXM = FMath::Max(IX - 1, 0), IXP = FMath::Min(IX + 1, RD_N - 1);
+			const float X = OX + IX * RD_CellCm, Y = OY + IY * RD_CellCm;
 			V[I] = FVector(X, Y, Z[I]);
-			// P80 法线修复：旧版对 Z（0.5m 网格的地形细高 + 车辙）做中心差分，把地形 0.5m 级高频噪声带进法线，
-			// 而周围可见地形是 9.77m 网格的平滑法线 → 半透明车辙面片在阳光下出现高频明暗闪点（亮片）。
-			// 新法线 = 宏观地形法线(NormalAt,+/-1.4m 跨度) + 仅车辙偏移场 Delta 的梯度 → 车辙沟槽/沙唇立体自然，无高频闪光。
-			const FVector BaseN = FFuelTerrain::NormalAt(X, Y);
-			const float BaseSlopeX = BaseN.X / FMath::Max(BaseN.Z, 0.30f);
-			const float BaseSlopeY = BaseN.Y / FMath::Max(BaseN.Z, 0.30f);
-			const float DL = Z[IY * RD_N + IXM] - DBase[IY * RD_N + IXM];
-			const float DR = Z[IY * RD_N + IXP] - DBase[IY * RD_N + IXP];
-			const float DD = Z[IYM * RD_N + IX] - DBase[IYM * RD_N + IX];
-			const float DU = Z[IYP * RD_N + IX] - DBase[IYP * RD_N + IX];
-			const float DDeltaDx = (DR - DL) / FMath::Max(1.f, (IXP - IXM) * RD_CellCm);
-			const float DDeltaDy = (DU - DD) / FMath::Max(1.f, (IYP - IYM) * RD_CellCm);
+			const float BaseSlopeX = -(DBase[IY * RD_N + IXp] - DBase[IY * RD_N + IXm]) / SpanX;
+			const float BaseSlopeY = -(DBase[IYp * RD_N + IX] - DBase[IYm * RD_N + IX]) / SpanY;
+			const float DL = Z[IY * RD_N + IXm] - DBase[IY * RD_N + IXm];
+			const float DR = Z[IY * RD_N + IXp] - DBase[IY * RD_N + IXp];
+			const float DD = Z[IYm * RD_N + IX] - DBase[IYm * RD_N + IX];
+			const float DU = Z[IYp * RD_N + IX] - DBase[IYp * RD_N + IX];
+			const float DDeltaDx = (DR - DL) / SpanX;
+			const float DDeltaDy = (DU - DD) / SpanY;
 			N[I] = FVector(BaseSlopeX - DDeltaDx, BaseSlopeY - DDeltaDy, 1.f).GetSafeNormal();
 			UV[I] = FVector2D(X / 800.f, Y / 800.f); // 8m 一铺（T_PH_DuneSand 4K 混合沙）
 			const float Delta = Z[I] - (DBase[I] + RD_DatumCm);
@@ -340,7 +363,7 @@ void AFuelSinaiMap::RebuildRutPatch(float Dt)
 			const float AS = A * A * (3.f - 2.f * A);
 			C[I] = FLinearColor(ModCol.R, ModCol.G, ModCol.B, AS);
 		}
-	}
+	});
 	RutDeformMesh->UpdateMeshSection_LinearColor(0, V, N, UV, C, T, false);
 
 	// 贴合色：按窗口中心的地表色 / 新 T_PH_DuneSand 线性均值（≈0.58,0.46,0.29）反算 Tint，让压实沙面贴近周围地面颜色

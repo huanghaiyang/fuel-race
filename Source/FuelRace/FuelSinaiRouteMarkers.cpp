@@ -144,8 +144,6 @@ void AFuelSinaiMap::BuildRouteMarkers(int32 EvIdx)
 	RibbonColors.Init(FLinearColor::White, Total);
 	RibbonTangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), Total);
 	RibbonActive.SetNumZeroed(RibbonCount);
-	TArray<int32> Tris;
-	Tris.Reserve(RibbonCount * RibNX * RibNY * 6);
 	for (int32 F = 0; F < RibbonCount; ++F)
 	{
 		const FVector Pin = Pins[F];
@@ -173,19 +171,39 @@ void AFuelSinaiMap::BuildRouteMarkers(int32 EvIdx)
 				RibbonUVs[K] = FVector2D((float)I / (float)RibNX, Ty);
 			}
 		}
-		const int32 B0 = F * RibVerts;
-		for (int32 J = 0; J < RibNY; ++J)
+	}
+	// ── P96c：全部丝带（~534 条 × 39 顶点 ≈ 2.1 万顶点）原来同在一个 Section 0，只要近处有任一激活丝带就整段 UpdateMeshSection，
+	//    渲染线程每帧重建 2 万顶点（FProcMeshSectionUpdate 的另一半开销）。改为每 32 条丝带一个 Section（1248 顶点），
+	//    每帧只上传含激活丝带的 Section（近处 ≤48 条 → 通常 1~3 个 Section）──
+	const int32 GroupRib = 32;
+	RibbonSections = FMath::Max(1, (RibbonCount + GroupRib - 1) / GroupRib);
+	for (int32 Sect = 0; Sect < RibbonSections; ++Sect)
+	{
+		const int32 F0 = Sect * GroupRib;
+		const int32 CountR = FMath::Min(GroupRib, RibbonCount - F0);
+		const int32 Base0 = F0 * RibVerts;
+		const int32 SecVerts = CountR * RibVerts;
+		TArray<int32> Tris; Tris.Reserve(CountR * RibNX * RibNY * 6);
+		for (int32 Fr = 0; Fr < CountR; ++Fr)
 		{
-			for (int32 I = 0; I < RibNX; ++I)
+			const int32 B0 = Fr * RibVerts;
+			for (int32 J = 0; J < RibNY; ++J)
 			{
-				const int32 A = B0 + J * RowV + I, B = A + 1, C = A + RowV, Dd = C + 1;
-				Tris.Add(A); Tris.Add(B); Tris.Add(C); Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
+				for (int32 I = 0; I < RibNX; ++I)
+				{
+					const int32 A = B0 + J * RowV + I, B = A + 1, C = A + RowV, Dd = C + 1;
+					Tris.Add(A); Tris.Add(B); Tris.Add(C); Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
+				}
 			}
 		}
+		TArray<FVector> SP(RibbonPos.GetData() + Base0, SecVerts);
+		TArray<FVector> SN(RibbonNormals.GetData() + Base0, SecVerts);
+		TArray<FVector2D> SUV(RibbonUVs.GetData() + Base0, SecVerts);
+		TArray<FLinearColor> SC(RibbonColors.GetData() + Base0, SecVerts);
+		TArray<FProcMeshTangent> ST(RibbonTangents.GetData() + Base0, SecVerts);
+		RibbonMesh->CreateMeshSection_LinearColor(Sect, SP, Tris, SN, SUV, SC, ST, false, false);
 	}
-	// ── 写入丝带网格段；加载 M_RibbonCloth（缺失回退 M_FlagCloth），Tint=信号红 (0.72,0.035,0.025) ──
-	RibbonMesh->CreateMeshSection_LinearColor(0, RibbonPos, Tris, RibbonNormals, RibbonUVs, RibbonColors, RibbonTangents, false, false);
-	// ── 丝带母材质 M_RibbonCloth，缺失回退 M_FlagCloth ──
+	// ── 丝带母材质 M_RibbonCloth，缺失回退 M_FlagCloth；每个 Section 共用同一 MID ──
 	UMaterialInterface* RibMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_RibbonCloth.M_RibbonCloth"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!RibMat) RibMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FlagCloth.M_FlagCloth"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (RibMat)
@@ -193,10 +211,10 @@ void AFuelSinaiMap::BuildRouteMarkers(int32 EvIdx)
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(RibMat, this);
 		// ── 信号红 Tint，记录到 MapMIDs 防止被 GC ──
 		MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.72f, 0.035f, 0.025f, 1.f)); // signal red
-		RibbonMesh->SetMaterial(0, MID);
+		for (int32 Sect = 0; Sect < RibbonSections; ++Sect) RibbonMesh->SetMaterial(Sect, MID);
 		MapMIDs.Add(MID);
 	}
-	UE_LOG(LogTemp, Display, TEXT("[FR-RIBBON] route markers=%d (ribbons %dx%d, pinned single-point silk)"), RibbonCount, RibNX + 1, RibNY + 1);
+	UE_LOG(LogTemp, Display, TEXT("[FR-RIBBON] route markers=%d (ribbons %dx%d, pinned single-point silk, sections=%d)"), RibbonCount, RibNX + 1, RibNY + 1, RibbonSections);
 }
 
 // ----------------------------------------------------------------------------
@@ -266,12 +284,14 @@ void AFuelSinaiMap::UpdateRouteMarkers(float Dt)
 	const FVector Up(0.f, 0.f, 1.f);
 
 	int32 ActiveTotal = 0;
+	uint32 RibbonDirtyMask = 0;   // P96c：本帧被模拟的丝带所属 Section 位掩码
 	for (int32 F = 0; F < RibbonCount; ++F)
 	{
 		// ── 跳过远处丝带（保持最后姿态）；激活数超过 48 条时停止 ──
 		if (!RibbonActive[F]) continue;
 		if (ActiveTotal >= RibMaxActive) break;
 		++ActiveTotal;
+		if (F / 32 < 32) RibbonDirtyMask |= (1u << (F / 32));
 		const int32 B0 = F * RibVerts;
 		const float Ph = RibbonPhase[F];
 		const FVector Pin = RibbonPin[F];
@@ -378,9 +398,24 @@ void AFuelSinaiMap::UpdateRouteMarkers(float Dt)
 			}
 		}
 	}
-	// ── 有激活丝带时，把全部丝带位置/法线/切线一次写回网格 ──
-	if (ActiveTotal > 0)
+	// ── P96c：只把本帧有丝带被模拟的 Section 写回网格（通常 1~3 个 Section，每个 ≤1248 顶点；旧版每帧整段 2 万顶点）──
+	if (RibbonDirtyMask)
 	{
-		RibbonMesh->UpdateMeshSection_LinearColor(0, RibbonPos, RibbonNormals, RibbonUVs, RibbonColors, RibbonTangents, false);
+		const int32 GroupRib = 32;
+		for (int32 Sect = 0; Sect < RibbonSections; ++Sect)
+		{
+			if ((RibbonDirtyMask & (1u << Sect)) == 0) continue;
+			const int32 F0 = Sect * GroupRib;
+			const int32 CountR = FMath::Min(GroupRib, RibbonCount - F0);
+			if (CountR <= 0) continue;
+			const int32 Base0 = F0 * RibVerts;
+			const int32 SecVerts = CountR * RibVerts;
+			TArray<FVector> SP(RibbonPos.GetData() + Base0, SecVerts);
+			TArray<FVector> SN(RibbonNormals.GetData() + Base0, SecVerts);
+			TArray<FVector2D> SUV(RibbonUVs.GetData() + Base0, SecVerts);
+			TArray<FLinearColor> SC(RibbonColors.GetData() + Base0, SecVerts);
+			TArray<FProcMeshTangent> ST(RibbonTangents.GetData() + Base0, SecVerts);
+			RibbonMesh->UpdateMeshSection_LinearColor(Sect, SP, SN, SUV, SC, ST, false);
+		}
 	}
 }

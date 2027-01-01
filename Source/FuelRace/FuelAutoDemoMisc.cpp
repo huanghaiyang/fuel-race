@@ -51,10 +51,17 @@
 #include "HAL/PlatformMisc.h"
 #include "UnrealClient.h"
 #include "RHI.h"
+#include "RenderTimer.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "UObject/UObjectIterator.h"
 #include "DynamicRHI.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
 #include "GameFramework/HUD.h"
+#include "ProceduralMeshComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "EngineUtils.h"
 // P5 loading pipeline
 #include "Engine/StreamableManager.h"
 #include "Engine/AssetManager.h"
@@ -357,6 +364,54 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	if (Flow != EFuelFlow::Racing || !Player || !World) return;
 	if (AutoStage == 1)
 	{
+		// ── P96 QA 归因开关（仅性能诊断用，默认全关）：FR_P96_CHEAPTERRAIN=1 把地形材质换成廉价 WorldGridMaterial；
+		//    FR_P96_NOBG=1 隐藏 40km 背景粗地形块（M_SinaiTerrain，不含近景 MID_M_SinaiTerrain_0 分块）；
+		//    FR_P96_NORUTS=1 隐藏路线印痕网格（M_RouteRuts/M_TireTrack）。用来分别测出地形着色 / 背景几何 / 印痕的实际帧耗。──
+		{
+			static bool bP96TogglesDone = false;
+			if (!bP96TogglesDone)
+			{
+				bP96TogglesDone = true;
+				const bool bCheap = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_CHEAPTERRAIN")).IsEmpty();
+				const bool bNoBg = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_NOBG")).IsEmpty();
+				const bool bNoRuts = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_NORUTS")).IsEmpty();
+				if (bCheap || bNoBg || bNoRuts)
+				{
+					UMaterialInterface* CheapMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial"));
+					int32 NTerrain = 0, NBg = 0, NRuts = 0;
+					for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+					{
+						TArray<UProceduralMeshComponent*> Comps;
+						It->GetComponents<UProceduralMeshComponent>(Comps);
+						for (UProceduralMeshComponent* C : Comps)
+						{
+							if (!C || C->GetNumSections() <= 0) continue;
+							UMaterialInterface* M = C->GetMaterial(0);
+							const FString Mn = M ? M->GetName() : FString();
+							if (Mn.Contains(TEXT("RouteRuts")) || Mn.Contains(TEXT("TireTrack")))
+							{
+								if (bNoRuts) { C->SetVisibility(false); ++NRuts; }
+							}
+							else if (Mn.Contains(TEXT("SinaiTerrain")))
+							{
+								const bool bMid = Mn.StartsWith(TEXT("MID_"));
+								if (bCheap) { C->SetMaterial(0, CheapMat); ++NTerrain; }
+								else if (bNoBg && !bMid) { C->SetVisibility(false); ++NBg; }
+							}
+						}
+					}
+					UE_LOG(LogTemp, Display, TEXT("[FuelRace] P96 toggles cheap=%d nobg=%d noruts=%d -> terrain=%d bg=%d ruts=%d"),
+						bCheap ? 1 : 0, bNoBg ? 1 : 0, bNoRuts ? 1 : 0, NTerrain, NBg, NRuts);
+				}
+			}
+		}
+		// ── P96 QA：FR_P96_EXEC="stat unit;stat scenerendering" 在性能窗口开始前执行控制台命令（配合 FR_PERF_SHOTS 截图看引擎统计），默认关闭 ──
+		if (const FString ExecEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_EXEC")); !ExecEnv.IsEmpty())
+		{
+			TArray<FString> Cmds;
+			ExecEnv.ParseIntoArray(Cmds, TEXT(";"), true);
+			for (const FString& C : Cmds) { if (GEngine) GEngine->Exec(GetWorld(), *C); }
+		}
 		FVector Dir;
 		const FVector P = World->SinaiStagePointCm(1, 0.16f, &Dir);
 		Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
@@ -377,15 +432,175 @@ void AFuelGameMode::AutoDemoPerf(float Dt)
 	AutoStatA += RawDt * 1000.f;
 	AutoStatB += 1.f;
 	AutoPhaseTime += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()); // GPU frame time (last completed frame)
+	// ── P96 QA：每秒打一行 1s 桶（t/avg/gpu/frames），把开场流送卡顿与稳态帧率分开看，降低多次运行间的均值噪声 ──
+	{
+		static float P96BucketNext = 1.f;
+		static float P96BucketA = 0.f, P96BucketGpu = 0.f, P96BucketFrames = 0.f;
+		static float P96BucketGame = 0.f, P96BucketRender = 0.f, P96BucketRhi = 0.f, P96BucketGWait = 0.f, P96BucketRWait = 0.f;
+		P96BucketA += RawDt * 1000.f;
+		P96BucketGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		P96BucketGame += FPlatformTime::ToMilliseconds(GGameThreadTime);
+		P96BucketRender += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+		P96BucketRhi += FPlatformTime::ToMilliseconds(GRHIThreadTime);
+		P96BucketGWait += FPlatformTime::ToMilliseconds(GGameThreadWaitTime);
+		P96BucketRWait += FPlatformTime::ToMilliseconds(GRenderThreadWaitTime);
+		P96BucketFrames += 1.f;
+		if (AutoStageTime >= P96BucketNext)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[P96QA] t=%.0f avg=%.2f gpu=%.2f frames=%.0f game=%.1f render=%.1f rhi=%.1f gwait=%.1f rwait=%.1f"), P96BucketNext,
+				P96BucketA / FMath::Max(1.f, P96BucketFrames), P96BucketGpu / FMath::Max(1.f, P96BucketFrames), P96BucketFrames,
+				P96BucketGame, P96BucketRender, P96BucketRhi, P96BucketGWait, P96BucketRWait);
+			P96BucketNext += 1.f; P96BucketA = 0.f; P96BucketGpu = 0.f; P96BucketFrames = 0.f; P96BucketGame = 0.f; P96BucketRender = 0.f; P96BucketRhi = 0.f; P96BucketGWait = 0.f; P96BucketRWait = 0.f;
+		}
+	}
+	// ── P96 QA：FR_P96_EXEC_LATE="stat dumpave -start -num=20 -ms=0.1" 在稳态窗口（t>=9s）执行一次，用于抓渲染/游戏线程完整统计树 ──
+	{
+		static bool bP96LateExec = false;
+		if (!bP96LateExec && AutoStageTime >= 9.0f)
+		{
+			bP96LateExec = true;
+			if (const FString LateEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_EXEC_LATE")); !LateEnv.IsEmpty())
+			{
+				TArray<FString> Cmds;
+				LateEnv.ParseIntoArray(Cmds, TEXT(";"), true);
+				for (const FString& C : Cmds) { if (GEngine) GEngine->Exec(GetWorld(), *C); }
+			}
+		}
+	}
 	// P10 QA-only: env FR_PROFILE_GPU=1 → fire the engine's ProfileGPU table ~3 s into the perf window (needs WITH_PROFILEGPU).
 	// ── P10 QA：环境变量 FR_PROFILE_GPU 非空时在 3.0s 与 3.5s 各触发一次引擎 ProfileGPU 表（需 WITH_PROFILEGPU）──
-	if (AutoShotIdx < 2 && AutoStageTime >= 3.0f + 0.5f * AutoShotIdx)
+	// ── P96 QA：FR_PROFILE_GPU=late 时把 ProfileGPU 推迟到稳态窗口（7.0s / 7.5s），排除开场流送卡顿对 GPU 表的分摊污染 ──
+	if (AutoShotIdx < 4 && AutoStageTime >= (AutoShotIdx < 2 ? (3.0f + 0.5f * AutoShotIdx) : (18.0f + 0.5f * (AutoShotIdx - 2))))
 	{
 		++AutoShotIdx;
-		if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROFILE_GPU")).IsEmpty())
+		const FString ProfEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_PROFILE_GPU"));
+		const bool bLate = ProfEnv.Equals(TEXT("late"), ESearchCase::IgnoreCase);
+		if ((AutoShotIdx <= 2 && !ProfEnv.IsEmpty() && !bLate) || (AutoShotIdx > 2 && bLate))
 		{
 			GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
 			UE_LOG(LogTemp, Display, TEXT("[FuelRace] PROFILE_GPU requested #%d"), AutoShotIdx);
+		}
+	}
+	// ── P96 QA：FR_P96_COUNT=1 时在 2.0s 统计场景图元/实例/可移动/可 Tick Actor 数量，定位 InitViews / Tick 规模开销 ──
+	{
+		static bool bP96Counted = false;
+		if (!bP96Counted && AutoStageTime >= 2.0f)
+		{
+			bP96Counted = true;
+			if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_COUNT")).IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_HIDE")).IsEmpty())
+			{
+				TMap<FString, int32> ByClass; TMap<FString, int32> ByMob;
+				int32 TotalPrim = 0, MovPrim = 0, StaticPrim = 0, VisPrim = 0, TickActors = 0, TotalActors = 0;
+				int64 TotalInst = 0;
+				for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
+				{
+					if (It->GetWorld() != GetWorld() || !IsValid(*It)) continue;
+					++TotalPrim;
+					ByClass.FindOrAdd(It->GetClass()->GetName())++;
+					const EComponentMobility::Type Mob = It->Mobility;
+					if (Mob == EComponentMobility::Movable) ++MovPrim; else ++StaticPrim;
+					if (It->IsVisible()) ++VisPrim;
+					if (const UInstancedStaticMeshComponent* ISM = Cast<UInstancedStaticMeshComponent>(*It)) TotalInst += ISM->GetInstanceCount();
+				}
+				for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+				{
+					++TotalActors;
+					if (It->IsActorTickEnabled()) ++TickActors;
+				}
+				ByClass.ValueSort(TGreater<int32>());
+				int32 Shown = 0;
+				for (const auto& KV : ByClass)
+				{
+					if (Shown++ >= 14) break;
+				}
+				UE_LOG(LogTemp, Display, TEXT("[P96COUNT] actors=%d tickingActors=%d prims=%d visible=%d movable=%d static=%d ismInstances=%lld"), TotalActors, TickActors, TotalPrim, VisPrim, MovPrim, StaticPrim, TotalInst);
+				FString Top;
+				Shown = 0;
+				for (const auto& KV : ByClass)
+				{
+					if (Shown++ >= 14) break;
+					Top += FString::Printf(TEXT("%s=%d "), *KV.Key, KV.Value);
+				}
+				UE_LOG(LogTemp, Display, TEXT("[P96COUNT] top: %s"), *Top);
+				// 细项：PMC 按外层 Actor 归类；HISM 按实例数分桶（0 实例的空池组件仍占场景图元）
+				TMap<FString, int32> PmcByOuter;
+				int32 HisZero = 0, His1 = 0, His2 = 0, HisBig = 0, PmcHidden = 0;
+				for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
+				{
+					if (It->GetWorld() != GetWorld() || !IsValid(*It)) continue;
+					if (It->IsA(UProceduralMeshComponent::StaticClass()))
+					{
+						const UMaterialInterface* Mat0 = It->GetMaterial(0);
+						const FString Out = Mat0 ? Mat0->GetName() : FString(TEXT("nullmat"));
+						PmcByOuter.FindOrAdd(Out)++;
+						if (!It->IsVisible()) ++PmcHidden;
+					}
+					if (const UInstancedStaticMeshComponent* ISM = Cast<UInstancedStaticMeshComponent>(*It))
+					{
+						const int32 N = ISM->GetInstanceCount();
+						if (N == 0) ++HisZero; else if (N == 1) ++His1; else if (N <= 4) ++His2; else ++HisBig;
+					}
+				}
+				PmcByOuter.ValueSort(TGreater<int32>());
+				FString PmcTop; int32 PS = 0;
+				for (const auto& KV : PmcByOuter) { if (PS++ >= 8) break; PmcTop += FString::Printf(TEXT("%s=%d "), *KV.Key, KV.Value); }
+				UE_LOG(LogTemp, Display, TEXT("[P96COUNT] pmcHidden=%d pmcByOuter: %s | ismInst0=%d inst1=%d inst2to4=%d inst5plus=%d"), PmcHidden, *PmcTop, HisZero, His1, His2, HisBig);
+				// P96 A/B：FR_P96_HIDE="ruts,near,his0,his,hismall" 把指定类别图元注销出场景，量化各类对渲染线程 InitViews 的贡献
+				const FString HideEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_HIDE"));
+				if (!HideEnv.IsEmpty())
+				{
+					TArray<FString> Tokens; HideEnv.ParseIntoArray(Tokens, TEXT(","), true);
+					int32 NHid = 0;
+					for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
+					{
+						if (It->GetWorld() != GetWorld() || !IsValid(*It) || !It->IsRegistered()) continue;
+						bool bHide = false;
+						const FString Cls = It->GetClass()->GetName();
+						const FString Mat = It->GetMaterial(0) ? It->GetMaterial(0)->GetName() : FString();
+						if (Tokens.Contains(TEXT("all"))) bHide = true;
+						if (Tokens.Contains(TEXT("ruts")) && Mat.Contains(TEXT("RouteRuts"))) bHide = true;
+						if (Tokens.Contains(TEXT("near")) && Mat.StartsWith(TEXT("MID_M_SinaiTerrain"))) bHide = true;
+						if (Tokens.Contains(TEXT("terr")) && Mat == TEXT("M_SinaiTerrain")) bHide = true;
+						if (const UInstancedStaticMeshComponent* ISM = Cast<UInstancedStaticMeshComponent>(*It))
+						{
+							const int32 N = ISM->GetInstanceCount();
+							if (Tokens.Contains(TEXT("his0")) && N == 0) bHide = true;
+							if (Tokens.Contains(TEXT("his")) && N > 0) bHide = true;
+							if (Tokens.Contains(TEXT("hismall"))) bHide = true;
+							if (Tokens.Contains(TEXT("tiny")) && N <= 4) bHide = true;
+						}
+						if (Tokens.Contains(TEXT("pmc")) && Cls.Contains(TEXT("ProceduralMesh"))) bHide = true;
+						if (bHide) { It->UnregisterComponent(); ++NHid; }
+					}
+					UE_LOG(LogTemp, Display, TEXT("[P96HIDE] env=%s unregistered=%d"), *HideEnv, NHid);
+				}
+			}
+		}
+	}
+	// P96 QA: env FR_DUMP_MDC=1 → dump MeshDrawCommandStats CSV once at 3.2s (per-mesh per-batch visible triangle attribution).
+	// ── P96 QA：环境变量 FR_DUMP_MDC 非空时在 3.2s 触发一次 MeshDrawCommandStats CSV 转储（BasePass 逐网格/逐批次可见三角数归因）──
+	{
+		const FString MdcEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_DUMP_MDC"));
+		const bool bLateMdc = MdcEnv.Equals(TEXT("late"), ESearchCase::IgnoreCase);
+		static bool bP96MdcDumped = false;
+		static bool bP96MdcLateDumped = false;
+		if (!bP96MdcDumped && AutoStageTime >= 3.2f)
+		{
+			bP96MdcDumped = true;
+			if (!MdcEnv.IsEmpty() && !bLateMdc)
+			{
+				GEngine->Exec(GetWorld(), TEXT("r.MeshDrawCommands.DumpStats"));
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] P96 MDC dump requested"));
+			}
+		}
+		if (!bP96MdcLateDumped && AutoStageTime >= 20.0f)
+		{
+			bP96MdcLateDumped = true;
+			if (bLateMdc)
+			{
+				GEngine->Exec(GetWorld(), TEXT("r.MeshDrawCommands.DumpStats"));
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] P96 late MDC dump requested"));
+			}
 		}
 	}
 	// P11 QA: optional driving screenshots (`FR_PERF_SHOTS=1`) to inspect wheel dust trails / scatter while moving.

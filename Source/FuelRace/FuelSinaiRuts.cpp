@@ -109,6 +109,11 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 {
 	// ── 清空旧的印痕分段；加载 M_RouteRuts 母材质（缺失退回 M_TireTrack）；非西奈赛事回退 Event 0 ──
 	if (!RutsMesh) return;
+	// ── P96b：同一赛事重复调用（世界初始化/赛事选择/开赛可能连续构建 3 次，几何是 EvIdx 的纯函数）直接跳过 ──
+	const int32 EvCanon = FFuelTracks::IsSinaiEvent(EvIdx) ? EvIdx : 0;
+	if (RutsBuiltEvent == EvCanon && RutsChunkUsed > 0) return;
+	// ── P96/P96b：清空旧印痕网格段并复位池计数，组件复用不销毁（RutsMesh 仅作路线视图显隐开关，保持空）──
+	ReleaseRutsChunkComps();
 	RutsMesh->ClearAllMeshSections();
 	if (!RouteRutsMaster)
 	{
@@ -188,7 +193,11 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 	{
 		const FRutDef& D = Ruts[R];
 		const float S0 = D.T0 * Total, S1 = D.T1 * Total;
-		TArray<FVector> Verts; TArray<FVector> Normals; TArray<int32> Tris;
+		// ── P96c：同一条印痕的所有分块写入同一个 PMC 的多个 Section（组件数 659 → ~11，Draw Call/三角形不变）──
+		//   659 个独立 UProceduralMeshComponent 让渲染线程每帧逐图元做可见性/场景更新，是 Draw 线程 ~30ms 的主因之一。
+		UProceduralMeshComponent* RutComp = nullptr;
+		int32 RutSec = 0;
+		TArray<FVector> Verts; TArray<FVector> Normals;
 		TArray<FVector2D> UVs; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
 		float UAccum = 0.f;
 		FVector PrevMid = FVector::ZeroVector;
@@ -268,26 +277,47 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 					Tangents.Add(FProcMeshTangent(Dir.X, Dir.Y, Dir.Z));
 				}
 			}
-			for (int32 I = 0; I < Rows - 1; ++I)
+			// ── P96：把本赛段这一段的印痕行按 ≤255 四边形（≈510m @2m 行距）切成独立网格分段写入 ──
+			// 旧实现每条印痕把全部赛段合并成一个数公里~数十公里长的 MeshSection：包围盒横跨整条赛道，视锥裁剪永远命中，
+			// 33 个分段合计 1.9M 三角形每帧都在 TranslucencyAfterDOFModulate 里光栅化（实测约 17ms GPU，清天晴日亦然）。
+			// 切块后每块包围盒只覆盖 ~510m，相机数百米外的印痕被视锥/遮挡裁剪掉；相邻块共享边界行（顶点值完全相同）无接缝。
+			constexpr int32 P96_ChunkQuads = 255;
+			const int32 StageVertBase = Verts.Num() - Rows * RutCols;
+			for (int32 R0 = 0; R0 < Rows - 1; R0 += P96_ChunkQuads)
 			{
-				for (int32 J = 0; J < RutCols - 1; ++J)
+				const int32 R1 = FMath::Min(R0 + P96_ChunkQuads, Rows - 1); // 块覆盖行 [R0..R1]（含共享边界行）
+				const int32 V0 = StageVertBase + R0 * RutCols;
+				const int32 VN = (R1 - R0 + 1) * RutCols;
+				TArray<FVector> CV; CV.Append(&Verts[V0], VN);
+				TArray<FVector> CN; CN.Append(&Normals[V0], VN);
+				TArray<FVector2D> CUV; CUV.Append(&UVs[V0], VN);
+				TArray<FLinearColor> CC; CC.Append(&Colors[V0], VN);
+				TArray<FProcMeshTangent> CT; CT.Append(&Tangents[V0], VN);
+				TArray<int32> CTris;
+				CTris.Reserve((R1 - R0) * (RutCols - 1) * 6);
+				for (int32 I = R0; I < R1; ++I)
 				{
-					const int32 A = BaseRow + I * RutCols + J, B = A + 1, C = BaseRow + (I + 1) * RutCols + J, Dd = C + 1;
-					// same up-facing winding as the road ribbon (R x D = -Z -> A,B,C is the front face)
-					// ── 与道路带相同的朝上绕序（R×D=-Z，故 A,B,C 为正面）──
-					Tris.Add(A); Tris.Add(B); Tris.Add(C);
-					Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
+					for (int32 J = 0; J < RutCols - 1; ++J)
+					{
+						const int32 A = (I - R0) * RutCols + J, B = A + 1, C = A + RutCols, Dd = C + 1;
+						// ── 与道路带相同的朝上绕序（R×D=-Z，故 A,B,C 为正面）──
+						CTris.Add(A); CTris.Add(B); CTris.Add(C);
+						CTris.Add(B); CTris.Add(Dd); CTris.Add(C);
+					}
 				}
+				// ── P96c：每个 ~510m 块写入该印痕所属组件的下一个 Section（独立包围盒→逐组件裁剪；组件数大幅减少）──
+				if (!RutComp) RutComp = AcquireRutsChunkComp();
+				if (RutComp)
+				{
+					RutComp->CreateMeshSection_LinearColor(RutSec, CV, CTris, CN, CUV, CC, CT, false, false);
+					if (RouteRutsMaster) RutComp->SetMaterial(RutSec, RouteRutsMaster);
+					++RutSec;
+				}
+				TotalVerts += CV.Num();
+				TotalTris += CTris.Num() / 3;
+				++Section;
 			}
 		}
-		if (Tris.Num() == 0) continue;
-		// ── 写入该印痕的网格分段并套用印痕材质 ──
-		RutsMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
-		// ── 套用 M_RouteRuts（缺失时为 nullptr 保持默认材质）──
-		if (RouteRutsMaster) RutsMesh->SetMaterial(Section, RouteRutsMaster);
-		TotalVerts += Verts.Num();
-		TotalTris += Tris.Num() / 3;
-		++Section;
 	}
 	// ============================================================================================
 	// P68-3 横向 / 斜向穿越印痕（cross ruts）——“纵横交错”的“横”：
@@ -298,6 +328,9 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 	// ============================================================================================
 	int32 CrossCount = 0;
 	{
+		// P96c：全部横穿印痕共用一个 PMC 的多个 Section
+		UProceduralMeshComponent* CrossComp = nullptr;
+		int32 CrossSec = 0;
 		FRandomStream XRng(4700 + EvIdx * 53);
 		for (int32 Stage = 0; Stage < NumStages; ++Stage)
 		{
@@ -379,8 +412,14 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 						Tris.Add(B); Tris.Add(Dd); Tris.Add(C);
 					}
 				}
-				RutsMesh->CreateMeshSection_LinearColor(Section, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
-				if (RouteRutsMaster) RutsMesh->SetMaterial(Section, RouteRutsMaster);
+				// ── P96c：横穿印痕同样写入共用组件的顺序 Section ──
+				if (!CrossComp) CrossComp = AcquireRutsChunkComp();
+				if (CrossComp)
+				{
+					CrossComp->CreateMeshSection_LinearColor(CrossSec, Verts, Tris, Normals, UVs, Colors, Tangents, false, false);
+					if (RouteRutsMaster) CrossComp->SetMaterial(CrossSec, RouteRutsMaster);
+					++CrossSec;
+				}
 				TotalVerts += Verts.Num();
 				TotalTris += Tris.Num() / 3;
 				++Section;
@@ -388,6 +427,16 @@ void AFuelSinaiMap::BuildRouteRuts(int32 EvIdx)
 			}
 		}
 	}
+	// P96b：本次没用到的池内余量组件清空并移出场景（不销毁，留待下次复用）
+	for (int32 I = RutsChunkUsed; I < RutsChunkComps.Num(); ++I)
+	{
+		if (UProceduralMeshComponent* C = RutsChunkComps[I])
+		{
+			C->ClearAllMeshSections();
+			if (C->IsRegistered()) C->UnregisterComponent();
+		}
+	}
+	RutsBuiltEvent = EvIdx;
 	UE_LOG(LogTemp, Display, TEXT("[FR-RUTS] event=%d ruts=%d (start-anchored=4) cross=%d sections=%d verts=%d tris=%d routeLen=%.0fm mat=%d (P68-3 14 long + cross ruts / widened road)"),
 		EvIdx, NumRuts, CrossCount, Section, TotalVerts, TotalTris, Total, RouteRutsMaster != nullptr);
 }

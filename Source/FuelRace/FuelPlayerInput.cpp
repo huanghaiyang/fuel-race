@@ -83,6 +83,7 @@ void AFuelPlayerController::FuelGrid(int32 Show)
 // ----------------------------------------------------------------------------
 void AFuelPlayerController::PlayerTick(float DeltaTime)
 {
+	FFuelP96Scope P96ActScope(FP96A_PC);
 	Super::PlayerTick(DeltaTime);
 	UWorld* W = GetWorld();
 	AFuelGameMode* GM = W ? W->GetAuthGameMode<AFuelGameMode>() : nullptr;

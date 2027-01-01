@@ -145,10 +145,20 @@ protected:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RoadMesh;
 	// Live tyre tracks laid onto the road ribbon behind the player's wheels (ring buffer of quads).
 	// 实时车辙网格：玩家车轮后方铺在路面上的环形缓冲四边形带
+	// P96c：车辙/丝带网格拆分 PMC Section 的组数（每帧只上传被写入/激活的 Section）
+	int32 TireTrackSections = 0;
+	int32 RibbonSections = 0;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TireTrackMesh;
 	// P22: ~10 procedural route ruts (印痕) per event: weaving wheel scars that guide the racing line.
 	// P22 程序化路线印痕网格：每个赛事约 10 条交错弯曲的轮胎疤痕，引导赛车线
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> RutsMesh;
+	// ── P96：路线印痕改为按 ~510m 分段拆到独立 UProceduralMeshComponent 池（每组件单 section，独立包围盒 + 1.5km 距离裁剪）──
+	// 旧实现全部印痕分段共用一个组件：组件包围盒 = 整条 58km 赛道，视锥/距离裁剪永远命中，661 个分段 1.9M 三角形每帧光栅化。
+	// RutsMesh 保留为空组件，继续充当路线视图显隐的开关（FuelSinaiOverlay 读取其 IsVisible）。
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> RutsChunkComps;
+	// P96b：分块组件复用计数（本次构建用到 RutsChunkComps[0..RutsChunkUsed)）+ 已构建赛事（同一赛事重复 BuildRouteRuts 直接跳过）
+	int32 RutsChunkUsed = 0;
+	int32 RutsBuiltEvent = INDEX_NONE;
 	// 路线印痕母材质（RouteRutsMaster）
 	UPROPERTY() TObjectPtr<UMaterialInterface> RouteRutsMaster;
 	// ── P68-6 可变形地表车辙（真实地形修改）：0.5m 格 113×113 顶点局部地表网格 + 高度偏移场 ──
@@ -206,6 +216,8 @@ protected:
 	TArray<FVector2D> RutScratchUV;
 	TArray<FLinearColor> RutScratchC;
 	TArray<FProcMeshTangent> RutScratchT;
+	// P96b：车辙窗口局部稠密偏移网格（(RD_N+1)²，从 RutDeltaCm 一次性拷入，避免每顶点 4 次 TMap 查找）
+	TArray<float> RutScratchDelta;
 	// Dev-only (non-shipping) QA grid over the Sinai route region: 100 m cell outlines + cell id labels (A1..S20).
 	// 仅非 Shipping 的开发 QA 网格（100m 格线 + A1..S20 标签）；Shipping 构建中不创建
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DevGridMesh;
@@ -247,11 +259,13 @@ protected:
 	void ClearTile(FTerrainTileState& Tile);
 	// P71 流式地形常量（细网格节点数 4097²，格距 = 2·SinaiHalfCm/4096 ≈ 976.5625cm = 9.765625m）
 	static constexpr int32 P71_FineCells = 4096;       // 烘焙细场细格数
-	static constexpr int32 P71_TileCells = 32;         // 每 tile 细格数（33×33 顶点，312.5m 见方）
+	// P96b：tile 32→64 细格（65×65 顶点，625m 见方）：同样 ±2.5km 覆盖区活动组件 289→64 个（-225 个场景图元/绘制提交），
+	//   顶点总量反而略减（相邻 tile 共享边不再重复顶点）；每格仍 9.765625m，精度不变
+	static constexpr int32 P71_TileCells = 64;         // 每 tile 细格数（65×65 顶点，625m 见方）
 	static constexpr int32 P71_CoverCells = 256;       // 覆盖半幅（细格）= 2500.0m
 	static constexpr int32 P71_FeatherCells = 8;       // 外圈羽化细格 = 78.125m
-	static constexpr int32 P71_InnerReadyCells = 31;  // 内圈就绪半径（细格）≈302.7m，其内 tile 齐备后才启用下沉/物理矩形
-	static constexpr int32 P71_BuildPerFrame = 2;     // 驾驶中每帧新建 tile 预算（≈2–3ms）
+	static constexpr int32 P71_InnerReadyCells = 64;  // 内圈就绪半径（细格，=1 tile）：中心 3×3 tile（≈1.9km²）齐备后才启用下沉/物理矩形
+	static constexpr int32 P71_BuildPerFrame = 1;     // 驾驶中每帧新建 tile 预算（64 格 tile≈4×32 格，保持单帧预算 ≈2–3ms）
 	static constexpr float P71_PhysHalfCm = 160000.f; // 物理细高度矩形半宽 1.6km（覆盖远层散布卸载半径 1.54km）
 	static constexpr float P71_SinkDepthCm = 1000.f;  // 粗基底下沉深度（cm）
 	// 为当前赛事构建 ±100m 走廊细化网格（≤2.5m 精度）
@@ -264,6 +278,9 @@ protected:
 	void BuildRoad();
 	// P22：为赛事 EvIdx 生成程序化交错弯曲印痕（RutsMesh，每条印痕一个网格分段）
 	void BuildRouteRuts(int32 EvIdx);
+	// ── P96：航线印痕分块组件池：取一个新建独立组件（单 section）/ 释放全部（重建或切赛事时）──
+	UProceduralMeshComponent* AcquireRutsChunkComp();
+	void ReleaseRutsChunkComps();
 	// ──【实时车辙】初始化环形缓冲网格（InitTireTrackMesh）、清空（ClearTireTracks）、每帧绘制（UpdateTireTracks）──
 	void InitTireTrackMesh();
 	// 清空全部实时车辙并复位每轮上一次位置有效性

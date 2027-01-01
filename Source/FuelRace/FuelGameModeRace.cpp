@@ -977,6 +977,23 @@ void AFuelGameMode::UpdateFreeRide(float Dt)
 // ----------------------------------------------------------------------------
 void AFuelGameMode::Tick(float DeltaSeconds)
 {
+	// P96 QA：每秒打印一次各 Actor Tick 的累计耗时（ms/秒）与调用次数，定位 Game TaskGraph Tasks 热点
+	{
+		static double LastP96 = FPlatformTime::Seconds();
+		const double NowP96 = FPlatformTime::Seconds();
+		if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_TICKTIME")).IsEmpty() && NowP96 - LastP96 >= 1.0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[P96ACT] map=%.1f(%d) world=%.1f(%d) veh=%.1f(%d) gm=%.1f(%d) pc=%.1f(%d) ms/s"),
+				GFuelP96ActSec[FP96A_MAP] * 1000.0, GFuelP96ActCalls[FP96A_MAP],
+				GFuelP96ActSec[FP96A_WORLD] * 1000.0, GFuelP96ActCalls[FP96A_WORLD],
+				GFuelP96ActSec[FP96A_VEH] * 1000.0, GFuelP96ActCalls[FP96A_VEH],
+				GFuelP96ActSec[FP96A_GM] * 1000.0, GFuelP96ActCalls[FP96A_GM],
+				GFuelP96ActSec[FP96A_PC] * 1000.0, GFuelP96ActCalls[FP96A_PC]);
+			LastP96 = NowP96;
+			for (int32 I = 0; I < FP96A_COUNT; ++I) { GFuelP96ActSec[I] = 0.0; GFuelP96ActCalls[I] = 0; }
+		}
+	}
+	FFuelP96Scope P96ActScope(FP96A_GM);
 	Super::Tick(DeltaSeconds);
 	// P63 清晰度：输出视口像素落定/变化后按内部 3D 像素预算重算 r.ScreenPercentage（视口像素未变时直接返回，开销可忽略）
 	FFuelGraphics::RefreshScreenBudget();

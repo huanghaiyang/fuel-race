@@ -43,6 +43,8 @@
 #include "StaticMeshResources.h"
 #include "Rendering/PositionVertexBuffer.h"
 #include "Engine/Texture.h"
+double GFuelP96ActSec[FP96A_COUNT] = {0};
+int32 GFuelP96ActCalls[FP96A_COUNT] = {0};
 #include "Engine/TextureCube.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
@@ -702,6 +704,7 @@ void AFuelWorld::UpdateShadowLOD(float Dt)
 
 void AFuelWorld::Tick(float DeltaSeconds)
 {
+	FFuelP96Scope P96ActScope(FP96A_WORLD);
 	Super::Tick(DeltaSeconds);
 	if (!bWeatherBuilt) return;
 	if (bSimPaused) return;
@@ -711,10 +714,29 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	const float RawFrameMs = FMath::Clamp(DeltaSeconds * 1000.f, 1.f, 250.f);
 	ShadowFrameMsSmoothed = FMath::Lerp(ShadowFrameMsSmoothed, RawFrameMs, 0.08f);
 	// ── 1) 昼夜时钟与天气日程  2) 阴影 LOD（画质档位/相机高度/车速/车灯距离）  3) 天气外观混合写入组件  4) 天气粒子（雨/雪/沙）──
+	// ── P96 QA：FR_P96_WORLDTICK=1 时逐秒打印 AFuelWorld::Tick 各子项耗时（ms/tick），用于定位游戏线程瓶颈 ──
+	static const bool bP96WT = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_WORLDTICK")) == TEXT("1");
+	static double P96Tot[16] = { 0 };
+	static int32 P96N = 0;
+	static double P96LastLog = 0.0;
+	const double P96Start = bP96WT ? FPlatformTime::Seconds() : 0.0;
+	double P96M[16] = { 0 };
+	auto P96Mark = [&P96M, &P96Start](int32 Idx, double Mark0)
+	{
+		if (!bP96WT) return Mark0;
+		const double Now = FPlatformTime::Seconds();
+		P96M[Idx] += Now - Mark0;
+		return Now;
+	};
+	double P96T = P96Start;
 	UpdateDayCycle(Dt);
+	P96T = P96Mark(1, P96T);
 	UpdateShadowLOD(Dt);
+	P96T = P96Mark(2, P96T);
 	UpdateWeatherVisuals(Dt);
+	P96T = P96Mark(3, P96T);
 	UpdateParticles(Dt);
+	P96T = P96Mark(4, P96T);
 
 	// High-performance sandstorm engine (blowing sand + flying stones + tornadoes + surface sand accumulation).
 	// ── 4) 沙暴引擎：传入相机位置/前方、风向（XY）、是否处于沙尘暴天气；若为沙尘暴则对每辆车施加气动推力与龙卷风吸力（无风时为 0）──
@@ -736,6 +758,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 			if (AFuelVehicle* V = VP.Get()) V->SetWindAccelM(Sandstorm->GetVehicleWindAccelM(V->GetActorLocation()));
 		}
 	}
+	P96T = P96Mark(5, P96T);
 
 	// Live tyre tracks + dev QA grid label LOD are ticked by AFuelSinaiMap itself (its own actor Tick).
 
@@ -757,20 +780,47 @@ void AFuelWorld::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	P96T = P96Mark(6, P96T);
 	// ── 6) 轮尘拖尾与车轮砂石/沙粒抛射  7) 尘烟池与信号弹池  8) 可撞飞道具/树/碎石的物理推进  9) 屏幕沙粒 ──
 	UpdateWheelDustTrails(Dt);
+	P96T = P96Mark(7, P96T);
 	UpdateWheelSpray(Dt);
+	P96T = P96Mark(8, P96T);
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
+	P96T = P96Mark(9, P96T);
 	UpdateKnockables(Dt);
 	UpdateTreeKnocks(Dt);   // P26: uprooted scatter trees
 	UpdateFlyingRocks(Dt);  // P26: pebbles flicked sideways while cornering
+	P96T = P96Mark(10, P96T);
 	UpdateScreenSand(Dt);   // P26: sandstorm grains stinging across the lens
+	P96T = P96Mark(11, P96T);
 	// ── P47 10) 雨天视觉（雨丝/雨幕/水花/镜头雨滴/湿润度 MPC，见 FuelWorldRain.cpp）  11) 贴地竖直尘幕（见 FuelWorldDustVeil.cpp）──
 	UpdateRainFX(Dt);
+	P96T = P96Mark(12, P96T);
 	// ── P62 环境/天气音频混音（风 / 沙暴 / 雨 / 龙卷风 / 延迟雷声；依赖 UpdateRainFX 更新后的 RainAmount 与沙暴引擎当前状态）──
 	UpdateAmbientAudio(Dt);
+	P96T = P96Mark(13, P96T);
 	UpdateDustVeils(Dt);
+	P96T = P96Mark(14, P96T);
+	if (bP96WT)
+	{
+		for (int32 I = 1; I < 15; ++I) P96Tot[I] += P96M[I];
+		if (P96LastLog <= 0.0) P96LastLog = P96Start;
+		++P96N;
+		const double NowT = P96T;
+		if (NowT - P96LastLog >= 1.0)
+		{
+			const double Inv = 1000.0 / FMath::Max(1, P96N);
+			UE_LOG(LogTemp, Display, TEXT("[P96WT] n=%d day=%.2f shadow=%.2f weather=%.2f particles=%.2f storm=%.2f flare=%.2f dust=%.2f spray=%.2f puff=%.2f knock=%.2f screen=%.2f rain=%.2f audio=%.2f veil=%.2f total=%.2f ms/tick"),
+				P96N, P96Tot[1]*Inv, P96Tot[2]*Inv, P96Tot[3]*Inv, P96Tot[4]*Inv, P96Tot[5]*Inv, P96Tot[6]*Inv,
+				P96Tot[7]*Inv, P96Tot[8]*Inv, P96Tot[9]*Inv, P96Tot[10]*Inv, P96Tot[11]*Inv, P96Tot[12]*Inv, P96Tot[13]*Inv, P96Tot[14]*Inv,
+				(P96Tot[1]+P96Tot[2]+P96Tot[3]+P96Tot[4]+P96Tot[5]+P96Tot[6]+P96Tot[7]+P96Tot[8]+P96Tot[9]+P96Tot[10]+P96Tot[11]+P96Tot[12]+P96Tot[13]+P96Tot[14])*Inv);
+			for (int32 I = 1; I < 15; ++I) P96Tot[1 + I - 1] = 0.0;
+			P96N = 0;
+			P96LastLog = NowT;
+		}
+	}
 }
 
 // ----------------------------------------------------------------------------

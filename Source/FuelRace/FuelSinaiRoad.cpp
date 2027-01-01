@@ -262,7 +262,10 @@ void AFuelSinaiMap::InitTireTrackMesh()
 	if (!TireTrackMesh) return;
 	TireTrackMesh->ClearAllMeshSections();
 	const int32 Cap = 512;
-	// ── P46：每槽 4 个车轮条带 × 7 列横断面 × 2 行（上一格/当前格）＝ 56 顶点；顶点位置先全部放到 z=-20000cm 隐藏 ──
+	// ── P96c：环形缓冲拆成 16 个 PMC Section（每 Section 32 槽 = 1792 顶点）。旧实现把 512 槽 = 28672 顶点全塞进 Section 0，
+	//    每帧 UpdateMeshSection 让渲染线程 UpdateSection_RT 逐顶点重建 28672 个 FProcMeshVertex（stat dumpave 实测 13.5ms/帧 的
+	//    FProcMeshSectionUpdate 主因）。拆分后每帧只更新本周写入的 1 个 Section（1792 顶点，RT 开销降到 ~1/16）──
+	const int32 GroupSlots = 32;
 	const int32 QuadsPerSlot = 4;          // one strip per wheel per emit
 	const int32 Cols = TireTrackCols;      // 7 columns across each wheel strip
 	const int32 StripVerts = Cols * 2;      // 2 rows (prev / cur) per strip
@@ -272,31 +275,38 @@ void AFuelSinaiMap::InitTireTrackMesh()
 	TireTrackNormals.Init(FVector::UpVector, NumVerts);
 	TireTrackUVs.SetNumZeroed(NumVerts);
 	TireTrackColors.Init(FLinearColor::White, NumVerts);
-	TArray<int32> Tris; Tris.Reserve(Cap * QuadsPerSlot * (Cols - 1) * 6);
-	for (int32 S = 0; S < Cap; ++S)
+	TireTrackSections = Cap / GroupSlots;
+	for (int32 Sect = 0; Sect < TireTrackSections; ++Sect)
 	{
-		for (int32 Q = 0; Q < QuadsPerSlot; ++Q)
+		const int32 Slot0 = Sect * GroupSlots;
+		const int32 BaseVert = Slot0 * VertsPerSlot;
+		const int32 SecVerts = GroupSlots * VertsPerSlot;
+		TArray<int32> Tris; Tris.Reserve(GroupSlots * QuadsPerSlot * (Cols - 1) * 6);
+		for (int32 S = Slot0; S < Slot0 + GroupSlots; ++S)
 		{
-			const int32 B = S * VertsPerSlot + Q * StripVerts;
-			// rows: prev (base + c) and cur (base + Cols + c); same up-facing winding as the old 2x2 quad
-			// ── 行：上一格（B+c）与当前格（B+Cols+c）；与旧 2×2 四边形相同的朝上绕序（右→前 → 正面朝上）──
-			for (int32 C = 0; C < Cols - 1; ++C)
+			for (int32 Q = 0; Q < QuadsPerSlot; ++Q)
 			{
-				const int32 A0 = B + C, A1 = B + C + 1, C0 = B + Cols + C, C1 = B + Cols + C + 1;
-				Tris.Add(A0); Tris.Add(A1); Tris.Add(C0);
-				Tris.Add(A1); Tris.Add(C1); Tris.Add(C0);
+				const int32 B = S * VertsPerSlot - BaseVert + Q * StripVerts;
+				for (int32 C = 0; C < Cols - 1; ++C)
+				{
+					const int32 A0 = B + C, A1 = B + C + 1, C0 = B + Cols + C, C1 = B + Cols + C + 1;
+					Tris.Add(A0); Tris.Add(A1); Tris.Add(C0);
+					Tris.Add(A1); Tris.Add(C1); Tris.Add(C0);
+				}
 			}
 		}
+		TArray<FVector> SV(TireTrackVerts.GetData() + BaseVert, SecVerts);
+		TArray<FVector> SN(TireTrackNormals.GetData() + BaseVert, SecVerts);
+		TArray<FVector2D> SUV(TireTrackUVs.GetData() + BaseVert, SecVerts);
+		TArray<FLinearColor> SC(TireTrackColors.GetData() + BaseVert, SecVerts);
+		TArray<FProcMeshTangent> ST;
+		ST.Init(FProcMeshTangent(1.f, 0.f, 0.f), SecVerts);
+		TireTrackMesh->CreateMeshSection_LinearColor(Sect, SV, Tris, SN, SUV, SC, ST, false, false);
 	}
-	TArray<FProcMeshTangent> Tangents;
-	Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), NumVerts);
-	// ── 创建网格段并加载车辙材质 M_TireTrack；复位写头与状态 ──
-	TireTrackMesh->CreateMeshSection_LinearColor(0, TireTrackVerts, Tris, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false, false);
-	// ── 车辙材质 M_TireTrack 赋给 0 号材质槽（缺失时打日志便于诊断）──
 	if (UMaterialInterface* TrackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_TireTrack.M_TireTrack")))
 	{
-		TireTrackMesh->SetMaterial(0, TrackMat);
-		UE_LOG(LogTemp, Display, TEXT("[FR-TT] P46 track material loaded: %s"), *TrackMat->GetName());
+		for (int32 Sect = 0; Sect < TireTrackSections; ++Sect) TireTrackMesh->SetMaterial(Sect, TrackMat);
+		UE_LOG(LogTemp, Display, TEXT("[FR-TT] P46 track material loaded: %s (sections=%d)"), *TrackMat->GetName(), TireTrackSections);
 	}
 	else
 	{
@@ -316,9 +326,21 @@ void AFuelSinaiMap::ClearTireTracks()
 {
 	if (!TireTrackMesh || !bTireTrackReady) return;
 	for (FVector& Vv : TireTrackVerts) Vv = FVector(0.f, 0.f, -20000.f);
-	TArray<FProcMeshTangent> Tangents;
-	Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), TireTrackVerts.Num());
-	TireTrackMesh->UpdateMeshSection_LinearColor(0, TireTrackVerts, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false);
+	// ── P96c：清空 = 逐 Section 上传（仅重置/切赛事时发生，低频）──
+	const int32 GroupSlots = 32;
+	const int32 SecVerts = GroupSlots * (TireTrackCols * 2) * 4;
+	TireTrackSections = FMath::Max(1, TireTrackSections);
+	for (int32 Sect = 0; Sect < TireTrackSections; ++Sect)
+	{
+		const int32 BaseVert = Sect * SecVerts;
+		TArray<FVector> SV(TireTrackVerts.GetData() + BaseVert, SecVerts);
+		TArray<FVector> SN(TireTrackNormals.GetData() + BaseVert, SecVerts);
+		TArray<FVector2D> SUV(TireTrackUVs.GetData() + BaseVert, SecVerts);
+		TArray<FLinearColor> SC(TireTrackColors.GetData() + BaseVert, SecVerts);
+		TArray<FProcMeshTangent> ST;
+		ST.Init(FProcMeshTangent(1.f, 0.f, 0.f), SecVerts);
+		TireTrackMesh->UpdateMeshSection_LinearColor(Sect, SV, SN, SUV, SC, ST, false);
+	}
 	TireTrackHead = 0;
 	bTireTrackDirty = false;
 	for (int32 W = 0; W < 4; ++W) bTireTrackValid[W] = false;
@@ -349,6 +371,7 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 	const int32 StripVerts = Cols * 2;   // 2 rows (prev / cur) per wheel strip
 	const int32 VertsPerSlot = 4 * StripVerts;
 	bool bWrote = false;
+	uint32 DirtyMask = 0;   // P96c：本帧写过的 Section 位掩码（1 Section = 32 槽 = 1792 顶点），只上传这些 Section
 	// P2: surface-dependent ruts. Rubber on asphalt -> thin near-black marks; sand -> wide soft warm ruts; mud -> dark wet
 	// trenches; salt -> pale compressed crust; gravel/rock -> medium grey-brown scuffs. Off-road ruts are stamped too
 	// (within 12 m of the road edge) so rooster tails leave a trail across the verge.
@@ -452,13 +475,26 @@ void AFuelSinaiMap::UpdateTireTracks(float Dt)
 				TireTrackColors[Base + Cols + C] = Col;
 			}
 			bWrote = true;
+			DirtyMask |= (1u << (TireTrackHead / 32));
 		}
 		if (bWrote) TireTrackHead = (TireTrackHead + 1) % Cap;
 	}
-	if (bWrote)
+	if (DirtyMask)
 	{
-		TArray<FProcMeshTangent> Tangents;
-		Tangents.Init(FProcMeshTangent(1.f, 0.f, 0.f), TireTrackVerts.Num());
-		TireTrackMesh->UpdateMeshSection_LinearColor(0, TireTrackVerts, TireTrackNormals, TireTrackUVs, TireTrackColors, Tangents, false);
+		// ── P96c：只为本帧写入的 Section 构造切片并上传（几何与旧版完全一致，只是不再整环重传 28672 顶点）──
+		const int32 GroupSlots = 32;
+		const int32 SecVerts = GroupSlots * VertsPerSlot;
+		for (int32 Sect = 0; Sect < TireTrackSections; ++Sect)
+		{
+			if ((DirtyMask & (1u << Sect)) == 0) continue;
+			const int32 BaseVert = Sect * SecVerts;
+			TArray<FVector> SV(TireTrackVerts.GetData() + BaseVert, SecVerts);
+			TArray<FVector> SN(TireTrackNormals.GetData() + BaseVert, SecVerts);
+			TArray<FVector2D> SUV(TireTrackUVs.GetData() + BaseVert, SecVerts);
+			TArray<FLinearColor> SC(TireTrackColors.GetData() + BaseVert, SecVerts);
+			TArray<FProcMeshTangent> ST;
+			ST.Init(FProcMeshTangent(1.f, 0.f, 0.f), SecVerts);
+			TireTrackMesh->UpdateMeshSection_LinearColor(Sect, SV, SN, SUV, SC, ST, false);
+		}
 	}
 }

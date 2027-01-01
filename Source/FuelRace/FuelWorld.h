@@ -997,3 +997,13 @@ private:
 	TArray<TWeakObjectPtr<AFuelVehicle>> VehicleCache;
 	float VehicleCacheTimer = 0.f;
 };
+// ── P96 QA：游戏线程 Actor Tick 归因探针（FR_P96_TICKTIME=1 时 GameMode 每秒打印 [P96ACT]）──
+enum EFuelP96Act : int32 { FP96A_MAP = 0, FP96A_WORLD, FP96A_VEH, FP96A_GM, FP96A_PC, FP96A_COUNT };
+extern double GFuelP96ActSec[FP96A_COUNT];
+extern int32 GFuelP96ActCalls[FP96A_COUNT];
+struct FFuelP96Scope
+{
+	int32 I; double T0;
+	explicit FFuelP96Scope(int32 InI) : I(InI), T0(FPlatformTime::Seconds()) {}
+	~FFuelP96Scope() { GFuelP96ActSec[I] += FPlatformTime::Seconds() - T0; ++GFuelP96ActCalls[I]; }
+};

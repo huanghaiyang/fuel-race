@@ -608,13 +608,17 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	FFuelShadowRefresh::ApplyFromSettings(S);
 
 	const TArray<FIntPoint>& R = Resolutions();
-	const FIntPoint SavedRes = R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080);
+	// P96 QA-only：FR_QA_FORCE1080=1 强制窗口化 1920×1080 输出（不写存档），用于真实 1080p 帧率验收；
+	// 此前 QA 存档 WindowMode=1(无边框)，会把 -windowed -ResX=1920 覆盖成桌面原生 3840×2160，测出来的是 4K 帧耗。
+	const bool bQaForce1080 = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_QA_FORCE1080")).IsEmpty();
+	const FIntPoint SavedRes = bQaForce1080 ? FIntPoint(1920, 1080) : (R.IsValidIndex(S->ResolutionIndex) ? R[S->ResolutionIndex] : FIntPoint(1920, 1080));
 	// ── P63 清晰度：独占全屏(0) / 无边框全屏(1) 一律按当前显示器原生分辨率输出（1:1 像素映射，不再被旧存档里
 	//    选过的 1920×1080 / 2560×1440 拖去非原生分辨率或让桌面合成器拉伸）；只有窗口模式(2)才用存档里选的 Resolutions 项。
 	//    存档的 ResolutionIndex 本身不改，切回窗口模式仍按玩家之前选的分辨率。──
 	FIntPoint DesktopRes = GUS->GetDesktopResolution();
 	if (DesktopRes.X < 640 || DesktopRes.Y < 360) DesktopRes = SavedRes;
-	const FIntPoint Res = (S->WindowMode == 2) ? SavedRes : DesktopRes;
+	const int32 WinModeEff = bQaForce1080 ? 2 : S->WindowMode;
+	const FIntPoint Res = (WinModeEff == 2) ? SavedRes : DesktopRes;
 
 	// ── P63 清晰度（P74 修订）：高 DPI 物理像素输出 + 内部 3D 分辨率按玩家所选渲染分辨率缩放 ──
 	// 背景（实测）：-game 进程默认 DPI 未感知（bAllowHighDPIInGameMode 缺省 False），在 4K@150% 显示器上 Windows 只给它
@@ -671,8 +675,8 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	if (bApplyDisplay)
 	{
 		EWindowMode::Type Mode = EWindowMode::WindowedFullscreen;
-		if (S->WindowMode == 0) Mode = EWindowMode::Fullscreen;
-		else if (S->WindowMode == 2) Mode = EWindowMode::Windowed;
+		if (WinModeEff == 0) Mode = EWindowMode::Fullscreen;
+		else if (WinModeEff == 2) Mode = EWindowMode::Windowed;
 		GUS->SetScreenResolution(Res);
 		GUS->SetFullscreenMode(Mode);
 		GUS->ApplyResolutionSettings(false);

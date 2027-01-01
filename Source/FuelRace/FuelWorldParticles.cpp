@@ -137,7 +137,8 @@ void AFuelWorld::BuildPuffPools()
 	};
 
 	// ── 池容量：P35 尘烟 2400→3600（三层贴地翻滚尘云同时存在：底层尘墙寿命 1.5..2.4s 需要更多槽位撑住浓密感）、信号弹烟雾 144 个 ──
-	const int32 DustCount = 4200, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
+	// P96c：4200→2400（实测活跃尘团远低于此；每帧整池 BatchUpdate + 代理重建的 CPU 成本随池规模线性增长，GPU 观感不受影响）
+	const int32 DustCount = 2400, FlareCount = 144; // P11: 128 -> 384 so every car can carry a continuous wheel dust trail
 	// P19: 384 -> 512 -> 640 so the denser roostertail plume + gravel impact puffs never starve each other
 	// soft radial sprite: lower opacity + smaller footprint than the old opaque-looking spheres
 	// P11: brighter, denser warm dust so the wheel trail reads against sun-lit sand (was 0.30 opacity, too faint).
@@ -468,20 +469,38 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 	TArray<FTransform>& Xf = (&Pool == &DustPool) ? DustPoolTransforms : FlarePoolTransforms;
 	// ── P36 先推进涡街（尘烟池）：涡核老化/核半径扩张/环量耗散/尾流漂移/贴地约束 ──
 	if (&Pool == &DustPool) UpdateDustEddies(Dt);
+	int32 P96Active = 0;
+	if (&Pool == &DustPool && !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_TICKTIME")).IsEmpty())
+	{
+		for (const FPuff& Q : Pool) if (Q.bActive) ++P96Active;
+		static int32 P96MaxAct = 0; static double P96NextLog = 0.0;
+		P96MaxAct = FMath::Max(P96MaxAct, P96Active);
+		const double NowLog = FPlatformTime::Seconds();
+		if (P96NextLog == 0.0) P96NextLog = NowLog + 1.0;
+		if (NowLog >= P96NextLog)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[P96PUFF] active=%d poolMax=2400 (peak in window=%d)"), P96Active, P96MaxAct);
+			P96MaxAct = 0; P96NextLog = NowLog + 1.0;
+		}
+	}
+	// P96 QA 实测（A/B 同温度）：MarkRenderInstancesDirty 的 PrimitiveInstanceDataManager 路径会让 GPU 帧耗从 24ms 飙到 34–50ms，
+	//   因此默认保留旧的整池 BatchUpdate + MarkRenderStateDirty（经典实例缓冲路径，CPU 每帧 ~2.4ms 换来 GPU 低 10–25ms）；
+	//   FR_P96_NEWISM=1 才启用新的稀疏实例数据脏标记路径（仅用于后续排查）
+	static const bool bP96NewISM = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_NEWISM")) == TEXT("1");
+	bool bAnyChanged = false;
 	for (int32 I = 0; I < Pool.Num(); ++I)
 	{
 		FPuff& P = Pool[I];
-		if (!P.bActive)
-		{
-			Xf[I] = FTransform(FVector(0.f, 0.f, -50000.f));
-			continue;
-		}
+		// P96c：非活跃槽位在失活那一帧已经写回 -50000 隐藏，之后直接跳过（旧版每帧把 4200 个槽位整池 BatchUpdate + 重建代理）
+		if (!P.bActive) continue;
 		// ── 更新年龄，超寿命则失活并隐藏 ──
 		P.Age += Dt;
 		if (P.Age >= P.Life)
 		{
 			P.bActive = false;
 			Xf[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+			if (bP96NewISM) ISM->UpdateInstanceTransform(I, Xf[I], true, false, false);
+			bAnyChanged = true;
 			continue;
 		}
 		// 判空已在上方完成，这里确定当前池类型（尘烟池启用 P34 翻滚/湍流/贴地约束）
@@ -602,26 +621,16 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			// P47b 近相机淡出同时写入不透明度：旧版只缩尺寸，大团贴近镜头仍是一张糊屏的亮色平板（spray1 追尾视角被米色平片包住）
 			const float NearOpK = bDustPool ? FMath::Clamp((CamDist - FadeEnd) / FMath::Max(1.f, FadeStart - FadeEnd), 0.12f, 1.f) : 1.f;
 			const float OpKOut = P.OpK * NearOpK;
-			if (ISM->NumCustomDataFloats >= 4)
+			if (ISM->NumCustomDataFloats >= 1)
 			{
-				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
-				// [3]=P38 体积渲染尘团图集格号（4×4=16 格，由该团固定种子决定：同一团形态稳定、不同团形态各异）
-				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, OpKOut, false);
-				ISM->SetCustomDataValue(I, 2, P.RimK, false);
-				ISM->SetCustomDataValue(I, 3, FMath::Clamp(FMath::FloorToFloat(FMath::Frac(P.Seed * 13.37f) * 16.f), 0.f, 15.f), false);
-			}
-			else if (ISM->NumCustomDataFloats >= 3)
-			{
-				// [0]=明暗偏移 [1]=不透明度倍率 [2]=P37 逆光絮边强度（底层 0.35 暗核不透光 → 顶层 1.25 逆光金边）
-				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, OpKOut, false);
-				ISM->SetCustomDataValue(I, 2, P.RimK, false);
-			}
-			else if (ISM->NumCustomDataFloats >= 2)
-			{
-				ISM->SetCustomDataValue(I, 0, 0.5f + P.LitBias, false);
-				ISM->SetCustomDataValue(I, 1, OpKOut, false);
+				// [0]=明暗偏移 [1]=不透明度倍率 [2]=逆光絮边强度 [3]=体积渲染尘团图集格号；一次 SetCustomData 替代 4 次 SetCustomDataValue
+				float CD[4] = {
+					0.5f + P.LitBias,
+					OpKOut,
+					P.RimK,
+					FMath::Clamp(FMath::FloorToFloat(FMath::Frac(P.Seed * 13.37f) * 16.f), 0.f, 15.f)
+				};
+				ISM->SetCustomData(I, MakeArrayView(CD, FMath::Min(ISM->NumCustomDataFloats, 4)), false);
 			}
 		}
 		else
@@ -629,8 +638,16 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			// ── 信号弹烟雾：保持原样（无旋转，Z 压扁 0.82 贴近地面）──
 			Xf[I] = FTransform(FQuat::Identity, P.Pos, FVector(S, S, S * 0.82f));
 		}
+		// P96c：仅对活跃烟团写入变换；失活槽位只在失活那一帧写回隐藏位
+		if (bP96NewISM) ISM->UpdateInstanceTransform(I, Xf[I], true, false, false);
+		bAnyChanged = true;
 	}
-	ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
+	// 默认走经典实例缓冲路径（整池 BatchUpdate + MarkRenderStateDirty）；GPU 表现明显优于稀疏实例数据脏标记路径
+	if (bAnyChanged)
+	{
+		if (bP96NewISM) ISM->MarkRenderInstancesDirty();
+		else ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
+	}
 }
 
 // ----------------------------------------------------------------------------

@@ -895,6 +895,172 @@ PBR_HEAD = inject_rock_mask(PBR_HEAD, 'PBR_HEAD')
 EMISSIVE_SPINDRIFT = inject_rock_mask(EMISSIVE_SPINDRIFT, 'EMISSIVE_SPINDRIFT')
 
 
+# ====================================================================================================================
+# P96 地形材质单节点融合（性能）：旧实现用 4 个独立 Custom 节点（albedo/normal/PBR/spindrift emissive），每个节点都各自
+# 重算整套公共头（frWarp 8×sin、splat 2 次采样、P18 3×FR_GradN2D + 8 次 pow、ROCK_MASK、风场、FR_Sand 涟漪高度场），
+# 并在同一张像素上重复采样相同的 NR/岩石/Cliff 贴图。实测 CHEAPTERRAIN A/B 省 4~6ms GPU，地形着色器是 BasePass 最大单项。
+# 这里把四者合并为一个多输出 Custom 节点（UE 5.9 AdditionalOutputs：OutNormal/OutPBR/OutEmissive + return=BaseColor）：
+#   · 公共头只算一次（少 3 套 splat/wobble/P18/pow/rockmask）；
+#   · FR_Sand：ALBEDO 的 fFine/fMed 中心值直接供 NORMAL 差分复用（6~8 次 → 4 次）；
+#   · 逐层：albedo 与 normal/PBR 共用同一块 HeightAtlas 高度采样、同一张 <tex>_NR 采样；
+#   · 岩石：albedo/normal/PBR 共用 RockFace/Cliff/RockFace_NR 采样 + 三向权重。
+# 视觉公式与原四节点逐项一致（仅 PBR 的层 NR 采样改为与法线一致的视差偏移采样、岩石 PBR 复用视差后的 RockFace_NR）。
+# ====================================================================================================================
+FUSED_LAYER = r'''
+if (@w@ > 0.0002) {
+float fmL = farMix * 0.85;
+float selL = selBase * (1.0 - 0.55 * farMix);
+float hP = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, @pt@, float2(@cpx@, @cpy@))).r;
+float hS = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, @st@, float2(@csx@, @csy@))).r;
+float hMix = lerp(hP, hS, saturate(selL + (hS - hP) * HeightStrength));
+float2 pmP = pmT - pSign * ((hMix - 0.5) * ParallaxDepth);
+float4 aP = Texture2DSample(@p@Obj, @p@ObjSampler, pmP / @pt@);
+float4 aS = Texture2DSample(@s@Obj, @s@ObjSampler, pmP / @st@);
+float3 lcP = aP.rgb;
+float3 lcS = aS.rgb;
+float opP = aP.a;
+float opS = aS.a;
+if (fmL > 0.0002) {
+float4 aP2 = Texture2DSample(@p@Obj, @p@ObjSampler, pmP / (@pt@ * 2.37) + float2(0.37, 0.19));
+float4 aS2 = Texture2DSample(@s@Obj, @s@ObjSampler, pmP / (@st@ * 2.37) + float2(0.61, 0.43));
+lcP = lerp(aP.rgb, aP2.rgb, fmL);
+lcS = lerp(aS.rgb, aS2.rgb, fmL);
+opP = lerp(aP.a, aP2.a, fmL);
+opS = lerp(aS.a, aS2.a, fmL);
+}
+float selA = saturate(selL + (opS - opP) * OpBlend);
+float selH = lerp(selA, saturate(selL + (hS - hP) * HeightStrength), saturate(HeightBlend));
+float3 lc = lerp(lcP, lcS, selH);
+float crev = saturate(1.0 - lerp(opP, opS, selH));
+lc = lerp(lc, sandFill, crev * VoidFill * saturate((Nz - 0.30) * 2.2));
+lc = lerp(lc, float3(@tr@, @tg@, @tb@), farA);
+lc *= macro * @g@;
+albedo = albedo * (1.0 - @w@) + lc * @w@;
+// P96 融合：法线 + 粗糙度/AO 复用 hP 与同一个 <tex>_NR 采样
+float2 pmPn = pmT - pSign * ((hP - 0.5) * ParallaxDepth);
+float4 nrA = Texture2DSample(@p@NObj, @p@NObjSampler, pmPn / @pt@);
+float3 lnA = FR_UnpackNR(nrA);
+float3 lnB = FR_UnpackNR(Texture2DSample(@p@NObj, @p@NObjSampler, pmPn / (@pt@ * 2.37) + float2(0.37, 0.19)));
+float3 ln = normalize(lerp(lnA, lnB, selBase));
+n = normalize(lerp(n, ln, @w@));
+rr = lerp(rr, lerp(nrA.b, @rs@, selBase), @w@);
+ao = lerp(ao, lerp(nrA.a, @aos@, selBase), @w@);
+}
+'''
+
+FUSED_ROCK = r'''
+if (slope > 0.0002) {
+float hRk = Texture2DSample(HeightAtlas, HeightAtlasSampler, FR_AtlasUV(pmT, RockTile, float2(@rcx@, @rcy@))).r - 0.5;
+float2 pmRk = pmT - pSign * (hRk * ParallaxDepth * 1.6);
+float3 nWk = normalize(NormalWS);
+float wfRaw = smoothstep(0.58, 0.95, Nz);
+float wcRaw = 1.0 - smoothstep(0.28, 0.72, Nz);
+float rwCliff = max(wcRaw, 0.18);
+float rwFace = max(wfRaw, 0.18);
+float rwSide = max(1.0 - wfRaw - wcRaw, 0.22);
+float rwSum = max(rwCliff + rwFace + rwSide, 1e-4);
+rwCliff /= rwSum; rwFace /= rwSum; rwSide /= rwSum;
+float invRockT = 1.0 / max(RockTile, 1.0);
+float invCliff = 1.0 / max(CliffTile, 1.0);
+float3 rFace = Texture2DSample(RockTexObj, RockTexObjSampler, pmRk * invRockT).rgb;
+float2 sideUV = float2((lx + ly) * 0.7071 * invRockT, P.z * 0.01 * invRockT);
+float3 rSide = Texture2DSample(RockTexObj, RockTexObjSampler, sideUV).rgb;
+float2 cuvY = float2(P.y * 0.01, P.z * 0.01) * invCliff;
+float2 cuvX = float2(lx, P.z * 0.01) * invCliff;
+float cAbsX = abs(nWk.x); float cAbsY = abs(nWk.y); float cSum = max(cAbsX + cAbsY, 1e-4);
+float cwx = cAbsX / cSum; float cwy = cAbsY / cSum;
+float3 cWallX = Texture2DSample(CliffTexObj, CliffTexObjSampler, cuvY).rgb;
+float3 cWallY = Texture2DSample(CliffTexObj, CliffTexObjSampler, cuvX).rgb;
+float3 rCliff = cWallX * cwx + cWallY * cwy;
+float3 rTex = rFace * rwFace + rSide * rwSide + rCliff * rwCliff;
+float rLum = max(dot(rTex, float3(0.299, 0.587, 0.114)), 0.05);
+float3 rockTone = float3(1.04, 0.93, 0.80);
+rTex = lerp(rTex, rLum * rockTone, 0.60);
+float3 rockCol = lerp(rTex, float3(0.600, 0.470, 0.340) * rockTone, farA * 0.80);
+rockCol = lerp(rockCol, rockCol * (0.86 + 0.20 * sin(lx * 0.0017 + ly * 0.0013)), 0.5);
+rockCol *= RockBoost;
+albedo = lerp(albedo, rockCol, slope);
+float mtnLook = saturate(mtnRock);
+float3 mRock = lerp(rockCol, rLum * rockTone, 0.45);
+mRock = lerp(mRock, float3(0.215, 0.175, 0.140) * rockTone, 0.26);
+mRock = lerp(mRock, float3(0.210, 0.170, 0.140) * rockTone, farF * 0.50);
+float mStrata = saturate(0.80 + 0.22 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
+                              + 0.12 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
+mRock *= mStrata * lerp(1.04, 1.14, rwCliff);
+float mCav = saturate((rLum - 0.045) / 0.17);
+mRock *= lerp(0.52, 1.14, mCav);
+albedo = lerp(albedo, mRock, mtnLook * slope);
+float4 nrRockFace = Texture2DSample(RockNObj, RockNObjSampler, pmRk * invRockT);
+float4 nrRockSide = Texture2DSample(RockNObj, RockNObjSampler, sideUV);
+float3 nFace = normalize(FR_UnpackNR(nrRockFace));
+float3 nSide = normalize(FR_UnpackNR(nrRockSide));
+float2 nxyX = Texture2DSample(CliffNObj, CliffNObjSampler, cuvY).rg * 2.0 - 1.0;
+float2 nxyY = Texture2DSample(CliffNObj, CliffNObjSampler, cuvX).rg * 2.0 - 1.0;
+float3 cnX = float3(nxyX, sqrt(saturate(1.0 - dot(nxyX, nxyX))));
+float3 cnY = float3(nxyY, sqrt(saturate(1.0 - dot(nxyY, nxyY))));
+float3 nCWX = float3(sign(nWk.x) * cnX.z, cnX.x, cnX.y);
+float3 nCWY = float3(cnY.x, sign(nWk.y) * cnY.z, cnY.y);
+float3 nCliffW = normalize(nCWX * cwx + nCWY * cwy);
+float3 wFlat = float3(nWk.x, nWk.y, 0.0);
+float3 cFlat = float3(nCliffW.x, nCliffW.y, 0.0);
+nCliffW = (dot(wFlat, cFlat) < 0.0) ? float3(-nCliffW.x, -nCliffW.y, abs(nCliffW.z)) : nCliffW;
+float3 nRock = normalize(nFace * rwFace + nSide * rwSide + nCliffW * rwCliff);
+nRock.xy *= 1.0 + 0.40 * saturate(mtnRock);
+nRock = normalize(nRock);
+n = normalize(lerp(n, nRock, slope));
+float cLum = dot(rCliff, float3(0.299, 0.587, 0.114));
+float rCliffR = lerp(0.92, 0.60, saturate(cLum * 1.55));
+float aCliff = saturate(0.58 + 0.55 * cLum);
+float rRock = nrRockFace.b * rwFace + nrRockSide.b * rwSide + rCliffR * rwCliff;
+float aRock = nrRockFace.a * rwFace + nrRockSide.a * rwSide + aCliff * rwCliff;
+rr = lerp(rr, rRock, slope);
+ao = lerp(ao, aRock, slope);
+}
+'''
+
+FUSED_TAILS = r'''
+// ---- albedo tail (P3/P6/P10 ripple shading / gust / saltation) ----
+float ripT = saturate(ripH * 0.5 + 0.5);
+albedo *= 1.0 + sandW * (1.0 - slope) * (0.08 * ripH);
+albedo *= lerp(float3(0.975, 0.965, 0.950), float3(1.040, 1.022, 0.990), ripT * sandW * (1.0 - slope));
+albedo *= 1.0 + sandW * (1.0 - slope) * 0.10 * (gust - 0.45) * ws;
+albedo += streakW * sandW * (1.0 - slope) * float3(0.30, 0.245, 0.165) * (0.70 + 0.30 * ripH);
+// ---- normal: ripple cross-wind slope (reuse fFine/fMed centre values -> 2 fewer FR_Sand calls) ----
+float2 rP = float2(-wd.y, wd.x);
+float slopeFine = 0.0, slopeMed = 0.0, slopeFar = 0.0;
+if (fineV > 0.002) { float eF = 0.012; float s0 = fFine * 0.5 + 0.42; slopeFine = (FR_Sand(rp + float2(0.0, eF), tW) - s0) / eF; }
+if (medV > 0.002) { float eM = 0.09; float2 rpM = rp * 0.16 + float2(17.0, 9.0); float s0m = fMed * 0.5 + 0.42; slopeMed = (FR_Sand(rpM + float2(0.0, eM), tW + 0.8) - s0m) / eM; }
+if (farV > 0.002) slopeFar = 0.33 * cos(phL);
+float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + farV * slopeFar * 0.300);
+n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.40, saturate(mtnRock)) * farF));
+// ---- PBR tail: AO / cavity / vegetation-soil wetness ----
+float vegM = saturate(sB.a);
+ao = saturate(ao);
+float aoOut = saturate(lerp(1.0, ao, AOStrength));
+float cav = saturate(lerp(1.0, ao, AOCavity));
+float wetBare = saturate(Wetness);
+float wetVeg = saturate(Wetness * VegRainMul + VegWetness * VegRetain + VegDamp);
+float wet = lerp(wetBare, wetVeg, vegM);
+rr = lerp(rr, rr * 0.14, wet);
+cav *= lerp(1.0, 0.55, wet);
+// ---- spindrift emissive ----
+float2 qE = float2(gPos * 0.085 - WindPhase * 1.15, gLat * 0.42);
+float eN1 = FR_GradN2D(qE, tW);
+float eN2 = FR_GradN2D(qE * float2(2.3, 1.7) + float2(1.7, 4.1), tW + 1.3);
+float veil = eN1 * 0.60 + eN2 * 0.40;
+veil = smoothstep(0.50, 0.80, veil);
+float eN3 = FR_GradN2D(float2(qE.x * 0.42, qE.y * 0.8) + float2(5.2, 2.6), tW * 0.6);
+veil *= 0.30 + 0.70 * smoothstep(0.35, 0.75, eN3);
+float visE = saturate(1.0 - (Depth - 6500.0) / 62000.0);
+float eV = veil * visE * sandW * (1.0 - slope) * (0.16 + 0.62 * saturate(WindStrength)) * WindLight;
+OutNormal = n * 0.5 + 0.5;
+OutPBR = float4(saturate(rr), aoOut, saturate(cav), 1.0);
+OutEmissive = float3(1.0, 0.74, 0.46) * eV * 0.17;
+return float4(albedo.rgb * saturate(cav), 1.0);
+'''
+
+
 def cell2(name):
     c, r = CELL[name]
     return ('%d.0' % c, '%d.0' % r)
@@ -974,6 +1140,9 @@ def main():
     p_pdepth = scalar_param(mat, 'ParallaxDepth', 0.08, -2900, -1280)
     p_hblend = scalar_param(mat, 'HeightBlend', 1.0, -2900, -1220)
     p_hstr = scalar_param(mat, 'HeightStrength', 1.8, -2900, -1160)
+    p_ao_str = scalar_param(mat, 'AOStrength', 0.65, -2600, -1380)
+    p_ao_cav = scalar_param(mat, 'AOCavity', 0.12, -2600, -1320)
+    p_spec = scalar_param(mat, 'Specular', 0.30, -640, 1480)
     campos = expr(mat, unreal.MaterialExpressionCameraPositionWS, -2900, 60)
 
     wp = expr(mat, unreal.MaterialExpressionWorldPosition, -2600, 120)
@@ -1083,6 +1252,76 @@ def main():
         nr_nodes[tp] = tex_obj_param(mat, pn, texs[tp + '_NR'], LIN, -1500, y)
         prim_order.append(tp)
         y -= 55
+    # ── P96 融合单节点（性能优化）；FR_TERRAIN_UNFUSED=1 可回退到旧的四节点实现做 A/B ──
+    if os.environ.get('FR_TERRAIN_UNFUSED', '0') != '1':
+        f_code = ALBEDO_HEAD + ALBEDO_BASE
+        f_code += r'''
+float4 P96GrainNR = Texture2DSample(GrainNObj, GrainNObjSampler, pmT / 42.0);
+float3 n = normalize(FR_UnpackNR(P96GrainNR));
+float rr = wBase * P96GrainNR.b;
+float ao = wBase * P96GrainNR.a;
+'''
+        for nm, tp, ts, pt, st, tint, gain in LAYERS:
+            cp = cell2(tp)
+            cs = cell2(ts)
+            blk = FUSED_LAYER
+            for k, v in (('@w@', 'w' + nm), ('@p@', tp), ('@s@', ts), ('@pt@', '%.2f' % pt), ('@st@', '%.2f' % st),
+                         ('@g@', '%.2f' % gain), ('@tr@', '%.3f' % tint[0]), ('@tg@', '%.3f' % tint[1]), ('@tb@', '%.3f' % tint[2]),
+                         ('@cpx@', cp[0]), ('@cpy@', cp[1]), ('@csx@', cs[0]), ('@csy@', cs[1]),
+                         ('@rs@', '%.2f' % RSEC[nm]), ('@aos@', '%.2f' % AOSEC[nm])):
+                blk = blk.replace(k, v)
+            f_code += blk
+        f_code += FUSED_ROCK.replace('@rcx@', rc[0]).replace('@rcy@', rc[1])
+        f_code += FUSED_TAILS
+        f_inputs = list(alb_inputs)
+        f_conns = list(alb_conns)
+        f_inputs.append('WindLight'); f_conns.append(('WindLight', w_light))
+        f_inputs += ['GrainNObj', 'RockNObj', 'CliffNObj']
+        f_conns += [('GrainNObj', grain_nr), ('RockNObj', rock_nr), ('CliffNObj', cliff_n_node)]
+        for tn in prim_order:
+            pn = tn + 'NObj'
+            f_inputs.append(pn); f_conns.append((pn, nr_nodes[tn]))
+        f_inputs += ['AOStrength', 'AOCavity', 'Wetness', 'VegWetness', 'VegDamp', 'VegRainMul', 'VegRetain']
+        f_conns += [('AOStrength', p_ao_str), ('AOCavity', p_ao_cav), ('Wetness', w_wet), ('VegWetness', w_vegwet),
+                    ('VegDamp', p_vegdamp), ('VegRainMul', p_vegrain), ('VegRetain', p_vegret)]
+        log('fused input count=%d' % len(f_inputs))
+        custom_f = add_custom(mat, f_code, f_inputs, f_conns, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -1500, 200, preamble=SAND_PREAMBLE)
+        outs = []
+        for onm, oty in (('OutNormal', unreal.CustomMaterialOutputType.CMOT_FLOAT3),
+                         ('OutPBR', unreal.CustomMaterialOutputType.CMOT_FLOAT4),
+                         ('OutEmissive', unreal.CustomMaterialOutputType.CMOT_FLOAT3)):
+            co = unreal.CustomOutput()
+            co.set_editor_property('output_name', onm)
+            co.set_editor_property('output_type', oty)
+            outs.append(co)
+        custom_f.set_editor_property('additional_outputs', outs)
+        ok_bc = MEL.connect_material_property(custom_f, '', unreal.MaterialProperty.MP_BASE_COLOR)
+        ok_n = MEL.connect_material_property(custom_f, 'OutNormal', unreal.MaterialProperty.MP_NORMAL)
+        ok_e = MEL.connect_material_property(custom_f, 'OutEmissive', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        ok_sp = MEL.connect_material_property(p_spec, '', unreal.MaterialProperty.MP_SPECULAR)
+        ok_mr = ok_mg = False
+        for ch, prop, yy in (('r', unreal.MaterialProperty.MP_ROUGHNESS, 1240), ('g', unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 1320)):
+            mk = expr(mat, unreal.MaterialExpressionComponentMask, -560, yy)
+            mk.set_editor_property('r', ch == 'r'); mk.set_editor_property('g', ch == 'g')
+            mk.set_editor_property('b', False); mk.set_editor_property('a', False)
+            okc = MEL.connect_material_expressions(custom_f, 'OutPBR', mk, '')
+            okp = MEL.connect_material_property(mk, '', prop)
+            log('fused mask %s expr=%s prop=%s' % (ch, okc, okp))
+            if ch == 'r': ok_mr = okp
+            else: ok_mg = okp
+        log('fused connects base=%s normal=%s emissive=%s spec=%s rough=%s ao=%s' % (ok_bc, ok_n, ok_e, ok_sp, ok_mr, ok_mg))
+        for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):
+            try:
+                mat.set_editor_property(prop, True)
+            except Exception:
+                pass
+        try:
+            MEL.recompile_material(mat)
+        except Exception as ex:
+            log('recompile deferred: %s' % ex)
+        EAL.save_loaded_asset(mat)
+        log('M_SinaiTerrain rebuilt P96 fused (single multi-output custom node)')
+        return
     # normal custom node
     nrm_inputs = ['WorldPos', 'NormalWS', 'SplatATex', 'SplatBTex', 'GrainNObj', 'RockNObj', 'CliffNObj'] + [tn + 'NObj' for tn in prim_order]
     nrm_conns = [('WorldPos', wp), ('NormalWS', nws),
@@ -1124,8 +1363,7 @@ def main():
     # strength they darkened the dune / coast / salt layers 10-28 % on top of their photo albedo -> SS2+ read as dirty
     # dark-brown next to SS1's clean base sand. AO is kept as a crevice signal instead: AOStrength 0.65 (indirect),
     # AOCavity 0.12 (albedo) instead of 1.0 / 0.38.
-    p_ao_str = scalar_param(mat, 'AOStrength', 0.65, -2600, -1380)
-    p_ao_cav = scalar_param(mat, 'AOCavity', 0.12, -2600, -1320)
+    # P13: ... (参数节点已在前面统一创建，供 P96 融合单节点使用)
     rgh_code = PBR_HEAD
     for nm, tp, ts, pt, st, tint, gain in LAYERS:
         rgh_code += PBR_LAYER.format(p=tp, pt='%.2f' % pt, rs='%.2f' % RSEC[nm], aos='%.2f' % AOSEC[nm], w='w' + nm)
@@ -1158,7 +1396,6 @@ def main():
     MEL.connect_material_property(bc_cav, '', unreal.MaterialProperty.MP_BASE_COLOR)
     # P12: specular 0.22 -> 0.30 parameter (sandy dielectric F0 ~0.024) so the roughness maps actually produce a
     # visible sun gloss / clearcoat on salt crust, mud and rock faces
-    p_spec = scalar_param(mat, 'Specular', 0.30, -640, 1480)
     MEL.connect_material_property(p_spec, '', unreal.MaterialProperty.MP_SPECULAR)
 
     for prop in ('used_with_instanced_static_meshes', 'used_with_static_mesh', 'used_with_particle_sprites'):

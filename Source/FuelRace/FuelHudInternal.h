@@ -115,6 +115,9 @@ struct FFuelHudPainter
 	//   DW/DH 增大，所有用 DW-x/DH-y/中心锚定的卡片自动向屏幕两侧/底部贴边，同时字号与控件整体缩小。──
 	float GlobalAlpha = 1.f;
 	FString FontDir;
+	// P96c：整帧 HUD 的纯色几何（面板/色块/渐变/线/圆/三角带）全部累积到这一份共享三角数组中，只在文字/贴图切换或帧末提交一次
+	// FCanvasTriangleItem（旧版每个 Tile/Line/Disc/FlushTris 各自 DrawItem → 每帧 80+ Canvas RDG pass / ~3ms RT）。PH 拷贝共享同一缓冲区。
+	TSharedPtr<TArray<FCanvasUVTri>> PendingTris;
 
 	const FLinearColor Fade(const FLinearColor& C) const
 	{
@@ -142,6 +145,18 @@ struct FFuelHudPainter
 		DW = W / S;
 		DH = H / S;
 		FontDir = FPaths::EngineContentDir() / TEXT("Slate/Fonts");
+		PendingTris = MakeShared<TArray<FCanvasUVTri>>();
+		PendingTris->Reserve(4096);
+	}
+
+	// P96c：把当前累积的纯色三角一次性提交为一个 Canvas item，并清空缓冲（保持与文字/贴图的绘制先后顺序）
+	void FlushPending() const
+	{
+		if (!Canvas || !PendingTris || PendingTris->Num() == 0) return;
+		FCanvasTriangleItem Item(*PendingTris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
+		PendingTris->Reset();
 	}
 
 	// 函数：MakeFont —— 按字重（0 Light / 1 Regular / 2 Medium / 3 Bold / 4 Black / 5 BoldCondensed / 6 Mono）与像素大小构造
@@ -179,12 +194,11 @@ struct FFuelHudPainter
 	// 函数：Tile —— 绘制一块半透明纯色矩形（坐标乘 S）──
 	void Tile(float x, float y, float w, float h, const FLinearColor& C) const
 	{
-		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
-		const FLinearColor Cf = Fade(C);
-		if (Cf.A <= 0.001f) return;
-		FCanvasTileItem T(FVector2D(x * S, y * S), FVector2D(w * S, h * S), Cf);
-		T.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(T);
+		if (w <= 0.f || h <= 0.f || C.A <= 0.001f || !PendingTris) return;
+		TArray<FCanvasUVTri>& T = *PendingTris;
+		const FVector2D A(x * S, y * S), B((x + w) * S, y * S), Cc((x + w) * S, (y + h) * S), D(x * S, (y + h) * S);
+		AddTri(T, A, C, B, C, Cc, C);
+		AddTri(T, A, C, Cc, C, D, C);
 	}
 
 	// P9: textured tile (cover-fit backdrop art / key visuals). UV window in [0,1].
@@ -192,6 +206,7 @@ struct FFuelHudPainter
 	void Image(const UTexture2D* Tex, float x, float y, float w, float h, float U0, float V0, float U1, float V1) const
 	{
 		if (!Tex || !Tex->GetResource() || w <= 0.f || h <= 0.f) return;
+		FlushPending();
 		FCanvasTileItem T(FVector2D(x * S, y * S), Tex->GetResource(), FVector2D(w * S, h * S), FVector2D(U0, V0), FVector2D(U1, V1), FLinearColor::White);
 		T.BlendMode = SE_BLEND_Opaque;
 		Canvas->DrawItem(T);
@@ -200,38 +215,42 @@ struct FFuelHudPainter
 	// 函数：Line —— 绘制指定粗细的线段 ──
 	void Line(float x1, float y1, float x2, float y2, const FLinearColor& C, float Thick = 1.5f) const
 	{
-		if (C.A <= 0.001f) return;
-		const FLinearColor Cf = Fade(C);
-		if (Cf.A <= 0.001f) return;
-		FCanvasLineItem L(FVector2D(x1 * S, y1 * S), FVector2D(x2 * S, y2 * S));
-		L.SetColor(Cf);
-		L.LineThickness = Thick * S;
-		Canvas->DrawItem(L);
+		if (C.A <= 0.001f || !PendingTris) return;
+		TArray<FCanvasUVTri>& T = *PendingTris;
+		const float X1 = x1 * S, Y1 = y1 * S, X2 = x2 * S, Y2 = y2 * S;
+		const float DX = X2 - X1, DY = Y2 - Y1;
+		const float Len = FMath::Sqrt(DX * DX + DY * DY);
+		if (Len < 1e-3f) return;
+		const float Hw = FMath::Max(0.5f, Thick * S * 0.5f);
+		const float NX = -DY / Len * Hw, NY = DX / Len * Hw;
+		const FVector2D A(X1 + NX, Y1 + NY), B(X1 - NX, Y1 - NY), Cc(X2 - NX, Y2 - NY), D(X2 + NX, Y2 + NY);
+		AddTri(T, A, C, B, C, Cc, C);
+		AddTri(T, A, C, Cc, C, D, C);
 	}
 
 	// 函数：Disc —— 绘制实心圆（用 Sides 边正多边形逼近）──
 	void Disc(float cx, float cy, float R, const FLinearColor& C, int32 Sides = 24) const
 	{
-		if (R <= 0.01f || C.A <= 0.001f) return;
-		const FLinearColor Cf = Fade(C);
-		if (Cf.A <= 0.001f) return;
-		FCanvasNGonItem D(FVector2D(cx * S, cy * S), FVector2D(R * S, R * S), Sides, Cf);
-		D.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(D);
+		if (R <= 0.01f || C.A <= 0.001f || !PendingTris) return;
+		TArray<FCanvasUVTri>& T = *PendingTris;
+		const int32 N = FMath::Clamp(Sides, 3, 48);
+		const FVector2D Ctr(cx * S, cy * S);
+		FVector2D Prev(Ctr.X + R * S, Ctr.Y);
+		for (int32 i = 1; i <= N; ++i)
+		{
+			const float A = PI * 2.f * (float)i / (float)N;
+			const FVector2D Cur(Ctr.X + FMath::Cos(A) * R * S, Ctr.Y + FMath::Sin(A) * R * S);
+			AddTri(T, Ctr, C, Prev, C, Cur, C);
+			Prev = Cur;
+		}
 	}
 
 	// 函数：Ring —— 用 Segs 段线段逼近半径 R、粗细 Thick、角度范围 A0..A1 的圆环/圆弧 ──
 	void Ring(float cx, float cy, float R, const FLinearColor& C, float Thick = 2.f, int32 Segs = 48, float A0 = 0.f, float A1 = PI * 2.f) const
 	{
 		if (C.A <= 0.001f || R <= 1.f) return;
-		FVector2D Prev(cx + FMath::Cos(A0) * R, cy + FMath::Sin(A0) * R);
-		for (int32 i = 1; i <= Segs; ++i)
-		{
-			const float A = FMath::Lerp(A0, A1, (float)i / (float)Segs);
-			const FVector2D Cur(cx + FMath::Cos(A) * R, cy + FMath::Sin(A) * R);
-			Line(Prev.X, Prev.Y, Cur.X, Cur.Y, C, Thick);
-			Prev = Cur;
-		}
+		// P96c：圆弧改成一条三角带（等价 ArcBand）一次提交，替代旧版每段一个 FCanvasLineItem（Ring×48 段 × 多处调用 = HUD Canvas 上百条 line item / 多个 RDG pass）
+		ArcBand(cx, cy, R, Thick, A0, A1, C, C, FMath::Max(8, FMath::Min(Segs, 48)), false, false);
 	}
 
 	// P59: Forza-inspired flat hard-edged tiles -- every menu / HUD card goes through Panel / GlassCard / ChamferFill,
@@ -266,9 +285,10 @@ struct FFuelHudPainter
 	void Text(const FString& Str, float x, float y, float Px, const FLinearColor& C, int32 Weight = 1, int32 Align = 0, float ShadowPx = 0.f, float ShadowAlpha = 0.f) const
 	{
 		(void)ShadowPx; (void)ShadowAlpha;
-		if (Str.IsEmpty()) return;
+		if (Str.IsEmpty() || !PendingTris) return;
 		const FLinearColor Cf = Fade(C);
 		if (Cf.A <= 0.001f) return;
+		FlushPending();
 		float PX = x * S;
 		const float PY = y * S;
 		if (Align == 2)
@@ -297,10 +317,9 @@ struct FFuelHudPainter
 	// ----------------------------------------------------------------------------
 	void GradHorizontal(float x, float y, float w, float h, const FLinearColor& C, bool bOpaqueAtLeft = true, int32 Steps = 28) const
 	{
-		if (w <= 0.f || h <= 0.f || C.A <= 0.001f) return;
+		if (w <= 0.f || h <= 0.f || C.A <= 0.001f || !PendingTris) return;
+		TArray<FCanvasUVTri>& Tris = *PendingTris;
 		const int32 N = 16;
-		TArray<FCanvasUVTri> Tris;
-		Tris.Reserve(N * 2);
 		const float XS = x * S, Y0 = y * S, Y1 = (y + h) * S;
 		for (int32 i = 0; i < N; ++i)
 		{
@@ -320,9 +339,6 @@ struct FFuelHudPainter
 			B.V2_Pos = FVector2D(X0, Y1); B.V2_UV = FVector2D(0, 1); B.V2_Color = C0;
 			Tris.Add(A); Tris.Add(B);
 		}
-		FCanvasTriangleItem Item(Tris, GWhiteTexture);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Item);
 	}
 
 	// ----------------------------------------------------------------------------
@@ -330,10 +346,9 @@ struct FFuelHudPainter
 	// ----------------------------------------------------------------------------
 	void GradVertical(float x, float y, float w, float h, const FLinearColor& C, float AStart, float AEnd, int32 Steps = 12) const
 	{
-		if (w <= 0.f || h <= 0.f) return;
+		if (w <= 0.f || h <= 0.f || !PendingTris) return;
+		TArray<FCanvasUVTri>& Tris = *PendingTris;
 		const int32 N = 12;
-		TArray<FCanvasUVTri> Tris;
-		Tris.Reserve(N * 2);
 		const float X0 = x * S, X1 = (x + w) * S, YS = y * S;
 		for (int32 i = 0; i < N; ++i)
 		{
@@ -351,9 +366,6 @@ struct FFuelHudPainter
 			B.V2_Pos = FVector2D(X0, Y1); B.V2_UV = FVector2D(0, 1); B.V2_Color = C1;
 			Tris.Add(A); Tris.Add(B);
 		}
-		FCanvasTriangleItem Item(Tris, GWhiteTexture);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Item);
 	}
 	// ================= P59: Forza-inspired hard-edged primitives (no rounding, no soft shadows) =================
 	// 函数：ChamferPath —— 生成切角矩形轮廓点列（Corner：0=右上 1=右下 2=左上 3=底左；Cut 为切角边长，顺时针 TL→TR→BR→BL）──
@@ -453,10 +465,9 @@ struct FFuelHudPainter
 
 	void FlushTris(TArray<FCanvasUVTri>& T) const
 	{
+		if (!PendingTris) { if (T.Num() == 0) return; FCanvasTriangleItem Item(T, GWhiteTexture); Item.BlendMode = SE_BLEND_Translucent; Canvas->DrawItem(Item); T.Reset(); return; }
 		if (T.Num() == 0) return;
-		FCanvasTriangleItem Item(T, GWhiteTexture);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Item);
+		PendingTris->Append(T);
 		T.Reset();
 	}
 
@@ -868,19 +879,39 @@ inline void DrawEventRouteMap(FFuelHudPainter& P, int32 EventIdx, float X, float
 		P.Tile(X + W * g / 4.f, Y + 14.f, 1.f, H - 28.f, WithA(HC::Paper, 0.06f));
 	}
 	// route underlay + main
+	// P96c：路线双层描边合并为一次三角带提交（旧版每段 2×FCanvasLineItem，140 段 ≈ 140+ line item，HUD Canvas RDG pass 大头）
 	const int32 Step = FMath::Max(2, Tk.Samples.Num() / 140);
-	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		const FLinearColor C = Pass == 0 ? WithA(HC::Ink, 0.55f) : WithA(Accent, 0.92f);
-		const float T = Pass == 0 ? 8.f : 3.6f;
-		FVector2D Prev = MP(Tk.Samples[0]);
-		for (int32 i = Step; i <= Tk.Samples.Num(); i += Step)
+		TArray<FCanvasUVTri> TRoute;
+		TRoute.Reserve((Tk.Samples.Num() / Step + 2) * 8);
+		auto AddThickSeg = [&](const FVector2D& A, const FVector2D& B, float Thick, const FLinearColor& Col)
 		{
-			const int32 Idx = FMath::Min(i, Tk.Samples.Num() - 1);
-			const FVector2D Cur = MP(Tk.Samples[Idx]);
-			P.Line(Prev.X, Prev.Y, Cur.X, Cur.Y, C, T);
-			Prev = Cur;
+			const float Ht = Thick * 0.5f * P.S;
+			const FVector2D PA(A.X * P.S, A.Y * P.S), PB(B.X * P.S, B.Y * P.S);
+			FVector2D Dir = PB - PA;
+			const float Len = Dir.Size();
+			if (Len < 0.01f) return;
+			Dir /= Len;
+			const FVector2D Nrm(-Dir.Y * Ht, Dir.X * Ht);
+			const FLinearColor Cc = P.Fade(Col);
+			const FVector2D Q0 = PA + Nrm, Q1 = PA - Nrm, Q2 = PB - Nrm, Q3 = PB + Nrm;
+			P.AddTri(TRoute, Q0, Cc, Q1, Cc, Q2, Cc);
+			P.AddTri(TRoute, Q0, Cc, Q2, Cc, Q3, Cc);
+		};
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const FLinearColor C = Pass == 0 ? WithA(HC::Ink, 0.55f) : WithA(Accent, 0.92f);
+			const float T = Pass == 0 ? 8.f : 3.6f;
+			FVector2D Prev = MP(Tk.Samples[0]);
+			for (int32 i = Step; i <= Tk.Samples.Num(); i += Step)
+			{
+				const int32 Idx = FMath::Min(i, Tk.Samples.Num() - 1);
+				const FVector2D Cur = MP(Tk.Samples[Idx]);
+				AddThickSeg(Prev, Cur, T, C);
+				Prev = Cur;
+			}
 		}
+		P.FlushTris(TRoute);
 	}
 	// control points (open rally routes label their gates 1..10 instead of every control vertex)
 	const bool bOpen = All[EventIdx].bOpen && All[EventIdx].GateControls.Num() > 0;

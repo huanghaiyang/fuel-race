@@ -247,10 +247,39 @@ void AFuelSinaiMap::Build(AFuelWorld* InHost)
 // ----------------------------------------------------------------------------
 void AFuelSinaiMap::Tick(float DeltaSeconds)
 {
+	FFuelP96Scope P96ActScope(FP96A_MAP);
 	Super::Tick(DeltaSeconds);
 	if (!Host) return;
 	if (Host->IsSimulationPaused()) return; // P75：暂停菜单期间地图模拟（车辙/地形/散布流式/布旗）全部冻结
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
+	// ── P96 QA：FR_P96_TICKTIME=1 时逐项计时地图 Tick 各子更新（游戏线程毫秒/次），每秒打一行 [P96TICK] 归因，默认关闭 ──
+	if (!FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_TICKTIME")).IsEmpty())
+	{
+		static double Acc[8] = {0,0,0,0,0,0,0,0};
+		static double WallAcc = 0.0, LastLog = FPlatformTime::Seconds();
+		static int32 Cnt = 0;
+		const double Wall0 = FPlatformTime::Seconds();
+		double TPrev = Wall0;
+		auto Mark = [&](int32 Ix) { const double Now = FPlatformTime::Seconds(); Acc[Ix] += Now - TPrev; TPrev = Now; };
+		UpdateTireTracks(Dt); Mark(0);
+		UpdateNearTerrainPatch(Dt); Mark(1);
+		UpdateRutDeform(Dt); Mark(2);
+		UpdateClothFlags(Dt); Mark(3);
+		UpdateRouteMarkers(Dt); Mark(4);
+		UpdateDevGridLabels(); Mark(5);
+		UpdateTumbleweeds(Dt); Mark(6);
+		UpdateScatterStream(Dt); Mark(7);
+		WallAcc += TPrev - Wall0; ++Cnt;
+		if (TPrev - LastLog >= 1.0)
+		{
+			const double K = 1000.0 / FMath::Max(1, Cnt);
+			UE_LOG(LogTemp, Display, TEXT("[P96TICK] n=%d tire=%.2f nearTer=%.2f rutDef=%.2f cloth=%.2f markers=%.2f devGrid=%.2f tumble=%.2f scatter=%.2f total=%.2f ms/tick"),
+				Cnt, Acc[0]*K, Acc[1]*K, Acc[2]*K, Acc[3]*K, Acc[4]*K, Acc[5]*K, Acc[6]*K, Acc[7]*K, WallAcc*K);
+			for (int32 i = 0; i < 8; ++i) Acc[i] = 0; WallAcc = 0; Cnt = 0; LastLog = TPrev;
+		}
+	}
+	else
+	{
 	// Live tyre tracks behind the player's wheels on the Sinai road ribbon + dev QA grid label LOD.
 	UpdateTireTracks(Dt);
 	// P71：高精度地形流式 tile 网格跟随玩家/相机流式增删（内圈就绪后才启用下沉与物理细高度矩形）
@@ -264,6 +293,7 @@ void AFuelSinaiMap::Tick(float DeltaSeconds)
 	UpdateTumbleweeds(Dt);
 	// P24: runtime streamed desert scatter (generate / re-level / release cells around the camera on a budget).
 	UpdateScatterStream(Dt);
+	}
 }
 
 // 门面：当前激活赛事第 Stage 赛段 Fraction（0..1）位置的世界坐标（cm，贴合地形）；Stage 越界钳制到有效赛段
@@ -296,10 +326,61 @@ void AFuelSinaiMap::SetRoadVisible(bool bVisible)
 	if (RoadMesh) RoadMesh->SetVisibility(bVisible && bRoadRibbonEnabled);
 	// ── P28 起枯枝红丝带与印痕、车辙同属路线视图，一起显隐 ──
 	if (RutsMesh) RutsMesh->SetVisibility(bVisible);
+	// ── P96：路线印痕各分块组件随同一开关显隐 ──
+	for (UProceduralMeshComponent* RutsChunk : RutsChunkComps)
+	{
+		if (RutsChunk) RutsChunk->SetVisibility(bVisible);
+	}
 	// P28: the dead-trunk ribbons belong to the route view exactly like the ruts
 	if (RibbonMesh) RibbonMesh->SetVisibility(bVisible);
 	if (MarkerStickISM) MarkerStickISM->SetVisibility(bVisible);
 	if (!bVisible) ClearTireTracks();
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelSinaiMap::AcquireRutsChunkComp / ReleaseRutsChunkComps（P96）
+// 作用：为路线印痕分块从池里新建一个独立 UProceduralMeshComponent（单 section、无碰撞/无阴影、半透明排序 -90 与 RutsMesh 一致、
+//   1.5km 距离裁剪），使其包围盒只覆盖 ~510m 的印痕段，能被引擎按组件视锥/距离剔除；释放时销毁全部块组件。
+// ----------------------------------------------------------------------------
+UProceduralMeshComponent* AFuelSinaiMap::AcquireRutsChunkComp()
+{
+	// P96b：先复用池里已有的分块组件（重建/切赛事不再 Destroy+NewObject 659 个组件——原实现每次重建都留下上百个待 GC 的渲染代理）
+	if (RutsChunkComps.IsValidIndex(RutsChunkUsed))
+	{
+		if (UProceduralMeshComponent* C = RutsChunkComps[RutsChunkUsed++])
+		{
+			if (!C->IsRegistered()) C->RegisterComponent();
+			C->SetVisibility(RutsMesh ? RutsMesh->IsVisible() : true);
+			return C;
+		}
+	}
+	UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(this, NAME_None, RF_Transient);
+	if (!C) return nullptr;
+	AddInstanceComponent(C);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetMobility(EComponentMobility::Movable);
+	C->bUseAsyncCooking = false;
+	C->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+	C->SetCastShadow(false);
+	C->SetTranslucentSortPriority(-90);
+	C->SetCullDistance(150000.f);
+	C->RegisterComponent();
+	if (SceneRoot) C->AttachToComponent(SceneRoot, FAttachmentTransformRules::KeepRelativeTransform);
+	C->SetVisibility(RutsMesh ? RutsMesh->IsVisible() : true);
+	RutsChunkComps.Add(C);
+	++RutsChunkUsed;
+	return C;
+}
+
+void AFuelSinaiMap::ReleaseRutsChunkComps()
+{
+	// P96b：只清空网格段并复位复用计数，组件保留在池里供下一次构建复用
+	for (UProceduralMeshComponent* C : RutsChunkComps)
+	{
+		if (C) C->ClearAllMeshSections();
+	}
+	RutsChunkUsed = 0;
+	RutsBuiltEvent = INDEX_NONE;
 }
 
 // ----------------------------------------------------------------------------

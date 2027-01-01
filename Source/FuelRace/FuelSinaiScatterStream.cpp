@@ -2230,6 +2230,11 @@ int32 AFuelSinaiMap::FFuelScatterStream::AcquireSlot(AFuelSinaiMap* Map, int32 D
 		if (Free->Num() > 0)
 		{
 			const int32 Idx = Free->Pop(EAllowShrinking::No);
+			// P96b：空闲槽在 ReleaseCell 时已注销出场景，复用前重新注册（保留网格/材质/裁剪距离/附着关系）
+			if (Slots.IsValidIndex(Idx) && Slots[Idx].HISM && !Slots[Idx].HISM->IsRegistered())
+			{
+				Slots[Idx].HISM->RegisterComponent();
+			}
 			Slots[Idx].bInUse = true;
 			return Idx;
 		}
@@ -2445,7 +2450,12 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 		if (!Slots.IsValidIndex(Idx)) continue;
 		FSlot& Sl = Slots[Idx];
 		// ── 清空实例并把槽标记为空闲，按池键放回 FreeSlots 供复用 ──
-		if (Sl.HISM) Sl.HISM->ClearInstances();
+		// P96b：清空后立即注销组件移出场景（原实现 750+ 个 0 实例空池 HISM 仍注册在 FScene 里，每帧参与 InitViews/阴影判定）
+		if (Sl.HISM)
+		{
+			Sl.HISM->ClearInstances();
+			if (Sl.HISM->IsRegistered()) Sl.HISM->UnregisterComponent();
+		}
 		Sl.bInUse = false;
 		TArray<int32>& Free = FreeSlots.FindOrAdd(Sl.PoolKey);
 		Free.Add(Idx);
@@ -2466,7 +2476,7 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 					Map->RemoveInstanceComponent(H);
 					Map->SinaiISMs.Remove(H);
 				}
-				H->UnregisterComponent();
+				if (H->IsRegistered()) H->UnregisterComponent();
 				H->DestroyComponent();
 				++DestroyedSlots;
 			}

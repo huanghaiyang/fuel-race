@@ -70,7 +70,7 @@ namespace FuelSprayLocal
 	const float GritRadiusCm[4] = { 3.0f, 1.7f, 3.4f, 2.5f };
 	// Sand-grain streak slots (2-tri planes).
 	// ── 沙粒条带池槽位数（每粒为 2 三角面的 Plane）；P35：1200→2000 让云内沙粒飞溅明显可见（“加入粒子效果”）──
-	const int32 GrainCount = 2000;
+	const int32 GrainCount = 1200; // P96c：2000→1200（每帧整池 BatchUpdate/代理重建随池规模线性，活跃沙粒远少于 1200）
 	const float HiddenZ = -50000.f;
 
 	// P72-B 冷暖收敛（根因见 FuelWorldAtmosphere.cpp 天气太阳色标定）：
@@ -344,6 +344,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 {
 	using namespace FuelSprayLocal;
 	if (Dt <= 0.f) return;
+	static const bool bP96NewISM = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P96_NEWISM")) == TEXT("1");
 	const FVector Cam = LastCamPos;
 
 	// ── P64（用户：“尘色如果是实时计算的，可以优化下，减少 probe 频率，提升性能”）：
@@ -470,6 +471,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 		TArray<FSprayGrit>& Pool = GritPools[Vari];
 		if (Pool.Num() == 0 || !GritXfs.IsValidIndex(Vari)) continue;
 		TArray<FTransform>& Xf = GritXfs[Vari];
+		UInstancedStaticMeshComponent* GritISM = GritISMs.IsValidIndex(Vari) ? GritISMs[Vari].Get() : nullptr;
 		bool bAny = false;
 		for (int32 I = 0; I < Pool.Num(); ++I)
 		{
@@ -481,6 +483,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			{
 				G.bActive = false;
 				Xf[I] = FTransform(FVector(0.f, 0.f, HiddenZ));
+				if (GritISM && bP96NewISM) GritISM->UpdateInstanceTransform(I, Xf[I], true, false, false);
 				continue;
 			}
 			G.Vel.Z -= 980.f * Dt;
@@ -534,11 +537,13 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			// ── 寿命最后 0.25s 缩放淡出以免突然消失；写回实例变换（姿态、位置、缩放×Fade）──
 			const float Fade = FMath::Clamp((G.Life - G.Age) / 0.25f, 0.f, 1.f);
 			Xf[I] = FTransform(G.Rot, G.Pos, G.Scale * Fade);
+			if (GritISM && bP96NewISM) GritISM->UpdateInstanceTransform(I, Xf[I], true, false, false);
 		}
-		if (UInstancedStaticMeshComponent* ISM = GritISMs.IsValidIndex(Vari) ? GritISMs[Vari].Get() : nullptr)
+		if (GritISM && bAny)
 		{
-			ISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
-			if (bAny) ISM->UpdateBounds();
+			// 默认保留旧路径（BatchUpdate + MarkRenderStateDirty）：实测新实例数据路径 GPU 帧耗反而高 10–25ms
+			if (bP96NewISM) GritISM->MarkRenderInstancesDirty();
+			else GritISM->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
 		}
 	}
 
@@ -557,6 +562,7 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			{
 				S.bActive = false;
 				GrainXfs[I] = FTransform(FVector(0.f, 0.f, HiddenZ));
+				if (bP96NewISM) GrainISM->UpdateInstanceTransform(I, GrainXfs[I], true, false, false);
 				continue;
 			}
 			S.Vel.Z -= 980.f * 0.55f * Dt;
@@ -582,8 +588,13 @@ void AFuelWorld::UpdateWheelSpray(float Dt)
 			const float Sc = Env * NearFade;
 			Xf.SetScale3D(FVector(S.Len / 100.f * Sc, S.Wid / 100.f * Sc, 1.f));
 			GrainXfs[I] = Xf;
+			if (bP96NewISM) GrainISM->UpdateInstanceTransform(I, Xf, true, false, false);
 		}
-		GrainISM->BatchUpdateInstancesTransforms(0, GrainXfs, true, true, true);
-		if (bAny) GrainISM->UpdateBounds();
+		if (bAny)
+		{
+			// 默认保留旧路径（BatchUpdate + MarkRenderStateDirty）：实测新实例数据路径 GPU 帧耗反而高 10–25ms
+			if (bP96NewISM) GrainISM->MarkRenderInstancesDirty();
+			else GrainISM->BatchUpdateInstancesTransforms(0, GrainXfs, true, true, true);
+		}
 	}
 }

@@ -982,6 +982,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 // ----------------------------------------------------------------------------
 void AFuelVehicle::Tick(float DeltaSeconds)
 {
+	FFuelP96Scope P96ActScope(FP96A_VEH);
 	Super::Tick(DeltaSeconds);
 	const float Dt = FMath::Min(FMath::Max(DeltaSeconds, 0.0001f), 0.045f);
 

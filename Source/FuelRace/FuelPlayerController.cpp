@@ -120,6 +120,7 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 	if (bDevMode)
 	{
 		DrawDevOverlay(P, GM);
+		P.FlushPending();
 		return;
 	}
 	// P2: sun / moon discs projected from the world lighting state (follows the 24h clock + weather)
@@ -200,4 +201,6 @@ void AFuelPlayerController::DrawFuelHUD(UCanvas* InCanvas)
 		P.Text(Info, 24.f, 252.f, 14.f, FLinearColor(0.25f, 0.95f, 1.f), 3, 0, 1.5f, 0.8f);
 	}
 #endif
+	// P96c：提交本帧剩余累积的纯色 HUD 三角（共享缓冲，PH 的绘制也合并在这里）
+	P.FlushPending();
 }
