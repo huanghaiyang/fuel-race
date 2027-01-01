@@ -468,11 +468,16 @@ void AFuelPlayerController::DrawCopilotPanel(FFuelHudPainter& P, AFuelGameMode* 
 	}
 	else
 	{
-		// 直道项或无路书：直行大字 + 副标题（直道项显示该分段长度 + 地形特征；无路书时为全油门直道）
+		// 直道项或无路书：直行大字 + 副标题（P93：直道项副标题预告紧接着的弯道方向/强度，右侧数字倒计时到该弯入口；
+		// 无路书时为全油门直道）
 		P.Text(FFuelLoc::T(TEXT("STRAIGHT")), TX, Y0 + 24.f, 34.f, HC::Paper, 5, 0, 2.f, 0.55f);
-		FString Sub = bStraightNow
-			? FFuelLoc::Tf(TEXT("STRAIGHT SPLIT  %d m"), FMath::Max(1, FMath::RoundToInt(Nt->LengthM)))
-			: FFuelLoc::T(TEXT("OPEN ROAD  //  FLAT OUT"));
+		FString Sub = FFuelLoc::T(TEXT("OPEN ROAD  //  FLAT OUT"));
+		if (bStraightNow && Q.Count > 0)
+		{
+			const FFuelPaceNote& Nx = Rt->Notes[Q.UpIndex[0]];
+			const FString DirStr = FFuelLoc::Tf(Nx.AngleDeg > 0.f ? TEXT("RIGHT %d") : TEXT("LEFT %d"), Nx.Severity);
+			Sub = FFuelLoc::Tf(TEXT("STRAIGHT  //  NEXT  %s"), *DirStr);
+		}
 		if (bStraightNow) Sub += FlagsSuffix(Nt->Flags, 1);
 		P.Text(Sub, TX, Y0 + 64.f, 12.f, WithA(HC::Cyan, 0.90f), 6, 0, 1.f, 0.45f);
 	}

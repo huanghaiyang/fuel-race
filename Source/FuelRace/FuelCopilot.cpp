@@ -3,12 +3,15 @@
 // 所属模块：领航系统（Co-driver / Pace Notes，P44）
 // 文件职责：
 //   实现 FuelCopilot.h 中的路书构建与查询算法（纯数据计算，无渲染依赖）：
-//   - BuildRoute（P44b 加密版）：路线每 2m 重采样 → 带符号曲率（±6m 平滑）→ 同号连续段聚成弯道
-//     （半径 ≤1200m、转角 ≥7° 即记）→ 计算转角/最小半径/强度/长短/收紧放开修饰 → 弯间 ≥110m 的直道间隔
-//     按 ≤400m 等分补成“直道”分段项 → 写入 Notes；环道从曲率最小点旋转起点；全程约 170+ 条路书、间隔 ≤410m；
+//   - BuildRoute（P44b 加密版；P93 起解析样条求曲率）：赛事控制点的 Catmull-Rom 样条按 ~0.5m 稠密采样取解析位置与
+//     带符号曲率 → 2m 弧长重采样 → ±6m 平滑 → 同号连续段聚成弯道（半径 ≤1200m、转角 ≥7° 即记）→ 计算转角/最小半径/
+//     强度/长短/收紧放开修饰 → 弯间 ≥110m 的直道间隔按 ≤400m 等分补成“直道”分段项 → 写入 Notes；环道从曲率最小点
+//     旋转起点；全程约 170+ 条路书、间隔 ≤410m；西奈 SS1 实测 236 条弯（旧折线差分版 215 条、其中 31 条强度判错、
+//     21 条漏检；46414m 发卡弯 R 14.5m 曾被报成 78m/4 级）；
 //   - GetRoute：按赛事缓存 FFuelPaceRoute（首次调用时构建，打印 [P44QA] PaceRoute 统计日志）；
 //   - Update：用玩家位置更新 FFuelCopilotState（局部窗口最近点 + 丢线全局兜底 + 线段投影）；
-//   - Query：按进度生成当前路书项/距目标点距离/是否弯中/后续 3 项（弯道看入口 StartM，直道看终点 EndM）。
+//   - Query（P93 改写开放路线时序）：主卡片始终预告下一个要做的弯（400m 内倒计时到入口；长直道由直道项按到下一弯的
+//     剩余里程连续倒计时；入弯后 NOW 保持 15m 再切下一弯），不再等上一弯出弯/直道分段结束才切。
 // 说明：完整算法口径见 FuelCopilot.h 文件头注释。
 // ============================================================================
 
@@ -19,14 +22,6 @@ namespace
 {
 	TArray<FFuelPaceRoute> GRoutes;
 	TArray<uint8> GBuilt;
-
-	// 把角度归一化到 (-π, π]
-	FORCEINLINE float WrapPi(float A)
-	{
-		while (A > PI) A -= 2.f * PI;
-		while (A <= -PI) A += 2.f * PI;
-		return A;
-	}
 
 	// ========================================================================
 	// P45 路书全要素：路面类型表 / 地形特征位表 / 路面分类 / 纵断面特征检测
@@ -315,139 +310,134 @@ namespace
 	}
 
 	// ----------------------------------------------------------------------------
-	// 函数：ComputeKinematics
-	// 作用：由 2m 等距折线 P 计算每个点的顶点航向 Psi（rad）与平滑带符号曲率 Ks（rad/m，正 = 向右转）。
-	//   1) 顶点航向 Psi[i] = atan2(方向)，方向取 P[i+2]-P[i-2]（8m 弦）；环道下标按 M 取模，开放路线夹取端点；
-	//   2) 原始曲率 RawK[i] = WrapPi(Psi[i+2]-Psi[i-2]) / (4*Step)（即 8m 跨度的航向变化率）；
-	//   3) Ks[i] = RawK 在 ±3 点（±6m）窗口内的均值，滤掉 Catmull-Rom 控制点造成的细小抖动。
+	// P93 路线解析样条工具 —— 均匀 Catmull-Rom（与 FFuelTracks::EnsureInit / Tools/sinai_events.py 同一条曲线）：
+	//   P(t) = 0.5·(2B + (−A+C)t + (2A−5B+4C−D)t² + (−A+3B−3C+D)t³)，t∈[0,1]
+	//   P'(t) = 0.5·((−A+C) + 2(2A−5B+4C−D)t + 3(−A+3B−3C+D)t²)
+	//   P''(t) = (2A−5B+4C−D) + 3(−A+3B−3C+D)t
+	//   带符号曲率 κ(t) = (P' × P'') / |P'|³（rad/m，正 = 向右转，与 atan2 航向差分同号）
 	// ----------------------------------------------------------------------------
-	void ComputeKinematics(const TArray<FVector2D>& P, bool bLoop, float Step, TArray<float>& Psi, TArray<float>& Ks)
+	FORCEINLINE FVector2D EvalCR(const FVector2D& A, const FVector2D& B, const FVector2D& C, const FVector2D& D, float T)
 	{
-		const int32 M = P.Num();
-		Psi.SetNumUninitialized(M);
-		Ks.SetNumUninitialized(M);
-		// 下标索引：环道取模环绕，开放路线夹取
-		auto Ix = [&](int32 i) -> int32
-		{
-			return bLoop ? (((i % M) + M) % M) : FMath::Clamp(i, 0, M - 1);
-		};
-		// 1) 顶点航向（8m 弦）
-		for (int32 i = 0; i < M; ++i)
-		{
-			const FVector2D D = P[Ix(i + 2)] - P[Ix(i - 2)];
-			Psi[i] = (D.SizeSquared() > 1e-6f) ? FMath::Atan2(D.Y, D.X) : (i > 0 ? Psi[i - 1] : 0.f);
-		}
-		// 2) 原始曲率
-		TArray<float> RawK;
-		RawK.SetNumUninitialized(M);
-		for (int32 i = 0; i < M; ++i)
-		{
-			const float Dpsi = WrapPi(Psi[Ix(i + 2)] - Psi[Ix(i - 2)]);
-			RawK[i] = Dpsi / (4.f * Step);
-		}
-		// 3) ±3 点均值平滑
-		for (int32 i = 0; i < M; ++i)
-		{
-			float Sum = 0.f;
-			int32 Cnt = 0;
-			for (int32 j = -3; j <= 3; ++j)
-			{
-				if (!bLoop && (i + j < 0 || i + j >= M)) continue;
-				Sum += RawK[Ix(i + j)];
-				++Cnt;
-			}
-			Ks[i] = (Cnt > 0) ? (Sum / (float)Cnt) : 0.f;
-		}
+		const float T2 = T * T, T3 = T2 * T;
+		return 0.5f * ((2.f * B) + (-A + C) * T + (2.f * A - 5.f * B + 4.f * C - D) * T2 + (-A + 3.f * B - 3.f * C + D) * T3);
+	}
+	FORCEINLINE float EvalCRKappa(const FVector2D& A, const FVector2D& B, const FVector2D& C, const FVector2D& D, float T)
+	{
+		const FVector2D V(-A + C);
+		const FVector2D Ac(2.f * A - 5.f * B + 4.f * C - D);
+		const FVector2D Bc(-A + 3.f * B - 3.f * C + D);
+		const FVector2D DP = 0.5f * (V + Ac * (2.f * T) + Bc * (3.f * T * T));
+		const FVector2D DDP = Ac + Bc * (3.f * T);
+		const float Sp2 = DP.SizeSquared();
+		return (Sp2 > 1e-8f) ? ((DP.X * DDP.Y - DP.Y * DDP.X) / (Sp2 * FMath::Sqrt(Sp2))) : 0.f;
 	}
 
 	// ----------------------------------------------------------------------------
-	// 函数：BuildRoute
-	// 作用：构建指定赛事的路书（FFuelPaceRoute）：重采样 → 环道旋转起点 → 曲率 → 弯道聚类 → 弯道参数。
-	//   规模：西奈 10 赛段（~35km）约 1.8 万点，单次构建 O(N) 约 1ms；结果缓存在 GRoutes 中。
+	// 函数：BuildSplineRoute（P93 重写）
+	// 作用：用赛事控制点的 Catmull-Rom 样条「解析」生成路书路线（PtsM/DistM/LengthM）与 2m 网格曲率 Ks。
+	//   旧做法把 FFuelTracks 的 16 段/控制点折线（样点间距 2~28m、中位 11m）按 2m 线性加密，再用 ±2 点
+	//   (8m 弦) 航向差分求曲率：真实弯道被压成折线顶点上的尖角，曲率峰值被 ±6m 平滑抹平或错位 ——
+	//   西奈 SS1 实测 215 条弯里 31 条强度判错（46414m 处真实 R≈14.5m 的发卡弯被报成 R≈78m 的 4 级弯）、
+	//   21 条 7~9° 的小弯整条漏检（面板在这些弯里仍显示“直道”）。
+	//   新做法：每个控制段按 ~0.5m 稠密采样取解析位置与解析曲率 → 按弧长累积 → 2m 弧长重采样得到
+	//   PtsM/DistM 与 2m 网格原始曲率 GridK → ±3 点（±6m）均值平滑得 Ks（保留“一个控制点附近的小抖动”滤除）。
+	//   环道：先取 |GridK| 最小点旋转起点，保证没有弯道跨过 0/总长 边界，再平滑。
 	// ----------------------------------------------------------------------------
-	void BuildRoute(int32 EventIdx, FFuelPaceRoute& R)
+	void BuildSplineRoute(int32 EventIdx, bool bLoop, FFuelPaceRoute& R, TArray<float>& OutKs)
 	{
-		R = FFuelPaceRoute();
-		const FTrackData& T = FFuelTracks::Get(EventIdx);
-		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
-		const int32 N = T.Samples.Num();
+		OutKs.Reset();
+		const TArray<FVector2D>& C = FFuelEvents::Get(EventIdx).ControlMeters;
+		const int32 N = C.Num();
 		if (N < 3) return;
-		const bool bLoop = !Def.bOpen;
-		R.bLoop = bLoop;
-
-		// 1) 原始采样点（厘米 → 米）
-		TArray<FVector2D> Raw;
-		Raw.Reserve(N);
-		for (int32 i = 0; i < N; ++i) Raw.Add(FVector2D(T.Samples[i].X * 0.01f, T.Samples[i].Y * 0.01f));
-
-		// 2) 各段长度与总长（环道含末点→首点闭合段）
-		const int32 NumSeg = bLoop ? N : N - 1;
-		TArray<float> SegLen;
-		SegLen.SetNumUninitialized(NumSeg);
-		float Total = 0.f;
-		for (int32 i = 0; i < NumSeg; ++i)
+		// 控制点取法：环道环绕，开放路线两端夹取（与 FFuelTracks::EnsureInit 完全一致）
+		auto At = [&](int32 i) -> const FVector2D&
 		{
-			const float L = FVector2D::Distance(Raw[i], Raw[(i + 1) % N]);
-			SegLen[i] = L;
-			Total += L;
+			return bLoop ? C[((i % N) + N) % N] : C[FMath::Clamp(i, 0, N - 1)];
+		};
+
+		// 1) 稠密采样：弧长 FS + 解析曲率 FK + 位置 FP
+		TArray<float> FS, FK;
+		TArray<FVector2D> FP;
+		const int32 NumSpan = bLoop ? N : N - 1;
+		const int32 ReserveN = NumSpan * 64 + 1;
+		FS.Reserve(ReserveN); FK.Reserve(ReserveN); FP.Reserve(ReserveN);
+		for (int32 I = 0; I < NumSpan; ++I)
+		{
+			const FVector2D& P0 = At(I - 1);
+			const FVector2D& P1 = At(I);
+			const FVector2D& P2 = At(I + 1);
+			const FVector2D& P3 = At(I + 2);
+			// 粗估段长（16 弦）决定细分数，保证细采样间距约 0.5m
+			float Chord = 0.f;
+			FVector2D Prev = P1;
+			for (int32 k = 1; k <= 16; ++k)
+			{
+				const FVector2D Q = EvalCR(P0, P1, P2, P3, (float)k / 16.f);
+				Chord += FVector2D::Distance(Prev, Q);
+				Prev = Q;
+			}
+			const int32 Sub = FMath::Clamp(FMath::CeilToInt(Chord / 0.5f), 16, 1024);
+			for (int32 k = (I == 0) ? 0 : 1; k <= Sub; ++k)
+			{
+				const float T = (float)k / (float)Sub;
+				const FVector2D Q = EvalCR(P0, P1, P2, P3, T);
+				const float K = EvalCRKappa(P0, P1, P2, P3, T);
+				if (FP.Num() == 0) { FS.Add(0.f); FP.Add(Q); FK.Add(K); }
+				else { FS.Add(FS.Last() + FVector2D::Distance(FP.Last(), Q)); FP.Add(Q); FK.Add(K); }
+			}
 		}
-		if (Total < 60.f) return;
+		const float Total = (FS.Num() > 0) ? FS.Last() : 0.f;
+		if (FP.Num() < 8 || Total < 60.f) return;
 		R.LengthM = Total;
 
-		// 3) 每 2m 等距重采样（单遍推进段指针；开放路线补一个恰在终点的末点）
+		// 2) 弧长 2m 网格重采样（位置与曲率都从稠密样条插值；二分查找定位）
 		const float Step = 2.f;
 		R.StepM = Step;
-		auto SampleAt = [&](int32& Seg, float& Base, float D) -> FVector2D
+		auto FineAt = [&](float D, FVector2D& OutP, float& OutK)
 		{
-			while (Seg < NumSeg - 1 && Base + SegLen[Seg] < D) { Base += SegLen[Seg]; ++Seg; }
-			const float L = SegLen[Seg];
-			const float Tt = (L > 1e-3f) ? FMath::Clamp((D - Base) / L, 0.f, 1.f) : 0.f;
-			return FMath::Lerp(Raw[Seg], Raw[(Seg + 1) % N], Tt);
+			int32 Lo = 0, Hi = FS.Num() - 1;
+			while (Hi - Lo > 1)
+			{
+				const int32 Mid = (Lo + Hi) >> 1;
+				if (FS[Mid] <= D) Lo = Mid; else Hi = Mid;
+			}
+			const float SegL = FMath::Max(FS[Hi] - FS[Lo], 1e-4f);
+			const float A = FMath::Clamp((D - FS[Lo]) / SegL, 0.f, 1.f);
+			OutP = FMath::Lerp(FP[Lo], FP[Hi], A);
+			OutK = FMath::Lerp(FK[Lo], FK[Hi], A);
 		};
+		TArray<float> GridK;
+		R.PtsM.Reset(); R.DistM.Reset(); GridK.Reset();
+		for (float D = 0.f; ; D += Step)
 		{
-			int32 Seg = 0;
-			float Base = 0.f;
-			if (bLoop)
-			{
-				for (float D = 0.f; D < Total - 0.5f; D += Step)
-				{
-					R.PtsM.Add(SampleAt(Seg, Base, D));
-					R.DistM.Add(D);
-				}
-			}
-			else
-			{
-				for (float D = 0.f; ; D += Step)
-				{
-					const float Dd = FMath::Min(D, Total);
-					R.PtsM.Add(SampleAt(Seg, Base, Dd));
-					R.DistM.Add(Dd);
-					if (Dd >= Total - 1e-3f) break;
-				}
-			}
+			const float Dd = FMath::Min(D, Total);
+			FVector2D Q = FVector2D::ZeroVector;
+			float K = 0.f;
+			FineAt(Dd, Q, K);
+			R.PtsM.Add(Q); R.DistM.Add(Dd); GridK.Add(K);
+			if (bLoop ? (D + Step >= Total - 0.5f) : (Dd >= Total - 1e-3f)) break;
 		}
-		if (R.PtsM.Num() < 8) return;
+		const int32 M = R.PtsM.Num();
+		if (M < 8) { R.PtsM.Reset(); R.DistM.Reset(); return; }
 
-		// 4) 曲率；环道从最平缓点旋转起点，保证没有弯道跨过 0/总长 边界
-		TArray<float> Psi, Ks;
-		ComputeKinematics(R.PtsM, bLoop, Step, Psi, Ks);
+		// 3) 环道：从 |κ| 最小点旋转起点（重排点 / 里程 / 曲率）
 		if (bLoop)
 		{
 			int32 Off = 0;
 			float BestAbs = 1e9f;
-			for (int32 i = 0; i < Ks.Num(); ++i)
+			for (int32 i = 0; i < M; ++i)
 			{
-				const float A = FMath::Abs(Ks[i]);
+				const float A = FMath::Abs(GridK[i]);
 				if (A < BestAbs) { BestAbs = A; Off = i; }
 			}
 			if (Off > 0)
 			{
-				const int32 M = R.PtsM.Num();
 				const float D0 = R.DistM[Off];
 				TArray<FVector2D> NP;
-				TArray<float> ND;
+				TArray<float> ND, NK;
 				NP.SetNumUninitialized(M);
 				ND.SetNumUninitialized(M);
+				NK.SetNumUninitialized(M);
 				for (int32 k = 0; k < M; ++k)
 				{
 					const int32 s = (Off + k) % M;
@@ -455,14 +445,50 @@ namespace
 					float Dd = R.DistM[s] - D0;
 					if (Dd < -1e-3f) Dd += R.LengthM;
 					ND[k] = FMath::Max(0.f, Dd);
+					NK[k] = GridK[s];
 				}
 				R.PtsM = MoveTemp(NP);
 				R.DistM = MoveTemp(ND);
-				ComputeKinematics(R.PtsM, bLoop, Step, Psi, Ks);
+				GridK = MoveTemp(NK);
 			}
 		}
 
-		// 5) 弯道检测（P44b 加密版）：同号且 |κ| ≥ 1/1200（半径 ≤1200m 的缓弯也计入）的连续段，
+		// 4) ±3 点（±6m）均值平滑（环道下标取模，开放路线夹取端点）
+		OutKs.SetNumUninitialized(M);
+		for (int32 i = 0; i < M; ++i)
+		{
+			float Sum = 0.f;
+			int32 Cnt = 0;
+			for (int32 j = -3; j <= 3; ++j)
+			{
+				if (!bLoop && (i + j < 0 || i + j >= M)) continue;
+				const int32 k = bLoop ? (((i + j) % M) + M) % M : (i + j);
+				Sum += GridK[k];
+				++Cnt;
+			}
+			OutKs[i] = (Cnt > 0) ? (Sum / (float)Cnt) : 0.f;
+		}
+	}
+
+	// ----------------------------------------------------------------------------
+	// 函数：BuildRoute
+	// 作用：构建指定赛事的路书（FFuelPaceRoute）：解析样条生成 2m 路线与曲率 → 弯道聚类 → 弯道参数。
+	//   规模：西奈 SS1（~59km）约 2.9 万点，单次构建 O(N) 约几 ms；结果缓存在 GRoutes 中。
+	// ----------------------------------------------------------------------------
+	void BuildRoute(int32 EventIdx, FFuelPaceRoute& R)
+	{
+		R = FFuelPaceRoute();
+		const FFuelEventDef& Def = FFuelEvents::Get(EventIdx);
+		const bool bLoop = !Def.bOpen;
+		R.bLoop = bLoop;
+
+		// 1) P93：从赛事控制点按 Catmull-Rom 样条解析生成 2m 等距路线与带符号曲率（不再对 16 段折线做线性加密差分）
+		const float Step = 2.f;
+		TArray<float> Ks;
+		BuildSplineRoute(EventIdx, bLoop, R, Ks);
+		if (R.PtsM.Num() < 8 || Ks.Num() != R.PtsM.Num()) return;
+
+		// 2) 弯道检测（P44b 加密版）：同号且 |κ| ≥ 1/1200（半径 ≤1200m 的缓弯也计入）的连续段，
 		//    中间允许 ≤4 点（8m）弱弯/近直间隔；反向强弯立即截断；累计转角 ≥7° 即记为有效路书。
 		const float KThresh = 1.f / 1200.f;
 		const float MinDeg = 7.f;
@@ -776,13 +802,12 @@ void FFuelCopilot::Update(int32 EventIdx, const FVector& PosCm, FFuelCopilotStat
 
 // ----------------------------------------------------------------------------
 // 函数：FFuelCopilot::Query
-// 作用：按路线与当前进度生成路书提示（P44b：弯道项与直道项统一口径）：
-//   - 目标点 TargetM：弯道项 = 弯入口 StartM；直道项 = 直道终点 EndM（= 下一弯入口/终点），
-//     因此面板上的距离始终倒计时“还有多远到下一个动作”；
-//   - 开放路线：取第一个“出口里程 > 进度+0.5m”的路书项作为当前项，之后 3 个“弯道”项为后续项
-//     （直道分段只作为当前项的倒计时对象，不占后续胶囊名额）；若已无路书项则 bRouteDone=true；
-//     距目标点距离 = max(0, TargetM - 进度)；
-//     bInCorner 仅在当前项为弯道且进度落在 [StartM-1, EndM] 时为 true。
+// 作用：按路线与当前进度生成路书提示（P44b 弯道/直道统一口径；P93 改开放路线时序）：
+//   - 目标点 TargetM：弯道项 = 弯入口 StartM；直道项 = 直道终点 EndM（= 下一弯入口/终点）；
+//   - 开放路线（P93）：主卡片始终预告下一个要做的弯 —— 下一弯距入口 ≤400m 时直接成为主卡片并倒计时到入口；
+//     更远时若在直道分段内由直道项占主卡片（倒计时 = 到下一弯入口的剩余直道，跨分段连续递减）；入弯后 NOW 保持
+//     15m 再切下一弯；正处弯中且下一弯在 400m 外则保持当前弯到出弯；之后 3 个“弯道”项为后续项（直道分段不占
+//     后续胶囊名额）；若已无路书项则 bRouteDone=true；bInCorner 仅在当前项为弯道且进度落在 [StartM-1, EndM] 时为 true。
 //   - 环道：对每个路书项计算“绕行到其目标点的距离”（已驶过的项加一圈总长），升序取最近者为当前项，
 //     之后取 3 个弯道项为后续项。
 //   - P45：无论路书项如何匹配，都会填好路面信息（当前路面/是否松软/下一次路面变化距离与类型）。
@@ -828,19 +853,58 @@ void FFuelCopilot::Query(const FFuelPaceRoute& R, float ProgressM, FFuelPaceQuer
 
 	if (!R.bLoop)
 	{
-		int32 Cur = -1;
+		// ── P93：主卡片始终预告「下一个要做的弯」，不再等直道分段/上一弯走到出口才切换 ──
+		//   旧逻辑取“第一个 EndM > 进度+0.5”的项：直道分段一直占着主卡片直到弯口（EndM = 下一弯 StartM），弯道项
+		//   只有车已压到弯口才首次成为主提示；紧跟的连续弯也要跑完上一弯才切到下一弯。SS1 实测 215 条弯里
+		//   79 条（37%）首次成为主提示时提前量 0m（已到/已进弯口）、中位提前量仅 12m —— “总是出现得慢”。
+		//   新规则（NowHoldM 入弯后 NOW 保持段；CornerPreviewM 下一弯预告距离）：
+		//   a) 下一弯（StartM + NowHoldM > 进度的第一个弯）距入口 ≤ CornerPreviewM → 主卡片 = 该弯，倒计时到入口；
+		//   b) 否则若在直道分段内 → 主卡片 = 直道（倒计时 = 整段直道到下一弯入口的剩余，跨分段连续递减，不再重置）；
+		//   c) 否则若正处在某个弯内（入弯 15m 后、下一弯还在 400m 外）→ 主卡片 = 当前弯（NOW 保持到出弯）；
+		//   d) 其余 → 主卡片 = 下一弯（远距离也直接报，随后直道分段按 b) 接管）。
+		const float NowHoldM = 15.f;
+		const float CornerPreviewM = 400.f;
+		int32 NC = -1;
 		for (int32 i = 0; i < K; ++i)
 		{
-			if (R.Notes[i].EndM > ProgressM + 0.5f) { Cur = i; break; }
+			if (R.Notes[i].bStraight) continue;
+			if (R.Notes[i].StartM + NowHoldM > ProgressM) { NC = i; break; }
 		}
+		int32 SI = -1, CC = -1;
+		for (int32 i = 0; i < K; ++i)
+		{
+			const FFuelPaceNote& N = R.Notes[i];
+			if (N.bStraight)
+			{
+				if (SI < 0 && ProgressM >= N.StartM - 0.01f && ProgressM < N.EndM - 0.5f) SI = i;
+			}
+			else if (ProgressM >= N.StartM - 1.f && ProgressM <= N.EndM)
+			{
+				CC = i;
+			}
+		}
+		int32 Cur = -1;
+		if (NC >= 0 && R.Notes[NC].StartM - ProgressM <= CornerPreviewM) Cur = NC;
+		else if (SI >= 0) Cur = SI;
+		else if (CC >= 0) Cur = CC;
+		else Cur = NC;
 		if (Cur < 0) { Out.bRouteDone = true; return; }
 		const FFuelPaceNote& N0 = R.Notes[Cur];
 		Out.CurIndex = Cur;
-		Out.CurDistM = FMath::Max(0.f, TargetM(N0) - ProgressM);
-		Out.bInCorner = !N0.bStraight && (ProgressM >= N0.StartM - 1.f && ProgressM <= N0.EndM);
+		if (N0.bStraight)
+		{
+			// 直道项：倒计时 = 到下一弯入口（或终点）的剩余直道里程（跨直道分段连续递减，不再到分段末尾跳回 400）
+			const float EndOfStraightM = (NC >= 0) ? R.Notes[NC].StartM : R.LengthM;
+			Out.CurDistM = FMath::Max(0.f, EndOfStraightM - ProgressM);
+			Out.bInCorner = false;
+		}
+		else
+		{
+			Out.CurDistM = FMath::Max(0.f, N0.StartM - ProgressM);
+			Out.bInCorner = (ProgressM >= N0.StartM - 1.f && ProgressM <= N0.EndM);
+		}
 		Out.Count = 0;
-		// 后续项只列“弯道”（跳过直道分段）：当前大显示已经在倒数直道分段，右侧胶囊留给接下来 3 个真正的弯，
-		// 避免出现连续 3 个 “直道 xxx 米” 的低信息量提示。
+		// 后续项只列“弯道”（跳过直道分段）：右侧胶囊留给接下来 3 个真正的弯，避免低信息量的“直道 xxx 米”提示。
 		for (int32 i = Cur + 1; i < K && Out.Count < 3; ++i)
 		{
 			if (R.Notes[i].bStraight) continue;

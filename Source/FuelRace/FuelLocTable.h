@@ -578,6 +578,8 @@ namespace FuelLocData
 		// P44b 直道分段项词条：副标题 "直道分段 xxx 米" 与后续胶囊 "直道 xxx 米"
 		{ TEXT("STRAIGHT SPLIT  %d m"), TEXT("直道分段  %d 米") },
 		{ TEXT("STRAIGHT  %d m"), TEXT("直道  %d 米") },
+		// P93：长直道主卡片的副标题 —— 预告紧接着的弯道（如 “直道 · 下一弯 右4”）
+		{ TEXT("STRAIGHT  //  NEXT  %s"), TEXT("直道  ·  下一弯  %s") },
 		{ TEXT("%d m"), TEXT("%d 米") },
 		// ---------------------------------------------------------------- P45 全要素路书：路面类型（含预留 冰面/涉水/草地）
 		{ TEXT("SURFACE"), TEXT("路面") },
