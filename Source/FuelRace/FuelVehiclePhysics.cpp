@@ -241,8 +241,16 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float AxleX = bFront ? Spec.FrontAxle : Spec.RearAxle;
 		const FVector AnchorLocalM(AxleX, SideSign * Spec.TrackHalf, 0.f);
 		const FVector AnchorW = PosM + RotQ.RotateVector(AnchorLocalM);
-		float GroundZ = FFuelTerrain::HeightCm(AnchorW.X * 100.f, AnchorW.Y * 100.f) * 0.01f;
-		const FVector GN = FFuelTerrain::NormalAt(AnchorW.X * 100.f, AnchorW.Y * 100.f);
+		// ── P95 轮心采样点：轮胎接地点应在“轮心正下方”，而不是 Z=0 的悬架锚点正下方。
+		//   车身在坡面上侧倾/俯仰时，轮心沿车身向下偏移 WheelSusp 会带来水平位移 WheelSusp·sin(tilt)
+		//   （27° 侧倾、0.32m 悬架 ≈ 14.5cm）；旧代码在锚点 XY 取地面高度，坡面上 14.5cm×tan27° ≈ 7.4cm
+		//   的地面高差直接变成“一侧轮胎陷进坡面、另一侧悬空”。这里用上一子步的 WheelSusp 推出轮心 XY 再采地面。
+		const FVector UpW = RotQ.GetUpVector();
+		const float UpZ = FMath::Clamp(UpW.Z, 0.45f, 1.f);
+		const FVector WheelCenterGuess = AnchorW - UpW * WheelSusp[I];
+		float GroundZ = FFuelTerrain::HeightCm(WheelCenterGuess.X * 100.f, WheelCenterGuess.Y * 100.f) * 0.01f;
+		const float GroundZRaw = GroundZ; // 轮心正下方真实地表高度（不含坡度几何抬升/轮胎柔性），供接地点与离地间隙遥测
+		const FVector GN = FFuelTerrain::NormalAt(WheelCenterGuess.X * 100.f, WheelCenterGuess.Y * 100.f);
 		if (VehicleLocal::bPitchFilterOn())
 		{
 			// Optional (off by default): wide zero-phase terrain average; kept only for A/B tuning experiments.
@@ -252,8 +260,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			{
 				const FVector2D Dir = Vel2D / Speed2D;
 				const float L = FMath::Clamp(Speed2D * 0.028f, 0.25f, 1.5f);
-				const float Hf = FFuelTerrain::HeightCm((AnchorW.X + Dir.X * L) * 100.f, (AnchorW.Y + Dir.Y * L) * 100.f) * 0.01f;
-				const float Hb = FFuelTerrain::HeightCm((AnchorW.X - Dir.X * L) * 100.f, (AnchorW.Y - Dir.Y * L) * 100.f) * 0.01f;
+				const float Hf = FFuelTerrain::HeightCm((WheelCenterGuess.X + Dir.X * L) * 100.f, (WheelCenterGuess.Y + Dir.Y * L) * 100.f) * 0.01f;
+				const float Hb = FFuelTerrain::HeightCm((WheelCenterGuess.X - Dir.X * L) * 100.f, (WheelCenterGuess.Y - Dir.Y * L) * 100.f) * 0.01f;
 				const float AvgZ = GroundZ * 0.5f + (Hf + Hb) * 0.25f;
 				const float Residual = FMath::Clamp(AvgZ - GroundZ, -0.22f, 0.30f);
 				if (!bWheelGroundValid[I]) { WheelGroundFiltered[I] = Residual; bWheelGroundValid[I] = true; }
@@ -273,7 +281,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P50 轮胎垂直柔性（Tire Compliance）：接地面高度经二阶临界阻尼跟随（≈7Hz、偏移限幅 ±5cm）吸收碎石/沙纹高频抖动；
 		//    首帧/离地时不滤波直接落位（落地无延迟），稳态坡度与静态压缩不变 ──
 		{
-			const bool bNearGround = (AnchorW.Z - GroundZ) < (TuneRestLen + Spec.WheelRadius + 0.05f) && AnchorW.Z > GroundZ - 0.25f;
+			const bool bNearGround = (AnchorW.Z - GroundZ) < (TuneRestLen * UpZ + Spec.WheelRadius + 0.05f) && AnchorW.Z > GroundZ - 0.25f;
 			if (!bWheelTireValid[I] || !bNearGround)
 			{
 				WheelTireZ[I] = GroundZ;
@@ -292,13 +300,32 @@ void AFuelVehicle::SimulateStep(float Dt)
 				GroundZ = WheelTireZ[I];
 			}
 		}
-		// ── 悬挂几何：原始长度 = 锚点高度 - 地面高度 - 轮半径；压缩量 = 自由长 - 原始长；压缩>0 且锚点未低/高过阈值即接地；悬挂长度夹 0.06..自由长+0.14，记录轮底接地点 ──
-		const float RawSuspLen = AnchorW.Z - GroundZ - Spec.WheelRadius;
+		// ── P95 坡面轮胎几何校正：单点竖直采样地面高度时，轮心只比“轮心正下方地面”高 R；但在倾角 α 的坡面上，
+		//   车轮随车身贴合坡面后，轮胎最低点沿坡面法线距轮心 R，轮心必须高出该点地面 R·√(1−(N·Axle)²)/N.z
+		//   （平地对齐坡面时=N·cosα，即 R/cosα）。不做此校正，整车相对坡面多沉 R(1/cosα−1)：25°≈5.1cm、34°≈9.5cm，
+		//   叠加轮胎宽度/倾角误差后轮胎下沿埋进坡面 8~19cm、侧裙/车底贴地——即“车体陷入地面”。
+		//   N·Axle 项处理车身未与坡面对齐（例如水平放在斜坡上/侧倾滞后）时轮胎只有单边着地的情形，此时校正自然回落到 0。
+		{
+			FVector AxleLocal(0.f, 1.f, 0.f);
+			if (bFront && FMath::Abs(SteerAngleRad) > 0.001f) AxleLocal = FQuat(FVector::UpVector, -SteerAngleRad).RotateVector(AxleLocal);
+			const FVector AxleAxisW = RotQ.RotateVector(AxleLocal);
+			const float AxisDotN = FVector::DotProduct(GN, AxleAxisW);
+			const float CosTilt = FMath::Sqrt(FMath::Max(0.05f, 1.f - AxisDotN * AxisDotN));
+			const float NzSafe = FMath::Max(GN.Z, 0.45f);
+			GroundZ += FMath::Clamp(Spec.WheelRadius * (CosTilt / NzSafe - 1.f), 0.f, 0.22f);
+		}
+		// ── 悬挂几何（P95 坡面版）：目标轮心高度 TargetCenterZ = 地面 + 轮半径（GroundZ 已含坡度校正）；
+		//   轮心 = 锚点 − Up·WheelSusp，所以沿车身向上量取的悬架长 RawSuspLen = (AnchorZ − TargetCenterZ)/UpZ。
+		//   旧代码直接用竖直差当悬架长，车身在 27° 坡面侧倾时轮心又整体多沉 0.30×(1−cos27°)≈3cm。
+		//   压缩>0 接地；悬挂长夹 0.06..自由长+0.14；记录轮心正下方的接地点。──
+		const float TargetCenterZ = GroundZ + Spec.WheelRadius;
+		const float RawSuspLen = (AnchorW.Z - TargetCenterZ) / UpZ;
 		const float Compression = TuneRestLen - RawSuspLen;
-		const bool bContact = Compression > 0.f && (AnchorW.Z - GroundZ) < (TuneRestLen + Spec.WheelRadius) && AnchorW.Z > GroundZ - 0.25f;
+		const bool bContact = Compression > 0.f && AnchorW.Z > GroundZ - 0.25f;
 		bWheelContact[I] = bContact;
 		WheelSusp[I] = FMath::Clamp(RawSuspLen, 0.06f, TuneRestLen + 0.14f);
-		WheelContactWorld[I] = FVector(AnchorW.X, AnchorW.Y, GroundZ) * 100.f;
+		const FVector WheelCenterW = AnchorW - UpW * WheelSusp[I];
+		WheelContactWorld[I] = FVector(WheelCenterW.X, WheelCenterW.Y, GroundZRaw) * 100.f;
 
 		if (!bContact)
 		{
@@ -307,7 +334,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		}
 
 		++Grounded;
-		const FVector ContactW(AnchorW.X, AnchorW.Y, GroundZ);
+		const FVector ContactW(WheelCenterW.X, WheelCenterW.Y, GroundZRaw);
 		const FVector R = ContactW - PosM;
 		const FVector PointVel = VelM + FVector::CrossProduct(OmegaW, R);
 

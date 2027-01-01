@@ -986,6 +986,16 @@ void AFuelGameMode::AutoDemoNav(float Dt)
 		}
 	}
 
+	// P95：-GndQa=<秒> 时按间隔打印一次全车可见网格逐顶点穿地深度（动态行驶回归验证用）
+	float GndQaInt = 0.f;
+	if (AutoPhaseTime > 2.f && FParse::Value(FCommandLine::Get(), TEXT("GndQa="), GndQaInt) && GndQaInt > 0.05f)
+	{
+		if (FMath::FloorToInt(AutoPhaseTime / GndQaInt) != FMath::FloorToInt((AutoPhaseTime - Dt) / GndQaInt))
+		{
+			Player->QaLogMeshPenetration(TEXT("nav"));
+		}
+	}
+
 	// 周期截图（每 5.5s 一张，最多 9 张）
 	AutoPendingShotTimer += Dt;
 	if (AutoPendingShotTimer >= 5.5f && AutoShotIdx < 9)

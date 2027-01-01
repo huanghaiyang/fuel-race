@@ -180,6 +180,14 @@ public:
 	// P91 QA：vdyn 纯操控台架测试时跳过世界静态碰撞体（树木/岩石/围栏），避免圆圈轨迹撞上散布物污染甩尾指标
 	bool bQaSkipWorldCollision = false;
 	void QaLaunchAir(float HeightM, const FVector& InVelM);
+	// P95 QA：把当前可见车身/零件/车轮网格的全部 LOD0 顶点与地形高度逐点比较，输出真实“可见穿地”深度；
+	//   同时记录贴地探针数、悬挂长度、接地状态与地形坡度，用于车体陷入地面专项巡检（仅 QA 调用，正常游玩零开销）。
+	void QaLogMeshPenetration(const FString& Tag) const;
+	// P95 QA：固定机位覆盖（用于低机位侧面实拍车体与地形交界），UpdateCamera 顶部优先使用，随后恢复 false 即回正常镜头
+	bool bQaCamOverride = false;
+	FVector QaCamPos = FVector::ZeroVector;
+	FVector QaCamTarget = FVector::ZeroVector;
+	float QaCamFOV = 52.f;
 	// P75：由车身网格俯视轮廓提取的低多边形碰撞体（本地 XY 凸包 cm，CCW，最多 12 顶点）；BuildCollisionHull 在 ApplyAppearance 装配网格后调用
 	TArray<FVector2D> CollisionHullLocalCm;
 	// ── P84：由真实车身网格底部顶点栅格化出的地形碰撞探针（**BodyRoot 本地** cm，含 Z）。崎岖路面/高海拔陡坡上

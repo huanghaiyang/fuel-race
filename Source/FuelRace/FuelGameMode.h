@@ -461,6 +461,7 @@ void AutoDemoTree(float Dt);
 	void AutoDemoTumble(float Dt); // P91-2: 真实风滚草模型 QA（AutoMode 38 tumble：车前放置并近景截图）
 	void AutoDemoEco(float Dt); // P92: 沙漠生态专带 QA（AutoMode 39 eco：绿洲水岸/红海海岸礁石/树丛枯根）
 	void AutoDemoLights(float Dt); // P92-2: 车灯开关 QA（AutoMode 40 lights：夜间开灯/关灯/再开灯三张截图 + 状态日志）
+	void AutoDemoSide(float Dt); // P95: 车体陷入地面专项巡检（AutoMode 41 side：赛道两侧路肩/沙坡逐点落车并测量可见网格穿地深度 + 低机位侧拍）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

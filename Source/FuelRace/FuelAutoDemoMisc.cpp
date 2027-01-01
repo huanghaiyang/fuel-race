@@ -2128,3 +2128,167 @@ void AFuelGameMode::AutoDemoLights(float Dt)
 		if (AutoStageTime > 1.0f) ExitAutoDemo();
 	}
 }
+
+// ============================================================================
+// P95 QA：车体陷入地面专项巡检（AutoMode=41 side）
+//   起 Event0 进入 Racing 后，把玩家车依次 PlaceOnGround 到赛段中心线两侧路肩/沙坡上：
+//   关闭控制（手刹+脚刹）使其自然落地，等待悬挂/探针/重力收敛（-SideTime=秒，默认 2.4），
+//   分别在落地后 0.12s（初瞬态）与稳定后打印 [FR-GROUNDQA]（全车可见网格逐顶点真实穿地深度、四轮底部离地间隙、
+//   悬挂/接地/坡度/探针数），并用固定低机位 3/4 侧拍留证，随后换下一个点；全部完成恢复镜头并退出。
+//   参数：-SideTime=秒（每点稳定时长）；-SideOnly=下标（只测单点）；-SideScan=1（现场扫描全部赛段两侧 1.8~9m 内最陡的 16 个互距>500m 的点）。
+// ============================================================================
+void AFuelGameMode::AutoDemoSide(float Dt)
+{
+	struct FSidePose { int32 Stage; float Frac; int32 Side; float ExtraM; };
+	static TArray<FSidePose> Poses;
+	static bool bBuilt = false;
+
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+		}
+		AutoStage = 1; AutoStageTime = 0.f;
+		AutoPhase = -1; AutoPhaseTime = 0.f;
+		AutoPitchStage = 0; AutoPendingShotTimer = 0.f;
+		return;
+	}
+	if (Flow != EFuelFlow::Racing || !World || !Player) return;
+	AutoStageTime += Dt;
+
+	if (!bBuilt)
+	{
+		bBuilt = true;
+		int32 Scan = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("SideScan="), Scan);
+		if (Scan == 1)
+		{
+			// 现场扫描：所有赛段中心线两侧 1.8/3.5/6/9m，2% 段长步进求地形法线坡度，取最陡且互距 > 500m 的 16 个点
+			struct FCand { FSidePose P; float Slope; FVector Pos; };
+			TArray<FCand> Cands;
+			for (int32 S = 0; S < FuelConst::SinaiStageCount; ++S)
+			{
+				const float Len = World->SinaiStageLengthM(S);
+				if (Len < 300.f) continue;
+				for (float Fr = 0.05f; Fr <= 0.951f; Fr += 0.02f)
+				{
+					FVector Dir;
+					const FVector C = World->SinaiStagePointCm(S, Fr, &Dir);
+					Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+					const FVector R(-Dir.Y, Dir.X, 0.f);
+					const float HW = FMath::Clamp(FFuelTerrain::SinaiRoadHalfWidthCm(S) * 0.01f, 2.f, 12.f);
+					for (int32 Side = -1; Side <= 1; Side += 2)
+					{
+						const float ExArr[4] = { 1.8f, 3.5f, 6.f, 9.f };
+						for (int32 Ei = 0; Ei < 4; ++Ei)
+						{
+							const FVector Q = C + R * (Side * (HW + ExArr[Ei]) * 100.f);
+							const FVector N = FFuelTerrain::NormalAt(Q.X, Q.Y);
+							const float Slope = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(N.Z, -1.f, 1.f)));
+							FCand& Nd = Cands.AddDefaulted_GetRef();
+							Nd.P = { S, Fr, Side, ExArr[Ei] }; Nd.Slope = Slope; Nd.Pos = Q;
+						}
+					}
+				}
+			}
+			Cands.Sort([](const FCand& A, const FCand& B) { return A.Slope > B.Slope; });
+			TArray<FVector> ChosenPos;
+			for (const FCand& Cd : Cands)
+			{
+				if (Poses.Num() >= 16) break;
+				bool bNear = false;
+				for (const FVector& CP : ChosenPos)
+				{
+					if (FVector::DistSquared2D(CP, Cd.Pos) < FMath::Square(50000.f)) { bNear = true; break; }
+				}
+				if (bNear) continue;
+				Poses.Add(Cd.P); ChosenPos.Add(Cd.Pos);
+				UE_LOG(LogTemp, Display, TEXT("[FR-GROUNDQA] scanPick n=%d stage=%d frac=%.2f side=%d extra=%.1f slope=%.1f pos=(%.0f,%.0f)"),
+					Poses.Num() - 1, Cd.P.Stage, Cd.P.Frac, Cd.P.Side, Cd.P.ExtraM, Cd.Slope, Cd.Pos.X, Cd.Pos.Y);
+			}
+		}
+		else
+		{
+			Poses = {
+				{0, 0.20f, +1, 2.f}, {0, 0.20f, -1, 6.f},
+				{1, 0.25f, +1, 2.f}, {1, 0.25f, -1, 2.f}, {1, 0.60f, +1, 7.f}, {1, 0.60f, -1, 7.f},
+				{2, 0.35f, +1, 2.f}, {2, 0.35f, -1, 5.f},
+				{4, 0.40f, +1, 6.f}, {4, 0.40f, -1, 2.f},
+				{6, 0.25f, +1, 2.f}, {6, 0.25f, -1, 2.f}, {6, 0.55f, +1, 6.f}, {6, 0.55f, -1, 6.f},
+				{8, 0.45f, +1, 2.f}, {8, 0.45f, -1, 5.f},
+			};
+		}
+	}
+	const int32 NumPoses = Poses.Num();
+	float Settle = 2.4f;
+	FParse::Value(FCommandLine::Get(), TEXT("SideTime="), Settle);
+	int32 Only = -1;
+	FParse::Value(FCommandLine::Get(), TEXT("SideOnly="), Only);
+	if (AutoPhase < 0) AutoPhase = (Only >= 0 && Only < NumPoses) ? Only : 0;
+
+	// 子步骤：0=摆放并开始计时；1=落地稳定（0.12s 先测一次初瞬态，Settle 秒后正式测量+截图）；2=拍后 0.5s 进下一个点
+	if (AutoPitchStage == 0)
+	{
+		if (AutoPhase >= NumPoses) { Player->bQaCamOverride = false; UE_LOG(LogTemp, Display, TEXT("[FR-GROUNDQA] SideTest done poses=%d"), AutoPhase); ExitAutoDemo(); return; }
+		const FSidePose& Ps = Poses[AutoPhase];
+		const float HWm = FMath::Clamp(FFuelTerrain::SinaiRoadHalfWidthCm(Ps.Stage) * 0.01f, 2.f, 12.f);
+		const float LatM = Ps.Side * (HWm + Ps.ExtraM);
+		FVector Dir;
+		const FVector C = World->SinaiStagePointCm(Ps.Stage, Ps.Frac, &Dir);
+		Dir.Z = 0.f; Dir = Dir.GetSafeNormal();
+		const FVector R(-Dir.Y, Dir.X, 0.f);
+		FVector Q = C + R * (LatM * 100.f);
+		Q.Z = FFuelTerrain::HeightCm(Q.X, Q.Y);
+		Player->ClearScriptedInput();
+		Player->SetAutoPilot(false);
+		Player->SetFrozen(false);
+		Player->SetControlsEnabled(false);
+		Player->PlaceOnGround(Q.X, Q.Y, Dir, true);
+		Player->RaceSeq = Ps.Stage;
+		// 低机位 3/4 侧拍：机位在靠路一侧、车前 7.5m、侧向 5.5m、地面之上 2.3m，看向车身中部（约 9.3m 外完整入画）
+		FVector CamXY = Q - R * (Ps.Side * 550.f) + Dir * 750.f;
+		const float CamGZ = FFuelTerrain::HeightCm(CamXY.X, CamXY.Y);
+		Player->QaCamPos = FVector(CamXY.X, CamXY.Y, CamGZ + 230.f);
+		Player->QaCamTarget = FVector(Q.X, Q.Y, Q.Z + 80.f);
+		Player->QaCamFOV = 55.f;
+		Player->bQaCamOverride = true;
+		Player->ResetQaStats();
+		UE_LOG(LogTemp, Display, TEXT("[FR-GROUNDQA] place idx=%d stage=%d frac=%.2f roadHW=%.1fm lat=%.1fm pos=(%.0f,%.0f,%.0f)"),
+			AutoPhase, Ps.Stage, Ps.Frac, HWm, LatM, Q.X, Q.Y, Q.Z);
+		AutoPitchStage = 1; AutoPhaseTime = 0.f; AutoPendingShotTimer = 0.f;
+		return;
+	}
+	if (AutoPitchStage == 1)
+	{
+		AutoPhaseTime += Dt;
+		const FSidePose& Ps = Poses[AutoPhase];
+		const TCHAR* SideStr = Ps.Side > 0 ? TEXT("R") : TEXT("L");
+		if (AutoPendingShotTimer == 0.f && AutoPhaseTime >= 0.12f)
+		{
+			AutoPendingShotTimer = 1.f; // 已打印初瞬态
+			Player->QaLogMeshPenetration(FString::Printf(TEXT("side%02d_early_S%d_%s%.0f"), AutoPhase, Ps.Stage, SideStr, Ps.ExtraM));
+		}
+		if (AutoPhaseTime < Settle) return;
+		Player->QaLogMeshPenetration(FString::Printf(TEXT("side%02d_S%d_%s%.0f"), AutoPhase, Ps.Stage, SideStr, Ps.ExtraM));
+		TakeShot(FString::Printf(TEXT("Side_%02d_S%d_%s%d"), AutoPhase, Ps.Stage, SideStr, FMath::RoundToInt(Ps.ExtraM)));
+		AutoPitchStage = 2; AutoPhaseTime = 0.f;
+		return;
+	}
+	if (AutoPitchStage == 2)
+	{
+		AutoPhaseTime += Dt;
+		if (AutoPhaseTime < 0.5f) return;
+		++AutoPhase;
+		AutoPitchStage = 0; AutoPhaseTime = 0.f;
+		if (Only >= 0)
+		{
+			Player->bQaCamOverride = false;
+			UE_LOG(LogTemp, Display, TEXT("[FR-GROUNDQA] SideTest done single=%d"), Only);
+			ExitAutoDemo();
+		}
+	}
+}

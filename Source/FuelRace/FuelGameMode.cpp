@@ -149,6 +149,7 @@ void AFuelGameMode::BeginPlay()
 	else if (ModeStr == TEXT("tumble")) AutoMode = 38; // P91-2: real tumbleweed model close-up QA
 	else if (ModeStr == TEXT("eco")) AutoMode = 39; // P92: desert ecology zones QA (oasis bank / Red Sea coast rocks / grove roots)
 	else if (ModeStr == TEXT("lights")) AutoMode = 40; // P92-2: headlight toggle QA at night (ON / OFF / ON)
+	else if (ModeStr == TEXT("side")) AutoMode = 41; // P95: roadside body-sink QA (both shoulders / banks, visible-mesh penetration + low side shots)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

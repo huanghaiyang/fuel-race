@@ -14,6 +14,7 @@
 
 #include "FuelVehicle.h"
 #include "FuelCollision2D.h"
+#include "Components/StaticMeshComponent.h"
 #include "Algo/Reverse.h"
 #include "Engine/StaticMesh.h"
 #include "StaticMeshResources.h"
@@ -122,15 +123,18 @@ void AFuelVehicle::BuildCollisionHull()
 	const FString CacheKey = SM ? SM->GetPathName() + FString::Printf(TEXT("|%.0f_%.0f_%.0f"), Spec.FrontAxle * 100.f, Spec.RearAxle * 100.f, Spec.TrackHalf * 100.f) : FString(TEXT("fallback"));
 	static TMap<FString, TArray<FVector2D>> GHullCache;
 	static TMap<FString, TArray<FVector>> GProbeCache;
-	const FString ProbeKey = CacheKey + TEXT("|bottomprobe");
+	const FString ProbeKey = CacheKey + TEXT("|bottomprobeP95");
 	if (const TArray<FVector>* CachedProbes = GProbeCache.Find(ProbeKey))
 	{
 		TerrainProbeLocalCm = *CachedProbes;
 	}
 	else
 	{
-		// ── P84：把真实车身网格底部按 9×5 栅格化，取每个 XY 栅格里的最低顶点作为地形探针（含侧裙/保险杠/轮拱底）──
-		const int32 NX = 9, NY = 5;
+		// ── P84：把真实车身网格底部按栅格化，取每个 XY 栅格里的最低顶点作为地形探针（含侧裙/保险杠/轮拱底）──
+		// ── P95：9×5（格宽 45×54cm）太粗——格子里“最低顶点”常是内侧底板，外侧侧裙/轮拱下沿在同格被吞掉，
+		//    陡坡上（>20°）地形在格子内抬高几厘米就会切进可见车身。加密到 15×9（格宽 ~27×30cm），并把
+		//    可见的模块化零件（PartMeshes：前杠/侧踏板/轮眉/备胎架等）一并并进同一张最低面栅格。──
+		const int32 NX = 15, NY = 9;
 		const float X0 = Spec.RearAxle * 100.f - 105.f, X1 = Spec.FrontAxle * 100.f + 105.f;
 		const float Y1 = Spec.TrackHalf * 100.f + 42.f;
 		TArray<float> BestZ; BestZ.Init(1e9f, NX * NY);
@@ -159,6 +163,8 @@ void AFuelVehicle::BuildCollisionHull()
 			}
 		};
 		GatherProbes(BodyMesh);
+		// P95：合并车身是仅投影代理（主通道关闭），真正可见的是 PartMeshes；把零件也并入探针栅格，保证探针 = 可见外壳的最低面
+		for (UStaticMeshComponent* PC : PartMeshes) GatherProbes(PC);
 		{
 			bool bAnyProbe = false;
 			for (float BZ : BestZ) { if (BZ < 1e8f) { bAnyProbe = true; break; } }
@@ -305,4 +311,83 @@ float AFuelVehicle::GetCollisionHullRadiusCm() const
 	for (const FVector2D& P : CollisionHullLocalCm) R2 = FMath::Max(R2, (float)P.SizeSquared());
 	CollisionHullRadiusCm = FMath::Sqrt(R2);
 	return CollisionHullRadiusCm;
+}
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelVehicle::QaLogMeshPenetration
+// 作用：P95 车体陷入地面专项诊断——不依赖物理探针，直接把当前“可见的”车身网格 / 模块化零件 / 四个车轮的 LOD0 顶点
+//   变换到世界坐标，与渲染同一高度函数的 FFuelTerrain::HeightCm(X,Y) 比较：顶点高度低于地面即记为穿地（pen>0）；
+//   输出最深顶点（所在组件/本地坐标）、穿地 >1cm/>3cm 的顶点数、车身/零件/车轮各自最深穿地，以及四轮底部离地间隙
+//   （负值=轮胎陷进地面）、悬挂长度、接地状态和车下坡度，用于区分“探针漏检 / 轮胎陷地 / 悬挂姿态 / 地形不一致”。
+//   仅由 QA 模式调用；正常游玩不执行，不影响任何逻辑。
+// ----------------------------------------------------------------------------
+void AFuelVehicle::QaLogMeshPenetration(const FString& Tag) const
+{
+	float WorstPen = -1e9f;
+	float WorstBodyPen = -1e9f;
+	float WorstPartPen = -1e9f;
+	float WorstWheelPen = -1e9f;
+	FString WorstComp = TEXT("-");
+	FVector WorstLocal = FVector::ZeroVector;
+	int32 Verts = 0, Below1 = 0, Below3 = 0;
+
+	auto EvalComp = [&](const UStaticMeshComponent* Comp, const FString& Label, float& GroupWorst)
+	{
+		if (!Comp || !Comp->IsVisible()) return;
+		const UStaticMesh* SM = Comp->GetStaticMesh();
+		if (!SM) return;
+		const FStaticMeshRenderData* RD = SM->GetRenderData();
+		if (!RD || !RD->LODResources.IsValidIndex(0)) return;
+		const FPositionVertexBuffer& PB = RD->LODResources[0].VertexBuffers.PositionVertexBuffer;
+		if (!PB.GetVertexData() || PB.GetNumVertices() == 0) return;
+		const FTransform Xf = Comp->GetComponentTransform();
+		const uint32 NV = PB.GetNumVertices();
+		for (uint32 I = 0; I < NV; ++I)
+		{
+			const FVector L(PB.VertexPosition(I));
+			const FVector W = Xf.TransformPosition(L);
+			const float Pen = FFuelTerrain::HeightCm(W.X, W.Y) - W.Z; // >0 = 在地面以下
+			++Verts;
+			if (Pen > 1.f) ++Below1;
+			if (Pen > 3.f) ++Below3;
+			GroupWorst = FMath::Max(GroupWorst, Pen);
+			if (Pen > WorstPen)
+			{
+				WorstPen = Pen;
+				WorstComp = Label;
+				WorstLocal = L;
+			}
+		}
+	};
+
+	EvalComp(BodyMesh, TEXT("Body"), WorstBodyPen);
+	for (int32 I = 0; I < PartMeshes.Num(); ++I)
+	{
+		EvalComp(PartMeshes[I], FString::Printf(TEXT("Part%d"), I), WorstPartPen);
+	}
+	for (int32 I = 0; I < WheelMeshes.Num() && I < 4; ++I)
+	{
+		EvalComp(WheelMeshes[I], FString::Printf(TEXT("Wheel%d"), I), WorstWheelPen);
+	}
+
+	const FVector PX(PosM.X * 100.f, PosM.Y * 100.f, 0.f);
+	const FVector GN = FFuelTerrain::NormalAt(PX.X, PX.Y);
+	const float SlopeDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(GN.Z, -1.f, 1.f)));
+	float WheelClr[4] = { 0.f, 0.f, 0.f, 0.f };
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const FVector WCm = GetWheelWorldLocation(I);
+		const float GZ = FFuelTerrain::HeightCm(WCm.X, WCm.Y);
+		WheelClr[I] = (WCm.Z - GetSpec().WheelRadius * 100.f) - GZ;
+	}
+	UE_LOG(LogTemp, Display,
+		TEXT("[FR-GROUNDQA] %s pos=(%.0f,%.0f,%.0f) yaw=%.0f pitch=%.1f roll=%.1f slope=%.1f gnd=%d susp=[%.2f,%.2f,%.2f,%.2f] contact=%d%d%d%d QaBodyPen=%.2f QaProbeMax=%.2f steps=%d probes=%d | mesh verts=%d below1=%d below3=%d worst=%.2fcm@%s(%.0f,%.0f,%.0f) body=%.2f part=%.2f wheel=%.2f | wheelClr=[%.1f,%.1f,%.1f,%.1f]cm bodyRootZ=%.1fcm"),
+		*Tag, PosM.X * 100.f, PosM.Y * 100.f, PosM.Z * 100.f,
+		RotQ.Rotator().Yaw, RotQ.Rotator().Pitch, RotQ.Rotator().Roll, SlopeDeg,
+		NumGrounded, WheelSusp[0], WheelSusp[1], WheelSusp[2], WheelSusp[3],
+		bWheelContact[0] ? 1 : 0, bWheelContact[1] ? 1 : 0, bWheelContact[2] ? 1 : 0, bWheelContact[3] ? 1 : 0,
+		QaMaxBodyPenCm, QaProbeMaxPenCm, QaProbeSteps, TerrainProbeLocalCm.Num(),
+		Verts, Below1, Below3, WorstPen, *WorstComp, WorstLocal.X, WorstLocal.Y, WorstLocal.Z,
+		WorstBodyPen, WorstPartPen, WorstWheelPen,
+		WheelClr[0], WheelClr[1], WheelClr[2], WheelClr[3], ComputeBodyRootZCm());
 }

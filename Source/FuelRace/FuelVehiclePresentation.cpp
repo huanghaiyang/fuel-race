@@ -133,6 +133,16 @@ void AFuelVehicle::UpdateCamera(float Dt)
 	FVector CamPos, CamTarget;
 	const float GZCar = bShowroomGroundOverride ? ShowroomGroundZCm : FFuelTerrain::HeightCm(CarPosCm.X, CarPosCm.Y);
 
+	// ── P95 QA：固定机位覆盖（车体陷入地面专项巡检用低机位侧拍），不参与任何正常游玩路径 ──
+	if (bQaCamOverride)
+	{
+		CameraComp->SetWorldLocationAndRotation(QaCamPos, (QaCamTarget - QaCamPos).Rotation());
+		CameraComp->SetFieldOfView(QaCamFOV);
+		SmoothedCamPos = QaCamPos; SmoothedCamTarget = QaCamTarget;
+		bHasCamState = false; bSnapCamera = false;
+		return;
+	}
+
 	// ── 展厅/车库镜头：环绕车体（车库 UI 中为小幅摆动 0.62±0.32rad，普通展示匀速转动），半径 760/890cm、高 150/225cm，FOV 52，始终高于地形+120cm ──
 	if (bShowroom)
 	{
