@@ -44,6 +44,7 @@
 #include "FuelGraphics.h"
 #include "FuelAudio.h"
 #include "FuelVoice.h"
+#include "FuelPaceVoice.h"
 #include "FuelLoc.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -91,7 +92,9 @@ void AFuelGameMode::StartEvent(int32 EventIdx)
 	CountdownInt = 3;
 	LastCountdownBeep = 0;
 	// P68-2：开赛清空语音队列/冷却，保证倒计时 3-2-1 的人声播报能立即响起
+	// P94：同时清空路书语音节流状态（本场第一个弯/直道从头播报）
 	FuelVoice::Reset();
+	FuelPaceVoice::Reset();
 	// P7: the 3-2-1 countdown may not tick until the entry gate armed it (track view loaded + compiled + streamed +
 	// rendered). Automated capture tours that start directly on an eagerly built world skip the warmup; the deferred
 	// boot tour (AutoMode 16) goes through it like the real interactive flow.
@@ -297,7 +300,9 @@ void AFuelGameMode::StartFreeRide()
 	Player->bWrongWay = false; Player->WrongWayTimer = 0.f; Player->StuckTimer = 0.f; Player->FlipTimer = 0.f;
 	Player->SetTargetControl(0);
 	// P68-2：进入自由驾驶清空语音队列/冷却
+	// P94：同时清空路书语音节流状态
 	FuelVoice::Reset();
+	FuelPaceVoice::Reset();
 
 	// Prime Ridge hub anchor (Event 0 is the Sinai rally map, far east of the Ridge).
 	// ── PRIME RIDGE 枢纽锚点（赛事 0 是西奈拉力地图，在 Ridge 很远的东侧）；朝向 (140,-110)，PlaceOnGround 贴地放置 ──
@@ -979,6 +984,11 @@ void AFuelGameMode::Tick(float DeltaSeconds)
 	FuelAudio::TickHealth(GetWorld());
 	// P68-2 语音播报队列推进（当前语音播完后接播待播项）
 	FuelVoice::Tick(GetWorld());
+	// P94 路书语音播报：比赛/自由驾驶中按 P93 路书查询结果驱动领航员人声（低优先级连播，赛事播报到达立即打断）
+	if (Player && (Flow == EFuelFlow::Racing || Flow == EFuelFlow::FreeRide))
+	{
+		FuelPaceVoice::Tick(GetWorld(), SelectedEvent, Player->GetActorLocation());
+	}
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
 	HudBlink += Dt;
 	if (BannerTime > 0.f) BannerTime = FMath::Max(0.f, BannerTime - Dt);

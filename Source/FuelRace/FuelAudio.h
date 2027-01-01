@@ -34,8 +34,12 @@ namespace FuelAudio
 	/** 按名称取 /Game/FuelRace/Audio/<Name>.<Name> 音效（P65：强引用常驻缓存，首次 LoadObject 后 AddToRoot，不再随 GC 失效）。找不到返回 nullptr。 */
 	USoundBase* Get(const TCHAR* Name);
 
-	/** 2D 一次性播放（音量自动乘 SfxGain）。PitchJitter > 0 时在 [Pitch-Jitter, Pitch+Jitter] 内随机变调。 */
-	void Play2D(UWorld* World, const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f, float PitchJitter = 0.f);
+	/**
+	 * 2D 一次性播放（音量自动乘 SfxGain）。PitchJitter > 0 时在 [Pitch-Jitter, Pitch+Jitter] 内随机变调。
+	 * P94：改为 CreateSound2D + 组件级 bAlwaysPlay（优先级 MAX）+ 手动 Play，返回组件指针（调用方可用于打断/停止）；
+	 * 音频设备未就绪或资产缺失时返回 nullptr。这样语音/UI 提示不会被 32 声道预算裁剪掉。
+	 */
+	UAudioComponent* Play2D(UWorld* World, const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f, float PitchJitter = 0.f);
 
 	/** 3D 定位一次性播放（线性衰减，RadiusCm 外静音；音量自动乘 SfxGain）。 */
 	void PlayAt(UWorld* World, const TCHAR* Name, const FVector& LocationCm, float Volume = 1.f, float Pitch = 1.f, float RadiusCm = 7000.f, float PitchJitter = 0.f);

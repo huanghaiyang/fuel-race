@@ -133,25 +133,35 @@ namespace FuelAudio
 	}
 
 	// ------------------------------------------------------------------------
-	// Play2D：2D 一次性（UI / 赛事提示 / 车辆瞬态音）。音量自动乘 SfxGain，可选随机变调。
+	// Play2D：2D 一次性（UI / 赛事提示 / 车辆瞬态音 / 语音）。音量自动乘 SfxGain，可选随机变调。
+	// P94：不再用 fire-and-forget 的 PlaySound2D，而是 CreateSound2D + 组件级 bAlwaysPlay + 手动 Play 并返回组件：
+	//   - bAlwaysPlay 让 WaveInstance->Priority 直接取 MAX（引擎 32 声道预算裁剪时永不淘汰语音/提示）；
+	//   - 返回组件给 FuelVoice 在“高优先级赛事播报打断路书连播”时 Stop 正在播出的那一段。
 	// ------------------------------------------------------------------------
-	void Play2D(UWorld* World, const TCHAR* Name, float Volume, float Pitch, float PitchJitter)
+	UAudioComponent* Play2D(UWorld* World, const TCHAR* Name, float Volume, float Pitch, float PitchJitter)
 	{
 		if (!World || !World->GetAudioDeviceRaw())
 		{
-			return;
+			return nullptr;
 		}
 		USoundBase* S = Get(Name);
 		if (!S)
 		{
-			return;
+			return nullptr;
 		}
 		float P = Pitch;
 		if (PitchJitter > 0.f)
 		{
 			P += FMath::FRandRange(-PitchJitter, PitchJitter);
 		}
-		UGameplayStatics::PlaySound2D(World, S, Volume * SfxGain(), P);
+		UAudioComponent* AC = UGameplayStatics::CreateSound2D(World, S, Volume * SfxGain(), P, 0.f, nullptr, false, true);
+		if (!AC)
+		{
+			return nullptr;
+		}
+		AC->bAlwaysPlay = true;
+		AC->Play(0.f);
+		return AC;
 	}
 
 	// ------------------------------------------------------------------------
