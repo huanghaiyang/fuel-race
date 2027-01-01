@@ -362,6 +362,9 @@ void AFuelVehicle::ApplyAppearance()
 
 	BodyMesh->EmptyOverrideMaterials();
 	PaintMIDs.Reset();
+	HeadlightLampMIDs.Reset();
+	BodyEmissiveMID = nullptr;
+	LastHeadlightEmissiveState = -1;
 
 	// --- PBR texture path: baked BaseColor / Normal / ORM / Emissive atlases (text & livery painted in texture) ---
 	// ── PBR 贴图路径母材质 M_FuelVehiclePBR；TexPath 拼 /Game/FuelRace/Textures/<名>；BuildPBR 加载 BC/N/ORM（必需）与 E（可选）并创建 MID（有自发光贴图时 EmissiveStrength=6，否则 0）──
@@ -438,6 +441,8 @@ void AFuelVehicle::ApplyAppearance()
 			TexPath(FString::Printf(TEXT("T_Car%s_ORM"), *CarKey)),
 			TexPath(FString::Printf(TEXT("T_Car%s_E"), *CarKey)),
 			Finish.MetallicScale, Finish.MetallicAdd, Finish.RoughnessScale, Finish.RoughnessMin);
+		// P92-2：内建涂装 PBR 的 _E 自发光图集里烤进了前灯/尾灯光斑，记下 MID 供关灯时把 EmissiveStrength 归零（Pack 车无 _E，不记录）
+		if (BodyPBR) BodyEmissiveMID = BodyPBR;
 	}
 
 	// ── 材质槽分配：有 BodyPBR 则所有槽统一用它；无槽（引擎立方体）用单个参数化车漆；否则逐槽按部件名匹配材质 ──
@@ -480,6 +485,7 @@ void AFuelVehicle::ApplyAppearance()
 			else if (Key.Contains(TEXT("headlight")) || Key.Contains(TEXT("lightwhite")) || Key.Contains(TEXT("lampwhite")))
 			{
 				MID = MakeParamMaterial(FLinearColor(1.f, 0.93f, 0.78f), 0.05f, 0.18f, 9.f);
+				if (MID) HeadlightLampMIDs.Add(MID);
 			}
 			else if (Key.Contains(TEXT("tail")) || Key.Contains(TEXT("brakelight")) || Key.Contains(TEXT("lightred")))
 			{

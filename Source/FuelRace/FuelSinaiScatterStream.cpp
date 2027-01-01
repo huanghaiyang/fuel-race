@@ -104,6 +104,12 @@ static bool FuelBoneVerboseLog()
 	static const bool bOn = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_BONE_LOG")).IsEmpty();
 	return bOn;
 }
+// P92：生态散布 QA 开关 —— FR_ECO_LOG=1 打印每格生态专带放置计数（新物种近景展示由 AutoDemoEco 的 QaSpawnFH 陈列排负责）
+static bool FuelEcoVerboseLog()
+{
+	static const bool bOn = !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_ECO_LOG")).IsEmpty();
+	return bOn;
+}
 
 namespace
 {
@@ -309,6 +315,27 @@ namespace
 	// ── SinaiH：取西奈渲染网格高度（散布落地的统一基准）──
 	inline float SinaiH(float X, float Y) { return FFuelTerrain::SinaiMeshHeightCm(X, Y); }
 
+// P92：海陆过渡带（海岸）判定 —— 以候选点为中心，在 180m / 420m 两圈各 8 个方向采样地形高度：
+// 必须同时“看到海”（任一点高程 ≤18cm，海面 Z=0）与“看到陆”（任一点高程 >120cm），避免把开阔海域或
+// 内陆低洼盐滩误判为海岸。只有低海拔候选点才会调用（调用方先用高程/探测网格过滤）。
+inline bool FuelCoastProbe(float Xw, float Yw)
+{
+	int32 SeaHits = 0, LandHits = 0;
+	for (int32 A = 0; A < 8; ++A)
+	{
+		const float Ang = (float)A * 0.78539816f;
+		const float Cx = FMath::Cos(Ang), Sy = FMath::Sin(Ang);
+		for (int32 R = 0; R < 2; ++R)
+		{
+			const float Rad = R == 0 ? 18000.f : 42000.f;
+			const float H = SinaiH(Xw + Cx * Rad, Yw + Sy * Rad);
+			if (H <= 18.f) ++SeaHits;
+			else if (H > 120.f) ++LandHits;
+		}
+	}
+	return SeaHits >= 1 && LandHits >= 1;
+}
+
 	// 函数：HashCellSeed —— 由格坐标 + 盐值生成确定性 32 位哈希（同格同候选永远得到同一随机序列，保证流式结果可复现）──
 	inline uint32 HashCellSeed(int32 CX, int32 CY, uint32 Salt)
 	{
@@ -486,6 +513,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 	TArray<int32> IdsBone;
 	// P88：山体崖壁 / 岩面独立通道（仅远层定向贴坡放置，不进入普通岩石随机池）
 	TArray<int32> IdsCliff;
+	// P92：沙漠生态专带（绿洲湿生植物 / 枯根倒木 / 海岸礁石），独立于旧随机池，按地形带定向放置
+	TArray<int32> IdsEcoRiparian, IdsEcoDeadwood, IdsEcoCoastNear, IdsEcoCoastFar;
 	int32 IdCliffMountain = -1, IdCliffCoast = -1;
 	int32 IdGiantRock01 = -1, IdGiantRock02 = -1; // P28: huge single-mesh boulders placed as landmarks on the far layer
 	int32 IdSandMound = -1; // P86: 植物根部沙堆（独立 Def，不进任何随机选取池，仅由 PlaceImpl/棕榈树流程附带实例化）
@@ -561,18 +590,18 @@ struct AFuelSinaiMap::FFuelScatterStream
 	float PoolDensity(const TArray<int32>& Sel) const;
 	// 函数：Place —— 对单个候选点执行全部校验（边界/净空/坡度/地面采样）并生成一个实例变换写入 Out[DefId]；成功返回 true（P55：带耗时分项计时的包装，实际逻辑在 PlaceImpl）
 	bool Place(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
-		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng)
+		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng, bool bShore = false)
 	{
 		const double TP0 = FPlatformTime::Seconds();
 		++ProfPlaceCalls;
-		const bool bOk = PlaceImpl(DI, DefId, Xw, Yw, Clr, MinClearM, ExtraSlopeTolCm, SlopeCap, PG, CellX0, CellY0, CellCm, Out, Rng);
+		const bool bOk = PlaceImpl(DI, DefId, Xw, Yw, Clr, MinClearM, ExtraSlopeTolCm, SlopeCap, PG, CellX0, CellY0, CellCm, Out, Rng, bShore);
 		ProfPlaceSec += FPlatformTime::Seconds() - TP0;
 		if (bOk) ++ProfPlaceOk;
 		return bOk;
 	}
-	// 函数：PlaceImpl —— Place 的实际实现（全 const，可在 const 环境调用）
+	// 函数：PlaceImpl —— Place 的实际实现（全 const，可在 const 环境调用；bShore=true 允许海岸带 ZLo≥2cm 的礁石落地）
 	bool PlaceImpl(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
-		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
+		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng, bool bShore = false) const;
 	// 函数：PlaceCliff —— P88 山体崖壁定向放置（只上陡坡/山坡、岩面朝下坡、底部按坡面最低点深埋，防浮空/防薄壳背面外露）──
 	bool PlaceCliff(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, bool bCoastal,
 		const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const;
@@ -614,6 +643,7 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	using namespace FuelScatterDefs;
 	Defs.Reset();
 	IdsGrass.Reset(); IdsPlant.Reset(); IdsClut.Reset(); IdsRockSmall.Reset(); IdsRockAll.Reset(); IdsTree.Reset(); IdsBone.Reset(); IdsCliff.Reset();
+	IdsEcoRiparian.Reset(); IdsEcoDeadwood.Reset(); IdsEcoCoastNear.Reset(); IdsEcoCoastFar.Reset();
 	IdGiantRock01 = IdGiantRock02 = -1; // P31: let a tune file change rock sizes -> re-resolve the giant-rock ids
 	IdCliffMountain = IdCliffCoast = -1;
 	NumTuneMatched = 0;
@@ -697,6 +727,18 @@ void AFuelSinaiMap::FFuelScatterStream::BuildDefs()
 	for (int32 I = 0; I < NumClutter; ++I) IdsClut.Add(Add(GFH_Clutter[I], KindClutter, 0.60f, 0.14f, false, true));
 	// P47：骸骨按可碾压杂物登记（不投影到常规杂物池，只进 IdsBone，由近层独立稀疏通道放置）
 	for (int32 I = 0; I < NumBones; ++I) IdsBone.Add(Add(GFH_Bones[I], KindClutter, 0.50f, 0.10f, false, true));
+	// P92：生态专带目录登记（不进入旧的随机池）——
+	//   湿生植物走 KindGrass（可碾压地被，不附带根部沙堆，避免 0.4m 高的蕨/花被沙堆埋住）；
+	//   枯根/树桩走 KindClutter 非岩石类（P84 按实例高度自动给实体/可撞翻碰撞）；
+	//   海岸礁石走 KindRock 实心（大岩架，带圆柱碰撞与 P25 出弯净空）。
+	for (int32 I = 0; I < NumEcoRiparian; ++I) IdsEcoRiparian.Add(Add(GFH_EcoRiparian[I], KindGrass, 0.45f, 0.10f, false, true));
+	for (int32 I = 0; I < NumEcoDeadwood; ++I) IdsEcoDeadwood.Add(Add(GFH_EcoDeadwood[I], KindClutter, 0.60f, 0.14f, false, true));
+	for (int32 I = 0; I < NumEcoCoast; ++I)
+	{
+		const int32 DefId = Add(GFH_EcoCoast[I], KindRock, 0.f, 0.10f, true, true);
+		if (FCString::Stricmp(GFH_EcoCoast[I].Mesh, TEXT("SM_FH_CoastRocks05")) == 0) IdsEcoCoastNear.Add(DefId);
+		else IdsEcoCoastFar.Add(DefId);
+	}
 	// P53（用户：“实现物件包括花草树木岩石的灯照阴影”）：草（GrassMedium / GrassBermuda / Dandelion / WeedPlant / Shrub04）改为投影；
 	// 这些网格走 M_SinaiFoliage 镂空双面母材质，组件侧在 CreateFHScatterComponent 里同时打开 CastShadowAsTwoSided。
 	// P53: all grass species now cast light shadows (two-sided masked shadow depth handled in CreateFHScatterComponent).
@@ -988,7 +1030,7 @@ float AFuelSinaiMap::FFuelScatterStream::PoolDensity(const TArray<int32>& Sel) c
 //      包围盒最低点落地 Z = ZLo − Sink×ExtZ×Sc − MinZ×Sc。
 // ----------------------------------------------------------------------------
 bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefId, float Xw, float Yw, float Clr, float MinClearM, float ExtraSlopeTolCm, float SlopeCap,
-	const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng) const
+	const FProbeGrid& PG, float CellX0, float CellY0, float CellCm, TArray<TArray<FTransform>>& Out, FRandomStream& Rng, bool bShore) const
 {
 	const FFHScatterDef& Df = *DI.D;
 	if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) return false;
@@ -1034,8 +1076,9 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefI
 	const float Rad = 0.40f * Risk * Sc * 100.f;
 	float ZLo, ZHi;
 	SampleGround(Xw, Yw, Rad, ZLo, ZHi);
-	// ── 最低样本 <30cm 视为海面/岸线，拒绝 ──
-	if (ZLo < 30.f) return false; // sea / shoreline
+	// ── 最低样本 <30cm 视为海面/岸线，拒绝；P92 海岸礁石通道 bShore=true 放宽到 ≥2cm（只允许落在滩涂/潮间带，不进水）──
+	if (bShore) { if (ZLo < 2.f) return false; }
+	else if (ZLo < 30.f) return false; // sea / shoreline
 	// ── 占地内高差过大（默认 max(38cm, 0.30×高度) + 额外容差，草可放宽 46cm）判为太陡，拒绝 ──
 	if (ZHi - ZLo > FMath::Max(38.f, 0.30f * Df.H * Sc * 100.f) + ExtraSlopeTolCm) return false; // too steep for this asset
 	// ── 姿态与落地：随机偏航；翻倒（Roll≈±90°±5°、Pitch ±5°）用旋转后包围盒最低点落地；直立倾斜 ±4°（Sink≥0.10 的硬质沉入型 ±11°），Z = 最低地面 − Sink×H×Sc ──
@@ -1311,27 +1354,33 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			Grove.Num = GR.RandRange(2, 3) + (GR.FRand() < Grove.PF ? 1 : 0);
 			Grove.R = GR.FRandRange(900.f, 1900.f);
 			Grove.bHas = true;
-			if (!bAppend && Map)
+			// P92：池岸几何是地形纯函数——近层也要算出 Grove.bPond / PondR / PondZ（湿生植物带与枯根带依赖它），
+			//   只有“建水面网格/登记 OasisPonds”仍限定在非追加且 Map 有效时执行一次（L1→L0 bAppend 不重复建）。
+			const float Zc = SinaiH(Grove.PX, Grove.PY);
+			const float TestR = Grove.R * 0.62f;
+			float BankSum = 0.f, BankMin = 1.e9f;
+			for (int32 A = 0; A < 8; ++A)
+			{
+				const float Ang = A * 0.78539816f;
+				const float Zb = SinaiH(Grove.PX + FMath::Cos(Ang) * TestR, Grove.PY + FMath::Sin(Ang) * TestR);
+				BankSum += Zb; BankMin = FMath::Min(BankMin, Zb);
+			}
+			const float BankAvg = BankSum * 0.125f;
+			const float WZ = FMath::Min(Zc + 55.f, BankAvg - 8.f);
+			// P91-3：绿洲池只出现在低海拔洼地（中心高程 <40m）；高海拔山体树丛不再生成水池，避免水面切出山坡形成青色薄片。
+			// P92：水池改为“绿洲格”独占 —— 仅近层每 3×3 个 100m 格选一个格（模 3 余数 (2,1)，包含起点绿洲所在格）建池，
+			//   同一洼地其余相邻格不再各自选洼地建出多个相邻小水塘（P91 曾出现 100m 内 4~5 个池，水岸湿生带也分散到各池）。
+			//   远层不建水面（Grove.bPond=false），只保留树丛与旱地枯根；靠近后由近层接管建池与完整水岸生态带，避免远近池位错位。
+			const int32 ModX3 = ((CX % 3) + 3) % 3, ModY3 = ((CY % 3) + 3) % 3;
+			const bool bOasisCell = bNear && (ModX3 == 2 && ModY3 == 1);
+			const bool bPondOk = bOasisCell && (BankAvg - Zc > 16.f && WZ > Zc + 6.f && TestR > 250.f && Zc < 4000.f);
+			if (bPondOk) { Grove.bPond = true; Grove.PondR = TestR; Grove.PondZ = WZ; }
+			if (bPondOk && !bAppend && Map)
 			{
 				// P91：低洼树丛绿洲水池——以树丛中心为圆心、GroveR×0.62 为半径，水位取“中心地形+55cm”与“池岸 8 点均值−8cm”的较小值；
 				//    只在真实凹陷（池岸比中心高 ≥16cm）时生成，水面用 M_OasisWater（Single Layer Water）+ 径向顶点色 A=depth(0 岸..1 心) 做岸边白沫。
-				const float Zc = SinaiH(Grove.PX, Grove.PY);
-				const float TestR = Grove.R * 0.62f;
-				float BankSum = 0.f, BankMin = 1.e9f;
-				for (int32 A = 0; A < 8; ++A)
+				UProceduralMeshComponent* Pond = NewObject<UProceduralMeshComponent>(Map);
 				{
-					const float Ang = A * 0.78539816f;
-					const float Zb = SinaiH(Grove.PX + FMath::Cos(Ang) * TestR, Grove.PY + FMath::Sin(Ang) * TestR);
-					BankSum += Zb; BankMin = FMath::Min(BankMin, Zb);
-				}
-				const float BankAvg = BankSum * 0.125f;
-				const float WZ = FMath::Min(Zc + 55.f, BankAvg - 8.f);
-				// P91-3：绿洲池只出现在低海拔洼地（中心高程 <40m）；高海拔山体树丛不再生成水池，避免水面切出山坡形成青色薄片。
-				const bool bPondOk = (BankAvg - Zc > 16.f && WZ > Zc + 6.f && TestR > 250.f && Zc < 4000.f);
-				if (bPondOk)
-				{
-					Grove.bPond = true; Grove.PondR = TestR; Grove.PondZ = WZ;
-					UProceduralMeshComponent* Pond = NewObject<UProceduralMeshComponent>(Map);
 					Pond->bUseAsyncCooking = false;
 					Pond->SetMobility(EComponentMobility::Movable);
 					Pond->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1646,6 +1695,190 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				UE_LOG(LogTemp, Display, TEXT("[FR-BONE] cell(%d,%d) tier=%d placed=%d first=(%.1f,%.1f)m focus=(%.1f,%.1f)m mul=%.1f qa=%d"), CX, CY, (int32)Tier, BonePlaced, FirstBoneX * 0.01f, FirstBoneY * 0.01f, LastFocus.X * 0.01f, LastFocus.Y * 0.01f, GBoneMul, GBoneQa ? 1 : 0);
 			}
 		}
+
+		// =================================================================================================
+		// P92 沙漠生态专带（近层）：只在非追加遍（!bAppend）生成，L1 首遍即写全，L1→L0 升级不重复不突现。
+		//   a) 绿洲水岸湿生植物带：蕨/白屈菜/长春花/酢浆草种在池岸 1.12~1.62×PondR 环带（高于水位 3cm），另加一圈
+		//      现有草种做芦苇/湿草带 —— 让 P91 的绿洲水池从“一潭水”变成完整的水岸生态。
+		//   b) 枯根倒木：每个树丛外圈 1~3 件（池岸 1.14~2.0×PondR、旱地树丛 0.22~0.95×GroveR）+ 干河床/深洼地
+		//      （D≥200cm、坡度≤0.32、非盐碱）零星枯根，形成“活树—落叶—枯根—沙尘堆积”的生态闭环。
+		//   c) 红海海岸礁石：低海拔格先过探测网格门槛，候选点高程 8~320cm 且 FuelCoastProbe 同时在 180/420m 环内
+		//      见海见陆；离路 ≥8m+实心岩 10.5m 出弯缓冲，bShore=true 允许滩涂/潮间带 ZLo≥2cm 落地。
+		// =================================================================================================
+		if (!bAppend)
+		{
+			const bool bEcoLog = FuelEcoVerboseLog();
+			int32 EcoRipPlaced = 0, EcoGrassPlaced = 0, EcoDeadPlaced = 0, EcoCoastPlaced = 0;
+
+			// a) 绿洲水岸湿生植物带 + 湿草带
+			if (Grove.bHas && Grove.bPond && IdsEcoRiparian.Num() > 0)
+			{
+				const float R0 = Grove.PondR * 1.08f, R1 = Grove.PondR * 1.72f;
+				FRandomStream PR((int32)(HashCellSeed(CX, CY, 0x92A2u) & 0x7fffffffu));
+				const float RipDens = FMath::Clamp(PoolDensity(IdsEcoRiparian), 0.f, 1.5f);
+				// P92-3：拆成单株变体后每株才是真实尺寸（蕨 1~2.4m、白屈菜/长春花 0.5~1.4m），水岸带加厚到 130 株/绿洲格
+				const int32 Target = FMath::RoundToInt(130.f * RipDens);
+				int32 RejZ = 0, RejSp = 0, RejSalt = 0, RejClr = 0, RejPlace = 0, HalfN = 0, HalfS = 0;
+				for (int32 C = 0; C < 560 && EcoRipPlaced < Target; ++C)
+				{
+					const float Ang = PR.FRand() * 6.2831853f;
+					const float Rad = FMath::Lerp(R0, R1, FMath::Pow(PR.FRand(), 1.30f)); // bias towards the waterline
+					const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+					// P92-2：水池中心常落在格线附近（探针格点可越界 ≤10m），水岸环带允许越出本格 2~20m —— 实例随本格水池一起提交与卸载，
+					//   否则池子东/北半边整圈岸线会被格边界裁掉，只剩半圈湿生植物
+					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+					const float Zg = SinaiH(X, Y);
+					if (Zg < 26.f || Zg < Grove.PondZ + 1.f) { ++RejZ; continue; } // 不进水、不落海（岸坡仅高出水位 1cm 即可长湿生植物）
+					float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+					if (Sp > 0.80f) { ++RejSp; continue; }
+					if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.22f) { ++RejSalt; continue; }
+					const float Clr = ClearanceM(X, Y);
+					if (Clr < 3.0f) { ++RejClr; continue; }
+					const int32 DefId = PickFrom(IdsEcoRiparian, PR);
+					if (DefId < 0) continue;
+					if (Place(Defs[DefId], DefId, X, Y, Clr, 3.0f, 60.f, 0.80f, PG, X0, Y0, CellCm, Out, PR)) { ++EcoRipPlaced; if (Y < Grove.PY) ++HalfS; else ++HalfN; }
+					else ++RejPlace;
+				}
+				if (bEcoLog)
+				{
+					FString Probe;
+					static const TCHAR* Dn[4] = { TEXT("E"), TEXT("N"), TEXT("W"), TEXT("S") };
+					for (int32 K = 0; K < 4; ++K)
+					{
+						const float A = K * 1.57079633f, RR = Grove.PondR * 1.32f;
+						const float QX = Grove.PX + FMath::Cos(A) * RR, QY = Grove.PY + FMath::Sin(A) * RR;
+						float QDp, QSp; PG.Sample((QX - X0) / CellCm, (QY - Y0) / CellCm, QDp, QSp);
+						Probe += FString::Printf(TEXT(" %s(clr=%.1f z=%.0f sp=%.2f salt=%.2f)"), Dn[K], ClearanceM(QX, QY), SinaiH(QX, QY) - Grove.PondZ, QSp, PG.SampleSalt((QX - X0) / CellCm, (QY - Y0) / CellCm));
+					}
+					UE_LOG(LogTemp, Display, TEXT("[FR-ECO] bankprobe%s | rej Z=%d Sp=%d Salt=%d Clr=%d Place=%d | placed N=%d S=%d"), *Probe, RejZ, RejSp, RejSalt, RejClr, RejPlace, HalfN, HalfS);
+				}
+				if (IdsGrass.Num() > 0)
+				{
+					FRandomStream GR3((int32)(HashCellSeed(CX, CY, 0x92A3u) & 0x7fffffffu));
+					const int32 GTarget = FMath::RoundToInt(90.f * FMath::Clamp(PoolDensity(IdsGrass), 0.f, 1.5f));
+					for (int32 C = 0; C < 320 && EcoGrassPlaced < GTarget; ++C)
+					{
+						const float Ang = GR3.FRand() * 6.2831853f;
+						const float Rad = Grove.PondR * FMath::Lerp(1.05f, 1.58f, GR3.FRand());
+						const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+						if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+						const float Zg = SinaiH(X, Y);
+						if (Zg < 26.f || Zg < Grove.PondZ + 1.f) continue;
+						float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+						if (Sp > 0.62f) continue;
+						const float Clr = ClearanceM(X, Y);
+						if (Clr < 3.0f) continue;
+						const int32 GrassId = PickFrom(IdsGrass, GR3);
+						if (GrassId < 0) continue;
+						if (Place(Defs[GrassId], GrassId, X, Y, Clr, 3.0f, 40.f, 0.62f, PG, X0, Y0, CellCm, Out, GR3)) ++EcoGrassPlaced;
+					}
+				}
+				if (FuelEcoVerboseLog() && (CX % 3 + 3) % 3 == 2 && (CY % 3 + 3) % 3 == 1)
+				{
+					for (const int32 D : IdsEcoRiparian)
+					{
+						if (Out.IsValidIndex(D))
+						{
+							for (int32 XI = 0; XI < Out[D].Num(); ++XI)
+							{
+								const FVector LP = Out[D][XI].GetLocation();
+								const float RR = FMath::Sqrt(FMath::Square(LP.X - Grove.PX) + FMath::Square(LP.Y - Grove.PY));
+								UE_LOG(LogTemp, Display, TEXT("[FR-ECO] rip def=%d mesh=%s i=%d loc=(%.0f,%.0f,%.0f) r=%.0f dzW=%.0f sc=%.2f pond=(%.0f,%.0f,%.0f) R=%.0f"),
+									D, Defs[D].D->Mesh, XI, LP.X, LP.Y, LP.Z, RR, LP.Z - Grove.PondZ, Out[D][XI].GetScale3D().X, Grove.PX, Grove.PY, Grove.PondZ, Grove.PondR);
+							}
+						}
+					}
+				}
+			}
+
+			// b1) 树丛枯根倒木外圈（池岸棕榈林外圈多放几件，形成“活树—枯根—水岸”的闭环）
+			if (Grove.bHas && IdsEcoDeadwood.Num() > 0)
+			{
+				const float R0 = Grove.bPond ? Grove.PondR * 1.10f : Grove.R * 0.22f;
+				const float R1 = Grove.bPond ? Grove.PondR * 1.95f : Grove.R * 0.95f;
+				const float Dens = FMath::Clamp(PoolDensity(IdsEcoDeadwood), 0.f, 1.5f);
+				const int32 Target = FMath::Max(1, FMath::RoundToInt((Grove.bPond ? 6.f : 3.f) * Dens));
+				FRandomStream DR((int32)(HashCellSeed(CX, CY, 0x92B0u) & 0x7fffffffu));
+				for (int32 C = 0; C < 64 && EcoDeadPlaced < Target; ++C)
+				{
+					const float Ang = DR.FRand() * 6.2831853f;
+					const float Rad = FMath::Lerp(R0, R1, DR.FRand());
+					const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+					if (!Grove.bPond && (X < X0 + 150.f || X >= X0 + CellCm - 150.f || Y < Y0 + 150.f || Y >= Y0 + CellCm - 150.f)) continue;
+					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+					const float Zg = SinaiH(X, Y);
+					if (Zg < 26.f || (Grove.bPond && Zg < Grove.PondZ + 2.f)) continue;
+					float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+					if (Sp > 0.60f) continue;
+					if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.30f) continue;
+					const float Clr = ClearanceM(X, Y);
+					if (Clr < 4.0f) continue;
+					const int32 DefId = PickFrom(IdsEcoDeadwood, DR);
+					if (DefId < 0) continue;
+					if (Place(Defs[DefId], DefId, X, Y, Clr, 3.4f, 45.f, 0.62f, PG, X0, Y0, CellCm, Out, DR)) ++EcoDeadPlaced;
+				}
+			}
+
+			// b2) 干河床 / 深洼地零星枯根（非树丛格，D≥200cm）
+			if (IdsEcoDeadwood.Num() > 0)
+			{
+				FRandomStream WR((int32)(HashCellSeed(CX, CY, 0x92B1u) & 0x7fffffffu));
+				const float Acc = FMath::Clamp(0.24f * PoolDensity(IdsEcoDeadwood), 0.f, 0.95f);
+				for (int32 C = 0; C < 8; ++C)
+				{
+					const float X = X0 + WR.FRand() * CellCm, Y = Y0 + WR.FRand() * CellCm;
+					const float RAcc = WR.FRand();
+					if (RAcc >= Acc) continue;
+					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+					float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+					if (Dp < 350.f || Sp > 0.30f) continue;
+					if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.22f) continue;
+					const float Zc = SinaiH(X, Y);
+					if (Zc < 40.f) continue;
+					const float Clr = ClearanceM(X, Y);
+					if (Clr < 5.2f) continue;
+					const int32 DefId = PickFrom(IdsEcoDeadwood, WR);
+					if (DefId < 0) continue;
+					if (Place(Defs[DefId], DefId, X, Y, Clr, 3.4f, 15.f, 0.46f, PG, X0, Y0, CellCm, Out, WR)) ++EcoDeadPlaced;
+				}
+			}
+
+			// c) 红海海岸礁石（近层：中小型礁块 SM_FH_CoastRocks05）
+			if (IdsEcoCoastNear.Num() > 0)
+			{
+				float MinPGZ = 1.e9f;
+				for (int32 K = 0; K < PG.N * PG.N; ++K) MinPGZ = FMath::Min(MinPGZ, PG.Z[K]);
+				if (MinPGZ < 480.f)
+				{
+					FRandomStream CR((int32)(HashCellSeed(CX, CY, 0x92C0u) & 0x7fffffffu));
+					const float Acc = FMath::Clamp(0.22f * PoolDensity(IdsEcoCoastNear), 0.f, 0.95f);
+					for (int32 C = 0; C < 30; ++C)
+					{
+						const float X = X0 + CR.FRand() * CellCm, Y = Y0 + CR.FRand() * CellCm;
+						const float RAcc = CR.FRand();
+						if (RAcc >= Acc) continue;
+						if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+						const float Zc = SinaiH(X, Y);
+						if (Zc < 8.f || Zc > 320.f) continue;
+						if (!FuelCoastProbe(X, Y)) continue;
+						const float Clr = ClearanceM(X, Y);
+						if (Clr < 8.f) continue;
+						float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+						if (Sp > 0.45f) continue;
+						if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.40f) continue;
+						const int32 DefId = PickFrom(IdsEcoCoastNear, CR);
+						if (DefId < 0) continue;
+						if (Place(Defs[DefId], DefId, X, Y, Clr, 4.0f, 50.f, 0.55f, PG, X0, Y0, CellCm, Out, CR, true)) ++EcoCoastPlaced;
+					}
+				}
+			}
+
+			if (bEcoLog && (EcoRipPlaced + EcoGrassPlaced + EcoDeadPlaced + EcoCoastPlaced) > 0)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FR-ECO] near cell(%d,%d) tier=%d pond=%d ripr=%d bankgrass=%d dead=%d coast=%d"),
+					CX, CY, (int32)Tier, Grove.bPond ? 1 : 0, EcoRipPlaced, EcoGrassPlaced, EcoDeadPlaced, EcoCoastPlaced);
+			}
+		}
 	}
 	// =================================================================================================
 	// FAR layer: sparse scanned rocks / plants / boulders for the mid + far silhouettes, valley tree groves
@@ -1883,6 +2116,91 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				}
 			}
 		}
+
+		// ---- P92 沙漠生态专带（远层）：绿洲水岸湿生植物剪影 / 树丛枯根 / 红海大型海岸岩架 ----
+		int32 FarEcoRip = 0, FarEcoDead = 0, FarEcoCoast = 0;
+		if (Grove.bHas && Grove.bPond && IdsEcoRiparian.Num() > 0)
+		{
+			const float R0 = Grove.PondR * 1.12f, R1 = Grove.PondR * 1.62f;
+			const int32 Target = FMath::RoundToInt(14.f * FMath::Clamp(PoolDensity(IdsEcoRiparian), 0.f, 1.5f));
+			FRandomStream PR((int32)(HashCellSeed(CX, CY, 0x92A4u) & 0x7fffffffu));
+			for (int32 C = 0; C < 48 && FarEcoRip < Target; ++C)
+			{
+				const float Ang = PR.FRand() * 6.2831853f;
+				const float Rad = FMath::Lerp(R0, R1, FMath::Pow(PR.FRand(), 1.30f));
+				const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+				if (X < X0 + 300.f || X >= X0 + CellCm - 300.f || Y < Y0 + 300.f || Y >= Y0 + CellCm - 300.f) continue;
+				if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+				const float Zg = SinaiH(X, Y);
+				if (Zg < 26.f || Zg < Grove.PondZ + 3.f) continue;
+				float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+				if (Sp > 0.42f) continue;
+				if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.18f) continue;
+				const float Clr = ClearanceM(X, Y);
+				if (Clr < 3.8f) continue;
+				const int32 DefId = PickFrom(IdsEcoRiparian, PR);
+				if (DefId < 0) continue;
+				if (Place(Defs[DefId], DefId, X, Y, Clr, 3.0f, 18.f, 0.46f, PG, X0, Y0, CellCm, Out, PR)) ++FarEcoRip;
+			}
+		}
+		if (Grove.bHas && IdsEcoDeadwood.Num() > 0)
+		{
+			const float R0 = Grove.bPond ? Grove.PondR * 1.14f : Grove.R * 0.22f;
+			const float R1 = Grove.bPond ? Grove.PondR * 2.00f : Grove.R * 0.95f;
+			const int32 Target = FMath::Max(1, FMath::RoundToInt(2.f * FMath::Clamp(PoolDensity(IdsEcoDeadwood), 0.f, 1.5f)));
+			FRandomStream DR((int32)(HashCellSeed(CX, CY, 0x92B2u) & 0x7fffffffu));
+			for (int32 C = 0; C < 12 && FarEcoDead < Target; ++C)
+			{
+				const float Ang = DR.FRand() * 6.2831853f;
+				const float Rad = FMath::Lerp(R0, R1, DR.FRand());
+				const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+				if (X < X0 + 300.f || X >= X0 + CellCm - 300.f || Y < Y0 + 300.f || Y >= Y0 + CellCm - 300.f) continue;
+				if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+				const float Zg = SinaiH(X, Y);
+				if (Zg < 26.f || (Grove.bPond && Zg < Grove.PondZ + 4.f)) continue;
+				float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+				if (Sp > 0.50f) continue;
+				if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.25f) continue;
+				const float Clr = ClearanceM(X, Y);
+				if (Clr < 5.0f) continue;
+				const int32 DefId = PickFrom(IdsEcoDeadwood, DR);
+				if (DefId < 0) continue;
+				if (Place(Defs[DefId], DefId, X, Y, Clr, 3.4f, 25.f, 0.50f, PG, X0, Y0, CellCm, Out, DR)) ++FarEcoDead;
+			}
+		}
+		if (IdsEcoCoastFar.Num() > 0)
+		{
+			float MinPGZ = 1.e9f;
+			for (int32 K = 0; K < PG.N * PG.N; ++K) MinPGZ = FMath::Min(MinPGZ, PG.Z[K]);
+			if (MinPGZ < 700.f)
+			{
+				FRandomStream CR((int32)(HashCellSeed(CX, CY, 0x92C1u) & 0x7fffffffu));
+				const float Acc = FMath::Clamp(0.08f * PoolDensity(IdsEcoCoastFar), 0.f, 0.95f);
+				for (int32 C = 0; C < 36; ++C)
+				{
+					const float X = X0 + CR.FRand() * CellCm, Y = Y0 + CR.FRand() * CellCm;
+					const float RAcc = CR.FRand();
+					if (RAcc >= Acc) continue;
+					if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+					const float Zc = SinaiH(X, Y);
+					if (Zc < 8.f || Zc > 420.f) continue;
+					if (!FuelCoastProbe(X, Y)) continue;
+					const float Clr = ClearanceM(X, Y);
+					if (Clr < 8.f) continue;
+					float Dp, Sp; PG.Sample((X - X0) / CellCm, (Y - Y0) / CellCm, Dp, Sp);
+					if (Sp > 0.42f) continue;
+					if (PG.SampleSalt((X - X0) / CellCm, (Y - Y0) / CellCm) > 0.40f) continue;
+					const int32 DefId = PickFrom(IdsEcoCoastFar, CR);
+					if (DefId < 0) continue;
+					if (Place(Defs[DefId], DefId, X, Y, Clr, 5.0f, 60.f, 0.50f, PG, X0, Y0, CellCm, Out, CR, true)) ++FarEcoCoast;
+				}
+			}
+		}
+		if (FuelEcoVerboseLog() && (FarEcoRip + FarEcoDead + FarEcoCoast) > 0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FR-ECO] far cell(%d,%d) pond=%d ripr=%d dead=%d coast=%d"),
+				CX, CY, Grove.bPond ? 1 : 0, FarEcoRip, FarEcoDead, FarEcoCoast);
+		}
 	}
 
 	// ---- commit to pooled HISM slots + collision registries -----------------------------------------------------
@@ -1971,6 +2289,25 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		const double TAdd0 = FPlatformTime::Seconds();
 		// ── 写入实例（记录耗时），新槽登记到格子；累加格子与全局活实例数 ──
 		H->AddInstances(Xf, false, true, false);
+		if (FuelEcoVerboseLog())
+		{
+			const TCHAR* MN = Defs[DefId].D->Mesh;
+			if (FCString::Strstr(MN, TEXT("Fern02")) || FCString::Strstr(MN, TEXT("Celandine01")) || FCString::Strstr(MN, TEXT("PeriwinklePlant")) || FCString::Strstr(MN, TEXT("ShrubSorrel01")) || FCString::Strstr(MN, TEXT("RootCluster")) || FCString::Strstr(MN, TEXT("CoastRocks05")))
+			{
+				const FTransform& TX = Xf[0];
+				FTransform TStored; const bool bGotStored = H->GetInstanceTransform(0, TStored, true);
+				UStaticMesh* SMS = H->GetStaticMesh();
+				const FBoxSphereBounds LB = SMS ? SMS->GetBounds() : FBoxSphereBounds();
+				UE_LOG(LogTemp, Display, TEXT("[FR-ECO] commit mesh=%s def=%d n=%d instCnt=%d reg=%d vis=%d hid=%d compLoc=(%.0f,%.0f,%.0f) compSc=%.2f cull=%d..%d loc=(%.0f,%.0f,%.0f) sc=%.2f mat=%s | stored=%d loc=(%.0f,%.0f,%.0f) sc=%.3f | meshExt=(%.1f,%.1f,%.1f) lods=%d"),
+					MN, DefId, Xf.Num(), H->GetInstanceCount(), H->IsRegistered() ? 1 : 0, H->IsVisible() ? 1 : 0, H->bHiddenInGame ? 1 : 0,
+					H->GetComponentLocation().X, H->GetComponentLocation().Y, H->GetComponentLocation().Z, H->GetComponentScale().X,
+					H->InstanceStartCullDistance, H->InstanceEndCullDistance,
+					TX.GetLocation().X, TX.GetLocation().Y, TX.GetLocation().Z, TX.GetScale3D().X,
+					H->GetMaterial(0) ? *H->GetMaterial(0)->GetName() : TEXT("null"),
+					bGotStored ? 1 : 0, TStored.GetLocation().X, TStored.GetLocation().Y, TStored.GetLocation().Z, TStored.GetScale3D().X,
+					LB.BoxExtent.X, LB.BoxExtent.Y, LB.BoxExtent.Z, SMS ? SMS->GetNumLODs() : -1);
+			}
+		}
 		if (FuelBoneVerboseLog() && FCString::Strstr(Defs[DefId].D->Mesh, TEXT("Bone")))
 		{
 			const FTransform& T0 = Xf[0];

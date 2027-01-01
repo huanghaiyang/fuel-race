@@ -1781,3 +1781,350 @@ void AFuelGameMode::AutoDemoTumble(float Dt)
 		if (AutoStageTime > 1.0f) ExitAutoDemo();
 	}
 }
+
+// ============================================================================
+// 函数：AutoDemoEco（AutoMode=39，P92 沙漠生态专带实机 QA）
+// 流程：Stage0 开始 Event0 冻结玩家；Stage1 晴天 10:00，先在起点右侧 45m 平地（FR_ECO_QA=1 时截 Eco_Ring 验 12 种新模型）；
+//   Stage2 等 OasisPonds 注册后停到池心正南 19m 面向池心，停 3.6s 截 Eco_Oasis_Bank（池岸湿生植物 + 湿草带）；
+//   Stage3 在可玩区按 800m 步长扫描红海海岸点（高 15~240cm 且 16/32m 环内见海见陆），停到岸线内侧 26m 面向海，停 4.0s 截
+//   Eco_Coast_Rocks（近层礁块 + 远层大型岩架 + 红海）；Stage4 回到绿洲池东 19m 面向池心，停 3.5s 截 Eco_Grove_Roots（棕榈树丛枯根/树桩）。
+// 日志：[FuelRace] ECO pond=... / coast=... / shot ...
+// ============================================================================
+void AFuelGameMode::AutoDemoEco(float Dt)
+{
+	static FVector PondP = FVector::ZeroVector;
+	static bool bRingShot = false;
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		AutoStage = 1; AutoStageTime = 0.f;
+		return;
+	}
+	if (!World || !Player) return;
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		static bool bQaEcoCleared = false;
+		if (!bQaEcoCleared) { bQaEcoCleared = true; World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(10.f); }
+		AutoStageTime += Dt;
+		if (AutoStageTime >= 1.4f)
+		{
+			const FVector PPos0 = Player->GetChassisWorldPosM() * 100.f;
+			FVector Fwd0 = Player->GetActorForwardVector(); Fwd0.Z = 0.f; Fwd0 = Fwd0.GetSafeNormal();
+			Player->PlaceOnGround(PPos0.X + 4500.f, PPos0.Y, Fwd0, true);
+			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+			AutoStage = 11; AutoStageTime = 0.f; AutoPhase = 0;
+		}
+		return;
+	}
+	if (AutoStage == 11)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 2.4f) return;
+		// P92 QA 陈列（仅 FR_ECO_QA=1）：先在附近找一块最平坦的开阔地停车（避开起点岩石群遮挡），再用与流式散布同一套
+		// CreateFHScatterComponent 在车前摆两排共 12 件新生态模型近景验材质/贴图/比例
+		const bool bRing = !bRingShot && !FPlatformMisc::GetEnvironmentVariable(TEXT("FR_ECO_QA")).IsEmpty();
+		if (AutoPhase == 0 && bRing)
+		{
+			bRingShot = true;
+			const FVector C0 = Player->GetChassisWorldPosM() * 100.f;
+			FVector F0 = Player->GetActorForwardVector(); F0.Z = 0.f; F0 = F0.GetSafeNormal();
+			float BestRough = 1.e9f; FVector Best = C0;
+			for (int32 DY = -12; DY <= 12; ++DY)
+			{
+				for (int32 DX = -12; DX <= 12; ++DX)
+				{
+					if (DX == 0 && DY == 0) continue;
+					const FVector P = C0 + FVector(DX * 2000.f, DY * 2000.f, 0.f);
+					if (FFuelTerrain::HeightCm(P.X, P.Y) < 600.f) continue;
+					float Mn = 1.e9f, Mx = -1.e9f;
+					for (int32 A = 0; A < 8; ++A)
+					{
+						const float Ang = A * 0.78539816f;
+						const float Hq = FFuelTerrain::HeightCm(P.X + FMath::Cos(Ang) * 900.f, P.Y + FMath::Sin(Ang) * 900.f);
+						Mn = FMath::Min(Mn, Hq); Mx = FMath::Max(Mx, Hq);
+					}
+					const float Rough = (Mx - Mn) + (FMath::Abs(DX) + FMath::Abs(DY)) * 4.f;
+					if (Rough < BestRough) { BestRough = Rough; Best = P; }
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] ECO showcase site (%.0f,%.0f) rough=%.1fcm"), Best.X, Best.Y, BestRough);
+			Player->PlaceOnGround(Best.X, Best.Y, F0, true);
+			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+			AutoPhase = 3; AutoStageTime = 0.f; return;
+		}
+		if (AutoPhase == 3)
+		{
+			if (AutoStageTime < 1.8f) return;
+			AFuelSinaiMap* SM = World->GetSinaiMapQA();
+			const FVector Base = Player->GetChassisWorldPosM() * 100.f;
+			FVector Fwd = Player->GetActorForwardVector(); Fwd.Z = 0.f; Fwd = Fwd.GetSafeNormal();
+			const FVector Rt(-Fwd.Y, Fwd.X, 0.f);
+			auto Put = [&](const TCHAR* Mesh, bool bFol, float Sc, float Ahead, float Side)
+			{
+				const FVector P = Base + Fwd * Ahead + Rt * Side;
+				const float Z = FFuelTerrain::HeightCm(P.X, P.Y);
+				const bool bOk = SM && SM->QaSpawnFH(Mesh, 1, bFol, FVector(P.X, P.Y, Z), 18.f, Sc);
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] ECO showcase %s ok=%d at (%.0f,%.0f,%.0f) sc=%.2f"), Mesh, bOk ? 1 : 0, P.X, P.Y, Z, Sc);
+			};
+			// P92-3：湿生植物已逐株拆成变体（父网格不再保留），陈列改用单株代表
+			Put(TEXT("SM_FH_Fern02V2"), true, 2.00f, 1150.f, -900.f);
+			Put(TEXT("SM_FH_Celandine01V3"), true, 4.00f, 1150.f, -580.f);
+			Put(TEXT("SM_FH_PeriwinklePlantV1"), false, 3.00f, 1150.f, -270.f);
+			Put(TEXT("SM_FH_ShrubSorrel01V8"), true, 4.50f, 1120.f, 40.f);
+			Put(TEXT("SM_FH_RootCluster01"), false, 1.00f, 1200.f, 380.f);
+			Put(TEXT("SM_FH_RootCluster02"), false, 1.10f, 1220.f, 720.f);
+			Put(TEXT("SM_FH_SingleRoot"), false, 1.00f, 2000.f, -1100.f);
+			Put(TEXT("SM_FH_TreeStump02"), false, 1.00f, 2000.f, -720.f);
+			Put(TEXT("SM_FH_CoastRocks05"), false, 0.85f, 2000.f, -350.f);
+			Put(TEXT("SM_FH_CoastLandRocks02"), false, 0.68f, 2050.f, 40.f);
+			Put(TEXT("SM_FH_CoastLandRocks03"), false, 0.60f, 2100.f, 500.f);
+			Put(TEXT("SM_FH_CoastLandRocks04"), false, 0.52f, 2150.f, 1050.f);
+			AutoPhase = 1; AutoStageTime = 0.f; return;
+		}
+		if (AutoPhase == 1)
+		{
+			if (AutoStageTime < 0.9f) return;
+			TakeShot(TEXT("Eco_Ring"));
+			AutoPhase = 2; AutoStageTime = 0.f; return;
+		}
+		if (AutoPhase == 2 && AutoStageTime < 0.5f) return;
+		AutoStage = 2; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 2)
+	{
+		AutoStageTime += Dt;
+		AFuelSinaiMap* SM = World->GetSinaiMapQA();
+		if (SM && SM->OasisPonds.Num() > 0)
+		{
+			PondP = SM->OasisPonds[0];
+			const float ParkX = PondP.X, ParkY = PondP.Y - 1900.f;
+			FVector Dir(PondP.X - ParkX, PondP.Y - ParkY, 0.f);
+			Dir = Dir.GetSafeNormal2D();
+			Player->PlaceOnGround(ParkX, ParkY, Dir, true);
+			Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+			UE_LOG(LogTemp, Display, TEXT("[FuelRace] ECO pond=(%.0f,%.0f,%.0f) park=(%.0f,%.0f) dist=19m"), PondP.X, PondP.Y, PondP.Z, ParkX, ParkY);
+			AutoStage = 21; AutoStageTime = 0.f;
+			return;
+		}
+		if (AutoStageTime >= 16.f)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[FuelRace] ECO no pond registered within 16s"));
+			ExitAutoDemo();
+		}
+		return;
+	}
+	if (AutoStage == 21)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 3.8f) return;
+		TakeShot(TEXT("Eco_Oasis_Bank"));
+		AutoStage = 22; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 22)
+	{
+		// P92 QA：湿生植物带全部落在水池北半圈（南岸紧邻赛道被净空剔除），从北岸外侧 19m 朝南回看，近景验收水岸植被
+		const FVector Dir(0.f, -1.f, 0.f);
+		Player->PlaceOnGround(PondP.X, PondP.Y + 1900.f, Dir, true);
+		Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+		AutoStage = 23; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 23)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 2.6f) return;
+		TakeShot(TEXT("Eco_Oasis_North"));
+		AutoStage = 24; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 24)
+	{
+		// P92 QA 近景：停到北岸第一株长春花（PeriwinklePlant，种子确定，位于池心东 262cm / 北 1227cm）以北 4.5m 处朝南验比例
+		const FVector Dir(0.f, -1.f, 0.f);
+		Player->PlaceOnGround(PondP.X + 262.f, PondP.Y + 1677.f, Dir, true);
+		Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] ECO close park=(%.0f,%.0f)"), PondP.X + 262.f, PondP.Y + 1677.f);
+		AutoStage = 25; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 25)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 2.2f) return;
+		TakeShot(TEXT("Eco_Oasis_Close"));
+		AutoStage = 3; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.6f) return;
+		// 扫描红海海岸：可玩区 40km，800m 步长，候选点高程 15~240cm，160/320m 环内既见海(<=12cm)又见陆(>120cm)
+		const float OX = FuelConst::SinaiOriginXCm;
+		const float Half = FuelConst::SinaiHalfCm;
+		bool bFound = false;
+		FVector CoastP(0.f, 0.f, 0.f), SeaDir(0.f, 0.f, 0.f);
+		float ParkX = 0.f, ParkY = 0.f, ParkZ = 0.f;
+		for (int32 GY = 0; GY < 50 && !bFound; ++GY)
+		{
+			for (int32 GX = 0; GX < 50 && !bFound; ++GX)
+			{
+				const float X = OX - Half + 90000.f + GX * 80000.f;
+				const float Y = -Half + 90000.f + GY * 80000.f;
+				const float H = FFuelTerrain::HeightCm(X, Y);
+				if (H < 15.f || H > 240.f) continue;
+				float MinH = 1.e9f, MaxH = -1.e9f;
+				int32 LowA = -1;
+				for (int32 A = 0; A < 8; ++A)
+				{
+					const float Ang = A * 0.78539816f;
+					const float Cx = FMath::Cos(Ang), Sy = FMath::Sin(Ang);
+					const float H1 = FFuelTerrain::HeightCm(X + Cx * 16000.f, Y + Sy * 16000.f);
+					const float H2 = FFuelTerrain::HeightCm(X + Cx * 32000.f, Y + Sy * 32000.f);
+					const float Hs = FMath::Min(H1, H2);
+					if (Hs < MinH) { MinH = Hs; LowA = A; }
+					MaxH = FMath::Max(MaxH, FMath::Max(H1, H2));
+				}
+				if (MinH > 12.f || MaxH < 140.f || LowA < 0) continue;
+				const float Ang = LowA * 0.78539816f;
+				SeaDir = FVector(FMath::Cos(Ang), FMath::Sin(Ang), 0.f);
+				// 退到岸线内侧 26m 处停车（保证地面在滩涂以上），面向海
+				ParkX = X - SeaDir.X * 2600.f; ParkY = Y - SeaDir.Y * 2600.f;
+				ParkZ = FFuelTerrain::HeightCm(ParkX, ParkY);
+				if (ParkX < OX - Half + 2000.f || ParkX > OX + Half - 2000.f || ParkY < -Half + 2000.f || ParkY > Half - 2000.f) continue;
+				if (ParkZ < 25.f || ParkZ > 800.f) continue;
+				CoastP = FVector(X, Y, H);
+				bFound = true;
+			}
+		}
+		if (!bFound)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[FuelRace] ECO coast site not found"));
+			ExitAutoDemo();
+			return;
+		}
+		Player->PlaceOnGround(ParkX, ParkY, SeaDir, true);
+		Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] ECO coast=(%.0f,%.0f,%.0f) park=(%.0f,%.0f,%.0f) dir=(%.2f,%.2f) shoreDist=26m"),
+			CoastP.X, CoastP.Y, CoastP.Z, ParkX, ParkY, ParkZ, SeaDir.X, SeaDir.Y);
+		AutoStage = 31; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 31)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 4.2f) return;
+		TakeShot(TEXT("Eco_Coast_Rocks"));
+		AutoStage = 4; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 4)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.6f) return;
+		const float ParkX = PondP.X + 1900.f, ParkY = PondP.Y;
+		FVector Dir(PondP.X - ParkX, PondP.Y - ParkY, 0.f);
+		Dir = Dir.GetSafeNormal2D();
+		Player->PlaceOnGround(ParkX, ParkY, Dir, true);
+		Player->FlipTimer = 0.f; Player->StuckTimer = 0.f;
+		AutoStage = 41; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 41)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 3.8f) return;
+		TakeShot(TEXT("Eco_Grove_Roots"));
+		AutoStage = 5; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 5)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.0f) ExitAutoDemo();
+	}
+}
+
+// ============================================================================
+// P92-2 QA：夜间车灯开关验收
+//   Stage0 起 Event0 冻结 → Stage1 Clear 21:00 夜间，停 2.6s 截 Lights_ON → 切换关灯，停 0.9s 截 Lights_OFF
+//   → 再切换开灯，停 0.9s 截 Lights_ON2 → 1.0s 后退出。每步打日志 Headlights QA on=... inten=...
+// ============================================================================
+void AFuelGameMode::AutoDemoLights(float Dt)
+{
+	if (AutoStage == 0)
+	{
+		AutoEvent = 0;
+		StartEvent(0);
+		if (Player)
+		{
+			Player->SetAutoPilot(false);
+			Player->SetControlsEnabled(false);
+			Player->SetFrozen(true);
+		}
+		AutoStage = 1; AutoStageTime = 0.f;
+		return;
+	}
+	if (!World || !Player) return;
+	if (AutoStage == 1)
+	{
+		if (Flow != EFuelFlow::Racing) return;
+		static bool bLightSetup = false;
+		if (!bLightSetup) { bLightSetup = true; World->SetWeather(EFuelWeather::Clear, true); World->SetTimeOfDayHours(21.f); }
+		AutoStageTime += Dt;
+		if (AutoStageTime < 2.6f) return;
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] Headlights QA stage=ON on=%d inten=%.0f"), Player->AreHeadlightsOn() ? 1 : 0, Player->GetHeadlightIntensityForQA());
+		TakeShot(TEXT("Lights_ON"));
+		AutoStage = 2; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 2)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.7f) return;
+		Player->ToggleHeadlights();
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] Headlights QA stage=OFF on=%d inten=%.0f"), Player->AreHeadlightsOn() ? 1 : 0, Player->GetHeadlightIntensityForQA());
+		AutoStage = 3; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 3)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.9f) return;
+		TakeShot(TEXT("Lights_OFF"));
+		AutoStage = 4; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 4)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.6f) return;
+		Player->ToggleHeadlights();
+		UE_LOG(LogTemp, Display, TEXT("[FuelRace] Headlights QA stage=ON2 on=%d inten=%.0f"), Player->AreHeadlightsOn() ? 1 : 0, Player->GetHeadlightIntensityForQA());
+		AutoStage = 5; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 5)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime < 0.9f) return;
+		TakeShot(TEXT("Lights_ON2"));
+		AutoStage = 6; AutoStageTime = 0.f;
+		return;
+	}
+	if (AutoStage == 6)
+	{
+		AutoStageTime += Dt;
+		if (AutoStageTime > 1.0f) ExitAutoDemo();
+	}
+}

@@ -52,6 +52,9 @@ struct FFuelPadFrame
 
 	// Navigation edges: D-pad plus left stick, with hold-repeat for the stick
 	bool bNavUp = false, bNavDown = false, bNavLeft = false, bNavRight = false;
+	// P92-2: D-pad Up initial press edge (no hold-repeat, ignores left stick) — used for headlight toggle while driving
+	// ── 手柄十字键“上”的首次按下边沿（不连发、不含左摇杆）——驾驶中切换车灯用，避免推住左摇杆/按住方向键连发把车灯反复开关 ──
+	bool bDpadUp = false;
 
 	// Analog driving channels
 	// ── 模拟驾驶通道：Steer 转向（-1 左..+1 右，已死区与响应曲线）、Throttle 右扳机 0..1、Brake 左扳机 0..1、A 键漂移、X/RB 氮气；右摇杆 RightX/RightY 用于环视 ──

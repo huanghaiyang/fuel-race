@@ -180,6 +180,8 @@ void AFuelGameMode::TickAutoDemo(float Dt)
 	if (AutoMode == 36) { AutoDemoDev(Dt); return; } // P90: 开发者模式自由相机 + 标记落盘 QA
 	if (AutoMode == 37) { AutoDemoOasis(Dt); return; } // P91: 洼地绿洲水池实机截图 QA
 	if (AutoMode == 38) { AutoDemoTumble(Dt); return; } // P91-2: 真实风滚草模型近景 QA
+	if (AutoMode == 39) { AutoDemoEco(Dt); return; } // P92: 沙漠生态专带 QA（绿洲水岸/红海海岸礁石/树丛枯根）
+	if (AutoMode == 40) { AutoDemoLights(Dt); return; } // P92-2: 夜间车灯开关 QA
 	if (AutoMode == 2) { AutoDemoFreeRide(Dt); return; }
 	// ── 默认回退：未指定或未知 -AutoMode 时走旧式默认自动巡游（驾驶+截图）──
 	AutoDemoDefault(Dt);

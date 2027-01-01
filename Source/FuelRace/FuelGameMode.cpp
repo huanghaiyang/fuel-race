@@ -147,6 +147,8 @@ void AFuelGameMode::BeginPlay()
 		else if (ModeStr == TEXT("dev")) AutoMode = 36; // P90: developer mode free-roam + issue marker persistence QA
 		else if (ModeStr == TEXT("oasis")) AutoMode = 37; // P91: valley grove oasis pond visual QA
 	else if (ModeStr == TEXT("tumble")) AutoMode = 38; // P91-2: real tumbleweed model close-up QA
+	else if (ModeStr == TEXT("eco")) AutoMode = 39; // P92: desert ecology zones QA (oasis bank / Red Sea coast rocks / grove roots)
+	else if (ModeStr == TEXT("lights")) AutoMode = 40; // P92-2: headlight toggle QA at night (ON / OFF / ON)
 		else AutoMode = 0;
 	}
 	// QA-grid cell jump (`-AutoDemo -AutoMode=cell -Cell=Q10 [-CellOff=dx,dy metres] [-CellYaw=degrees]`).

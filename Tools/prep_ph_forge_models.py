@@ -27,7 +27,9 @@ ROCKS = {'boulder_01', 'namaqualand_boulder_02', 'namaqualand_boulder_03', 'nama
          'namaqualand_boulder_05', 'namaqualand_boulder_06', 'namaqualand_boulders_01',
          'namaqualand_cliff_01', 'namaqualand_cliff_02', 'namaqualand_rocks_01', 'namaqualand_stones_01',
          'rock_07', 'rock_09', 'sand_rocks_small_01', 'stone_01', 'bark_debris_01',
-         'rock_face_01', 'rock_face_02', 'mountainside', 'coastal_cliff_02'}
+         'rock_face_01', 'rock_face_02', 'mountainside', 'coastal_cliff_02',
+         # P92 coastal ecology: shoreline rock formations / tidal shelves
+         'coast_rocks_05', 'coast_land_rocks_02', 'coast_land_rocks_03', 'coast_land_rocks_04'}
 ITEMS = {'wooden_barrels_01', 'wooden_crate_01', 'wooden_crate_02', 'old_military_crate', 'barrel_03',
          'ceramic_pot', 'brass_pot_01', 'wooden_bucket_01'}
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FuelRaceAssetPrep/1.0'}

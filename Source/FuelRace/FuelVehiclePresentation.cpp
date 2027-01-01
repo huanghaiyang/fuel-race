@@ -652,7 +652,10 @@ void AFuelVehicle::ApplyDirtToMIDs()
 void AFuelVehicle::ToggleHeadlights()
 {
 	bHeadlightsOn = !bHeadlightsOn;
-	LastHeadlightIntensity = -1.f;
+	// P92-2：强制失效缓存必须用远小于 0 的哨兵 —— 旧代码写 -1.f，而关灯目标强度正好是 0，IsNearlyEqual(0, -1, 1) 判为“相等”
+	//   直接 return，SetIntensity(0) 从未执行，这就是“关不彻底/开关异常”的根因。
+	LastHeadlightIntensity = -1.e9f;
+	LastHeadlightEmissiveState = -1;
 	UpdateHeadlights();
 	UE_LOG(LogTemp, Log, TEXT("[FuelRace] Headlights %s"), bHeadlightsOn ? TEXT("ON") : TEXT("OFF"));
 }
@@ -672,8 +675,23 @@ void AFuelVehicle::UpdateHeadlights()
 	// ── 大灯强度随环境黑暗因子线性插值；P76-4：强度未变时跳过 SetIntensity（原每帧每车 2 次组件写回）──
 	// ── P84：手动关闭时强度为 0，重新打开后按当前环境自动恢复 ──
 	const float Intensity = bHeadlightsOn ? (35000.f + Factor * 160000.f) : 0.f;
-	if (FMath::IsNearlyEqual(Intensity, LastHeadlightIntensity, 1.f)) return;
-	LastHeadlightIntensity = Intensity;
-	if (HeadlightL) HeadlightL->SetIntensity(Intensity);
-	if (HeadlightR) HeadlightR->SetIntensity(Intensity);
+	if (!FMath::IsNearlyEqual(Intensity, LastHeadlightIntensity, 1.f))
+	{
+		LastHeadlightIntensity = Intensity;
+		// P92-2：关灯既要强度归零，也要隐藏灯光组件——UE 的 SetIntensity(0) 仍保留一盏零强度灯参与光源列表/局部阴影槽位，
+		//   改 SetVisibility(false) 才真正从渲染端摘除；重新开灯时恢复可见并按当前环境黑暗度给强度。
+		if (HeadlightL) { HeadlightL->SetIntensity(Intensity); HeadlightL->SetVisibility(bHeadlightsOn); }
+		if (HeadlightR) { HeadlightR->SetIntensity(Intensity); HeadlightR->SetVisibility(bHeadlightsOn); }
+	}
+	// P92-2：灯罩自发光一并随开关切换 —— 之前只关聚光灯，车头灯罩/内建 PBR 自发光图集仍然亮着，所以看起来“关不彻底”
+	const int8 EmState = bHeadlightsOn ? 1 : 0;
+	if (EmState != LastHeadlightEmissiveState)
+	{
+		LastHeadlightEmissiveState = EmState;
+		for (UMaterialInstanceDynamic* M : HeadlightLampMIDs)
+		{
+			if (M) M->SetScalarParameterValue(TEXT("EmissiveStrength"), bHeadlightsOn ? 9.f : 0.f);
+		}
+		if (BodyEmissiveMID) BodyEmissiveMID->SetScalarParameterValue(TEXT("EmissiveStrength"), bHeadlightsOn ? 6.f : 0.f);
+	}
 }

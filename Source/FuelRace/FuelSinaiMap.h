@@ -85,6 +85,8 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// QA：在指定地面点直接放置一株真实风滚草（Grab3D CC0 模型近景验收用）
 	void QaSpawnTumbleweedAt(const FVector& GroundPos, float RadiusCm);
+	// P92 QA：以与流式散布完全相同的 CreateFHScatterComponent（母材质/MID/AlbedoGain/投影/裁剪装配）在指定点放一件 SM_FH_* 模型，用于近景验收新生态物种
+	bool QaSpawnFH(const TCHAR* MeshName, int32 TexCount, bool bFoliage, const FVector& Loc, float YawDeg, float Scale);
 
 	/** Builds the whole map. Host must be the AFuelWorld that owns this map (shared prop / collider services). */
 	// 一次性同步构建整张西奈地图（旧路径/自动化用）：地形 → 走廊 → 远景 → 海 → 道路 → 叠加层 → 摆件 → 装饰；-BuildDevGrid 时再建 QA 网格

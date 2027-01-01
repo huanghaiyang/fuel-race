@@ -1267,6 +1267,969 @@
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\wooden_crate_02\\1k_gltf\\wooden_crate_02_1k.gltf"
  },
  {
+  "id": "coastal_cliff_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastalCliff02",
+  "tex": "T_FH_CoastalCliff02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastalCliff02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coastal_cliff_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 943284,
+  "width_m": 40.928,
+  "height_m": 10.053,
+  "depth_m": 8.648,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coastal_cliff_02\\2k_gltf\\coastal_cliff_02_2k.gltf"
+ },
+ {
+  "id": "mountainside",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_Mountainside",
+  "tex": "T_FH_Mountainside_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Mountainside_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "mountainside",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 153472,
+  "width_m": 10.209,
+  "height_m": 10.522,
+  "depth_m": 5.247,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\mountainside\\2k_gltf\\mountainside_2k.gltf"
+ },
+ {
+  "id": "coast_land_rocks_02",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastLandRocks02",
+  "tex": "T_FH_CoastLandRocks02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastLandRocks02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coast_land_rocks_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 1291146,
+  "width_m": 4.889,
+  "height_m": 1.398,
+  "depth_m": 10.454,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coast_land_rocks_02\\2k_gltf\\coast_land_rocks_02_2k.gltf"
+ },
+ {
+  "id": "coast_land_rocks_03",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastLandRocks03",
+  "tex": "T_FH_CoastLandRocks03_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastLandRocks03_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks03_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks03_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coast_land_rocks_03",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 1096655,
+  "width_m": 8.975,
+  "height_m": 1.528,
+  "depth_m": 5.63,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coast_land_rocks_03\\2k_gltf\\coast_land_rocks_03_2k.gltf"
+ },
+ {
+  "id": "coast_land_rocks_04",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastLandRocks04",
+  "tex": "T_FH_CoastLandRocks04_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastLandRocks04_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks04_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastLandRocks04_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coast_land_rocks_04",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 1086668,
+  "width_m": 9.963,
+  "height_m": 0.846,
+  "depth_m": 11.501,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coast_land_rocks_04\\2k_gltf\\coast_land_rocks_04_2k.gltf"
+ },
+ {
+  "id": "coast_rocks_05",
+  "res": "2k",
+  "kind": "rock",
+  "mesh": "SM_FH_CoastRocks05",
+  "tex": "T_FH_CoastRocks05_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_CoastRocks05_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastRocks05_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastRocks05_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "coast_rocks_05",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 771724,
+  "width_m": 4.039,
+  "height_m": 1.331,
+  "depth_m": 3.748,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coast_rocks_05\\2k_gltf\\coast_rocks_05_2k.gltf"
+ },
+ {
+  "id": "root_cluster_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_RootCluster01",
+  "tex": "T_FH_RootCluster01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_RootCluster01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RootCluster01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RootCluster01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "root_cluster_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 225261,
+  "width_m": 4.123,
+  "height_m": 1.509,
+  "depth_m": 2.683,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\root_cluster_01\\2k_gltf\\root_cluster_01_2k.gltf"
+ },
+ {
+  "id": "root_cluster_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_RootCluster02",
+  "tex": "T_FH_RootCluster02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_RootCluster02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RootCluster02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_RootCluster02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "root_cluster_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 339641,
+  "width_m": 1.454,
+  "height_m": 0.199,
+  "depth_m": 2.279,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\root_cluster_02\\2k_gltf\\root_cluster_02_2k.gltf"
+ },
+ {
+  "id": "single_root",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_SingleRoot",
+  "tex": "T_FH_SingleRoot_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_SingleRoot_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SingleRoot_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_SingleRoot_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "single_root",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 61027,
+  "width_m": 0.555,
+  "height_m": 0.178,
+  "depth_m": 1.836,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\single_root\\2k_gltf\\single_root_2k.gltf"
+ },
+ {
+  "id": "tree_stump_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_TreeStump02",
+  "tex": "T_FH_TreeStump02_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_TreeStump02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeStump02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_TreeStump02_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "tree_stump_02",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 62345,
+  "width_m": 1.522,
+  "height_m": 0.522,
+  "depth_m": 1.393,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\tree_stump_02\\2k_gltf\\tree_stump_02_2k.gltf"
+ },
+ {
+  "id": "grass_bermuda_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_GrassBermuda01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 941,
+  "width_m": 0.105,
+  "height_m": 0.159,
+  "depth_m": 0.135,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "split_meshes": [
+   "SM_FH_GrassBermuda01V1",
+   "SM_FH_GrassBermuda01V2",
+   "SM_FH_GrassBermuda01V3",
+   "SM_FH_GrassBermuda01V4",
+   "SM_FH_GrassBermuda01V5",
+   "SM_FH_GrassBermuda01V6",
+   "SM_FH_GrassBermuda01V7",
+   "SM_FH_GrassBermuda01V8",
+   "SM_FH_GrassBermuda01V9",
+   "SM_FH_GrassBermuda01V10",
+   "SM_FH_GrassBermuda01V11",
+   "SM_FH_GrassBermuda01V12",
+   "SM_FH_GrassBermuda01V13",
+   "SM_FH_GrassBermuda01V14",
+   "SM_FH_GrassBermuda01V15",
+   "SM_FH_GrassBermuda01V16",
+   "SM_FH_GrassBermuda01V17",
+   "SM_FH_GrassBermuda01V18",
+   "SM_FH_GrassBermuda01V19",
+   "SM_FH_GrassBermuda01V20",
+   "SM_FH_GrassBermuda01V21"
+  ]
+ },
+ {
+  "id": "grass_bermuda_01__v1",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V1",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 12,
+  "width_m": 0.068,
+  "height_m": 0.025,
+  "depth_m": 0.084,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V1"
+ },
+ {
+  "id": "grass_bermuda_01__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V2",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 12,
+  "width_m": 0.07,
+  "height_m": 0.043,
+  "depth_m": 0.055,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V2"
+ },
+ {
+  "id": "grass_bermuda_01__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V3",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 19,
+  "width_m": 0.044,
+  "height_m": 0.044,
+  "depth_m": 0.069,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V3"
+ },
+ {
+  "id": "grass_bermuda_01__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V4",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 17,
+  "width_m": 0.039,
+  "height_m": 0.098,
+  "depth_m": 0.029,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V4"
+ },
+ {
+  "id": "grass_bermuda_01__v5",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V5",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 8,
+  "width_m": 0.051,
+  "height_m": 0.075,
+  "depth_m": 0.022,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V5"
+ },
+ {
+  "id": "grass_bermuda_01__v6",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V6",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 20,
+  "width_m": 0.057,
+  "height_m": 0.067,
+  "depth_m": 0.092,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V6"
+ },
+ {
+  "id": "grass_bermuda_01__v7",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V7",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 14,
+  "width_m": 0.055,
+  "height_m": 0.102,
+  "depth_m": 0.016,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V7"
+ },
+ {
+  "id": "grass_bermuda_01__v8",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V8",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 24,
+  "width_m": 0.066,
+  "height_m": 0.083,
+  "depth_m": 0.037,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V8"
+ },
+ {
+  "id": "grass_bermuda_01__v9",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V9",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 30,
+  "width_m": 0.041,
+  "height_m": 0.113,
+  "depth_m": 0.026,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V9"
+ },
+ {
+  "id": "grass_bermuda_01__v10",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V10",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 147,
+  "width_m": 0.068,
+  "height_m": 0.151,
+  "depth_m": 0.046,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V10"
+ },
+ {
+  "id": "grass_bermuda_01__v11",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V11",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 140,
+  "width_m": 0.077,
+  "height_m": 0.127,
+  "depth_m": 0.049,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V11"
+ },
+ {
+  "id": "grass_bermuda_01__v12",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V12",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 128,
+  "width_m": 0.037,
+  "height_m": 0.092,
+  "depth_m": 0.045,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V12"
+ },
+ {
+  "id": "grass_bermuda_01__v13",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V13",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 268,
+  "width_m": 0.07,
+  "height_m": 0.152,
+  "depth_m": 0.083,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V13"
+ },
+ {
+  "id": "grass_bermuda_01__v14",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V14",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 15,
+  "width_m": 0.004,
+  "height_m": 0.149,
+  "depth_m": 0.014,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V14"
+ },
+ {
+  "id": "grass_bermuda_01__v15",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V15",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 15,
+  "width_m": 0.004,
+  "height_m": 0.149,
+  "depth_m": 0.014,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V15"
+ },
+ {
+  "id": "grass_bermuda_01__v16",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V16",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 12,
+  "width_m": 0.08,
+  "height_m": 0.032,
+  "depth_m": 0.028,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V16"
+ },
+ {
+  "id": "grass_bermuda_01__v17",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V17",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 12,
+  "width_m": 0.083,
+  "height_m": 0.046,
+  "depth_m": 0.036,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V17"
+ },
+ {
+  "id": "grass_bermuda_01__v18",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V18",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 18,
+  "width_m": 0.054,
+  "height_m": 0.055,
+  "depth_m": 0.041,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V18"
+ },
+ {
+  "id": "grass_bermuda_01__v19",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V19",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 10,
+  "width_m": 0.058,
+  "height_m": 0.055,
+  "depth_m": 0.033,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V19"
+ },
+ {
+  "id": "grass_bermuda_01__v20",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V20",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 10,
+  "width_m": 0.029,
+  "height_m": 0.091,
+  "depth_m": 0.018,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V20"
+ },
+ {
+  "id": "grass_bermuda_01__v21",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_GrassBermuda01V21",
+  "split_of": "grass_bermuda_01",
+  "tex": "T_FH_GrassBermuda01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "grass_bermuda_01",
+    "alpha": "OPAQUE",
+    "slot": 0
+   }
+  ],
+  "tris": 10,
+  "width_m": 0.036,
+  "height_m": 0.069,
+  "depth_m": 0.025,
+  "alpha_modes": [
+   "OPAQUE"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
+  "src_node": "SM_FH_GrassBermuda01V21"
+ },
+ {
   "id": "bark_debris_01",
   "res": "1k",
   "kind": "rock",
@@ -1320,10 +2283,10 @@
     "slot": 0
    }
   ],
-  "tris": 27500,
+  "tris": 38488,
   "width_m": 0.187,
   "height_m": 0.066,
-  "depth_m": 0.398,
+  "depth_m": 0.399,
   "alpha_modes": [
    "OPAQUE"
   ],
@@ -1348,7 +2311,7 @@
     "slot": 0
    }
   ],
-  "tris": 27500,
+  "tris": 48622,
   "width_m": 0.204,
   "height_m": 0.088,
   "depth_m": 0.465,
@@ -1376,7 +2339,7 @@
     "slot": 0
    }
   ],
-  "tris": 27499,
+  "tris": 65062,
   "width_m": 0.147,
   "height_m": 0.098,
   "depth_m": 0.572,
@@ -1404,7 +2367,7 @@
     "slot": 0
    }
   ],
-  "tris": 27500,
+  "tris": 41234,
   "width_m": 0.138,
   "height_m": 0.109,
   "depth_m": 0.606,
@@ -1690,10 +2653,10 @@
     "slot": 0
    }
   ],
-  "tris": 7998,
+  "tris": 12620,
   "width_m": 0.511,
   "height_m": 0.269,
-  "depth_m": 0.423,
+  "depth_m": 0.422,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -1724,10 +2687,10 @@
     "slot": 0
    }
   ],
-  "tris": 7998,
+  "tris": 16216,
   "width_m": 0.602,
-  "height_m": 0.239,
-  "depth_m": 0.535,
+  "height_m": 0.238,
+  "depth_m": 0.534,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -1758,7 +2721,7 @@
     "slot": 0
    }
   ],
-  "tris": 7998,
+  "tris": 16477,
   "width_m": 0.511,
   "height_m": 0.266,
   "depth_m": 0.549,
@@ -2092,7 +3055,7 @@
     "slot": 0
    }
   ],
-  "tris": 22000,
+  "tris": 23542,
   "width_m": 0.22,
   "height_m": 0.164,
   "depth_m": 0.258,
@@ -2120,7 +3083,7 @@
     "slot": 0
    }
   ],
-  "tris": 21999,
+  "tris": 23358,
   "width_m": 0.202,
   "height_m": 0.114,
   "depth_m": 0.218,
@@ -2269,9 +3232,9 @@
     "slot": 0
    }
   ],
-  "tris": 36665,
+  "tris": 233988,
   "width_m": 2.123,
-  "height_m": 2.069,
+  "height_m": 2.072,
   "depth_m": 1.86,
   "alpha_modes": [
    "OPAQUE"
@@ -2297,7 +3260,7 @@
     "slot": 0
    }
   ],
-  "tris": 36666,
+  "tris": 143401,
   "width_m": 1.274,
   "height_m": 1.301,
   "depth_m": 1.572,
@@ -2325,7 +3288,7 @@
     "slot": 0
    }
   ],
-  "tris": 36666,
+  "tris": 38795,
   "width_m": 0.819,
   "height_m": 0.935,
   "depth_m": 1.057,
@@ -3048,8 +4011,8 @@
     "slot": 0
    }
   ],
-  "tris": 36666,
-  "width_m": 1.662,
+  "tris": 51517,
+  "width_m": 1.663,
   "height_m": 0.399,
   "depth_m": 1.417,
   "alpha_modes": [
@@ -3170,7 +4133,7 @@
     "slot": 0
    }
   ],
-  "tris": 27500,
+  "tris": 39911,
   "width_m": 0.35,
   "height_m": 0.176,
   "depth_m": 0.3,
@@ -3198,7 +4161,7 @@
     "slot": 0
    }
   ],
-  "tris": 27500,
+  "tris": 31681,
   "width_m": 0.249,
   "height_m": 0.153,
   "depth_m": 0.209,
@@ -3444,649 +4407,6 @@
   "alpha_tex": "T_FH_FlowerUrsinia_diff_alpha",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\flower_ursinia\\1k_gltf\\flower_ursinia_1k.gltf",
   "src_node": "SM_FH_FlowerUrsiniaV5"
- },
- {
-  "id": "grass_bermuda_01",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [
-   {
-    "tex": "T_FH_GrassBermuda01_diff",
-    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff.jpg",
-    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_GrassBermuda01_diff_N.png"
-   }
-  ],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 941,
-  "width_m": 0.105,
-  "height_m": 0.159,
-  "depth_m": 0.135,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "split_meshes": [
-   "SM_FH_GrassBermuda01V1",
-   "SM_FH_GrassBermuda01V2",
-   "SM_FH_GrassBermuda01V3",
-   "SM_FH_GrassBermuda01V4",
-   "SM_FH_GrassBermuda01V5",
-   "SM_FH_GrassBermuda01V6",
-   "SM_FH_GrassBermuda01V7",
-   "SM_FH_GrassBermuda01V8",
-   "SM_FH_GrassBermuda01V9",
-   "SM_FH_GrassBermuda01V10",
-   "SM_FH_GrassBermuda01V11",
-   "SM_FH_GrassBermuda01V12",
-   "SM_FH_GrassBermuda01V13",
-   "SM_FH_GrassBermuda01V14",
-   "SM_FH_GrassBermuda01V15",
-   "SM_FH_GrassBermuda01V16",
-   "SM_FH_GrassBermuda01V17",
-   "SM_FH_GrassBermuda01V18",
-   "SM_FH_GrassBermuda01V19",
-   "SM_FH_GrassBermuda01V20",
-   "SM_FH_GrassBermuda01V21"
-  ]
- },
- {
-  "id": "grass_bermuda_01__v1",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V1",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 12,
-  "width_m": 0.068,
-  "height_m": 0.025,
-  "depth_m": 0.084,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V1"
- },
- {
-  "id": "grass_bermuda_01__v2",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V2",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 12,
-  "width_m": 0.07,
-  "height_m": 0.043,
-  "depth_m": 0.055,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V2"
- },
- {
-  "id": "grass_bermuda_01__v3",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V3",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 19,
-  "width_m": 0.044,
-  "height_m": 0.044,
-  "depth_m": 0.069,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V3"
- },
- {
-  "id": "grass_bermuda_01__v4",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V4",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 17,
-  "width_m": 0.039,
-  "height_m": 0.098,
-  "depth_m": 0.029,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V4"
- },
- {
-  "id": "grass_bermuda_01__v5",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V5",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 8,
-  "width_m": 0.051,
-  "height_m": 0.075,
-  "depth_m": 0.022,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V5"
- },
- {
-  "id": "grass_bermuda_01__v6",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V6",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 20,
-  "width_m": 0.057,
-  "height_m": 0.067,
-  "depth_m": 0.092,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V6"
- },
- {
-  "id": "grass_bermuda_01__v7",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V7",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 14,
-  "width_m": 0.055,
-  "height_m": 0.102,
-  "depth_m": 0.016,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V7"
- },
- {
-  "id": "grass_bermuda_01__v8",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V8",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 24,
-  "width_m": 0.066,
-  "height_m": 0.083,
-  "depth_m": 0.037,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V8"
- },
- {
-  "id": "grass_bermuda_01__v9",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V9",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 30,
-  "width_m": 0.041,
-  "height_m": 0.113,
-  "depth_m": 0.026,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V9"
- },
- {
-  "id": "grass_bermuda_01__v10",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V10",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 147,
-  "width_m": 0.068,
-  "height_m": 0.151,
-  "depth_m": 0.046,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V10"
- },
- {
-  "id": "grass_bermuda_01__v11",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V11",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 140,
-  "width_m": 0.077,
-  "height_m": 0.127,
-  "depth_m": 0.049,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V11"
- },
- {
-  "id": "grass_bermuda_01__v12",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V12",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 128,
-  "width_m": 0.037,
-  "height_m": 0.092,
-  "depth_m": 0.045,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V12"
- },
- {
-  "id": "grass_bermuda_01__v13",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V13",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 268,
-  "width_m": 0.07,
-  "height_m": 0.152,
-  "depth_m": 0.083,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V13"
- },
- {
-  "id": "grass_bermuda_01__v14",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V14",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 15,
-  "width_m": 0.004,
-  "height_m": 0.149,
-  "depth_m": 0.014,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V14"
- },
- {
-  "id": "grass_bermuda_01__v15",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V15",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 15,
-  "width_m": 0.004,
-  "height_m": 0.149,
-  "depth_m": 0.014,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V15"
- },
- {
-  "id": "grass_bermuda_01__v16",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V16",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 12,
-  "width_m": 0.08,
-  "height_m": 0.032,
-  "depth_m": 0.028,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V16"
- },
- {
-  "id": "grass_bermuda_01__v17",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V17",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 12,
-  "width_m": 0.083,
-  "height_m": 0.046,
-  "depth_m": 0.036,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V17"
- },
- {
-  "id": "grass_bermuda_01__v18",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V18",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 18,
-  "width_m": 0.054,
-  "height_m": 0.055,
-  "depth_m": 0.041,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V18"
- },
- {
-  "id": "grass_bermuda_01__v19",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V19",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 10,
-  "width_m": 0.058,
-  "height_m": 0.055,
-  "depth_m": 0.033,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V19"
- },
- {
-  "id": "grass_bermuda_01__v20",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V20",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 10,
-  "width_m": 0.029,
-  "height_m": 0.091,
-  "depth_m": 0.018,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V20"
- },
- {
-  "id": "grass_bermuda_01__v21",
-  "res": "2k",
-  "kind": "plant",
-  "mesh": "SM_FH_GrassBermuda01V21",
-  "split_of": "grass_bermuda_01",
-  "tex": "T_FH_GrassBermuda01_diff",
-  "tex_count": 1,
-  "texs": [],
-  "mats": [
-   {
-    "name": "grass_bermuda_01",
-    "alpha": "OPAQUE",
-    "slot": 0
-   }
-  ],
-  "tris": 10,
-  "width_m": 0.036,
-  "height_m": 0.069,
-  "depth_m": 0.025,
-  "alpha_modes": [
-   "OPAQUE"
-  ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\grass_bermuda_01\\2k_gltf\\grass_bermuda_01_2k.gltf",
-  "src_node": "SM_FH_GrassBermuda01V21"
  },
  {
   "id": "grass_medium_01",
@@ -4847,10 +5167,10 @@
     "slot": 0
    }
   ],
-  "tris": 36666,
+  "tris": 228992,
   "width_m": 0.934,
-  "height_m": 0.307,
-  "depth_m": 0.809,
+  "height_m": 0.308,
+  "depth_m": 0.81,
   "alpha_modes": [
    "BLEND"
   ],
@@ -4875,7 +5195,7 @@
     "slot": 0
    }
   ],
-  "tris": 36665,
+  "tris": 102592,
   "width_m": 0.574,
   "height_m": 0.176,
   "depth_m": 0.644,
@@ -4903,7 +5223,7 @@
     "slot": 0
    }
   ],
-  "tris": 36666,
+  "tris": 53920,
   "width_m": 0.593,
   "height_m": 0.201,
   "depth_m": 0.609,
@@ -5212,7 +5532,7 @@
     "slot": 0
    }
   ],
-  "tris": 21999,
+  "tris": 24220,
   "width_m": 0.076,
   "height_m": 0.038,
   "depth_m": 0.063,
@@ -5404,10 +5724,10 @@
     "slot": 0
    }
   ],
-  "tris": 15714,
-  "width_m": 1.101,
-  "height_m": 1.966,
-  "depth_m": 1.025,
+  "tris": 57067,
+  "width_m": 1.099,
+  "height_m": 1.97,
+  "depth_m": 1.026,
   "alpha_modes": [
    "MASK",
    "OPAQUE"
@@ -5438,7 +5758,7 @@
     "slot": 0
    }
   ],
-  "tris": 15714,
+  "tris": 29175,
   "width_m": 1.008,
   "height_m": 1.766,
   "depth_m": 1.055,
@@ -5695,10 +6015,10 @@
     "slot": 0
    }
   ],
-  "tris": 38796,
-  "width_m": 4.157,
-  "height_m": 3.213,
-  "depth_m": 5.055,
+  "tris": 361558,
+  "width_m": 4.158,
+  "height_m": 3.239,
+  "depth_m": 5.049,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5734,10 +6054,10 @@
     "slot": 0
    }
   ],
-  "tris": 36665,
+  "tris": 210262,
   "width_m": 3.575,
-  "height_m": 2.572,
-  "depth_m": 2.613,
+  "height_m": 2.587,
+  "depth_m": 2.614,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5773,10 +6093,10 @@
     "slot": 0
    }
   ],
-  "tris": 23990,
-  "width_m": 1.654,
-  "height_m": 1.932,
-  "depth_m": 2.271,
+  "tris": 44516,
+  "width_m": 1.655,
+  "height_m": 1.936,
+  "depth_m": 2.273,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5864,10 +6184,10 @@
     "slot": 0
    }
   ],
-  "tris": 15713,
-  "width_m": 1.803,
-  "height_m": 2.338,
-  "depth_m": 1.962,
+  "tris": 113405,
+  "width_m": 1.806,
+  "height_m": 2.339,
+  "depth_m": 1.966,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5903,10 +6223,10 @@
     "slot": 0
    }
   ],
-  "tris": 15712,
-  "width_m": 1.459,
+  "tris": 88629,
+  "width_m": 1.464,
   "height_m": 1.994,
-  "depth_m": 1.52,
+  "depth_m": 1.524,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5942,10 +6262,10 @@
     "slot": 0
    }
   ],
-  "tris": 15713,
-  "width_m": 1.505,
-  "height_m": 1.679,
-  "depth_m": 1.25,
+  "tris": 77603,
+  "width_m": 1.509,
+  "height_m": 1.68,
+  "depth_m": 1.249,
   "alpha_modes": [
    "BLEND",
    "OPAQUE"
@@ -5981,9 +6301,9 @@
     "slot": 0
    }
   ],
-  "tris": 15713,
+  "tris": 56320,
   "width_m": 1.095,
-  "height_m": 1.423,
+  "height_m": 1.424,
   "depth_m": 0.954,
   "alpha_modes": [
    "BLEND",
@@ -6020,9 +6340,9 @@
     "slot": 0
    }
   ],
-  "tris": 15712,
+  "tris": 27701,
   "width_m": 1.034,
-  "height_m": 1.024,
+  "height_m": 1.025,
   "depth_m": 0.716,
   "alpha_modes": [
    "BLEND",
@@ -6836,67 +7156,893 @@
   "src_node": "SM_FH_WildRooibosBushV5"
  },
  {
-  "id": "coastal_cliff_02",
+  "id": "celandine_01",
   "res": "2k",
-  "kind": "rock",
-  "mesh": "SM_FH_CoastalCliff02",
-  "tex": "T_FH_CoastalCliff02_diff",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01",
+  "tex": "T_FH_Celandine01_diff",
   "tex_count": 1,
   "texs": [
    {
-    "tex": "T_FH_CoastalCliff02_diff",
-    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff.jpg",
-    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_CoastalCliff02_diff_N.png"
+    "tex": "T_FH_Celandine01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Celandine01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Celandine01_diff_N.png"
    }
   ],
   "mats": [
    {
-    "name": "coastal_cliff_02",
-    "alpha": "OPAQUE",
+    "name": "celandine_01",
+    "alpha": "BLEND",
     "slot": 0
    }
   ],
-  "tris": 943284,
-  "width_m": 40.928,
-  "height_m": 10.053,
-  "depth_m": 8.648,
+  "tris": 8966,
+  "width_m": 0.282,
+  "height_m": 0.186,
+  "depth_m": 0.307,
   "alpha_modes": [
-   "OPAQUE"
+   "BLEND"
   ],
-  "alpha_map": false,
-  "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\coastal_cliff_02\\2k_gltf\\coastal_cliff_02_2k.gltf"
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "split_meshes": [
+   "SM_FH_Celandine01V1",
+   "SM_FH_Celandine01V2",
+   "SM_FH_Celandine01V3",
+   "SM_FH_Celandine01V4",
+   "SM_FH_Celandine01V5"
+  ]
  },
  {
-  "id": "mountainside",
+  "id": "celandine_01__v1",
   "res": "2k",
-  "kind": "rock",
-  "mesh": "SM_FH_Mountainside",
-  "tex": "T_FH_Mountainside_diff",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01V1",
+  "split_of": "celandine_01",
+  "tex": "T_FH_Celandine01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "celandine_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 622,
+  "width_m": 0.276,
+  "height_m": 0.186,
+  "depth_m": 0.228,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "src_node": "SM_FH_Celandine01V1"
+ },
+ {
+  "id": "celandine_01__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01V2",
+  "split_of": "celandine_01",
+  "tex": "T_FH_Celandine01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "celandine_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 599,
+  "width_m": 0.252,
+  "height_m": 0.145,
+  "depth_m": 0.307,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "src_node": "SM_FH_Celandine01V2"
+ },
+ {
+  "id": "celandine_01__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01V3",
+  "split_of": "celandine_01",
+  "tex": "T_FH_Celandine01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "celandine_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 4301,
+  "width_m": 0.257,
+  "height_m": 0.176,
+  "depth_m": 0.186,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "src_node": "SM_FH_Celandine01V3"
+ },
+ {
+  "id": "celandine_01__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01V4",
+  "split_of": "celandine_01",
+  "tex": "T_FH_Celandine01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "celandine_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 3002,
+  "width_m": 0.187,
+  "height_m": 0.149,
+  "depth_m": 0.223,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "src_node": "SM_FH_Celandine01V4"
+ },
+ {
+  "id": "celandine_01__v5",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Celandine01V5",
+  "split_of": "celandine_01",
+  "tex": "T_FH_Celandine01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "celandine_01",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 442,
+  "width_m": 0.188,
+  "height_m": 0.124,
+  "depth_m": 0.216,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Celandine01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\celandine_01\\2k_gltf\\celandine_01_2k.gltf",
+  "src_node": "SM_FH_Celandine01V5"
+ },
+ {
+  "id": "fern_02",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Fern02",
+  "tex": "T_FH_Fern02_diff",
   "tex_count": 1,
   "texs": [
    {
-    "tex": "T_FH_Mountainside_diff",
-    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff.jpg",
-    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Mountainside_diff_N.png"
+    "tex": "T_FH_Fern02_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Fern02_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Fern02_diff_N.png"
    }
   ],
   "mats": [
    {
-    "name": "mountainside",
-    "alpha": "OPAQUE",
+    "name": "fern_02",
+    "alpha": "MASK",
     "slot": 0
    }
   ],
-  "tris": 153472,
-  "width_m": 10.209,
-  "height_m": 10.522,
-  "depth_m": 5.247,
+  "tris": 6232,
+  "width_m": 0.99,
+  "height_m": 0.428,
+  "depth_m": 0.894,
   "alpha_modes": [
-   "OPAQUE"
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Fern02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\fern_02\\2k_gltf\\fern_02_2k.gltf",
+  "split_meshes": [
+   "SM_FH_Fern02V1",
+   "SM_FH_Fern02V2",
+   "SM_FH_Fern02V3",
+   "SM_FH_Fern02V4"
+  ]
+ },
+ {
+  "id": "fern_02__v1",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Fern02V1",
+  "split_of": "fern_02",
+  "tex": "T_FH_Fern02_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "fern_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 784,
+  "width_m": 0.552,
+  "height_m": 0.287,
+  "depth_m": 0.613,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Fern02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\fern_02\\2k_gltf\\fern_02_2k.gltf",
+  "src_node": "SM_FH_Fern02V1"
+ },
+ {
+  "id": "fern_02__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Fern02V2",
+  "split_of": "fern_02",
+  "tex": "T_FH_Fern02_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "fern_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 2384,
+  "width_m": 0.99,
+  "height_m": 0.428,
+  "depth_m": 0.894,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Fern02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\fern_02\\2k_gltf\\fern_02_2k.gltf",
+  "src_node": "SM_FH_Fern02V2"
+ },
+ {
+  "id": "fern_02__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Fern02V3",
+  "split_of": "fern_02",
+  "tex": "T_FH_Fern02_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "fern_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 2248,
+  "width_m": 0.874,
+  "height_m": 0.349,
+  "depth_m": 0.765,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Fern02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\fern_02\\2k_gltf\\fern_02_2k.gltf",
+  "src_node": "SM_FH_Fern02V3"
+ },
+ {
+  "id": "fern_02__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Fern02V4",
+  "split_of": "fern_02",
+  "tex": "T_FH_Fern02_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "fern_02",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 816,
+  "width_m": 0.573,
+  "height_m": 0.213,
+  "depth_m": 0.593,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Fern02_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\fern_02\\2k_gltf\\fern_02_2k.gltf",
+  "src_node": "SM_FH_Fern02V4"
+ },
+ {
+  "id": "periwinkle_plant",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_PeriwinklePlant_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_PeriwinklePlant_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_PeriwinklePlant_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 34350,
+  "width_m": 0.261,
+  "height_m": 0.411,
+  "depth_m": 0.321,
+  "alpha_modes": [
+   "BLEND"
   ],
   "alpha_map": false,
   "alpha_tex": "",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\mountainside\\2k_gltf\\mountainside_2k.gltf"
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "split_meshes": [
+   "SM_FH_PeriwinklePlantV1",
+   "SM_FH_PeriwinklePlantV2",
+   "SM_FH_PeriwinklePlantV3",
+   "SM_FH_PeriwinklePlantV4",
+   "SM_FH_PeriwinklePlantV5",
+   "SM_FH_PeriwinklePlantV6"
+  ]
+ },
+ {
+  "id": "periwinkle_plant__v1",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV1",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 11252,
+  "width_m": 0.261,
+  "height_m": 0.397,
+  "depth_m": 0.321,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV1"
+ },
+ {
+  "id": "periwinkle_plant__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV2",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 9096,
+  "width_m": 0.231,
+  "height_m": 0.411,
+  "depth_m": 0.225,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV2"
+ },
+ {
+  "id": "periwinkle_plant__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV3",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 5338,
+  "width_m": 0.167,
+  "height_m": 0.3,
+  "depth_m": 0.147,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV3"
+ },
+ {
+  "id": "periwinkle_plant__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV4",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 4108,
+  "width_m": 0.156,
+  "height_m": 0.265,
+  "depth_m": 0.184,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV4"
+ },
+ {
+  "id": "periwinkle_plant__v5",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV5",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 3078,
+  "width_m": 0.111,
+  "height_m": 0.206,
+  "depth_m": 0.141,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV5"
+ },
+ {
+  "id": "periwinkle_plant__v6",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_PeriwinklePlantV6",
+  "split_of": "periwinkle_plant",
+  "tex": "T_FH_PeriwinklePlant_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "periwinkle_plant",
+    "alpha": "BLEND",
+    "slot": 0
+   }
+  ],
+  "tris": 1478,
+  "width_m": 0.103,
+  "height_m": 0.16,
+  "depth_m": 0.089,
+  "alpha_modes": [
+   "BLEND"
+  ],
+  "alpha_map": false,
+  "alpha_tex": "",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\periwinkle_plant\\2k_gltf\\periwinkle_plant_2k.gltf",
+  "src_node": "SM_FH_PeriwinklePlantV6"
+ },
+ {
+  "id": "shrub_sorrel_01",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_ShrubSorrel01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_ShrubSorrel01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_ShrubSorrel01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 3319,
+  "width_m": 0.084,
+  "height_m": 0.058,
+  "depth_m": 0.069,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "split_meshes": [
+   "SM_FH_ShrubSorrel01V1",
+   "SM_FH_ShrubSorrel01V2",
+   "SM_FH_ShrubSorrel01V3",
+   "SM_FH_ShrubSorrel01V4",
+   "SM_FH_ShrubSorrel01V5",
+   "SM_FH_ShrubSorrel01V6",
+   "SM_FH_ShrubSorrel01V7",
+   "SM_FH_ShrubSorrel01V8",
+   "SM_FH_ShrubSorrel01V9",
+   "SM_FH_ShrubSorrel01V10",
+   "SM_FH_ShrubSorrel01V11"
+  ]
+ },
+ {
+  "id": "shrub_sorrel_01__v1",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V1",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 353,
+  "width_m": 0.038,
+  "height_m": 0.056,
+  "depth_m": 0.055,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V1"
+ },
+ {
+  "id": "shrub_sorrel_01__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V2",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 414,
+  "width_m": 0.073,
+  "height_m": 0.049,
+  "depth_m": 0.059,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V2"
+ },
+ {
+  "id": "shrub_sorrel_01__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V3",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 284,
+  "width_m": 0.042,
+  "height_m": 0.035,
+  "depth_m": 0.039,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V3"
+ },
+ {
+  "id": "shrub_sorrel_01__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V4",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 990,
+  "width_m": 0.061,
+  "height_m": 0.054,
+  "depth_m": 0.049,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V4"
+ },
+ {
+  "id": "shrub_sorrel_01__v5",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V5",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 503,
+  "width_m": 0.064,
+  "height_m": 0.045,
+  "depth_m": 0.051,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V5"
+ },
+ {
+  "id": "shrub_sorrel_01__v6",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V6",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 355,
+  "width_m": 0.032,
+  "height_m": 0.023,
+  "depth_m": 0.045,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V6"
+ },
+ {
+  "id": "shrub_sorrel_01__v7",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V7",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 71,
+  "width_m": 0.021,
+  "height_m": 0.037,
+  "depth_m": 0.018,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V7"
+ },
+ {
+  "id": "shrub_sorrel_01__v8",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V8",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 71,
+  "width_m": 0.017,
+  "height_m": 0.036,
+  "depth_m": 0.026,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V8"
+ },
+ {
+  "id": "shrub_sorrel_01__v9",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V9",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 63,
+  "width_m": 0.027,
+  "height_m": 0.041,
+  "depth_m": 0.024,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V9"
+ },
+ {
+  "id": "shrub_sorrel_01__v10",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V10",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 67,
+  "width_m": 0.024,
+  "height_m": 0.045,
+  "depth_m": 0.022,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V10"
+ },
+ {
+  "id": "shrub_sorrel_01__v11",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_ShrubSorrel01V11",
+  "split_of": "shrub_sorrel_01",
+  "tex": "T_FH_ShrubSorrel01_diff",
+  "tex_count": 1,
+  "texs": [],
+  "mats": [
+   {
+    "name": "shrub_sorrel_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "tris": 148,
+  "width_m": 0.015,
+  "height_m": 0.058,
+  "depth_m": 0.013,
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
+  "src_node": "SM_FH_ShrubSorrel01V11"
  }
 ]

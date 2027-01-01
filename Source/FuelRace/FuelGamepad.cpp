@@ -192,6 +192,8 @@ void FFuelGamepad::ProcessRaw(const FFuelPadRaw& Raw, float Dt)
 		(B & 0x0004u) != 0 || LX < -0.55f,  // left
 		(B & 0x0008u) != 0 || LX > 0.55f    // right
 	};
+	// ── P92-2：十字键“上”首次按下边沿（只看 XInput 0x0001 位且尚未处于按住态，不连发）──
+	Frame.bDpadUp = ((B & 0x0001u) != 0) && !bRepeatHeld[0];
 	bool Edge[4] = { false, false, false, false };
 	for (int32 i = 0; i < 4; ++i)
 	{

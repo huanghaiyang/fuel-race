@@ -459,6 +459,8 @@ void AutoDemoTree(float Dt);
 	void AutoDemoDev(float Dt); // P90: 开发者模式 QA（AutoMode 36 dev：自由相机漫游 + 标记 + JSON 落盘 + 退出恢复）
 	void AutoDemoOasis(float Dt); // P91: 洼地绿洲水池 QA（AutoMode 37 oasis：传送到已生成池塘边截图）
 	void AutoDemoTumble(float Dt); // P91-2: 真实风滚草模型 QA（AutoMode 38 tumble：车前放置并近景截图）
+	void AutoDemoEco(float Dt); // P92: 沙漠生态专带 QA（AutoMode 39 eco：绿洲水岸/红海海岸礁石/树丛枯根）
+	void AutoDemoLights(float Dt); // P92-2: 车灯开关 QA（AutoMode 40 lights：夜间开灯/关灯/再开灯三张截图 + 状态日志）
 	void AutoDemoDayCycle(float Dt);
 	void AutoDemoCelestial(float Dt); // P27: free camera aimed at the sun / moon (M_FuelCelestial + facing-sun vignette QA)
 	void AutoDemoWind(float Dt);

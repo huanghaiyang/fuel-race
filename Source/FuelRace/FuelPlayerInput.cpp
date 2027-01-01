@@ -244,8 +244,9 @@ void AFuelPlayerController::PlayerTick(float DeltaTime)
 		// P23: right stick X looks around the car (chase camera orbits, hood camera turns its head).
 		// ── P23：右摇杆 X 轴用于环视车辆（追尾相机绕车旋转、引擎盖相机转头），倒计时期间禁用 ──
 		GM->Player->SetPadLook(bDriveCtx && GM->Flow != EFuelFlow::Countdown ? F.RightX : 0.f);
-		// ── P84：L 键 / 手柄十字键上 切换车灯 ──
-		if (bDriveCtx && (WasInputKeyJustPressed(EKeys::L) || F.bNavUp))
+		// ── P84：L 键 / 手柄十字键上 切换车灯（P92-2：驾驶中只用手柄十字键“上”的首次按下边沿，不再用带连发的 bNavUp ——
+		//    以前按住十字键上会每 0.10s 触发一次、左摇杆推过 ±0.55 也会被判成“上”，导致车灯反复自动开关、关不彻底）──
+		if (bDriveCtx && (WasInputKeyJustPressed(EKeys::L) || F.bDpadUp))
 		{
 			GM->Player->ToggleHeadlights();
 		}

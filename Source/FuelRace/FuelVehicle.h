@@ -63,6 +63,7 @@ public:
 	// ── P84：玩家可手动开关车灯（L / 手柄十字键上）；默认开启，关闭时大灯强度归零 ──
 	void ToggleHeadlights();
 	bool AreHeadlightsOn() const { return bHeadlightsOn; }
+	float GetHeadlightIntensityForQA() const { return LastHeadlightIntensity; }
 	// 放置与复位：PlaceOnGround 按 (Xcm,Ycm) 贴地并把车头朝 ForwardXY，PlaceAtWorld 用给定地面坐标直接放置，RecoverToTrack 把车复位到赛道（默认放回身后安全点）──
 	void PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY, bool bSnapCamNow = true);
 	// 按世界地面坐标（cm）与朝向放置车辆，bSnapCamNow 决定是否立即对齐镜头 ──
@@ -287,6 +288,9 @@ protected:
 	UPROPERTY() TObjectPtr<UAudioComponent> RainBodyAudio;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMIDs;
+	// P92-2：车灯关闭时要一起熄灭的灯罩自发光 MID —— 参数化路径收集 headlight/lampwhite 材质，内建 PBR 路径记录车身自发光图集 MID
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> HeadlightLampMIDs;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> BodyEmissiveMID;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelMIDs;
 	// ── P49：后轮软体挡泥板（左后 0 / 右后 1 两片共用一个程序化网格段；程序化生成，不改原车建模）──
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MudflapMesh;
@@ -314,8 +318,10 @@ private:
 	void UpdateHeadlights();
 	// P76-4：远景 AI 车辆表现 LOD 的视觉累积计时（>80m 时 10Hz 更新车轮/火焰）与大灯强度缓存
 	float VisLodAccum = 0.f;
-	float LastHeadlightIntensity = -1.f;
+	float LastHeadlightIntensity = -1.e9f;
 	bool bHeadlightsOn = true;
+	// P92-2：上次写入灯罩/车身自发光 MID 的开关状态（-1=尚未应用；变化时才写材质参数）
+	int8 LastHeadlightEmissiveState = -1;
 	// P27：上次推送到组件的车辆画质档位（-1=尚未应用；见 ApplyVehicleQuality）──
 	int32 AppliedVehQuality = -1;   // P27: last vehicle-quality tier pushed to the components (see ApplyVehicleQuality)
 	// P81-1：车灯阴影距离 LOD 状态（-1=尚未应用 / 0=关闭 / 1=开启；仅 Q>=3 且近距时开启）

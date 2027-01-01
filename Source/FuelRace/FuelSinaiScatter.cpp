@@ -476,6 +476,20 @@ UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::CreateFHScatterCompone
 	return HISM;
 }
 
+// P92 QA：近景陈列单件新生态模型（只供 AutoDemoEco 在 FR_ECO_QA=1 时调用；正常游玩不会创建任何陈列组件）
+bool AFuelSinaiMap::QaSpawnFH(const TCHAR* MeshName, int32 TexCount, bool bFoliage, const FVector& Loc, float YawDeg, float Scale)
+{
+	UHierarchicalInstancedStaticMeshComponent* H = CreateFHScatterComponent(MeshName, TexCount, bFoliage, 200000.f, true);
+	if (!H) return false;
+	if (UStaticMesh* SM = H->GetStaticMesh())
+	{
+		const FBoxSphereBounds LB = SM->GetBounds();
+		UE_LOG(LogTemp, Display, TEXT("[FR-ECO] showcase mesh=%s ext=(%.1f,%.1f,%.1f)cm org=(%.1f,%.1f,%.1f) sc=%.2f"), MeshName, LB.BoxExtent.X, LB.BoxExtent.Y, LB.BoxExtent.Z, LB.Origin.X, LB.Origin.Y, LB.Origin.Z, Scale);
+	}
+	H->AddInstance(FTransform(FRotator(0.f, YawDeg, 0.f), Loc, FVector(Scale)), true);
+	return true;
+}
+
 // ----------------------------------------------------------------------------
 // 函数：AFuelSinaiMap::BuildDesertScatter
 // 作用：P24 动态散布入口（用户：“物体改为动态生成！密集一些！！”）。40km 地图不再加载时烘焙约 10.7 万个静态实例，

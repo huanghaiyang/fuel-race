@@ -340,6 +340,65 @@ namespace FuelScatterDefs
 		{ TEXT("SM_FH_BonePile"),    0.283f, 0.054f, 0.300f, 1.25f, 1.00f, 1.90f, 0.12f, 16000.f, 1, false },
 	};
 
+	// =================================================================================================
+	// P92 沙漠生态丰富（PolyForge / Poly Haven CC0 新资产，2k 贴图，2026-12-31）。这四张表都不进入旧的随机
+	//   候选池（IdsPlant/IdsClut/IdsRock*），改由 GenerateCell 的生态专带按地形带定向放置，不挤占原有物种密度：
+	//   · GFH_EcoRiparian：绿洲水岸/树丛湿生植物（蕨、白屈菜花毯、长春花、酢浆草地被）——只长在水边 1.08~1.72 倍
+	//     池岸环带且高于水位 ≥1cm，盐碱/陡坡/水下拒绝（下方为逐株变体，每株按真实成株尺寸表定缩放）。
+	//   · GFH_EcoDeadwood：枯根/倒木残骸（两套根团、单根、树桩）——树丛外圈 1~3 件 + 干河床/洼地零星撒布，
+	//     KindClutter 非岩石类（P84 按高度给实体碰撞/可撞翻），成为绿洲“枯荣同框”的生态闭环。
+	//   · GFH_EcoCoast：红海海岸礁石/潮间带岩架——只落在海陆过渡带（高程 8~320cm 且 180/420m 探测环内见海见陆），
+	//     近层放 SM_FH_CoastRocks05 中小型礁块，远层放 02/03/04 大型岩架，作为实心岩石并保持离路净空。
+	//   · bbox 尺寸为 UE 导入日志 size_m (W= X 宽, H= Z 高, D= Y 深)，缩放范围由 ScatterPerAsset.ini 精确控制。
+	// =================================================================================================
+	// P92-3（用户：“丰富沙漠生态”后实机发现水岸几乎看不到植物）：PolyHaven 这 4 个 glTF 其实是**多株幼苗散落在一个 1~2m 包围盒里**
+	//   （每株仅 6~40cm），整包合并成一个网格后即便整体放大 2~7 倍，单株仍然只有十几厘米——看着像沙粒。已按 P27 的同类做法用
+	//   ph_forge_gltf2fbx.py 逐株拆成单株变体 SM_FH_*V<k>（同一图集 TexBase=T_FH_<父>_diff），每株按真实成株尺寸单独缩放：
+	//   · Fern02V1..V4：单丛蕨 0.55~0.99m 宽 → ×1.4~2.4 = 0.8~2.4m 宽、0.4~1.0m 高
+	//   · Celandine01V1..V5：单丛白屈菜 0.19~0.28m → ×2.6~4.4 = 0.5~1.2m 宽、0.33~0.82m 高（黄花花毯）
+	//   · PeriwinklePlantV1..V6：单株长春花 0.10~0.26m 宽/0.16~0.41m 高 → ×2.0~3.4 = 0.2~0.9m 宽、0.32~1.4m 高（紫花）
+	//   · ShrubSorrel01V1..V11：单株酢浆草 2~7cm → ×3.0~5.0 = 6~36cm 地被小丛
+	inline const FFHScatterDef GFH_EcoRiparian[] = {
+		{ TEXT("SM_FH_Fern02V1"),          0.55f, 0.29f, 0.61f, 0.1500f, 1.40f, 2.40f, 0.08f, 22000.f, 1, true, TEXT("T_FH_Fern02_diff") },
+		{ TEXT("SM_FH_Fern02V2"),          0.99f, 0.43f, 0.89f, 0.3500f, 1.40f, 2.40f, 0.08f, 22000.f, 1, true, TEXT("T_FH_Fern02_diff") },
+		{ TEXT("SM_FH_Fern02V3"),          0.87f, 0.35f, 0.77f, 0.3000f, 1.40f, 2.40f, 0.08f, 22000.f, 1, true, TEXT("T_FH_Fern02_diff") },
+		{ TEXT("SM_FH_Fern02V4"),          0.57f, 0.21f, 0.59f, 0.2000f, 1.40f, 2.40f, 0.08f, 22000.f, 1, true, TEXT("T_FH_Fern02_diff") },
+		{ TEXT("SM_FH_Celandine01V1"),     0.28f, 0.19f, 0.23f, 0.2500f, 2.60f, 4.40f, 0.04f, 16000.f, 1, true, TEXT("T_FH_Celandine01_diff") },
+		{ TEXT("SM_FH_Celandine01V2"),     0.25f, 0.15f, 0.31f, 0.1500f, 2.60f, 4.40f, 0.04f, 16000.f, 1, true, TEXT("T_FH_Celandine01_diff") },
+		{ TEXT("SM_FH_Celandine01V3"),     0.26f, 0.18f, 0.19f, 0.3000f, 2.60f, 4.40f, 0.04f, 16000.f, 1, true, TEXT("T_FH_Celandine01_diff") },
+		{ TEXT("SM_FH_Celandine01V4"),     0.19f, 0.15f, 0.22f, 0.2000f, 2.60f, 4.40f, 0.04f, 16000.f, 1, true, TEXT("T_FH_Celandine01_diff") },
+		{ TEXT("SM_FH_Celandine01V5"),     0.19f, 0.12f, 0.22f, 0.1000f, 2.60f, 4.40f, 0.04f, 16000.f, 1, true, TEXT("T_FH_Celandine01_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV1"), 0.26f, 0.40f, 0.32f, 0.2500f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV2"), 0.23f, 0.41f, 0.23f, 0.2500f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV3"), 0.17f, 0.30f, 0.15f, 0.2000f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV4"), 0.16f, 0.27f, 0.18f, 0.1500f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV5"), 0.11f, 0.21f, 0.14f, 0.1000f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_PeriwinklePlantV6"), 0.10f, 0.16f, 0.09f, 0.0500f, 2.00f, 3.40f, 0.06f, 18000.f, 1, false, TEXT("T_FH_PeriwinklePlant_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V1"),   0.04f, 0.06f, 0.06f, 0.1200f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V2"),   0.07f, 0.05f, 0.06f, 0.1200f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V3"),   0.04f, 0.04f, 0.04f, 0.1000f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V4"),   0.06f, 0.05f, 0.05f, 0.1200f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V5"),   0.06f, 0.05f, 0.05f, 0.1000f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V6"),   0.03f, 0.02f, 0.05f, 0.0800f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V7"),   0.02f, 0.04f, 0.02f, 0.0600f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V8"),   0.02f, 0.04f, 0.03f, 0.0600f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V9"),   0.03f, 0.04f, 0.02f, 0.0600f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V10"),  0.02f, 0.05f, 0.02f, 0.0600f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+		{ TEXT("SM_FH_ShrubSorrel01V11"),  0.02f, 0.06f, 0.01f, 0.0600f, 3.00f, 5.00f, 0.05f, 12000.f, 1, true, TEXT("T_FH_ShrubSorrel01_diff") },
+	};
+	inline const FFHScatterDef GFH_EcoDeadwood[] = {
+		{ TEXT("SM_FH_RootCluster01"),   4.12f, 1.51f, 2.68f, 0.80f, 0.70f, 1.30f, 0.22f, 26000.f, 1, false },
+		{ TEXT("SM_FH_RootCluster02"),   2.38f, 0.20f, 2.71f, 1.00f, 1.00f, 2.00f, 0.18f, 18000.f, 1, false },
+		{ TEXT("SM_FH_SingleRoot"),      0.56f, 0.18f, 1.84f, 1.20f, 1.00f, 2.00f, 0.25f, 16000.f, 1, false },
+		{ TEXT("SM_FH_TreeStump02"),     1.52f, 0.52f, 1.39f, 0.80f, 1.00f, 1.80f, 0.20f, 24000.f, 1, false },
+	};
+	inline const FFHScatterDef GFH_EcoCoast[] = {
+		{ TEXT("SM_FH_CoastRocks05"),     4.04f, 1.33f,  3.75f, 1.00f, 0.70f, 1.45f, 0.18f, 35000.f, 1, false },
+		{ TEXT("SM_FH_CoastLandRocks02"), 4.89f, 1.40f, 10.45f, 0.90f, 0.70f, 1.20f, 0.20f, 42000.f, 1, false },
+		{ TEXT("SM_FH_CoastLandRocks03"), 8.98f, 1.53f,  5.63f, 0.90f, 0.65f, 1.10f, 0.20f, 42000.f, 1, false },
+		{ TEXT("SM_FH_CoastLandRocks04"), 9.96f, 0.85f, 11.50f, 0.80f, 0.60f, 1.00f, 0.25f, 38000.f, 1, false },
+	};
+
 	// 各资产表的条目数量（编译期常量，供散布流式系统循环使用）
 	inline constexpr int32 NumRocks = UE_ARRAY_COUNT(GFH_Rocks);
 	inline constexpr int32 NumMountainCliffs = UE_ARRAY_COUNT(GFH_MountainCliffs);
@@ -349,4 +408,7 @@ namespace FuelScatterDefs
 	inline constexpr int32 NumClutter = UE_ARRAY_COUNT(GFH_Clutter);
 	inline constexpr int32 NumItems = UE_ARRAY_COUNT(GFH_Items);
 	inline constexpr int32 NumBones = UE_ARRAY_COUNT(GFH_Bones);
+	inline constexpr int32 NumEcoRiparian = UE_ARRAY_COUNT(GFH_EcoRiparian);
+	inline constexpr int32 NumEcoDeadwood = UE_ARRAY_COUNT(GFH_EcoDeadwood);
+	inline constexpr int32 NumEcoCoast = UE_ARRAY_COUNT(GFH_EcoCoast);
 }

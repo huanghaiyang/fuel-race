@@ -89,4 +89,17 @@ static const FFHAlbedoGainRow GFHAlbedoGain[] = {
 	{ TEXT("T_FH_WoodenBucket01_diff"), 4.000f },
 	{ TEXT("T_FH_WoodenCrate01_diff"), 3.224f },
 	{ TEXT("T_FH_WoodenCrate02_diff"), 3.597f },
+	// P92 desert ecology additions (calibrated with Tools/calibrate_fh_albedo.py --dry; existing rows intentionally untouched)
+	{ TEXT("T_FH_Celandine01_diff"), 1.587f },
+	{ TEXT("T_FH_CoastLandRocks02_diff"), 4.000f },
+	{ TEXT("T_FH_CoastLandRocks03_diff"), 3.769f },
+	{ TEXT("T_FH_CoastLandRocks04_diff"), 3.614f },
+	{ TEXT("T_FH_CoastRocks05_diff"), 3.186f },
+	{ TEXT("T_FH_Fern02_diff"), 2.611f },
+	{ TEXT("T_FH_PeriwinklePlant_diff"), 2.376f },
+	{ TEXT("T_FH_RootCluster01_diff"), 3.190f },
+	{ TEXT("T_FH_RootCluster02_diff"), 3.789f },
+	{ TEXT("T_FH_ShrubSorrel01_diff"), 1.591f },
+	{ TEXT("T_FH_SingleRoot_diff"), 3.774f },
+	{ TEXT("T_FH_TreeStump02_diff"), 2.787f },
 };

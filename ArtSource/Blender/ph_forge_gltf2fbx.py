@@ -38,8 +38,22 @@ os.makedirs(os.path.dirname(REPORT), exist_ok=True)
 # P48：默认不再减面（0 = 禁止减面）。用户明确要求"切勿使用低模"，LOD 减免改由 Nanite 虚拟几何在运行时完成；
 # 只有显式设置 PH_DECIMATE_MAX_TRIS=<n> 且 PH_NO_DECIMATE=0 时才走旧的减面路径。
 DECIMATE_MAX_TRIS = int(os.environ.get('PH_DECIMATE_MAX_TRIS', '0'))
+# P92: optional per-model budgets "id:max_tris,id:max_tris" (coast rock formations / deadwood roots ship 0.2-1.3M tris
+# in the 2k glTF; one budget would either over-decimate the small 6k ferns or leave the 1.3M formations unusable in HISM).
+DECIMATE_MAP = {}
+for _kv in os.environ.get('PH_DECIMATE_MAP', '').split(','):
+    if ':' in _kv:
+        _k, _v = _kv.split(':', 1)
+        try:
+            DECIMATE_MAP[_k.strip()] = int(_v)
+        except ValueError:
+            pass
 # P48: 全精度导出开关——跳过一切减面（含 split 变体预算），用于恢复被 P22 减面成低模的模型
-NO_DECIMATE = bool(os.environ.get('PH_NO_DECIMATE')) or DECIMATE_MAX_TRIS <= 0
+NO_DECIMATE = bool(os.environ.get('PH_NO_DECIMATE')) or (DECIMATE_MAX_TRIS <= 0 and not DECIMATE_MAP)
+
+
+def budget_for(rec):
+    return DECIMATE_MAP.get(rec.get('id'), DECIMATE_MAX_TRIS)
 TRUNK_SHARE = 0.28
 BRANCH_SHARE = 0.22
 MIN_TRUNK_TRIS = 8000
@@ -320,7 +334,8 @@ def convert(rec):
     want_split = (rec.get('kind') != 'item') and len(meshes) > 1 and not os.environ.get('PH_NO_SPLIT')
     if want_split:
         n = len(meshes)
-        budget = int(max(VARIANT_MIN_TRIS, min(VARIANT_MAX_TRIS, DECIMATE_MAX_TRIS / float(n))))
+        b_all = budget_for(rec)
+        budget = int(max(VARIANT_MIN_TRIS, min(VARIANT_MAX_TRIS, b_all / float(n))))
         splits = []
         for i, o in enumerate(meshes):
             vname = '%sV%d' % (name, i + 1)
@@ -351,7 +366,9 @@ def convert(rec):
             raise RuntimeError('mesh %s is not watertight after closing (boundary=%d nonmanifold=%d)' % (name, b1, nm))
     # P48：PH_NO_DECIMATE=1 时不做减面，直接导出原始全精度网格
     if not NO_DECIMATE:
-        obj = decimate_model(obj, DECIMATE_MAX_TRIS)
+        b_one = budget_for(rec)
+        if b_one > 0:
+            obj = decimate_model(obj, b_one)
     obj.name = name
     obj.data.name = name
     rep = export_fbx(obj, name, rec)
