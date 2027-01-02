@@ -436,22 +436,10 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		MB->Set(S->MotionBlur ? 3 : 0, ECVF_SetByGameSetting);
 	}
 	// ---- Advanced rendering overrides (live, each one independently switchable OFF) --------------------------
-	// Lumen GI: the scalability group already turns r.Lumen.DiffuseIndirect.Allow off at level 0; the explicit
-	// override keeps the state deterministic after a preset change or a console tweak.
+	// Lumen GI / reflection switches and per-tier Lumen tuning now live together in the P101 Lumen block further down
+	// (after ApplyNonResolutionSettings), which writes every Lumen cvar explicitly for each GI / reflection level.
 	// ── 高级渲染覆盖（实时、各自可独立关到 OFF）：Lumen GI、Lumen 反射/SSR、虚拟阴影贴图、抗锯齿方法、TSR 质量阶梯 ──
-	if (IConsoleVariable* GIAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow")))
-	{
-		GIAllow->Set(GI > 0 ? 1 : 0, ECVF_SetByGameSetting);
-	}
-	// Lumen reflections (level 1 = screen-space reflections only, level 0 = no reflections at all).
-	if (IConsoleVariable* ReflAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow")))
-	{
-		ReflAllow->Set(Refl >= 2 ? 1 : 0, ECVF_SetByGameSetting);
-	}
-	if (IConsoleVariable* SSRAmt = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SSR.Quality")))
-	{
-		SSRAmt->Set(Refl == 0 ? 0 : (Refl >= 3 ? 3 : 2), ECVF_SetByGameSetting);
-	}
+	// （Lumen 的开关与分档参数已移到下方 P101 专用段，按 GI/反射档逐项显式下发，避免切档后残留）
 	// Virtual shadow maps toggle (OFF falls back to cascaded shadow maps).
 	// ── P100 阴影技术：VSM / CSM / CSM+PCSS，距离四档、软度三档 ──
 	if (IConsoleVariable* VSMVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
@@ -614,14 +602,10 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	// ── P3 3A 电影级画质 + P10 性能再平衡：同一功能集不降观感，只砍最浪费的排列组合（FastSkyLUT 全档开启、Lumen 收集/缓存/追踪
 	//    八面体用引擎默认分辨率、反射半分辨率、VSM SMRT 4×2、体积雾网格 16/12px×64/96、天空 LUT 128/256、Tonemapper/Bloom 3/5 等）──
 	struct FQCVar { const TCHAR* Name; float Lo; float Hi; };
+	// P101: Lumen GI / reflection entries were pulled out of this two-column table (see the dedicated Lumen tiers below).
+	// Keeping them here forced HIGH and EPIC onto the same 16px screen-probe grid and half-res reflections.
+	// ── P101：Lumen 条目已从本表拆出，改由下方按 GI/反射档独立下发 ──
 	static const FQCVar QCVars[] = {
-		{ TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 1.f, 1.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 16.f, 16.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), 16.f, 16.f },
-		{ TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 8.f, 8.f },
-		{ TEXT("r.Lumen.Reflections.ScreenTraces"), 1.f, 1.f },
-		{ TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.4f, 0.5f },
-		{ TEXT("r.Lumen.Reflections.DownsampleFactor"), 2.f, 2.f },
 		{ TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), 4.f, 4.f },
 		{ TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), 2.f, 2.f },
 		// P81-1: r.Shadow.Virtual.ResolutionLodBiasDirectional 改由 FFuelShadowLOD::ApplyFromSettings 按阴影 LOD 档位 + 运行时状态下发
@@ -659,6 +643,59 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 			V->Set(bHi3A ? Q.Hi : Q.Lo, ECVF_SetByGameSetting);
 		}
 	}
+	// ── P101 Lumen 分档优化 ──
+	// 引擎 BaseScalability 的官方档位本身就是按 GPU 预算标定的：HIGH = 屏幕探针 32px 网格 / 16 射线辐射缓存 / 自适应探针 16，
+	// EPIC = 16px 网格 / 32 射线 / 自适应 8 / Mesh SDF 追踪。旧实现把它们塞进上面的 Base>=2 二选一表，把 HIGH 与 EPIC 的
+	// ScreenProbeGather.DownsampleFactor 统统钉在 16（1080p 均匀探针 120×68=8160 + 50% 自适应 ≈ 12240，官方 HIGH 只需
+	// 60×34=2040 + 自适应 ≈ 3060），并把 Lumen.Reflections.DownsampleFactor 全档钉在 2（连官方 EPIC 的 1 也被降了半档），
+	// 同时给所有档位追踪到粗糙度 0.4/0.5 的反射。这里按 GI/反射档分别显式下发全部受管 CVar：GameSetting 优先级高于
+	// 可缩放组，所以每个档位都必须把每一项写全，否则从 EPIC 切回 HIGH 时会残留上一档的 GameSetting 值。
+	// 其余未列出的 Lumen 变量（SurfaceCache 图集/卡片密度、DirectLighting/Radiosity 更新率、ShortRangeAO、TranslucencyVolume 等）
+	// 仍由官方可缩放档位驱动——每次 Apply 都会先 ApplyNonResolutionSettings 重新套用当前档。
+	auto SetLumenCV = [](const TCHAR* Name, float Val)
+	{
+		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
+		{
+			V->Set(Val, ECVF_SetByGameSetting);
+		}
+	};
+	struct FLumenGI { float Allow; float FinalGatherMethod; float Downsample; float RadProbeRes; float RadBudget; float Adaptive; float AllocFrac; float Octa; float TraceMeshSDF; };
+	// GIQuality: 0 OFF / 1 LOW（辐照度场）/ 2 HIGH（屏幕探针 32px，3060 1080p 目标档）/ 3 EPIC（屏幕探针 16px + Mesh SDF）
+	static const FLumenGI LumenGI[4] = {
+		// Allow FGM Downsample ProbeRes Budget Adaptive AllocFrac Octa TraceMeshSDF
+		{ 0.f, 0.f, 32.f, 16.f, 100.f, 8.f, 0.5f, 8.f, 0.f }, // 0 OFF（仅显式关掉，值不会运行）
+		{ 1.f, 0.f, 32.f, 16.f, 100.f, 8.f, 0.5f, 8.f, 0.f }, // 1 LOW：Lumen Irradiance Volume（官方 @1，最省）
+		{ 1.f, 1.f, 32.f, 16.f, 100.f, 12.f, 0.4f, 8.f, 0.f }, // 2 HIGH：官方 @2 的 32px 网格；自适应探针 16→12、上限 0.5→0.4（约 2856 探针，较旧 12240 降 77%）
+		{ 1.f, 1.f, 16.f, 32.f, 150.f, 8.f, 0.5f, 8.f, 1.f }, // 3 EPIC：官方 @3（16px 网格 / 32 射线辐射缓存 / Mesh SDF / 全分辨率质量），八面体保持 8 射线
+	};
+	const FLumenGI& LG = LumenGI[FMath::Clamp(GI, 0, 3)];
+	SetLumenCV(TEXT("r.Lumen.DiffuseIndirect.Allow"), LG.Allow);
+	SetLumenCV(TEXT("r.Lumen.FinalGatherMethod"), LG.FinalGatherMethod);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 1.f);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), LG.Downsample);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), LG.RadProbeRes);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.NumProbesToTraceBudget"), LG.RadBudget);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.NumAdaptiveProbes"), LG.Adaptive);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.AdaptiveProbeAllocationFraction"), LG.AllocFrac);
+	SetLumenCV(TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), LG.Octa);
+	SetLumenCV(TEXT("r.Lumen.TraceMeshSDFs.Allow"), LG.TraceMeshSDF);
+	struct FLumenRefl { float Allow; float SSR; float Downsample; float MaxRough; float FoliageRough; float ReconSamples; };
+	// ReflectionQuality: 0 OFF / 1 LOW（仅 SSR）/ 2 HIGH（Lumen 半分辨率追踪）/ 3 EPIC（Lumen 全分辨率追踪）
+	static const FLumenRefl LumenRefl[4] = {
+		// Allow SSR Downsample MaxRough FoliageRough ReconSamples
+		{ 0.f, 0.f, 2.f, 0.3f, 0.2f, 3.f }, // 0 OFF
+		{ 0.f, 2.f, 2.f, 0.3f, 0.2f, 3.f }, // 1 LOW：仅屏幕空间反射
+		{ 1.f, 2.f, 2.f, 0.3f, 0.2f, 3.f }, // 2 HIGH：半分辨率 Lumen 反射；粗糙度 > 0.3 的沙地/岩石交给 SSR 与反射捕获，不再白追专用射线
+		{ 1.f, 3.f, 1.f, 0.5f, 0.4f, 5.f }, // 3 EPIC：恢复官方 @3 的全分辨率追踪（旧表强制 2 等于把 EPIC 降了半档）+ 0.5 粗糙度上限
+	};
+	const FLumenRefl& LR = LumenRefl[FMath::Clamp(Refl, 0, 3)];
+	SetLumenCV(TEXT("r.Lumen.Reflections.Allow"), LR.Allow);
+	SetLumenCV(TEXT("r.SSR.Quality"), LR.SSR);
+	SetLumenCV(TEXT("r.Lumen.Reflections.ScreenTraces"), 1.f);
+	SetLumenCV(TEXT("r.Lumen.Reflections.DownsampleFactor"), LR.Downsample);
+	SetLumenCV(TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), LR.MaxRough);
+	SetLumenCV(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceForFoliage"), LR.FoliageRough);
+	SetLumenCV(TEXT("r.Lumen.Reflections.ScreenSpaceReconstruction.NumSamples"), LR.ReconSamples);
 	// ── P81-1 阴影 LOD：按阴影画质档 + VSM 开关下发 VSM clipmap First/LastLevel、粗页层级、方向光/局部光分辨率偏置；
 	//    同时递增 generation，AFuelWorld::UpdateShadowLOD 下一帧把 CSM 级联/距离与相机高度/车速运行时 LOD 同步到光源组件 ──
 	FFuelShadowLOD::ApplyFromSettings(S);
@@ -765,6 +802,14 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		CVal(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution")), CVal(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor")),
 		CVal(TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional")), CVal(TEXT("r.VolumetricFog.GridPixelSize")), CVal(TEXT("r.VolumetricFog.GridSizeZ")),
 		CVal(TEXT("r.SkyAtmosphere.FastSkyLUT")), CVal(TEXT("r.Tonemapper.Quality")), CVal(TEXT("r.BloomQuality")));
+	// ── P101 Lumen 生效值日志：核对 GI/反射逐档参数（含自适应探针与粗糙度上限）是否按档位准确落地 ──
+	UE_LOG(LogTemp, Log, TEXT("[FuelRace] P101 Lumen: gi=%d refl=%d allow=%d fgm=%d downsample=%d probeRes=%d budget=%d adaptive=%d alloc=%.2f octa=%d traceMeshSDF=%d | reflAllow=%d downsample=%d maxRough=%.2f foliageRough=%.2f ssr=%d recon=%d"), GI, Refl,
+		CVal(TEXT("r.Lumen.DiffuseIndirect.Allow")), CVal(TEXT("r.Lumen.FinalGatherMethod")), CVal(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor")),
+		CVal(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution")), CVal(TEXT("r.Lumen.ScreenProbeGather.RadianceCache.NumProbesToTraceBudget")),
+		CVal(TEXT("r.Lumen.ScreenProbeGather.NumAdaptiveProbes")), CValF(TEXT("r.Lumen.ScreenProbeGather.AdaptiveProbeAllocationFraction")),
+		CVal(TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution")), CVal(TEXT("r.Lumen.TraceMeshSDFs.Allow")),
+		CVal(TEXT("r.Lumen.Reflections.Allow")), CVal(TEXT("r.Lumen.Reflections.DownsampleFactor")), CValF(TEXT("r.Lumen.Reflections.MaxRoughnessToTrace")),
+		CValF(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceForFoliage")), CVal(TEXT("r.SSR.Quality")), CVal(TEXT("r.Lumen.Reflections.ScreenSpaceReconstruction.NumSamples")));
 }
 
 // ----------------------------------------------------------------------------

@@ -107,10 +107,12 @@ void AFuelWorld::BuildLighting()
 	S.bOverride_AmbientOcclusionQuality = true; S.AmbientOcclusionQuality = 100.f;
 	// P10 perf: Lumen quality multipliers back to the engine default (1.0). The 1.5-2.0 bumps doubled final-gather and
 	// reflection trace resolution (4x the rays) for detail TSR + the desert albedo never resolves; card detail stays 1.0.
-	// ── P10 性能：Lumen 质量倍率全部恢复引擎默认 1.0（此前 1.5-2.0 的倍率让最终汇聚/反射追踪射线量翻倍），Lumen 场景视距 320m ──
+	// ── P10 性能：Lumen 质量倍率全部恢复引擎默认 1.0（此前 1.5-2.0 的倍率让最终汇聚/反射追踪射线量翻倍）──
+	// ── P101：Lumen 场景视距收回到引擎默认 200m（此前 320m 让 200–320m 外的岩石/灌木也持续进 Lumen Scene 更新卡片并占
+	//    Surface Cache / Radiosity 预算；超过 200m 的地形与远景由屏幕探针的屏幕深度追踪和天光/SkyAtmosphere 负责，观感无差）──
 	S.bOverride_LumenSceneDetail = true; S.LumenSceneDetail = 1.0f;
 	S.bOverride_LumenSceneLightingQuality = true; S.LumenSceneLightingQuality = 1.0f;
-	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 32000.f;
+	S.bOverride_LumenSceneViewDistance = true; S.LumenSceneViewDistance = 20000.f;
 	S.bOverride_LumenFinalGatherQuality = true; S.LumenFinalGatherQuality = 1.0f;
 	S.bOverride_LumenReflectionQuality = true; S.LumenReflectionQuality = 1.0f;
 
