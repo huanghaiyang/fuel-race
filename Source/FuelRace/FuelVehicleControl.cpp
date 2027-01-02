@@ -106,6 +106,7 @@ void AFuelVehicle::ResetVehicleState()
 	LandingTractionT = 0.f;
 	LandingStrength = 1.f;
 	AirImpactSpeedMps = 0.f;
+	AirHoldThrottle = AirHoldBrake = AirHoldSteer = 0.f;
 	NumGrounded = 0;
 	SpeedKmh = ForwardSpeed = EngineRPM = 0.f;
 	SlipAmount = 0.f;
@@ -185,6 +186,7 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	AIObsSteerSide = 0.f; AIObsLogT = 0.f; AIReverseT = AIReverseCooldown = AIReverseSteer = 0.f;
 	WrongWayTimer = 0.f;
 	AirborneTimer = 0.f;
+	AirHoldThrottle = AirHoldBrake = AirHoldSteer = 0.f;
 	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = EffRestLength(); bWheelContact[I] = false; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; bWheelTireValid[I] = false; WheelTireZ[I] = 0.f; WheelTireV[I] = 0.f; WheelSlip[I] = 0.f; }
 	ResetQaStats();
 	SetActorLocationAndRotation(PosM * 100.f, RotQ, false, nullptr, ETeleportType::TeleportPhysics);

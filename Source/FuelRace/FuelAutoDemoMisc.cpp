@@ -1839,8 +1839,62 @@ void AFuelGameMode::AutoDemoVdyn(float Dt)
 			if (SubT >= 0.90f)
 			{
 				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN air roll airT=%.2f rollDeg=%.1f (D=右倾, 正值为右倾)"), AirPeakT, RollDeg);
+				ResetAtSpot(); Sub = 4; SubT = 0.f;
+			}
+			return;
+		}
+		// ── P99b 冲坡起飞翻转回归：起飞前就按住 W/D 并保持到腾空（真实玩家冲坡的习惯操作），
+		//    落地前车身应保持接近水平，而不是把“按住的地面油门/转向”当空中姿态输入一路后空翻/侧翻 ──
+		if (Sub == 4)
+		{
+			SubT += Dt;
+			Player->SetFrozen(false);
+			Player->SetControlsEnabled(true);
+			Player->SetScriptedInput(1.f, 0.f, 0.f, false, false);
+			if (SubT >= 0.40f)
+			{
+				Player->QaLaunchAir(14.f, FVector(SpotDir.X * 26.f, SpotDir.Y * 26.f, 2.f));
+				AirPeakT = 0.f; Sub = 5; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 5)
+		{
+			SubT += Dt;
+			AirPeakT = FMath::Max(AirPeakT, Player->GetAirborneTimer());
+			const FVector F = Player->GetChassisQuat().GetForwardVector();
+			const float PitchDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(F.Z, -1.f, 1.f)));
+			if (SubT >= 1.55f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN air heldW airT=%.2f pitchDeg=%.1f (按住 W 起飞应保持水平)"), AirPeakT, PitchDeg);
+				ResetAtSpot(); Sub = 6; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 6)
+		{
+			SubT += Dt;
+			Player->SetFrozen(false);
+			Player->SetControlsEnabled(true);
+			Player->SetScriptedInput(0.f, 0.f, 1.f, false, false);
+			if (SubT >= 0.40f)
+			{
+				Player->QaLaunchAir(14.f, FVector(SpotDir.X * 26.f, SpotDir.Y * 26.f, 2.f));
+				AirPeakT = 0.f; Sub = 7; SubT = 0.f;
+			}
+			return;
+		}
+		if (Sub == 7)
+		{
+			SubT += Dt;
+			AirPeakT = FMath::Max(AirPeakT, Player->GetAirborneTimer());
+			const FVector R = Player->GetChassisQuat().GetRightVector();
+			const float RollDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(-R.Z, -1.f, 1.f)));
+			if (SubT >= 1.55f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN air heldD airT=%.2f rollDeg=%.1f (按住 D 起飞应保持水平)"), AirPeakT, RollDeg);
 				UE_LOG(LogTemp, Display, TEXT("[FuelRace] VDYN alldone"));
-				Sub = 4;
+				Sub = 8;
 				ExitAutoDemo();
 			}
 			return;

@@ -256,6 +256,11 @@ public:
 	// P80：落地稳定强度 0.25..1（按落地瞬间垂直冲击速度缩放）与腾空期间记录的最大下落速度（m/s）
 	float LandingStrength = 1.f;
 	float AirImpactSpeedMps = 0.f;
+	// P99b：离地瞬间仍按住的地面输入（原始 W/S/A/D 或摇杆量）。腾空后只把“超出该保持量”的新增输入当空中姿态控制，
+	//   解决冲坡/过桥头时玩家正常按住油门或方向，却被空中姿态逻辑当成持续抬头/侧倾输入而整辆车后空翻/侧翻。
+	float AirHoldThrottle = 0.f;
+	float AirHoldBrake = 0.f;
+	float AirHoldSteer = 0.f;
 	float SlipAmount = 0.f;
 	/** P50：四轮纵向轮滑量 -1..1（>0 驱动空转 / <0 制动抱死，0=完全附着；由轮胎摩擦圆与纵向需求力的比值算出） */
 	float WheelSlip[4] = { 0.f, 0.f, 0.f, 0.f };

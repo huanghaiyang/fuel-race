@@ -2213,3 +2213,16 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
 - 需求：用户要求「氮气加速如果用完，需要充满至少10%才可以继续使用」，避免氮气见底后立即靠回充反复点火/断续加速。
 - 实现：`FuelVehicle.h` 新增 `bBoostLockedEmpty`；`FuelVehiclePhysics.cpp` 氮气判定加入 `!bBoostLockedEmpty`，加速消耗后若 `BoostMeter<=0.5` 则清零并置锁（当帧停止 `bBoosting`），锁定期间不能再次点火但仍正常以 8/s 回充，`BoostMeter>=0.10*MaxBoost` 时自动解锁（按住氮气键则在达到 10% 的下一帧恢复加速）。`ResetVehicleState` / `SetUpgrades` / `OnBoostPickup` 同步维护锁状态（重置清锁，升级或拾取后若已达 10% 立即解锁）。
 - 验证：`.tmp/p99_build1.log` `Result: Succeeded`。HUD 仍按 `BoostMeter/MaxBoost` 显示百分比（<25% 红色），无需 UI 改动。
+
+**P99b 修复冲坡/桥头起飞翻转（2027-01-02）**
+- 现象：车辆高速冲上坡顶/桥头腾空后持续后仰或侧倾，滞空约 1.5s 内翻成 90°+，落地时后空翻/侧翻。
+- 根因：P91-5 空中姿态控制直接把 `ThrottleSmoothed - BrakeSmoothed`（W=抬头）和 `SteerSmoothed`（A/D=横滚）当持续角速度目标（±1.55 / ±1.30 rad/s）。玩家冲坡时本来就会一直按住 W（及过弯方向），一离地就被当成“持续抬头/右倾”输入：VDYN 空中回归用起飞前就按住 W/D 的方式实测，滞空 0.9s 时已分别抬头 54.4°、右倾 48.5°，按该角速度继续到落地前必然超过 90° 翻转。另：空中自动调平只做俯仰没有横滚调平；只剩 1 轮接地的离地瞬间（坡顶/桥头过渡）防倾杆与俯仰阻尼均不介入，单轮弹簧冲击也可能踢出大角速度。
+- 修复：
+  1) 输入基准（`FuelVehicle.h` 新增 `AirHoldThrottle/AirHoldBrake/AirHoldSteer`，`FuelVehicleControl.cpp` 复位/落位清零，`FuelVehiclePhysics.cpp` 每帧接地时记录原始输入）：腾空后只把“超出离地时仍按住量”的新增输入（W/S/A/D 或摇杆）算作手动姿态控制；按住 W/D 冲坡起飞时新增量为 0，不再触发空中翻转；空中重新按/加大输入仍可调整车轴方向。
+  2) 空中姿态改为对预测落点地形法线的**目标倾角 PD 控制**（俯仰 ±28°、横滚 ±22°，`AirK/AirC` 手感系数沿用 P80 并补上横滚自动调平与阻尼），不再用持续角速度目标，即使全新按下并按住也只能到安全倾角，不能后空翻/侧翻；无新增输入时目标为 0、朝落点法线柔和调平。
+  3) 接地轮数=1 的过渡瞬间也保留弱化俯仰阻尼/姿态弹簧（0.25/0.35×）与弱化防倾杆（0.35×），吸收单轮压坡顶的踢击。
+  4) `FuelAutoDemoMisc.cpp` AutoDemoVdyn Stage6 增加“起飞前就按住 W/D 并保持到滞空 1.55s”的回归子测试（`VDYN air heldW/heldD`）。
+- 验证：`.tmp/p99b_build3.log` `Result: Succeeded`。`-Mode vdyn -Tag p99b_post3`（`.tmp/run_qa_p99b_post3.done`、`Saved/Logs/FuelRace.log`）：
+  - 修复前（`p99b_pre`，仅加回归子测试）：`air pitch pitchDeg=56.9`、`air roll rollDeg=47.1`、`air heldW pitchDeg=54.4`、`air heldD rollDeg=48.5`。
+  - 修复后：`air pitch pitchDeg=19.7 (W=抬头)`、`air roll rollDeg=12.9 (D=右倾)`（手动空中姿态仍生效且受 ±28°/±22° 限制）；`air heldW airT=1.54 pitchDeg=1.9`、`air heldD airT=1.56 rollDeg=0.2`（按住 W/D 冲坡起飞全程保持水平）；`VDYN accel/brake/turn/hsturn` 与 `probe steps=0 pen=0.0cm upG=1.4 bodyPen=0.0` 无回归，`VDYN alldone`。
+  - 赛事冒烟 `-Mode race -Tag p99b_race`（`.tmp/run_qa_p99b_race.done`）起步加速 0→150km/h 正常，出图 `Auto_Race_01/02.png`。

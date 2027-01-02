@@ -524,16 +524,19 @@ void AFuelVehicle::SimulateStep(float Dt)
 
 	// Anti-roll stabiliser: a soft restoring torque while at least two wheels are planted, so a
 	// high-speed slide leans hard without tripping the chassis over onto its side.
-	if (Grounded >= 2)
+	// ── P99b：只剩 1 轮接地（冲坡顶/桥头过渡瞬间）也保留弱化的防倾杆，避免单轮弹簧把车身侧向踢翻 ──
+	if (Grounded >= 1)
 	{
 		const FVector GN0 = FFuelTerrain::NormalAt(PosXcm, PosYcm);
 		const FVector RightW = RotQ.GetRightVector();
 		const float SinRoll = FVector::DotProduct(RightW, GN0); // >0: right side dipped below the ground plane
 		const float RollExcess = FMath::Sign(SinRoll) * FMath::Max(0.f, FMath::Abs(SinRoll) - 0.055f);
 		// ── 防倾杆（≥2 轮接地）：车体相对地面法线的侧倾超过 0.055rad 死区才介入，回正刚度 = 侧倾惯量×60×调校；阻尼按接地轮数取 9.0/4.2×√调校（P33：7.5/3.5→9.0/4.2，软弹簧下抑制左右摇摆）──
+		//     P99b：1 轮接地时刚度/阻尼按 0.35 倍弱化介入，只吸收离地瞬间的侧倾踢击，不干扰正常单轮压坎
+		const float RollSingle = Grounded >= 2 ? 1.f : 0.35f;
 		const float RollRate = FVector::DotProduct(OmegaW, Fwd2D);
-		const float RollK = Spec.RollInertia * 60.f * Tuning.AntiRoll;
-		const float RollC = Spec.RollInertia * (Grounded >= 3 ? 9.0f : 4.2f) * FMath::Sqrt(Tuning.AntiRoll);
+		const float RollK = Spec.RollInertia * 60.f * Tuning.AntiRoll * RollSingle;
+		const float RollC = Spec.RollInertia * (Grounded >= 3 ? 9.0f : (Grounded == 2 ? 4.2f : 2.2f)) * FMath::Sqrt(Tuning.AntiRoll);
 		TorqueSum += Fwd2D * (-RollExcess * RollK - RollRate * RollC);
 	}
 
@@ -547,56 +550,76 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const VehicleLocal::FPitchFixParams& PF = VehicleLocal::PitchFix();
 		const FVector RightAxis = RotQ.GetRightVector();
 		const float PitchRate = FVector::DotProduct(OmegaW, RightAxis);
-		if (Grounded >= 2)
+		if (Grounded >= 1)
 		{
 			// Grounded: active pitch damper (pure damping of the suspension's fore/aft rocking mode, no extra
 			// stiffness that would fight the springs) + optional dead-zoned attitude spring if GainK > 0.
 			// Sign convention: a positive rotation about the right axis (+Y) tilts the nose DOWN, so SinPitch > 0
 			// (nose up relative to the ground plane) needs a positive restoring torque; a nose-up pitch rate is
 			// negative about the right axis and must be opposed by a positive damping torque.
-			const float DampC = Spec.PitchInertia * PF.GainC * (Grounded >= 3 ? 1.f : 0.5f);
+			// ── P99b：接地轮数 1 时也保留弱化俯仰阻尼/姿态弹簧（0.25/0.35 倍），防止过坡顶只剩单轮支撑时被踢出大俯仰角速度 ──
+			const float GroundFactor = Grounded >= 3 ? 1.f : (Grounded == 2 ? 0.5f : 0.25f);
+			const float AttFactor = Grounded >= 2 ? 1.f : 0.35f;
+			const float DampC = Spec.PitchInertia * PF.GainC * GroundFactor;
 			float TorqueP = -PitchRate * DampC;
 			if (PF.GainK > 0.f)
 			{
 				const FVector GN0 = FFuelTerrain::NormalAt(PosXcm, PosYcm);
 				const float SinPitch = FVector::DotProduct(BodyFwd, GN0); // >0: nose up relative to the ground plane
 				const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
-				TorqueP += PitchExcess * PF.GainK * Spec.PitchInertia;
+				TorqueP += PitchExcess * PF.GainK * AttFactor * Spec.PitchInertia;
 			}
 			TorqueSum += RightAxis * TorqueP;
 		}
 		else if (Grounded == 0)
 		{
-			// ── P91 空中姿态控制（玩家）：腾空时 W/油门=抬头、S/刹车=压头，A/D=左/右倾斜（绕车体前轴滚转）。
-			//    采用目标角速度 + PD 限幅；有手动输入时完全接管（不再被自动找平顶回去），无输入时保留 P80 落点自动找平。──
-			const float AirPitchIn = FMath::Clamp(ThrottleSmoothed - BrakeSmoothed, -1.f, 1.f);
-			const float AirRollIn = FMath::Clamp(SteerSmoothed, -1.f, 1.f);
-			const float AirManual = FMath::Max(FMath::Abs(AirPitchIn), FMath::Abs(AirRollIn));
-			const bool bPlayerAirCtl = bControlsEnabled && !bAIControlled && !bAutoPilot && AirManual > 0.08f && AirborneTimer > 0.06f;
-			const float AirPitchRate = FVector::DotProduct(OmegaW, RightAxis);
-			if (bPlayerAirCtl)
+			// ── P99b 空中姿态：把 W/S（俯仰）与 A/D（横滚）做成“相对落点坡面的目标倾角”PD 控制（俯仰 ±28°、横滚 ±22°），
+			//    而不是原来的持续角速度目标（W/D 按住 0.9s 就转 50°+、约 1.5s 滞空必然翻成 90°+ 后空翻/侧翻）。
+			//    同时只把“起跳后新增/加大”的输入算作姿态控制：冲坡时一直按住的油门/方向记为 AirHold*，不触发空中翻滚；
+			//    无新增输入时目标为 0（朝预测落点地形法线柔和调平，保留 AirK/AirC 的 P80 手感）。──
+			const bool bPlayerAirInput = bControlsEnabled && !bAIControlled && !bAutoPilot;
+			float AirPitchIn = 0.f;
+			float AirRollIn = 0.f;
+			if (bPlayerAirInput)
 			{
-				const FVector FwdAxis = RotQ.GetForwardVector();
-				const float AirRollRate = FVector::DotProduct(OmegaW, FwdAxis);
-				// 符号：绕 Right 正转=压头 → 抬头取负；绕 Fwd 正转=右轮抬起=左倾 → 右倾取负。
-				const float PitchTarget = -AirPitchIn * 1.55f;
-				const float RollTarget = -AirRollIn * 1.30f;
-				TorqueSum += RightAxis * (FMath::Clamp((PitchTarget - AirPitchRate) * 6.5f, -5.5f, 5.5f) * Spec.PitchInertia);
-				TorqueSum += FwdAxis * (FMath::Clamp((RollTarget - AirRollRate) * 6.5f, -6.5f, 6.5f) * Spec.RollInertia);
+				// 只取“超过离地时保持量”的部分：按住 W 起飞后松开/保持都不再持续抬头；向另一侧打方向也要先抵消原保持量。
+				const float HoldTh = FMath::Max(AirHoldThrottle, 0.f);
+				const float HoldBr = FMath::Max(AirHoldBrake, 0.f);
+				const float HoldR = FMath::Max(AirHoldSteer, 0.f);
+				const float HoldL = FMath::Max(-AirHoldSteer, 0.f);
+				const float PitchPos = FMath::Max(0.f, ThrottleSmoothed - HoldTh) - FMath::Max(0.f, BrakeSmoothed - HoldBr);
+				const float RollPos = FMath::Max(0.f, SteerSmoothed - HoldR) - FMath::Max(0.f, -SteerSmoothed - HoldL);
+				AirPitchIn = FMath::Abs(PitchPos) > 0.08f ? FMath::Clamp(PitchPos, -1.f, 1.f) : 0.f;
+				AirRollIn = FMath::Abs(RollPos) > 0.08f ? FMath::Clamp(RollPos, -1.f, 1.f) : 0.f;
 			}
-			else if (PF.AirK > 0.f && AirborneTimer > 0.12f)
+			if (PF.AirK > 0.f && AirborneTimer > 0.08f)
 			{
-				// P80 空中姿态 Finding：起飞前 0.12s 不强扭车身（保留起跳角动量，短坎小跳更自然）；之后按弹道落点时间
-				// 解 t = (vz + sqrt(vz² + 2g·h))/g 预测实际着陆 XY，再朝落点地形法线柔和调平（AirK 16→7、AirC 4→2.2；P91 再减半防抢手动姿态）。
+				const float AirMaxPitchRad = FMath::DegreesToRadians(28.f);
+				const float AirMaxRollSin = FMath::Sin(FMath::DegreesToRadians(22.f));
+				// 按弹道预测落点地形法线：俯仰角 = asin(Fwd·N)（>0 抬头），横滚 sin = Right·N（>0 右侧抬高）。
 				const float GroundZ = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
 				const float H = FMath::Max(PosM.Z - GroundZ - 0.35f, 0.05f);
 				const float Vz = VelM.Z;
 				const float TLand = FMath::Clamp((Vz + FMath::Sqrt(FMath::Max(Vz * Vz + 2.f * 9.81f * H, 0.f))) / 9.81f, 0.06f, 1.2f);
 				const FVector Predict = PosM + FVector(VelM.X, VelM.Y, 0.f) * TLand;
 				const FVector GNA = FFuelTerrain::NormalAt(Predict.X * 100.f, Predict.Y * 100.f);
+				const FVector FwdAxis = RotQ.GetForwardVector();
 				const float SinPitch = FVector::DotProduct(BodyFwd, GNA);
-				const float PitchExcess = FMath::Sign(SinPitch) * FMath::Max(0.f, FMath::Abs(SinPitch) - PF.DeadSin);
-				TorqueSum += RightAxis * ((PitchExcess * PF.AirK * 0.7f - AirPitchRate * PF.AirC * 0.9f) * Spec.PitchInertia);
+				const float PitchAng = FMath::Asin(FMath::Clamp(SinPitch, -1.f, 1.f));
+				// W=抬头（+目标俯仰），S=压头；D=右倾（Right·N 取负），A=左倾。
+				float PitchErr = PitchAng - AirPitchIn * AirMaxPitchRad;
+				if (AirPitchIn == 0.f) PitchErr = FMath::Sign(PitchErr) * FMath::Max(0.f, FMath::Abs(PitchErr) - PF.DeadSin);
+				const float SinRoll = FVector::DotProduct(RightAxis, GNA);
+				float RollErr = SinRoll - (-AirRollIn * AirMaxRollSin);
+				if (AirRollIn == 0.f) RollErr = FMath::Sign(RollErr) * FMath::Max(0.f, FMath::Abs(RollErr) - 0.02f);
+				const float AirPitchRate = FVector::DotProduct(OmegaW, RightAxis);
+				const float AirRollRate = FVector::DotProduct(OmegaW, FwdAxis);
+				const float AirPitchK = PF.AirK * 0.7f;
+				const float AirPitchC = PF.AirC * 0.9f;
+				const float AirRollK = PF.AirK * 0.55f;
+				const float AirRollC = PF.AirC * 0.9f;
+				TorqueSum += RightAxis * ((PitchErr * AirPitchK - AirPitchRate * AirPitchC) * Spec.PitchInertia);
+				TorqueSum += FwdAxis * ((-RollErr * AirRollK - AirRollRate * AirRollC) * Spec.RollInertia);
 			}
 		}
 	}
@@ -1099,6 +1122,13 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		const int32 Steps = 3;
 		const float SDt = Dt / static_cast<float>(Steps);
 		for (int32 S = 0; S < Steps; ++S) SimulateStep(SDt);
+		// ── P99b：整帧结束仍处于接地状态时，记录当前原始输入作为“起跳时仍按住的地面输入”；离地帧不再覆盖，保持离地前最后一帧的值 ──
+		if (NumGrounded > 0)
+		{
+			AirHoldThrottle = InThrottle;
+			AirHoldBrake = InBrake;
+			AirHoldSteer = InSteer;
+		}
 		// P28: let a slab-rock jolt die away (~0.1 s) so the suspension absorbs one clean bump per slab
 		for (int32 I = 0; I < 4; ++I) SlabBump[I] = FMath::Max(0.f, SlabBump[I] - Dt * 1.1f);
 
