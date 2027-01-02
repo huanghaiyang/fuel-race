@@ -193,7 +193,7 @@ void AFuelWorld::UpdateParticles(float Dt)
 	// view ray (the material multiplies NDC by TanH/TanV and adds it to CamFwd along CamRight/CamUp).
 	// P27: the M_FuelCelestial blendable (sun/moon discs + facing-sun vignette) consumes the same basis.
 	// ── P14/P27：把实时相机基向量（前/右/上）与 TanH/TanV 写入星空与天体后处理材质，供每个像素重建世界空间视线 ──
-	if (StarMID || CelestialMID)
+	if (StarMID || CelestialMID || MountainMID)
 	{
 		FRotator CamRot = FRotator::ZeroRotator;
 		float FovDeg = 75.f; // PlayerCameraManager FOV is the horizontal field of view
@@ -232,6 +232,18 @@ void AFuelWorld::UpdateParticles(float Dt)
 			const float WxVig = (TargetWeather == EFuelWeather::Clear) ? 1.f : 0.55f;
 			const float SunVig = FMath::SmoothStep(0.58f, 0.94f, Facing) * SunUp * WxVig;
 			CelestialMID->SetScalarParameterValue(TEXT("SunVignette"), SunVig);
+		}
+		// P102 distant mountains: same live camera basis + world camera position (cm) so every pixel can rebuild its
+		// world-space view ray and start the heightfield march from the camera's map-local position.
+		// ── P102 远山：写入同一套相机基向量/视场与相机世界坐标（厘米），供像素重建世界视线并从相机本地位置起步进 ──
+		if (MountainMID)
+		{
+			MountainMID->SetVectorParameterValue(TEXT("CamFwd"), FwdC);
+			MountainMID->SetVectorParameterValue(TEXT("CamRight"), RightC);
+			MountainMID->SetVectorParameterValue(TEXT("CamUp"), UpC);
+			MountainMID->SetScalarParameterValue(TEXT("TanH"), TanH);
+			MountainMID->SetScalarParameterValue(TEXT("TanV"), TanV);
+			MountainMID->SetVectorParameterValue(TEXT("CamPos"), FLinearColor(static_cast<float>(CamPos.X), static_cast<float>(CamPos.Y), static_cast<float>(CamPos.Z), 0.f));
 		}
 	}
 	// ── Dt<=0（仅刷新相机参数）时不再推进粒子 ──

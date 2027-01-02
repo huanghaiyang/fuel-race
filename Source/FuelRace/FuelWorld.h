@@ -460,6 +460,11 @@ protected:
 	// P27: post-process sun / moon discs + facing-sun vignette (replaces the 2D HUD discs)
 	UPROPERTY() TObjectPtr<UMaterialInterface> CelestialMat;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CelestialMID;
+	// P102: heightfield-raymarched distant mountain range (M_FuelMountains MID; camera basis written in UpdateParticles,
+	// SunDir / SunColor / Daylight / WeatherVis written in UpdateWeatherVisuals).
+	// P102 远山：高度场光线步进的后处理远山混合材质（M_FuelMountains）；相机基向量在 UpdateParticles 写入，光照/天气参数在 UpdateWeatherVisuals 写入
+	UPROPERTY() TObjectPtr<UMaterialInterface> MountainMat;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MountainMID;
 	// P6: wind-driven sand-flow shader driver (MPC_FuelWind, sampled by M_SinaiTerrain for ripple creep / gust sheets /
 	// saltation streaks / spindrift). Written every frame in UpdateWeatherVisuals from the weather wind vector.
 	// P6 风场材质参数集合（MPC_FuelWind 及其实例）：每帧写入天气风向量/阵风/风沙相位，供 M_SinaiTerrain 做流沙蠕动、阵风波纹、跃移条纹与雪雾 ──

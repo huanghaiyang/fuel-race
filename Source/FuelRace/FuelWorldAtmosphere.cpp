@@ -171,6 +171,29 @@ void AFuelWorld::BuildLighting()
 		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_FuelCelestial missing - sun/moon discs disabled"));
 	}
 
+	// ---- P102 distant mountain range: heightfield-raymarched post-process blendable (M_FuelMountains).
+	// Added AFTER the celestial disc so its sky-composite occludes the sun / stars that sit behind a ridge.
+	// Camera basis + CamPos are written every frame in UpdateParticles; SunDir / SunColor / Daylight / WeatherVis /
+	// HazeK are written in UpdateWeatherVisuals. Technique: heightfield march + 5-step bisection, 9-tap normal,
+	// folded strata + altitude/slope snow, 10-step soft shadow, atmospheric extinction blended against the sky pixel.
+	// ── P102 远山：高度场光线步进后处理混合材质 M_FuelMountains（排在日月之后，山脊可遮挡其后的太阳/星辰）——
+	// 相机基向量/CamPos 在 UpdateParticles 逐帧写入，太阳方向/颜色/昼间系数/天气可见度/雾消光在 UpdateWeatherVisuals 写入 ──
+	MountainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/FuelRace/Materials/M_FuelMountains.M_FuelMountains"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (MountainMat)
+	{
+		MountainMID = UMaterialInstanceDynamic::Create(MountainMat, this);
+		MountainMID->SetScalarParameterValue(TEXT("WeatherVis"), 1.f);
+		MountainMID->SetScalarParameterValue(TEXT("Daylight"), 1.f);
+		MountainMID->SetScalarParameterValue(TEXT("HazeK"), 0.007f);
+		MountainMID->SetVectorParameterValue(TEXT("HazeColor"), FLinearColor(0.66f, 0.75f, 0.88f, 1.f));
+		PostProcess->Settings.WeightedBlendables.Array.Add(FWeightedBlendable(1.0f, MountainMID));
+		UE_LOG(LogTemp, Display, TEXT("[FR-ATMO] P102 M_FuelMountains post-process blendable attached (weight=1, distance raymarch MID)"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[FR-ATMO] M_FuelMountains missing - distant mountain range disabled"));
+	}
+
 	// ---- P6 wind-driven terrain flow: MPC_FuelWind is sampled by M_SinaiTerrain (and any other material that opts in)
 	// for ripple creep / gust sheets / saltation streaks / spindrift. The values are written every frame from the weather
 	// wind vector inside UpdateWeatherVisuals, so the sandstorm particles and the ground share one wind. ----
@@ -897,6 +920,28 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		CelestialMID->SetScalarParameterValue(TEXT("SunOcc"), SunOcc);
 		CelestialMID->SetScalarParameterValue(TEXT("MoonOcc"), MoonOcc);
 		CelestialMID->SetScalarParameterValue(TEXT("MoonPhase"), MoonPhaseRad);
+	}
+
+	// ---- P102 distant mountain range: sun lighting, day factor, weather visibility and haze extinction ----------
+	// Sandstorm / thunder / blizzard dissolve the range into dust or storm cloud; overcast partly veils it.
+	// ── P102 远山光照/天气：太阳方向与颜色直接复用天文太阳；沙尘暴/雷暴/暴风雪时降低可见度并加厚雾消光，夜晚仅保留微弱冷色环境光 ──
+	if (MountainMID)
+	{
+		const float CloudOccM = FMath::Clamp((CurCloudCoverage + 0.30f) * 1.35f, 0.f, 1.f);
+		float MtnVis = 1.f;
+		float MtnHaze = 0.007f;
+		if (TargetWeather == EFuelWeather::Sandstorm) { MtnVis = 0.10f; MtnHaze = 0.085f; }
+		else if (TargetWeather == EFuelWeather::Thunder) { MtnVis = 0.50f; MtnHaze = 0.045f; }
+		else if (TargetWeather == EFuelWeather::Blizzard) { MtnVis = 0.35f; MtnHaze = 0.050f; }
+		MtnVis *= (1.f - 0.40f * CloudOccM);
+		MountainMID->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(static_cast<float>(SunDir.X), static_cast<float>(SunDir.Y), static_cast<float>(SunDir.Z), 0.f));
+		MountainMID->SetVectorParameterValue(TEXT("SunColor"), FLinearColor(CurSunColor.R, CurSunColor.G, CurSunColor.B, 1.f));
+		// distant-haze colour for the range: the live fog/horizon tint scaled into the pre-bloom linear scene range
+		const FLinearColor MtnHazeCol((CurFogColorFinal.R * 0.70f + 0.30f) * 0.95f, (CurFogColorFinal.G * 0.70f + 0.24f) * 0.95f, (CurFogColorFinal.B * 0.70f + 0.17f) * 0.95f, 1.f);
+		MountainMID->SetVectorParameterValue(TEXT("HazeColor"), MtnHazeCol);
+		MountainMID->SetScalarParameterValue(TEXT("Daylight"), 0.10f + 0.90f * FMath::Clamp(1.f - NightF, 0.f, 1.f));
+		MountainMID->SetScalarParameterValue(TEXT("WeatherVis"), FMath::Clamp(MtnVis, 0.f, 1.f));
+		MountainMID->SetScalarParameterValue(TEXT("HazeK"), MtnHaze);
 	}
 
 	// ---- P6 wind-driven terrain flow (MPC_FuelWind) ------------------------------------------------------------------
