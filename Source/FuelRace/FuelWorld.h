@@ -345,6 +345,20 @@ public:
 	bool GetNearestKnockableInfo(const FVector& FromCm, float MaxDistCm, FVector& OutCenterCm, FQuat& OutRot) const;
 
 	// ---------------------------------------------------------------------------------------------------------
+	// P97 AI 自主避障：轻量障碍查询。返回 [ZMinCm, ZMaxCm] 高度带内、水平距离 ≤ MaxDistCm 的已启用实心碰撞体
+	// （不返回可碾压批次；圆形障碍 bRound=true 时 HalfX=半径，OBB 时 HalfX/HalfY/YawRad 为世界 XY 朝向半尺寸）。
+	// ---------------------------------------------------------------------------------------------------------
+	struct FFuelObstacleInfo
+	{
+		FVector2D Center = FVector2D::ZeroVector; // world XY (cm)
+		float HalfX = 0.f;                        // cm (radius when bRound)
+		float HalfY = 0.f;                        // cm
+		float YawRad = 0.f;
+		bool bRound = true;
+	};
+	int32 GatherNearbyObstacles(const FVector& CenterCm, float MaxDistCm, float ZMinCm, float ZMaxCm, TArray<FFuelObstacleInfo>& Out) const;
+
+	// ---------------------------------------------------------------------------------------------------------
 	// P24: dynamic scatter collision.  The scenery streamer (AFuelSinaiMap) creates / destroys scatter cells around the
 	// camera at run time ("物体改为动态生成"), so both registries are incremental: solid colliders live in a slot pool
 	// inside Colliders (free list, bEnabled toggled on release) and crushables are keyed per streamed cell batch

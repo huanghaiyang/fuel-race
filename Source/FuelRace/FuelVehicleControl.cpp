@@ -48,6 +48,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "Logging/LogMacros.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -98,6 +99,8 @@ void AFuelVehicle::ResetVehicleState()
 	Gear = 1; GearRatio = 0.f; GearShiftT = 0.f; GearShiftDir = 0.f;
 	CamLookYawDeg = 0.f; PadLookX = 0.f;
 	FlipTimer = StuckTimer = WrongWayTimer = AirborneTimer = IdleTime = 0.f;
+	AIObsScanT = 0.f; AIObsTargetOffM = AIObsOffsetM = AIObsBrake = 0.f; AIObsMinClearM = 99.f; AIObsNearestM = 1e9f;
+	AIObsSteerSide = 0.f; AIObsLogT = 0.f; AIReverseT = AIReverseCooldown = AIReverseSteer = 0.f;
 	AirTime = 0.f;
 	LastLanding = 0.f;
 	LandingTractionT = 0.f;
@@ -134,6 +137,8 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	OmegaW = FVector::ZeroVector;
 	FlipTimer = 0.f;
 	StuckTimer = 0.f;
+	AIObsScanT = 0.f; AIObsTargetOffM = AIObsOffsetM = AIObsBrake = 0.f; AIObsMinClearM = 99.f; AIObsNearestM = 1e9f;
+	AIObsSteerSide = 0.f; AIObsLogT = 0.f; AIReverseT = AIReverseCooldown = AIReverseSteer = 0.f;
 	WrongWayTimer = 0.f;
 	AirborneTimer = 0.f;
 	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = EffRestLength(); bWheelContact[I] = false; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; bWheelTireValid[I] = false; WheelTireZ[I] = 0.f; WheelTireV[I] = 0.f; WheelSlip[I] = 0.f; }
@@ -434,6 +439,7 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	if (!bControlsEnabled || bFrozen || bRaceFinished)
 	{
 		InThrottle = 0.f; InBrake = 0.f; InSteer = 0.f; bInBoost = false; bInHandbrake = false;
+		AIObsOffsetM = 0.f; AIObsTargetOffM = 0.f; AIObsBrake = 0.f; AIReverseT = 0.f;
 		return;
 	}
 	const FTrackData& T = FFuelTracks::Get(EventIdx);
@@ -462,12 +468,167 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 		}
 		Look = FMath::Clamp(S, 2, 8);
 	}
-	// ── 瞄准点（开放路线夹紧、闭环取模）；求到瞄准点的水平单位向量，与当前朝向的夹角 Delta（弧度，左正右负）──
-	const FVector& Aim = FFuelTracks::IsOpen(EventIdx) ? T.Samples[FMath::Clamp(Idx + Look, 0, N - 1)] : T.Samples[(Idx + Look) % N];
-	const FVector To(Aim.X * 0.01f - PosM.X, Aim.Y * 0.01f - PosM.Y, 0.f);
-	const float Dist = To.Size();
-	const FVector ToN = Dist > 0.01f ? To / Dist : GetForward2D();
+	// ── 瞄准点（开放路线夹紧、闭环取模）；领先车辆自动绕行时会在该点基础上叠加横向避让偏移 ──
+	const FVector AimBase = FFuelTracks::IsOpen(EventIdx) ? T.Samples[FMath::Clamp(Idx + Look, 0, N - 1)] : T.Samples[(Idx + Look) % N];
+	FVector Aim = AimBase;
 	const FVector Fwd = GetForward2D();
+	FVector To(Aim.X * 0.01f - PosM.X, Aim.Y * 0.01f - PosM.Y, 0.f);
+	float Dist = To.Size();
+	FVector ToN = Dist > 0.01f ? To / Dist : Fwd;
+
+	// ================================================================================================
+	// P97 自主避障（AI 对手 + QA/演示自动驾驶共用）：前方通道扫描 → 左右候选偏移选最安全车道 → 横向叠加到瞄准点；
+	// 若找不到能完全让开的通道则按正前方障碍距离刹车减速；低速卡死时先倒车摆动脱困（不用手刹）。
+	// ================================================================================================
+	const bool bUseAvoid = bAIControlled || bAutoPilot;
+	if (bUseAvoid)
+	{
+		AIReverseCooldown = FMath::Max(0.f, AIReverseCooldown - Dt);
+		AIObsLogT = FMath::Max(0.f, AIObsLogT - Dt);
+		// ── 卡死先倒车脱困：低速踩油门/刹车 ≥0.9s 且未到自动回赛道阈值 → 倒车 1.15s（方向盘反打摆车头），冷却 2.6s ──
+		if (AIReverseT <= 0.f && bAIControlled && StuckTimer > 0.9f && StuckTimer < 2.9f && AIReverseCooldown <= 0.f)
+		{
+			AIReverseT = 1.15f;
+			AIReverseCooldown = 2.6f;
+			const float Side = FMath::Abs(AIObsSteerSide) > 0.1f ? AIObsSteerSide : ((GetUniqueID() & 1) ? 1.f : -1.f);
+			AIReverseSteer = -Side * 0.85f;
+			UE_LOG(LogTemp, Log, TEXT("[FR-AI] unstick-reverse %s pos=(%.0f,%.0f) stuck=%.2f side=%.0f"), *DriverName, PosM.X * 100.f, PosM.Y * 100.f, StuckTimer, Side);
+		}
+		if (AIReverseT > 0.f)
+		{
+			AIReverseT = FMath::Max(0.f, AIReverseT - Dt);
+			InThrottle = 0.f; InBrake = 1.f; InSteer = AIReverseSteer; bInBoost = false; bInHandbrake = false;
+			AIObsOffsetM = 0.f; AIObsTargetOffM = 0.f; AIObsBrake = 0.f;
+			return;
+		}
+
+		AIObsScanT -= Dt;
+		if (AIObsScanT <= 0.f)
+		{
+			AIObsScanT = 0.08f; // 12.5Hz 障碍重扫，足够 200km/h 下每 2m 更新一次
+			TArray<AFuelWorld::FFuelObstacleInfo> Obs;
+			Obs.Reserve(96);
+			AFuelWorld* W = nullptr;
+			if (AFuelGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AFuelGameMode>() : nullptr) W = GM->World;
+			const float PosXCm = PosM.X * 100.f, PosYCm = PosM.Y * 100.f, PosZCm = PosM.Z * 100.f;
+			if (W) W->GatherNearbyObstacles(FVector(PosXCm, PosYCm, PosZCm), 11500.f, PosZCm - 150.f, PosZCm + 180.f, Obs);
+			// 其它车辆（玩家 + AI 对手）也视为动态障碍（半径 1.65m），避免 AI 互撞/追尾
+			for (TActorIterator<AFuelVehicle> It(GetWorld()); It; ++It)
+			{
+				AFuelVehicle* O = *It;
+				if (!O || O == this || !O->IsActorTickEnabled() || O->IsHidden()) continue;
+				const FVector OP = O->GetChassisWorldPosM() * 100.f;
+				if (FMath::Abs(OP.Z - PosZCm) > 300.f) continue;
+				const float DDX = OP.X - PosXCm, DDY = OP.Y - PosYCm;
+				if (DDX * DDX + DDY * DDY > 11500.f * 11500.f) continue;
+				AFuelWorld::FFuelObstacleInfo OI;
+				OI.Center = FVector2D(OP.X, OP.Y);
+				OI.bRound = true;
+				OI.HalfX = OI.HalfY = 165.f;
+				Obs.Add(OI);
+			}
+
+			const FVector ToN0 = Dist > 0.01f ? (To / Dist) : Fwd;
+			const FVector RightN0(-ToN0.Y, ToN0.X, 0.f);
+			const float LookM = FMath::Clamp(Dist, 12.f, 100.f);
+			const float CarHalfW = FMath::Max(0.85f, GetSpec().TrackHalf + 0.20f);
+			// 把障碍投影到 (s=沿瞄准方向, l=横向右正) 路径坐标系并求包围盒投影尺寸
+			struct FObsF { float S0, L0, HL, HW; };
+			TArray<FObsF> OF;
+			OF.Reserve(Obs.Num());
+			for (const AFuelWorld::FFuelObstacleInfo& O : Obs)
+			{
+				const float RX = ((float)O.Center.X - PosXCm) * 0.01f;
+				const float RY = ((float)O.Center.Y - PosYCm) * 0.01f;
+				const float S = RX * ToN0.X + RY * ToN0.Y;
+				const float L = RX * RightN0.X + RY * RightN0.Y;
+				float HW, HL;
+				if (O.bRound)
+				{
+					HW = HL = FMath::Max(0.05f, O.HalfX * 0.01f);
+				}
+				else
+				{
+					const float Ux = FMath::Cos(O.YawRad), Uy = FMath::Sin(O.YawRad);
+					const float Vx = -Uy, Vy = Ux;
+					const float Hx = O.HalfX * 0.01f, Hy = O.HalfY * 0.01f;
+					HW = FMath::Abs(RightN0.X * Ux + RightN0.Y * Uy) * Hx + FMath::Abs(RightN0.X * Vx + RightN0.Y * Vy) * Hy;
+					HL = FMath::Abs(ToN0.X * Ux + ToN0.Y * Uy) * Hx + FMath::Abs(ToN0.X * Vx + ToN0.Y * Vy) * Hy;
+				}
+				if (S + HL < 0.5f || S - HL > LookM + 8.f) continue; // 已在车后或超出前瞻
+				if (FMath::Abs(L) > HW + 12.f) continue;             // 远在通道之外
+				OF.Add({ S, L, HL, HW });
+			}
+
+			// 候选横向偏移（0 优先：无阻挡时不乱晃）；逐一计算最小横向净空
+			static const float Offsets[] = { 0.f, -0.9f, 0.9f, -1.8f, 1.8f, -2.8f, 2.8f, -3.8f, 3.8f, -4.8f, 4.8f, -5.8f, 5.8f };
+			const float PrevOff = AIObsTargetOffM;
+			float BestScore = -1e9f, BestOff = 0.f, BestMinClear = 99.f;
+			float ClearZero = 99.f;
+			for (int32 CI = 0; CI < UE_ARRAY_COUNT(Offsets); ++CI)
+			{
+				const float O = Offsets[CI];
+				float MinClear = 99.f;
+				for (const FObsF& F : OF)
+				{
+					const float SA = FMath::Clamp(F.S0 - F.HL, 0.f, LookM);
+					const float SB = FMath::Clamp(F.S0 + F.HL, 0.f, LookM);
+					const float SC = FMath::Clamp(F.S0, 0.f, LookM);
+					auto LatAt = [&](float S) { return O * FMath::Clamp(S / FMath::Max(LookM, 8.f), 0.f, 1.f); };
+					const float GapA = FMath::Abs(F.L0 - LatAt(SA)) - F.HW - CarHalfW;
+					const float GapB = FMath::Abs(F.L0 - LatAt(SB)) - F.HW - CarHalfW;
+					const float GapC = FMath::Abs(F.L0 - LatAt(SC)) - F.HW - CarHalfW;
+					MinClear = FMath::Min(MinClear, FMath::Min(GapA, FMath::Min(GapB, GapC)));
+				}
+				if (CI == 0) ClearZero = MinClear;
+				// 能完全让开（净空 ≥0.55m）的候选里取 |偏移| 最小的；都不够时取净空最大的；带历史侧向偏好防左右抖
+				const float FlipPen = (PrevOff * O < -0.01f && FMath::Abs(PrevOff) > 0.5f) ? 0.75f : 0.f;
+				const float Cost = 0.55f * FMath::Abs(O) + 0.18f * FMath::Abs(O - PrevOff) + FlipPen;
+				const float Score = (MinClear >= 0.55f) ? (10.f - Cost) : (MinClear * 4.f - 0.5f * Cost);
+				if (Score > BestScore) { BestScore = Score; BestOff = O; BestMinClear = MinClear; }
+			}
+			AIObsTargetOffM = BestOff;
+			AIObsMinClearM = BestMinClear;
+
+			// 刹车判定：只对「选定车道内仍躲不开」且位于正前方的障碍刹车；纯侧旁障碍不打断加速
+			float NearestFront = 1e9f;
+			for (const FObsF& F : OF)
+			{
+				const float SA = FMath::Clamp(F.S0 - F.HL, 0.f, LookM);
+				const float SB = FMath::Clamp(F.S0 + F.HL, 0.f, LookM);
+				const float SC = FMath::Clamp(F.S0, 0.f, LookM);
+				auto LatAt = [&](float S) { return BestOff * FMath::Clamp(S / FMath::Max(LookM, 8.f), 0.f, 1.f); };
+				const float Gap = FMath::Min(FMath::Abs(F.L0 - LatAt(SA)) - F.HW - CarHalfW,
+					FMath::Min(FMath::Abs(F.L0 - LatAt(SB)) - F.HW - CarHalfW, FMath::Abs(F.L0 - LatAt(SC)) - F.HW - CarHalfW));
+				if (Gap > 0.22f) continue; // 选定车道能从该障碍旁通过
+				const float Front = FMath::Max(0.f, F.S0 - F.HL);
+				if (F.S0 + F.HL < 0.5f) continue;
+				NearestFront = FMath::Min(NearestFront, Front);
+			}
+			const float StopDist = Speed * Speed / (2.f * 7.0f) + 5.f;
+			AIObsNearestM = NearestFront;
+			AIObsBrake = (NearestFront < 1e8f) ? FMath::Clamp((StopDist + 6.f - NearestFront) / 12.f, 0.f, 1.f) : 0.f;
+
+			// 诊断日志：正在绕行或刹车时 1.2s 打一条（不刷屏）
+			if (AIObsLogT <= 0.f && (FMath::Abs(BestOff) > 0.6f || AIObsBrake > 0.25f))
+			{
+				AIObsLogT = 1.2f;
+				UE_LOG(LogTemp, Log, TEXT("[FR-AI] avoid %s off=%.1f clear=%.2f near=%.1f brake=%.2f obs=%d spd=%.1f"),
+					*DriverName, BestOff, BestMinClear, NearestFront > 900.f ? -1.f : NearestFront, AIObsBrake, OF.Num(), Speed);
+			}
+		}
+
+		// 平滑横向偏移并叠加到瞄准点（最大 ±5.8m）
+		AIObsOffsetM = FMath::FInterpTo(AIObsOffsetM, AIObsTargetOffM, Dt, 4.5f);
+		if (!FMath::IsNearlyZero(AIObsOffsetM, 0.01f))
+		{
+			const FVector RightBase(-ToN.Y, ToN.X, 0.f);
+			Aim = AimBase + RightBase * (AIObsOffsetM * 100.f);
+			To = FVector(Aim.X * 0.01f - PosM.X, Aim.Y * 0.01f - PosM.Y, 0.f);
+			Dist = To.Size();
+			ToN = Dist > 0.01f ? To / Dist : Fwd;
+		}
+	}
 	const float Delta = FMath::Atan2(Fwd.X * ToN.Y - Fwd.Y * ToN.X, Fwd.X * ToN.X + Fwd.Y * ToN.Y);
 	const float AbsA = FMath::Abs(Delta);
 	// ── 转向输出：航向误差除以 0.55rad 后夹 ±1（误差约 31.5° 即满舵）──
@@ -529,8 +690,14 @@ void AFuelVehicle::UpdateAIInput(float Dt)
 	Th *= FMath::Lerp(0.90f, 1.0f, FMath::Clamp((Skill - 0.85f) / 0.15f, 0.f, 1.f));
 	InThrottle = FMath::Clamp(Th, 0.f, 1.f);
 	InBrake = (Speed > VAllowed + 1.f) ? FMath::Clamp((Speed - VAllowed) / 5.f, 0.25f, 1.f) : 0.f;
+	// P97：选定车道仍躲不开的正前方障碍 → 提前收油/刹车（按秒速距障碍的停车余量），刹得重时不喷氮气
+	if (bUseAvoid && AIObsBrake > 0.01f)
+	{
+		InThrottle *= (1.f - 0.90f * AIObsBrake);
+		InBrake = FMath::Max(InBrake, AIObsBrake);
+	}
 	bInHandbrake = false;
 	const float Phase = FMath::Fmod(FMath::Max(0.f, GetWorld()->GetTimeSeconds() * 0.16f + GetUniqueID() * 0.37f), 1.f);
 	// ── AI 氮气条件：基本直道、速度 14m/s 以上且低于允许速度 85%、氮气量>16，并按 世界时间×0.16 + UniqueID×0.37 错相后占空比 55% 触发（各车不同步喷氮气）；AI 不用手刹 ──
-	bInBoost = (AbsA < 0.12f && Speed > 14.f && Speed < VAllowed * 0.85f && BoostMeter > 16.f && Phase < 0.55f);
+	bInBoost = (AbsA < 0.12f && Speed > 14.f && Speed < VAllowed * 0.85f && InBrake < 0.15f && BoostMeter > 16.f && Phase < 0.55f);
 }

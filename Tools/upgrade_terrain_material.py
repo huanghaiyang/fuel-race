@@ -332,12 +332,12 @@ wDune += shiftW * 0.62; wCoast += shiftW * 0.20; wSalt += shiftW * 0.18;
 float wBase = saturate(1.0 - cov);
 
 float farF = saturate((Depth - 6000.0) / 48000.0);
-float farA = 0.93 * farF;
+float farA = 0.66 * farF;  // P97: 远景少洗白（原 0.93 把 540m 外的层细节全拉平成一色沙）
 float farMix = saturate((Depth - 2500.0) / 12000.0);
 
 // macro colour drift (~2.8 km / 7.5 km) keeps the 40 km erg from looking like one flat colour
 float macro = 0.90 + 0.10 * sin(lx * 0.00071 + ly * 0.00043 + 0.5) + 0.06 * sin(lx * 0.00193 - ly * 0.00161 + 1.7);
-macro = lerp(macro, 1.0, farF * 0.5);
+macro = lerp(macro, 1.0, farF * 0.25);  // P97: 远处保留更多大尺度色差，丘陵不再一片惨白
 
 // P2: blend selector between primary and secondary layer. Was a product of two sines, which forms a huge
 // checkerboard / "田" lattice of ripple-vs-smooth patches across the erg. Now one warped gradient (no lattice).

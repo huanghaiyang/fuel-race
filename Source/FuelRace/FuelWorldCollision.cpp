@@ -1168,3 +1168,32 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 	//  AI cars call this function too and their boulder hits were being mistaken for the player's.)
 	return Hit;
 }
+
+// ----------------------------------------------------------------------------
+// 函数：AFuelWorld::GatherNearbyObstacles（P97 AI 自主避障）
+// 作用：把水平 MaxDistCm、竖直 [ZMinCm, ZMaxCm] 范围内的已启用实心碰撞体收集为轻量障碍描述，供 AI 车前瞻绕行/刹车。
+//       可碾压的小草/碎石不在此列（车可压过，无需避让）；树、巨石、崖壁、建筑、门架立柱等实心碰撞体都会返回。
+// ----------------------------------------------------------------------------
+int32 AFuelWorld::GatherNearbyObstacles(const FVector& CenterCm, float MaxDistCm, float ZMinCm, float ZMaxCm, TArray<FFuelObstacleInfo>& Out) const
+{
+	const float MaxDistSq = MaxDistCm * MaxDistCm;
+	for (int32 CI = 0; CI < Colliders.Num(); ++CI)
+	{
+		const FFuelCollider& C = Colliders[CI];
+		if (!C.bEnabled) continue;
+		if (C.ZMax < ZMinCm || C.ZMin > ZMaxCm) continue;
+		const float DX = (float)C.Center.X - (float)CenterCm.X;
+		const float DY = (float)C.Center.Y - (float)CenterCm.Y;
+		const float Reach = MaxDistCm + C.BoundRadius;
+		if (DX * DX + DY * DY > Reach * Reach) continue;
+		if (DX * DX + DY * DY > MaxDistSq && C.BoundRadius <= 1.f) continue;
+		FFuelObstacleInfo O;
+		O.Center = FVector2D(C.Center.X, C.Center.Y);
+		O.bRound = C.bRound;
+		O.HalfX = C.bRound ? FMath::Max(C.HalfExt.X, 5.f) : FMath::Max(C.HalfExt.X, 5.f);
+		O.HalfY = C.bRound ? O.HalfX : FMath::Max(C.HalfExt.Y, 5.f);
+		O.YawRad = C.YawRad;
+		Out.Add(O);
+	}
+	return Out.Num();
+}

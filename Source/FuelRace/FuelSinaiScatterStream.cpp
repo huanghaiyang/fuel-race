@@ -88,6 +88,8 @@
 #include "FuelWorld.h"
 #include "FuelSinaiScatterDefs.h"
 #include "FuelTypesInternal.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "ProceduralMeshComponent.h"
@@ -624,6 +626,25 @@ struct AFuelSinaiMap::FFuelScatterStream
 	void RefreshTunesIfChanged(bool bForceReload);
 	// 函数：WriteTuneTemplate —— 写出带中文说明、按类型分组、列出每个 FBX 当前默认值的注释模板（全部以 ';' 注释）──
 	bool WriteTuneTemplate(const FString& Path) const;
+
+	// ---- P97 超远景装饰层（1.4km 之外不再光秃秃）：低密度树丛/灌木/巨石/山体崖块，持久 HISM 随焦点粗瓦片重建 ----
+	// 1.3km~5.2km 远环只负责剪影：无碰撞、无投影、Nanite 网格；每 1km 焦点瓦片变化才重建（朝向镜头覆盖前方视野）。
+	struct FHorizonComp
+	{
+		FString MeshName;
+		UHierarchicalInstancedStaticMeshComponent* HISM = nullptr;
+		int32 DefId = -1;
+	};
+	TArray<FHorizonComp> HorizonComps;
+	int32 HorizonTileX = MIN_int32;
+	int32 HorizonTileY = MIN_int32;
+	int32 HorizonInstances = 0;
+	double HorizonLastMs = 0.0;
+	bool bHorizonEnabled = true;
+	int32 FindDefByMesh(const TCHAR* Mesh) const;
+	UHierarchicalInstancedStaticMeshComponent* GetHorizonComp(AFuelSinaiMap* Map, const TCHAR* Mesh);
+	void ReleaseHorizon();
+	void RebuildHorizon(AFuelSinaiMap* Map, const FVector& Focus);
 };
 
 // =================================================================================================
@@ -2506,6 +2527,292 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 	Cell.ColliderSlots.Reset();
 }
 
+// =================================================================================================
+// P97 超远景装饰层实现（1.3km~5.0km 远环）：解决散布流只铺 1.4km、远处山丘/平原光秃秃的问题。
+//   低密度树丛（绿洲/谷地成簇）、灌木斑块、巨石与高海拔崖块；每 1.2km 焦点瓦片变化才重建一次，
+//   全部实例写入按网格名复用的持久 HISM（无碰撞、无投影、Cull=6.2km），避免逐格槽位爆炸。
+// =================================================================================================
+int32 AFuelSinaiMap::FFuelScatterStream::FindDefByMesh(const TCHAR* Mesh) const
+{
+	for (int32 I = 0; I < Defs.Num(); ++I)
+	{
+		const FDefInfo& DI = Defs[I];
+		if (DI.D && DI.D->Mesh && FCString::Stricmp(DI.D->Mesh, Mesh) == 0 && DI.Density > 0.f) return I;
+	}
+	return -1;
+}
+
+UHierarchicalInstancedStaticMeshComponent* AFuelSinaiMap::FFuelScatterStream::GetHorizonComp(AFuelSinaiMap* Map, const TCHAR* Mesh)
+{
+	for (FHorizonComp& HC : HorizonComps)
+	{
+		if (HC.MeshName.Equals(Mesh, ESearchCase::IgnoreCase)) return HC.HISM;
+	}
+	FHorizonComp HC;
+	HC.MeshName = Mesh;
+	HC.DefId = FindDefByMesh(Mesh);
+	if (HC.DefId >= 0 && Map)
+	{
+		const FDefInfo& DI = Defs[HC.DefId];
+		HC.HISM = Map->CreateFHScatterComponent(Mesh, DI.D->TexCount, DI.D->bFoliage, 620000.f, false, DI.D->TexBase);
+		if (HC.HISM)
+		{
+			HC.HISM->SetCastShadow(false);
+			HC.HISM->bAffectDistanceFieldLighting = false;
+			HC.HISM->bAffectDynamicIndirectLighting = false;
+			HC.HISM->bReceivesDecals = false;
+			HC.HISM->bVisibleInReflectionCaptures = false;
+			HC.HISM->bVisibleInRealTimeSkyCaptures = false;
+			HC.HISM->SetCanEverAffectNavigation(false);
+		}
+	}
+	HorizonComps.Add(HC);
+	return HC.HISM;
+}
+
+void AFuelSinaiMap::FFuelScatterStream::ReleaseHorizon()
+{
+	for (FHorizonComp& HC : HorizonComps)
+	{
+		if (HC.HISM && HorizonInstances > 0) HC.HISM->ClearInstances();
+	}
+	HorizonInstances = 0;
+	HorizonTileX = MIN_int32;
+	HorizonTileY = MIN_int32;
+}
+
+void AFuelSinaiMap::FFuelScatterStream::RebuildHorizon(AFuelSinaiMap* Map, const FVector& Focus)
+{
+	if (!Map) return;
+	const double T0 = FPlatformTime::Seconds();
+	for (FHorizonComp& HC : HorizonComps)
+	{
+		if (HC.HISM) HC.HISM->ClearInstances();
+	}
+	HorizonInstances = 0;
+	// 可关闭开关（A/B 性能诊断）：命令行 -NoHorizon 或环境变量 FR_P97_HORIZON=0
+	static int32 GHorizonOn = -1;
+	if (GHorizonOn < 0)
+	{
+		const FString EnvH = FPlatformMisc::GetEnvironmentVariable(TEXT("FR_P97_HORIZON"));
+		GHorizonOn = (FParse::Param(FCommandLine::Get(), TEXT("nohorizon")) || EnvH == TEXT("0")) ? 0 : 1;
+	}
+	bHorizonEnabled = GHorizonOn != 0;
+	if (!bHorizonEnabled) return;
+
+	// 取网格定义（缺失/被 Density=0 禁用的直接跳过）
+	auto DefPtr = [&](const TCHAR* Mesh) -> const FDefInfo*
+	{
+		const FHorizonComp* Found = HorizonComps.FindByPredicate([&](const FHorizonComp& C) { return C.MeshName.Equals(Mesh, ESearchCase::IgnoreCase); });
+		const int32 Id = Found ? Found->DefId : FindDefByMesh(Mesh);
+		return (Id >= 0) ? &Defs[Id] : nullptr;
+	};
+	UHierarchicalInstancedStaticMeshComponent* HTree1 = GetHorizonComp(Map, TEXT("SM_FH_IslandTree01"));
+	UHierarchicalInstancedStaticMeshComponent* HTree2 = GetHorizonComp(Map, TEXT("SM_FH_IslandTree03"));
+	UHierarchicalInstancedStaticMeshComponent* HTreeS = GetHorizonComp(Map, TEXT("SM_FH_TreeSmall02"));
+	UHierarchicalInstancedStaticMeshComponent* HQuiver = GetHorizonComp(Map, TEXT("SM_FH_QuiverTree01"));
+	UHierarchicalInstancedStaticMeshComponent* HBush = GetHorizonComp(Map, TEXT("SM_FH_WildRooibosBushV3"));
+	UHierarchicalInstancedStaticMeshComponent* HBoulder = GetHorizonComp(Map, TEXT("SM_FH_Boulder01"));
+	UHierarchicalInstancedStaticMeshComponent* HCrag = GetHorizonComp(Map, TEXT("SM_FH_Mountainside"));
+	UHierarchicalInstancedStaticMeshComponent* HCliff = GetHorizonComp(Map, TEXT("SM_FH_CoastalCliff02"));
+	TArray<FTransform> XTree1, XTree2, XTreeS, XQuiver, XBush, XBoulder, XCrag, XCliff;
+
+	// 取各网格的 FFHScatterDef 数据（尺寸/高度用于埋深）
+	auto DefData = [&](const TCHAR* Mesh) -> const FFHScatterDef* { const FDefInfo* DI = DefPtr(Mesh); return DI ? DI->D : nullptr; };
+	const FFHScatterDef* DBushD = DefData(TEXT("SM_FH_WildRooibosBushV3"));
+	const FFHScatterDef* DBoulderD = DefData(TEXT("SM_FH_Boulder01"));
+	const FFHScatterDef* DCragD = DefData(TEXT("SM_FH_Mountainside"));
+	const FFHScatterDef* DCliffD = DefData(TEXT("SM_FH_CoastalCliff02"));
+
+	const float FX = Focus.X, FY = Focus.Y;
+	const float HCell = 50000.f;       // 500m 候选网格
+	const float HRadius = 500000.f;    // 5.0km 远环外径
+	const float HInner = 135000.f;     // 1.35km 内径（与普通散布远层重叠，无空洞）
+	const float InnerFadeCm = 30000.f, OuterFadeCm = 70000.f;
+
+	// 小工具：在给定地形点垂直立树/灌木（底部按中心地形 + Sink 埋入）
+	auto PutUpright = [&](TArray<FTransform>& Arr, const FFHScatterDef* D, float X, float Y, float Sc, float Sink = 0.05f)
+	{
+		if (!D) return;
+		const float Z = SinaiH(X, Y);
+		const float Yaw = FMath::FRandRange(0.f, 360.f);
+		Arr.Add(FTransform(FRotator(0.f, Yaw, 0.f), FVector(X, Y, Z - D->H * Sc * 100.f * Sink), FVector(Sc)));
+	};
+	// 小工具：岩块/崖壁——朝 Yaw，底部压到足迹 5 点采样最低地形以下，绝不悬空
+	auto PutRock = [&](TArray<FTransform>& Arr, const FFHScatterDef* D, float X, float Y, float Sc, float YawDeg, float Sink)
+	{
+		if (!D) return;
+		const float Cz = SinaiH(X, Y);
+		const float Hs = D->H * Sc * 100.f;
+		const float YawRad = FMath::DegreesToRadians(YawDeg);
+		const float Ux = FMath::Cos(YawRad), Uy = FMath::Sin(YawRad);
+		const float R = 0.44f * FMath::Max(D->W, D->D) * Sc * 100.f;
+		float MinZ = Cz;
+		for (int32 K = 0; K < 4; ++K)
+		{
+			const float Sx = (K == 0 || K == 3) ? 1.f : -1.f;
+			const float Sy = (K < 2) ? 1.f : -1.f;
+			const float DX = (Ux * Sx - Uy * Sy) * R, DY = (Uy * Sx + Ux * Sy) * R;
+			MinZ = FMath::Min(MinZ, SinaiH(X + DX, Y + DY));
+		}
+		const float Z = FMath::Min(Cz - Hs * Sink, MinZ - 0.02f * Hs);
+		Arr.Add(FTransform(FRotator(0.f, YawDeg, 0.f), FVector(X, Y, Z), FVector(Sc)));
+	};
+
+	const int32 GX0 = FMath::FloorToInt((FX - HRadius) / HCell), GX1 = FMath::FloorToInt((FX + HRadius) / HCell);
+	const int32 GY0 = FMath::FloorToInt((FY - HRadius) / HCell), GY1 = FMath::FloorToInt((FY + HRadius) / HCell);
+	for (int32 GY = GY0; GY <= GY1; ++GY)
+	{
+		for (int32 GX = GX0; GX <= GX1; ++GX)
+		{
+			FRandomStream RS((int32)(HashCellSeed(GX, GY, 0x97A1u + 23u) & 0x7fffffffu));
+			const float CX = (GX + 0.5f) * HCell + RS.FRandRange(-0.32f, 0.32f) * HCell;
+			const float CY = (GY + 0.5f) * HCell + RS.FRandRange(-0.32f, 0.32f) * HCell;
+			const float DD = FVector2D(CX - FX, CY - FY).Size();
+			if (DD < HInner || DD > HRadius) continue;
+			if (CX < GMinX + 1500.f || CX > GMaxX - 1500.f || CY < GMinY + 1500.f || CY > GMaxY - 1500.f) continue;
+			const float EdgeFade = FMath::Clamp((HRadius - DD) / OuterFadeCm, 0.f, 1.f) * FMath::Clamp((DD - HInner) / InnerFadeCm, 0.f, 1.f);
+			if (EdgeFade <= 0.01f) continue;
+
+			const float Z = SinaiH(CX, CY);
+			if (Z < 55.f) continue; // 海里/水
+			const float Salt = FFuelTerrain::SinaiSaltWeight(CX, CY);
+			if (Salt > 0.30f) continue;
+			const float Gx = (SinaiH(CX + 900.f, CY) - SinaiH(CX - 900.f, CY)) / 1800.f;
+			const float Gy = (SinaiH(CX, CY + 900.f) - SinaiH(CX, CY - 900.f)) / 1800.f;
+			const float Slope = FMath::Sqrt(Gx * Gx + Gy * Gy);
+
+			// ── 低地绿洲/谷地成簇植被：低频噪声圈出 1~3km 大小的"绿化团块"，团块里树+灌木成簇 ──
+			if (Z < 12000.f && Slope < 0.24f)
+			{
+				const float GroveN = 0.50f
+					+ 0.30f * FMath::Sin(CX * 1.10e-5f + 1.9f * FMath::Sin(CY * 8.0e-6f) + 0.6f)
+					+ 0.25f * FMath::Sin(CY * 1.35e-5f - CX * 6.0e-6f + 2.2f)
+					+ 0.16f * FMath::Sin((CX + CY) * 3.0e-5f + 0.4f);
+				const bool bGrove = GroveN > 0.52f;
+				if (bGrove && RS.FRand() < 0.95f * EdgeFade)
+				{
+					// 绿洲/谷地树丛：5~10 棵树 + 每棵周围 2~3 丛灌木
+					const int32 NTree = RS.RandRange(5, 10);
+					for (int32 TI = 0; TI < NTree; ++TI)
+					{
+						const float RA = RS.FRandRange(0.f, 2.f * PI), RR = RS.FRandRange(900.f, 5200.f);
+						const float TX = CX + FMath::Cos(RA) * RR, TY = CY + FMath::Sin(RA) * RR;
+						if (TX < GMinX + 1000.f || TX > GMaxX - 1000.f || TY < GMinY + 1000.f || TY > GMaxY - 1000.f) continue;
+						if (SinaiH(TX, TY) < 55.f) continue;
+						const float Sc = RS.FRandRange(2.6f, 4.6f);
+						const float Roll = RS.FRand();
+						TArray<FTransform>& Arr = Roll < 0.40f ? XTree1 : (Roll < 0.68f ? XTree2 : (Roll < 0.86f ? XTreeS : XQuiver));
+						PutUpright(Arr, Roll < 0.40f ? DefData(TEXT("SM_FH_IslandTree01")) : (Roll < 0.68f ? DefData(TEXT("SM_FH_IslandTree03")) : (Roll < 0.86f ? DefData(TEXT("SM_FH_TreeSmall02")) : DefData(TEXT("SM_FH_QuiverTree01")))), TX, TY, Sc, 0.04f);
+						const int32 NShrub = RS.RandRange(1, 2);
+						for (int32 SI = 0; SI < NShrub; ++SI)
+						{
+							const float SA = RS.FRandRange(0.f, 2.f * PI), SR = RS.FRandRange(300.f, 1800.f);
+							PutUpright(XBush, DBushD, TX + FMath::Cos(SA) * SR, TY + FMath::Sin(SA) * SR, RS.FRandRange(2.4f, 4.2f), 0.10f);
+						}
+					}
+				}
+				else if (!bGrove && RS.FRand() < 0.52f * EdgeFade)
+				{
+					// 低地零星植被：孤树或 1~2 丛灌木点缀，不抢绿洲团块的主角
+					if (RS.FRand() < 0.55f)
+					{
+						PutUpright(RS.FRand() < 0.6f ? XTreeS : XTree2, DefData(RS.FRand() < 0.6f ? TEXT("SM_FH_TreeSmall02") : TEXT("SM_FH_IslandTree03")), CX, CY, RS.FRandRange(2.2f, 3.8f), 0.04f);
+					}
+					const int32 NB = RS.RandRange(1, 2);
+					for (int32 BI = 0; BI < NB; ++BI)
+					{
+						PutUpright(XBush, DBushD, CX + RS.FRandRange(-1600.f, 1600.f), CY + RS.FRandRange(-1600.f, 1600.f), RS.FRandRange(2.2f, 4.0f), 0.10f);
+					}
+				}
+				// 低地巨石：少量散点（高地另行加密）
+				if (RS.FRand() < 0.16f * EdgeFade && DBoulderD)
+				{
+					PutRock(XBoulder, DBoulderD, CX + RS.FRandRange(-1800.f, 1800.f), CY + RS.FRandRange(-1800.f, 1800.f), RS.FRandRange(2.2f, 4.4f), RS.FRandRange(0.f, 360.f), 0.18f);
+				}
+				// 矮山/残丘：60m 以上的低山缓坡也点缀大块岩层露头（Mountainside 大比例剪影），不要让低山只剩沙
+				if (DCragD && Z > 5500.f && RS.FRand() < 0.22f * EdgeFade)
+				{
+					PutRock(XCrag, DCragD, CX + RS.FRandRange(-3200.f, 3200.f), CY + RS.FRandRange(-3200.f, 3200.f), RS.FRandRange(3.0f, 4.8f), RS.FRandRange(0.f, 360.f), 0.20f);
+				}
+				continue;
+			}
+
+			// ── 高海拔山地：大块岩石/崖壁（真正的几何剪影，不再只是平滑土坡），沿陡坡成簇放置 ──
+			if (Z > 10000.f && Slope > 0.06f)
+			{
+				if (DCragD && RS.FRand() < 0.42f * EdgeFade)
+				{
+					const int32 NC = RS.RandRange(1, 3);
+					for (int32 CI = 0; CI < NC; ++CI)
+					{
+						const float CX2 = CX + RS.FRandRange(-3200.f, 3200.f), CY2 = CY + RS.FRandRange(-3200.f, 3200.f);
+						if (SinaiH(CX2, CY2) < 8000.f) continue;
+						// 用同一团块方向（随机）做崖面朝向
+						PutRock(XCrag, DCragD, CX2, CY2, RS.FRandRange(3.0f, 5.0f), RS.FRandRange(0.f, 360.f), 0.16f);
+					}
+				}
+				if (DCliffD && Z > 16000.f && Slope > 0.08f && Slope < 1.15f && RS.FRand() < 0.22f * EdgeFade)
+				{
+					// 下坡方向：岩壁本地 +Y 面朝下坡（与 PlaceCliff 的朝向约定一致：yaw = atan2(-Dx, Dy)）
+					const float L = FMath::Max(0.05f, FMath::Sqrt(Gx * Gx + Gy * Gy));
+					const float Dx = -Gx / L, Dy = -Gy / L;
+					const float YawDeg = FMath::RadiansToDegrees(FMath::Atan2(-Dx, Dy)) + RS.FRandRange(-18.f, 18.f);
+					PutRock(XCliff, DCliffD, CX, CY, RS.FRandRange(2.0f, 3.4f), YawDeg, 0.22f);
+				}
+				// 山地干谷：少量耐旱树（箭袋树/小树）+ 灌丛，避免高坡只有裸岩
+				if (Slope < 0.26f && RS.FRand() < 0.24f * EdgeFade)
+				{
+					const bool bQ = RS.FRand() < 0.55f;
+					PutUpright(bQ ? XQuiver : XTreeS, DefData(bQ ? TEXT("SM_FH_QuiverTree01") : TEXT("SM_FH_TreeSmall02")), CX + RS.FRandRange(-2200.f, 2200.f), CY + RS.FRandRange(-2200.f, 2200.f), RS.FRandRange(2.2f, 3.8f), 0.04f);
+				}
+				if (RS.FRand() < 0.24f * EdgeFade)
+				{
+					PutUpright(XBush, DBushD, CX + RS.FRandRange(-2000.f, 2000.f), CY + RS.FRandRange(-2000.f, 2000.f), RS.FRandRange(2.4f, 4.0f), 0.10f);
+				}
+				continue;
+			}
+			// 高海拔缓台地/山脊：即使坡度平缓也布大块崖岩（放在平滑 DEM 山顶上做真实岩石剪影）
+			if (Z > 12000.f && DCragD && RS.FRand() < 0.30f * EdgeFade)
+			{
+				const int32 NC = RS.RandRange(1, 2);
+				for (int32 CI = 0; CI < NC; ++CI)
+				{
+					PutRock(XCrag, DCragD, CX + RS.FRandRange(-3600.f, 3600.f), CY + RS.FRandRange(-3600.f, 3600.f), RS.FRandRange(2.8f, 4.8f), RS.FRandRange(0.f, 360.f), 0.24f);
+				}
+			}
+
+			// ── 中等海拔缓坡/丘陵：稀疏灌木 + 巨石，打破大面积裸沙 ──
+			if (Z > 1200.f && RS.FRand() < 0.45f * EdgeFade)
+			{
+				const int32 NB = RS.RandRange(1, 2);
+				for (int32 BI = 0; BI < NB; ++BI)
+				{
+					PutUpright(XBush, DBushD, CX + RS.FRandRange(-2200.f, 2200.f), CY + RS.FRandRange(-2200.f, 2200.f), RS.FRandRange(2.2f, 3.8f), 0.10f);
+				}
+				if (DBoulderD && RS.FRand() < 0.35f)
+				{
+					PutRock(XBoulder, DBoulderD, CX + RS.FRandRange(-1800.f, 1800.f), CY + RS.FRandRange(-1800.f, 1800.f), RS.FRandRange(2.0f, 4.0f), RS.FRandRange(0.f, 360.f), 0.18f);
+				}
+			}
+		}
+	}
+
+	auto Flush = [&](UHierarchicalInstancedStaticMeshComponent* H, TArray<FTransform>& Xf)
+	{
+		if (H && Xf.Num() > 0)
+		{
+			H->AddInstances(Xf, false, true, false);
+			HorizonInstances += Xf.Num();
+		}
+	};
+	Flush(HTree1, XTree1); Flush(HTree2, XTree2); Flush(HTreeS, XTreeS); Flush(HQuiver, XQuiver);
+	Flush(HBush, XBush); Flush(HBoulder, XBoulder); Flush(HCrag, XCrag); Flush(HCliff, XCliff);
+	HorizonLastMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+	UE_LOG(LogTemp, Log, TEXT("[FR-HORIZON] rebuilt around (%.0f,%.0f): inst=%d (trees=%d+%d+%d+%d bushes=%d boulders=%d crags=%d cliffs=%d) %.2fms"),
+		FX, FY, HorizonInstances, XTree1.Num(), XTree2.Num(), XTreeS.Num(), XQuiver.Num(), XBush.Num(), XBoulder.Num(), XCrag.Num(), XCliff.Num(), HorizonLastMs);
+}
+
 // 函数：FFuelScatterStream::ReleaseAll —— 释放全部近层与远层格子并清空两张表（离开西奈方块或发生传送时调用）──
 void AFuelSinaiMap::FFuelScatterStream::ReleaseAll(AFuelSinaiMap* Map)
 {
@@ -2513,6 +2820,7 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseAll(AFuelSinaiMap* Map)
 	NearCells.Reset();
 	for (auto& KV : FarCells) ReleaseCell(Map, KV.Value);
 	FarCells.Reset();
+	ReleaseHorizon();
 }
 
 // =================================================================================================
@@ -2818,6 +3126,17 @@ void AFuelSinaiMap::UpdateScatterStream(float Dt)
 		// P76-3：起新格前按历史平均单格耗时预留 75% 的余量，避免“4ms 检查通过 → 再跑一个 3ms 格”的越界尖峰
 		if (AvgCellSec > 0.0 && Elapsed + AvgCellSec * 0.75 >= BudgetEffSec) break;
 		GenOne(Need[I]);
+	}
+
+	// ---- 3.5) P97 超远景装饰层：焦点跨越 1.2km 粗瓦片或传送时重建一次（覆盖 1.35~5.0km 远环）----------------
+	{
+		const int32 HTX = FMath::FloorToInt(FX / 120000.f), HTY = FMath::FloorToInt(FY / 120000.f);
+		if (bTeleport || S.HorizonTileX != HTX || S.HorizonTileY != HTY || S.HorizonComps.Num() == 0)
+		{
+			S.HorizonTileX = HTX;
+			S.HorizonTileY = HTY;
+			S.RebuildHorizon(this, Focus);
+		}
 	}
 
 	// ---- 4) stats: once per second (or on teleport / first sync) ------------------------------------------------

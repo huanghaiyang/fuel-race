@@ -361,6 +361,19 @@ private:
 	int32 EventIdx = 0;
 	int32 TargetControlIdx = 1;
 	int32 CameraMode = 0;
+	// ── P97 AI 自主避障状态：雷达扫描节流计时、横向避让偏移（m，+右/-左）目标与平滑值、避障刹车 0..1、选定绕行侧（±1）、
+	//    通道最小净空/正前方最近障碍距离（诊断）、日志节流计时、卡死脱困倒车计时/冷却/反打方向 ──
+	float AIObsScanT = 0.f;
+	float AIObsTargetOffM = 0.f;
+	float AIObsOffsetM = 0.f;
+	float AIObsBrake = 0.f;
+	float AIObsMinClearM = 99.f;
+	float AIObsNearestM = 1e9f;
+	float AIObsSteerSide = 0.f;
+	float AIObsLogT = 0.f;
+	float AIReverseT = 0.f;
+	float AIReverseCooldown = 0.f;
+	float AIReverseSteer = 0.f;
 	float CameraDistanceSmoothed = 820.f;
 	// P23: rigid-attach chase camera state (yaw smoothing + vertical smoothing only -> no fore/aft pumping)
 	// ── P23：刚性附着式追尾镜头状态（仅平滑偏航与竖直方向 → 无前后抽搐）；右摇杆环视偏航（度）在 Tick 内平滑 ──
