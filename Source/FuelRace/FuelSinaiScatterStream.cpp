@@ -1120,13 +1120,33 @@ bool AFuelSinaiMap::FFuelScatterStream::PlaceImpl(const FDefInfo& DI, int32 DefI
 		RotatedBoundsZCm(Df, Rot.Quaternion(), MinZCm, ExtZCm);
 		Z = ZLo - Df.Sink * ExtZCm * Sc - MinZCm * Sc;
 	}
-	else
-	{
-		const float Tilt = (Df.Sink >= 0.10f) ? 11.f : 4.f;
-		// ── 直立：小幅随机倾斜（硬质沉入型 11°、其余 4°），Z 取最低样本 − Sink×H×Sc ──
-		Rot.Pitch = Rng.FRandRange(-Tilt, Tilt);
-		Rot.Roll = Rng.FRandRange(-Tilt, Tilt);
-		Z = ZLo - Df.Sink * Df.H * Sc * 100.f;
+		else if (DI.Kind == KindRock)
+		{
+			// P98e：岩石/扁平岩板按坡度摆正——沿足迹半径取地形高度差分求坡面法线，按扁平度贴合坡度：
+			//   扁平岩板（H <= 0.45×最大平面尺寸，如 SandRocksSmall01 片状岩）完全贴合坡面，普通巨石贴合 60%；
+			//   在此基础上叠加相对坡面的 ±2° 随机抖动。落地高度改用中心地面（贴合坡面后以中心为基准才四边贴地，
+			//   原先一律取足迹最低点 + 独立随机倾斜，在坡上必然一侧翘起悬空）。
+			const float FootCm = FootprintM * Sc * 100.f;
+			const float Gd = FMath::Clamp(0.32f * FootCm, 80.f, 600.f);
+			const float Gx = (SinaiH(Xw + Gd, Yw) - SinaiH(Xw - Gd, Yw)) / (2.f * Gd);
+			const float Gy = (SinaiH(Xw, Yw + Gd) - SinaiH(Xw, Yw - Gd)) / (2.f * Gd);
+			FVector Nrm = FVector(-Gx, -Gy, 1.f).GetSafeNormal();
+			const float Flat = (Df.H <= 0.45f * FMath::Max(Df.W, Df.D)) ? 1.f : 0.6f;
+			Nrm = FMath::Lerp(FVector::UpVector, Nrm, Flat).GetSafeNormal();
+			const float YawRad = FMath::DegreesToRadians(Rot.Yaw);
+			const FQuat QAlign = FQuat::FindBetweenNormals(FVector::UpVector, Nrm) * FQuat(FVector::UpVector, YawRad);
+			const FQuat QJit(FRotator(Rng.FRandRange(-2.f, 2.f), 0.f, Rng.FRandRange(-2.f, 2.f)));
+			Rot = (QAlign * QJit).Rotator();
+			const float ZcHere = SinaiH(Xw, Yw);
+			Z = ZcHere - Df.Sink * Df.H * Sc * 100.f - 2.f;
+		}
+		else
+		{
+			const float Tilt = (Df.Sink >= 0.10f) ? 11.f : 4.f;
+			// ── 直立：小幅随机倾斜（硬质沉入型 11°、其余 4°），Z 取最低样本 − Sink×H×Sc ──
+			Rot.Pitch = Rng.FRandRange(-Tilt, Tilt);
+			Rot.Roll = Rng.FRandRange(-Tilt, Tilt);
+			Z = ZLo - Df.Sink * Df.H * Sc * 100.f;
 	}
 	// ── 写入该定义在本格的实例列表（统一缩放 XYZ=Sc）──
 	Out[DefId].Add(FTransform(Rot, FVector(Xw, Yw, Z), FVector(Sc)));
@@ -1412,16 +1432,16 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					Pond->SetCastShadow(false);
 					TArray<FVector> PV; TArray<int32> PT; TArray<FVector> PN; TArray<FVector2D> PUV; TArray<FLinearColor> PC; TArray<FProcMeshTangent> PTan;
 					const int32 PondRings = 7, PondSegs = 64;
-					// P98d：直接复用预计算的 64 方位真实水位岸线 PondShoreR（已平滑且不超过原始水位半径）；
-					//   外圈略沉 2cm 藏进岸坡；内部 6 环按 ShoreR 等比例缩放，中心 A=1、岸圈 A=0。
-					TArray<float> ShoreR; ShoreR.Init(TestR * 1.015f, PondSegs);
+					// P98e：水面为半径 TestR（解析水线）的圆盘，内部 6 环到 0.995R 平铺 WZ；最外圈扩到 1.06R 并下沉 25cm 埋入解析岸坡，可见水线即加密地形（2.44m）与水平面的交线。
+					TArray<float> ShoreR; ShoreR.Init(TestR, PondSegs);
 					PV.Add(FVector(0.f, 0.f, 0.f)); PN.Add(FVector::UpVector); PUV.Add(FVector2D(0.5f, 0.5f));
 					PC.Add(FLinearColor(1.f, 1.f, 1.f, 1.f)); PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
 					for (int32 R = 1; R <= PondRings; ++R)
 					{
-										const float RF = (float)R / (float)PondRings;
-										const float Depth = FMath::Clamp(1.f - RF, 0.f, 1.f);
-										const float EdgeZ = (R == PondRings) ? -2.f : 0.f;
+										const bool bOuter = (R == PondRings);
+							const float RF = bOuter ? 1.06f : (0.995f * (float)R / (float)(PondRings - 1));
+							const float Depth = bOuter ? 0.f : FMath::Clamp(1.f - RF, 0.f, 1.f);
+							const float EdgeZ = bOuter ? -8.f : 0.f;
 										for (int32 S = 0; S < PondSegs; ++S)
 										{
 															const float Ang = (float)S * (6.2831853f / (float)PondSegs);

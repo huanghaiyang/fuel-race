@@ -1252,10 +1252,11 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
 			return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
 		};
-		// P98d 固定绿洲站点：既有绿洲格 (206,169)/(206,166) 的天然低缓点位。
-		// 刻蚀为「径向碗形水池 + 外圈岸坡与原地形平滑融合」：池内（r<Rw）为确定的抛物面碗底（中心低于水位 45cm），
-		// 水位 WZ 比外圈 2.1m 处环带最低点低 8cm；岸坡段 terrain 始终 > WZ，水线精确位于半径 Rw 的圆周，
-		// 不再依赖天然洼地，也不会出现水面切进沙丘的锯齿交错。
+		// P98e：不再改写 9.77m 高度场节点（节点太粗，斜坡三角面必切进水面），改为登记解析池塘参数：
+		//   WaterR=1050（水线半径）、R=2400（岸坡与原地形融合外径）、Depth=60（池心水深）；
+		//   WZ = 外径 2.4m 处 32 方位原始地形最低点 − 8cm。真正的碗底/岸坡由 SinaiPondHeightAdjustCm
+		//   在 SinaiGridCmImpl/SinaiCoarseGridCmImpl 采样时解析给出（分辨率与渲染细网格解耦），
+		//   再配合 P71 在池塘所在 tile 内 4× 加密（2.44m）渲染出圆滑封闭的池岸，水面按水线半径圆盘贴合。
 		struct FPondSeed { int32 CX, CY; float X, Y; };
 		const FPondSeed Seeds[2] = {
 			{ 206, 169, 2070700.f, 1694661.f },
@@ -1268,8 +1269,8 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			Site.X = Seeds[S].X;
 			Site.Y = Seeds[S].Y;
 			Site.WaterR = 1050.f;
-			Site.R = 2100.f;
-			const float DepthC = 45.f;
+			Site.R = 2400.f;
+			Site.Depth = 60.f;
 			const float H0 = SampleOriginal(Site.X, Site.Y);
 			float RimMin = 1.e9f;
 			for (int32 A = 0; A < 32; ++A)
@@ -1278,41 +1279,41 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 				RimMin = FMath::Min(RimMin, SampleOriginal(Site.X + FMath::Cos(Ang) * Site.R, Site.Y + FMath::Sin(Ang) * Site.R));
 			}
 			Site.WaterZ = RimMin - 8.f;
-			Site.Depth = DepthC;
-			const int32 IX0 = FMath::Max(0, FMath::FloorToInt((Site.X - Site.R - XMin) / NodeStep));
-			const int32 IX1 = FMath::Min(Num - 1, FMath::CeilToInt((Site.X + Site.R - XMin) / NodeStep));
-			const int32 IY0 = FMath::Max(0, FMath::FloorToInt((Site.Y - Site.R - YMin) / NodeStep));
-			const int32 IY1 = FMath::Min(Num - 1, FMath::CeilToInt((Site.Y + Site.R - YMin) / NodeStep));
-			for (int32 IY = IY0; IY <= IY1; ++IY)
-			{
-				const float NY = YMin + IY * NodeStep;
-				for (int32 IX = IX0; IX <= IX1; ++IX)
-				{
-					const float NX = XMin + IX * NodeStep;
-					const float RR = FMath::Sqrt(FMath::Square(NX - Site.X) + FMath::Square(NY - Site.Y));
-					if (RR >= Site.R) continue;
-					const float Orig = (float)H[IY * Num + IX];
-					float NewH;
-					if (RR <= Site.WaterR)
-					{
-						const float Q = RR / Site.WaterR;
-						NewH = Site.WaterZ - DepthC * (1.f - Q * Q);
-					}
-					else
-					{
-						const float T = (RR - Site.WaterR) / (Site.R - Site.WaterR);
-						const float Sm = FMath::SmoothStep(0.f, 1.f, T);
-						const float Base = Site.WaterZ + 8.f * Sm;
-						const float W = 1.f - Sm;
-						NewH = FMath::Lerp(Orig, Base, W);
-					}
-					H[IY * Num + IX] = FMath::RoundToInt(NewH);
-				}
-			}
 			Sites.Add(Site);
-			UE_LOG(LogTemp, Display, TEXT("[Fuel] SinaiOasisPond carved site=(%.0f,%.0f) WaterR=%.0f R=%.0f H0=%.1f RimMin=%.1f WZ=%.1f DepthC=%.1f"), Site.X, Site.Y, Site.WaterR, Site.R, H0, RimMin, Site.WaterZ, DepthC);
+			UE_LOG(LogTemp, Display, TEXT("[Fuel] SinaiOasisPond analytic site=(%.0f,%.0f) WaterR=%.0f RimR=%.0f H0=%.1f RimMin=%.1f WZ=%.1f Depth=%.1f"), Site.X, Site.Y, Site.WaterR, Site.R, H0, RimMin, Site.WaterZ, Site.Depth);
 		}
 	}
+
+	// P98e 绿洲池塘解析高度（RawZ 为未叠加池塘的原地形三角插值高度）：
+	//   r<=WaterR：抛物面碗底 WZ − Depth*(1−(r/WaterR)^2)，水线处恰好等于 WZ；
+	//   WaterR<r<RimR：从 WZ 快速抬起的岸坡 BankZ=WZ+HB*(1−(1−T)^2)（水线处斜率约 2*HB/(RimR−WaterR)，岸唇立起防穿帮），
+	//   外半段平滑过渡到原地形（下限抬到 WZ+6 保证岸外不低过水面）；r>=RimR：原地形。
+	//   解析面与采样网格分辨率无关，由 2.44m 加密 tile 渲染，水面圆盘不再被地形斜边裁剪。
+	inline float SinaiPondHeightAdjustCm(float X, float Y, float RawZ)
+	{
+		const TArray<FSinaiPondSite>& Sites = SinaiPondSites();
+		for (const FSinaiPondSite& Site : Sites)
+		{
+			const float Dx = X - Site.X, Dy = Y - Site.Y;
+			const float R2 = Dx * Dx + Dy * Dy;
+			if (R2 >= Site.R * Site.R) continue;
+			const float RR = FMath::Sqrt(R2);
+			const float Rw = Site.WaterR;
+			if (RR <= Rw)
+			{
+				const float Q = RR / Rw;
+				return Site.WaterZ - Site.Depth * (1.f - Q * Q);
+			}
+			const float T = (RR - Rw) / FMath::Max(1.f, Site.R - Rw);
+			const float HB = 25.f;
+			const float BankZ = Site.WaterZ + HB * (1.f - FMath::Square(1.f - T));
+			const float Wb = FMath::SmoothStep(0.55f, 1.f, T);
+			const float OrigClamp = FMath::Max(RawZ, Site.WaterZ + 6.f);
+			return FMath::Lerp(BankZ, OrigClamp, Wb);
+		}
+		return RawZ;
+	}
+
 // 返回进程级唯一的高度场单例
 inline 	FSinaiHeightField& SinaiField()
 	{
@@ -1349,8 +1350,10 @@ inline 	float SinaiGridCmImpl(float X, float Y)
 		const float ZB = static_cast<float>(G[IY * F.Num + IX + 1]);
 		const float ZC = static_cast<float>(G[(IY + 1) * F.Num + IX]);
 		const float ZD = static_cast<float>(G[(IY + 1) * F.Num + IX + 1]);
-		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
-		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+		float RawZ;
+		if (U + V <= 1.f) RawZ = ZA + U * (ZB - ZA) + V * (ZC - ZA);
+		else RawZ = ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+		return SinaiPondHeightAdjustCm(X, Y, RawZ);
 	}
 
 	// Height of the *rendered* Sinai terrain triangles (BuildTerrain rasterises a 2049^2 vertex grid = every 2nd node of
@@ -1391,8 +1394,10 @@ inline 	float SinaiCoarseGridCmImpl(float X, float Y)
 		const float ZB = static_cast<float>(G[Y0 * S + X0 + 2]);
 		const float ZC = static_cast<float>(G[(Y0 + 2) * S + X0]);
 		const float ZD = static_cast<float>(G[(Y0 + 2) * S + X0 + 2]);
-		if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
-		return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+		float RawZ;
+		if (U + V <= 1.f) RawZ = ZA + U * (ZB - ZA) + V * (ZC - ZA);
+		else RawZ = ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+		return SinaiPondHeightAdjustCm(X, Y, RawZ);
 	}
 
 	// ----------------------------------------------------------------------------

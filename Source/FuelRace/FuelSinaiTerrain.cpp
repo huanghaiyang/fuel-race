@@ -727,9 +727,28 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 		Tile.CompIndex = Slot;
 	}
 
-	constexpr int32 NV = P71_TileCells + 1; // 33×33 顶点
 	const int32 IX0 = FMath::Clamp(TX * P71_TileCells, 0, P71_FineCells);
 	const int32 IY0 = FMath::Clamp(TY * P71_TileCells, 0, P71_FineCells);
+
+	// P98e：绿洲池塘所在 tile 4× 加密（9.77m→2.44m）：解析池塘岸线需要远小于水线半径的网格才能圆滑闭合。
+	//   仅当 tile 与某池塘 RimR 范围相交时加密（两个池塘各 1 个 tile）；tile 边界远离池塘，加密顶点沿边界
+	//   仍落在原地形细网格直线上，与相邻常规 tile 无 T 型裂缝。
+	int32 PondSub = 1;
+	{
+		const float TX0 = XMin + IX0 * StepFine, TX1 = TX0 + P71_TileCells * StepFine;
+		const float TY0 = YMin + IY0 * StepFine, TY1 = TY0 + P71_TileCells * StepFine;
+		for (const FSinaiPondSite& PS : SinaiPondSites())
+		{
+			const float DX = FMath::Max(0.f, FMath::Max(TX0 - PS.X, PS.X - TX1));
+			const float DY = FMath::Max(0.f, FMath::Max(TY0 - PS.Y, PS.Y - TY1));
+			if (DX * DX + DY * DY <= FMath::Square(PS.R + StepFine)) { PondSub = 4; break; }
+		}
+	}
+	const int32 Cells = P71_TileCells * PondSub;
+	const int32 NV = Cells + 1;
+	const float SubStep = StepFine / static_cast<float>(PondSub);
+	const float TileXBase = XMin + IX0 * StepFine;
+	const float TileYBase = YMin + IY0 * StepFine;
 
 	TArray<FVector> Verts, Normals;
 	TArray<FVector2D> UV0, UV1, UV2, UV3;
@@ -749,12 +768,10 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 	// 行并行：高度取全局混合高度场；法线由同一混合高度场 ±1 细格中心差分（跨 tile 边界也一致）
 	ParallelFor(NV, [&](int32 IY)
 	{
-		const int32 GIY = IY0 + IY;
-		const float Y = YMin + GIY * StepFine;
+		const float Y = TileYBase + IY * SubStep;
 		for (int32 IX = 0; IX < NV; ++IX)
 		{
-			const int32 GIX = IX0 + IX;
-			const float X = XMin + GIX * StepFine;
+			const float X = TileXBase + IX * SubStep;
 			const int32 LI = IY * NV + IX;
 			Verts[LI] = FVector(X, Y, P71_BlendHeight(X, Y, CX, CY, StepFine, P71_FeatherCells, P71_CoverCells));
 
@@ -763,6 +780,20 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 			FLinearColor C;
 			FFuelTerrain::SinaiVertexAt(X, Y, W, C);
 			C.A = FMath::Clamp(W[6], 0.f, 1.f);
+			// P98e: 池塘岸线湿泥带——水线外 4.2m 内压暗地表基色（模拟被水浸湿的深色泥沙），远离后恢复原色
+			float PondDark = 1.f;
+			for (const FSinaiPondSite& PS : SinaiPondSites())
+			{
+				const float Pdx = X - PS.X, Pdy = Y - PS.Y;
+				if (FMath::Abs(Pdx) > PS.WaterR + 450.f || FMath::Abs(Pdy) > PS.WaterR + 450.f) continue;
+				const float PR = FMath::Sqrt(Pdx * Pdx + Pdy * Pdy);
+				if (PR < PS.WaterR + 420.f)
+				{
+					const float Wet = 1.f - FMath::SmoothStep(PS.WaterR * 0.86f, PS.WaterR + 420.f, PR);
+					PondDark = FMath::Min(PondDark, 1.f - 0.40f * Wet);
+				}
+			}
+			C.R *= PondDark; C.G *= PondDark; C.B *= PondDark;
 			Colors[LI] = C;
 			UV0[LI] = FVector2D(X / 4200.f, Y / 4200.f);
 			UV1[LI] = FVector2D(W[0], W[1]);
@@ -783,10 +814,10 @@ void AFuelSinaiMap::RebuildTile(uint32 TileKey)
 
 	// 三角剖分与 BuildTerrain 一致：A(i,j)、B(i+1,j)、C(i,j+1)、D(i+1,j+1)，三角 (A,C,B)+(B,C,D)
 	TArray<int32> Tris;
-	Tris.Reserve(P71_TileCells * P71_TileCells * 6);
-	for (int32 IY = 0; IY < P71_TileCells; ++IY)
+	Tris.Reserve(Cells * Cells * 6);
+	for (int32 IY = 0; IY < Cells; ++IY)
 	{
-		for (int32 IX = 0; IX < P71_TileCells; ++IX)
+		for (int32 IX = 0; IX < Cells; ++IX)
 		{
 			const int32 A = IY * NV + IX, B = A + 1, C = A + NV, D = C + 1;
 			Tris.Add(A); Tris.Add(C); Tris.Add(B);
