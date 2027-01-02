@@ -129,10 +129,53 @@ void AFuelVehicle::PlaceOnGround(float Xcm, float Ycm, const FVector& ForwardXY,
 	FVector F2D(ForwardXY.X, ForwardXY.Y, 0.f);
 	if (!F2D.Normalize()) F2D = FVector::ForwardVector;
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(F2D.Y, F2D.X));
-	RotQ = FRotator(0.f, Yaw, 0.f).Quaternion();
-	const float GZ = (bShowroomGroundOverride ? ShowroomGroundZCm : FFuelTerrain::HeightCm(Xcm, Ycm)) * 0.01f;
-	// ── 质心落点：地面高度 + 悬挂有效自由长 + 轮半径 + 4cm 余量（输入 cm，内部米）──
-	PosM = FVector(Xcm * 0.01f, Ycm * 0.01f, GZ + EffRestLength() + Spec.WheelRadius + 0.04f);
+	// ── P98c 坡面落位：按四轮触地点地面高度拟合坡面法线并让车身贴合坡面（不再是竖直摆在中心高度）──
+	//   旧版只取中心点 HeightCm、车身保持水平：冻结状态（QA 网格跳转/AutoDemoCell/展厅以外停机展示）在斜坡上
+	//   车尾或车头会被坡面直接切掉（QA_p98cell2 Cell_AJ23 即此情况）；正常行驶虽会由 P95 物理收敛，但瞬态仍先穿地。
+	//   这里用前/后轴 × 左右轮距 4 点高度求坡面法线，旋转整车并沿法线抬高 (EffRestLength + WheelRadius)。
+	FQuat NewRot = FRotator(0.f, Yaw, 0.f).Quaternion();
+	float GZ = 0.f;
+	float Nz = 1.f;
+	float GroundMargin = 0.04f;
+	if (bShowroomGroundOverride)
+	{
+		GZ = ShowroomGroundZCm * 0.01f;
+	}
+	else
+	{
+		const FVector R2D(-F2D.Y, F2D.X, 0.f);
+		const float Fx = Spec.FrontAxle;
+		const float Rx = Spec.RearAxle;
+		const float Th = Spec.TrackHalf;
+		auto HAt = [&](float AlongF, float AlongR) -> float
+		{
+			const float WX = Xcm + (F2D.X * AlongF + R2D.X * AlongR) * 100.f;
+			const float WY = Ycm + (F2D.Y * AlongF + R2D.Y * AlongR) * 100.f;
+			return FFuelTerrain::HeightCm(WX, WY) * 0.01f;
+		};
+		const float HFL = HAt(Fx, -Th);
+		const float HFR = HAt(Fx, Th);
+		const float HRL = HAt(Rx, -Th);
+		const float HRR = HAt(Rx, Th);
+		GZ = (HFL + HFR + HRL + HRR) * 0.25f;
+		const float Wb = FMath::Max(Fx - Rx, 0.5f);
+		const float Tr = FMath::Max(2.f * Th, 0.5f);
+		float dF = ((HFL + HFR) - (HRL + HRR)) / (2.f * Wb);
+		float dR = ((HFR + HRR) - (HFL + HRL)) / (2.f * Tr);
+		const float MaxGrad = 0.85f; // ≈40°：超过则只按 40° 倾斜，避免崖壁/坏点把车掀翻
+		const float GradLen = FMath::Sqrt(dF * dF + dR * dR);
+		if (GradLen > MaxGrad) { const float S = MaxGrad / GradLen; dF *= S; dR *= S; }
+		const FVector Grad = F2D * dF + R2D * dR;
+		FVector Nrm(-Grad.X, -Grad.Y, 1.f);
+		Nrm.Normalize();
+		FVector FOnPlane = F2D - Nrm * FVector::DotProduct(F2D, Nrm);
+		if (FOnPlane.Normalize()) NewRot = FRotationMatrix::MakeFromXZ(FOnPlane, Nrm).ToQuat();
+		Nz = FMath::Clamp(Nrm.Z, 0.55f, 1.f);
+		GroundMargin = 0.03f;
+	}
+	RotQ = NewRot;
+	// ── 质心落点：坡面平均地面高度 + 沿车身 up 的自由长（竖直分量 ×Nz）+ 轮半径坡面校正 R/Nz + 余量（输入 cm，内部米）──
+	PosM = FVector(Xcm * 0.01f, Ycm * 0.01f, GZ + EffRestLength() * Nz + Spec.WheelRadius / Nz + GroundMargin);
 	VelM = FVector::ZeroVector;
 	OmegaW = FVector::ZeroVector;
 	FlipTimer = 0.f;
