@@ -311,6 +311,7 @@ void AFuelWorld::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	DustPoolTransforms.Reset(); FlarePoolTransforms.Reset();
 	DustEddies.Reset();
 	Colliders.Reset(); Knockables.Reset(); DynColliderFreeList.Reset();
+	ColliderGrid.Reset(); HugeColliderIdx.Reset();
 	CrushBatches.Reset(); CrushGrid.Reset();
 	TreeKnocks.Reset(); FlyingRocks.Reset(); DeferredTreeFree.Reset();
 
@@ -788,6 +789,7 @@ void AFuelWorld::Tick(float DeltaSeconds)
 	P96T = P96Mark(8, P96T);
 	UpdatePuffPool(DustPool, DustPuffISM, Dt);
 	UpdatePuffPool(FlarePool, FlarePuffISM, Dt);
+	UpdatePuffPool(WaterPool, WaterPuffISM, Dt);
 	P96T = P96Mark(9, P96T);
 	UpdateKnockables(Dt);
 	UpdateTreeKnocks(Dt);   // P26: uprooted scatter trees

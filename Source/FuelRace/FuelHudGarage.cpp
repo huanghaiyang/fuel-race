@@ -618,7 +618,7 @@ void AFuelPlayerController::DrawOptions(FFuelHudPainter& P, AFuelGameMode* GM)
 		const float Top = LY + 6.f + (i - FirstRow) * 50.f;
 		const bool bSel = (GM->OptionsIndex == i);
 		const bool bReset = (i == FFuelGraphics::RowReset);
-		const bool bAdv = (i >= FFuelGraphics::RowGI && i <= FFuelGraphics::RowAntiAliasing);
+		const bool bAdv = (i >= FFuelGraphics::RowGI && i <= FFuelGraphics::RowAAQuality);
 		const FLinearColor RowAccent = bReset ? HC::Gold : (bAdv ? HC::Cyan : Accent);
 		// P59：选中行 = 整行实心行强调色斜切块 + 深墨反白文字（Forza 设置列表选中样式）；未选中 = 纸白 70% 常规体
 		if (bSel)

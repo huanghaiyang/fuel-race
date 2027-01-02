@@ -131,10 +131,12 @@ void AFuelVehicle::SimulateStep(float Dt)
 	//   现在由抓地上限反推最大前轮转角：tanδ_max = 1.15 × YawCap × L / v = 1.15 × μgL / v²，夹在 2°..50°——
 	//   低于 ~26 km/h 仍是 50° 掉头角；40 / 60 / 100 / 150 km/h 分别 ≈27° / 12.7° / 4.6° / 2.1°，满舵的横摆需求正好落在 YawCap 附近，
 	//   前轮不再被拧死刮地，整个速度区间内转向输入都保持线性、跟手（Ridge Handling 0.88 时 1.15×0.88≈1.01 仍能吃满横摆上限）。
-	const float SteerWheelBase = FMath::Max(Spec.FrontAxle - Spec.RearAxle, 0.5f);
-	const float SteerYawCap = (Mu * 9.81f * 1.00f) / FMath::Max(SpeedAbs, 6.f);
-	const float SteerLockTan = FMath::Clamp(SteerYawCap * SteerWheelBase / FMath::Max(SpeedAbs, 3.f) * 1.15f, 0.0349f, 1.1918f); // tan(2°)..tan(50°)
-	const float SteerMaxRad = FMath::Atan(SteerLockTan) * TuneHandling;
+	// ── P100 item 7/8（参考 Pacejka《Tire and Vehicle Dynamics》第 3 版魔术公式 + Milliken《Race Car Vehicle Dynamics》
+	//    自行车模型转向逆增益）：速度敏感转向机 —— 低速保留 36° 锁角（原地掉头），随车速平滑收窄到高速 10.8°（150km/h）；
+	//    不再用“抓地上限反推 2° 锁角”把高速方向盘几乎锁死（旧版 150km/h 满舵仅 2.1°，所以用户觉得高速打方向没用）。
+	//    高速时轮胎自身按 Pacejka 饱和到 μg，多余舵角只会让前轮滑移，不会甩头。──
+	const float SpeedLockK = FMath::Lerp(1.0f, 0.30f, FMath::Clamp((SpeedAbs - 8.f) / 40.f, 0.f, 1.f));
+	const float SteerMaxRad = FMath::DegreesToRadians(36.f) * SpeedLockK * TuneHandling;
 	// ── 实际前轮转角：平滑输入×最大锁角，四轮腾空时效力降为 45%（不能凭空转向）──
 	SteerAngleRad = SteerSmoothed * SteerMaxRad * (NumGrounded > 0 ? 1.f : 0.45f);
 
@@ -201,7 +203,12 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// Per-gear torque curve: strong at low rpm in a short gear, fading toward that gear's redline, then the
 		// up-shift drops the rpm back down and the next gear pulls again.
 		// ── 每档扭矩曲线：低档低速扭矩强，接近红线 Envelope 衰减到 0（升档后转速回落、下一档重新拉起来）；换挡冷却期 ×ShiftCutTorque ──
-		const float Envelope = FMath::Max(0.f, 1.f - GearRatio * GearRatio);
+		// ── P100 item 8：平顶扭矩曲线 Tq(r)=0.62+0.55r-0.24r²（低转 0.62、峰值 ~0.93 @ r=1.15，夹 r≤1），
+		//    并叠加功率限制 PowerK=0.62×TopSpeed/max(v,12)（≤1）—— 高速轮上驱动力 ∝ 1/v，模拟恒功率发动机，
+		//    不再出现旧版 1-r² 在 0.82 换挡点前掉到 0.33 的“后段突然没劲”。换挡切断期 ×ShiftCutTorque。──
+		const float TqR = FMath::Clamp(GearRatio, 0.f, 1.f);
+		const float TqCurve = 0.62f + 0.55f * TqR - 0.24f * TqR * TqR;
+		const float PowerK = FMath::Min(1.f, 0.62f * TopSpeed / FMath::Max(FMath::Abs(SpeedAlong), 12.f));
 		const float ShiftCut = GearShiftT > 0.f ? FuelGear::ShiftCutTorque : 1.f;
 		// P33: steering sensitivity + drive assist are applied ONCE per frame in Tick (before SteerSmoothed) instead of
 		// scaling InSteer inside every physics substep. The old in-substep scaling ran 3x per frame on a value that is
@@ -209,7 +216,7 @@ void AFuelVehicle::SimulateStep(float Dt)
 		// ── P33：转向灵敏度与驾驶辅助已移到 Tick 中、在 SteerSmoothed 平滑之前每帧作用一次（旧写法在子步内改 InSteer，每帧 3 次且下帧即被输入覆盖，等于失效）──
 		// ── 引擎加速度：AI 按技能插值 0.86..1.0；玩家 ×(1+0.06×引擎升级)×(1-0.22×车损)；氮气时再加 BoostAccel×(1+0.14×氮气升级)；最后乘档位扭矩 Mul×包络×换挡切断×油门开度 → DriveAccel ──
 		const float Eng = TuneEngineAccel * (bAIControlled ? FMath::Lerp(0.86f, 1.0f, Skill) : (1.f + 0.06f * UpgEngine) * (1.f - 0.22f * Damage)) + (bBoosting ? TuneBoostAccel * (bAIControlled ? 1.f : 1.f + 0.14f * UpgNitro) : 0.f);
-		DriveAccel = Eng * FuelGear::Mul[Gi] * Envelope * ShiftCut * DriveCmd;
+		DriveAccel = Eng * FuelGear::Mul[Gi] * TqCurve * PowerK * ShiftCut * DriveCmd;
 	}
 	else if (DriveCmd < 0.f)
 	{
@@ -463,9 +470,14 @@ void AFuelVehicle::SimulateStep(float Dt)
 		WheelSlip[I] = FMath::Abs(SlipNow) > FMath::Abs(SlipDecay) ? SlipNow : SlipDecay;
 
 		// ── 侧向轮胎力：-VLat×LatStiff，夹在摩擦圆剩余容量 ±LatBudget 内（P50：不再与纵向力各自满额叠加）──
-		const float LatStiff = TuneMass * 10.2f; // P26: 5.8 -> 7.2; P28: 7.2 -> 7.8; P33: 7.8 -> 9.2; P46: 9.2 -> 10.2 (sharper turn-in)
-		const float LatBudget = FMath::Sqrt(FMath::Max(0.f, MaxLat * MaxLat - FLong * FLong)) * (1.f - 0.45f * FMath::Abs(WheelSlip[I]));
-		const float FLat = FMath::Clamp(-VLat * LatStiff, -LatBudget, LatBudget);
+		// ── 侧向轮胎力（P100 item 8）：简化 Pacejka 魔术公式 Fy = -D·sin(C·atan(Bα − E(Bα − atan(Bα))))，
+		//    B=11, C=1.5, E=0.45（小滑移刚度 B·C·(1−E)≈9.1/rad，峰值滑移角约 7–9° 后轻微回落），α=atan2(VLat, max(|VLong|,3.5))；
+		//    D=MaxLat（=μ·Fz），最后夹在摩擦圆侧向余量 LatBudget 内。取代旧版纯线性 -VLat×LatStiff（<1° 就饱和、无手感）。──
+		const float Alpha = FMath::Atan2(VLat, FMath::Max(FMath::Abs(VLong), 3.5f));
+		const float Bx = 11.0f * Alpha;
+		const float FyNorm = FMath::Sin(1.5f * FMath::Atan(Bx - 0.45f * (Bx - FMath::Atan(Bx))));
+		const float LatBudget = FMath::Sqrt(FMath::Max(0.f, MaxLat * MaxLat - FLong * FLong)) * (1.f - 0.22f * FMath::Abs(WheelSlip[I]));
+		const float FLat = FMath::Clamp(-MaxLat * FyNorm, -LatBudget, LatBudget);
 
 		// ── 汇总单个车轮受力（法向 + 侧向 + 纵向）并累加到合力与绕质心力矩 ──
 		const FVector WheelForce = GN * Fz + WR2 * FLat + WF2 * FLong;
@@ -478,48 +490,26 @@ void AFuelVehicle::SimulateStep(float Dt)
 	//   目标横摆率 = 几何转弯率 v/L·tan(δ)，但不超过当前抓地能提供的侧向加速度上限（μg/v）——高速时不会甩头，
 	//   中低速打方向车头立刻进弯；制动时把反馈增益加大并把目标收回几何值：直刹时由路面横坡/载荷不均引起的横摆被迅速压回 0，
 	//   治“加速后一按刹车就侧弯甩尾”；手刹（漂移）时不介入，保留甩尾玩法。
+	// ── P100 item 7/8：删掉旧版“人为横摆闭环直接注入力矩”（YawDes−Yaw)*4.2~6.5 rad/s²，即使车已撞偏/掉头也会把车继续
+	//    往反方向拧）。横摆现在完全由四轮 Pacejka 侧向力的真实力矩产生（自行车模型自转向）；这里只保留轻度 ESC：
+	//    仅在侧偏角 |β|>14° 的失控边缘施加 ≤0.8 rad/s² 的修正力矩，且手刹漂移时不介入；同时加 0.5/s 横摆阻尼模拟轮胎回正。──
 	if (Grounded >= 2 && bControlsEnabled && SpeedAbs > 1.5f)
 	{
-		const float WheelBase = FMath::Max(Spec.FrontAxle - Spec.RearAxle, 0.5f);
 		const float YawNow = FVector::DotProduct(OmegaW, FVector::UpVector);
-		// ── P61/P86：横摆闭环。手刹漂移同样启用闭环（上限 ×1.12、增益 4.0、角加速度上限 3.2，并带侧滑角包络），
-		//    按 A/Space 手刹时后轴仍可滑出、但横摆被限制在可控范围，不再原地翘尾/转 180°。──
-		const bool bHB = bInHandbrake;
-		// ── P91：非手刹横向目标上限 1.00→0.90×μg，给轮胎摩擦圆留 10% 余量（1.0×μg 在 75km/h 满舵需要两轴同时 100% 饱和，内轮稍一卸载就甩尾）──
-		const float YawCap = (Mu * 9.81f * (bHB ? 1.04f : 0.90f)) / FMath::Max(SpeedAbs, 6.f);
-		const float YawDes = FMath::Clamp((SpeedAlong / WheelBase) * FMath::Tan(SteerAngleRad), -YawCap, YawCap);
-		const bool bBrakingNow = BrakeCmd > 0.15f;
-		const float YawGain = bHB ? 4.0f : (bBrakingNow ? 10.f : 7.f);
-		const float YawCapAcc = bHB ? 3.2f : (bBrakingNow ? 6.5f : 4.2f);
-		float YawCorr = (YawDes - YawNow) * YawGain;
 		const FVector VH(VelM.X, VelM.Y, 0.f);
 		const bool bHasVH = VH.SizeSquared() > 16.f;
 		const float VelYawErr = bHasVH ? FMath::Atan2(Fwd2D.X * VH.Y - Fwd2D.Y * VH.X, FVector::DotProduct(Fwd2D, VH)) : 0.f;
-		if (!bHB)
+		float YawCorr = -YawNow * 0.50f; // mild natural yaw damping
+		if (!bInHandbrake)
 		{
-			// ── P91 转向 ESC：非手刹时监控车身航向与速度方向的夹角 β（≈6° 死区外介入），
-			//    朝速度方向施加反横摆力矩并随 β 增大而增强，抵消后轴侧滑（甩尾/翘尾）；手刹漂移不介入。──
 			const float AbsB = FMath::Abs(VelYawErr);
-			if (AbsB > 0.10f)
+			if (AbsB > 0.24f)
 			{
-				const float Excess = FMath::Sign(VelYawErr) * (AbsB - 0.10f);
-				YawCorr += FMath::Clamp(Excess * 16.f, -4.8f, 4.8f);
+				const float Excess = FMath::Sign(VelYawErr) * (AbsB - 0.24f);
+				YawCorr += FMath::Clamp(Excess * 5.0f, -0.80f, 0.80f);
 			}
 		}
-		else
-		{
-			// 手刹侧滑角包络（~24°起介入）：车头与速度方向夹角过大时把横摆拉回速度方向，防止甩尾失控
-			if (bHasVH)
-			{
-				const float AbsErr = FMath::Abs(VelYawErr);
-				if (AbsErr > 0.42f)
-				{
-					const float K = FMath::Clamp((AbsErr - 0.42f) / 0.22f, 0.f, 1.f);
-					YawCorr = FMath::Lerp(YawCorr, FMath::Clamp((VelYawErr * 5.0f - YawNow) * 4.0f, -4.5f, 4.5f), K);
-				}
-			}
-		}
-		TorqueSum += FVector::UpVector * (FMath::Clamp(YawCorr, -YawCapAcc, YawCapAcc) * Spec.YawInertia);
+		TorqueSum += FVector::UpVector * (FMath::Clamp(YawCorr, -0.9f, 0.9f) * Spec.YawInertia);
 	}
 
 	// Anti-roll stabiliser: a soft restoring torque while at least two wheels are planted, so a
@@ -631,7 +621,9 @@ void AFuelVehicle::SimulateStep(float Dt)
 	if (Speed3D > 0.05f)
 	{
 		const float DragCoeff = TuneMass * TuneEngineAccel / FMath::Max(TuneTopSpeed * TuneTopSpeed, 1.f);
-		ForceSum -= VelM * (Speed3D * DragCoeff * FuelGear::DragFactor);
+		// P100 item 8: DragFactor retuned 0.06 -> 0.50 to match the flat torque curve + 1/v power limit above
+		// (top gear now reaches TopSpeed instead of the old envelope fading to zero).
+		ForceSum -= VelM * (Speed3D * DragCoeff * 0.50f);
 	}
 	// ── P50 气动下压力：随速度² 增长，作用点偏车尾 0.35m（气动焦点后移 → 高速后轴载荷↑、尾部更稳），极速时约 0.25g ──
 	if (Speed3D > 3.f)
@@ -837,16 +829,33 @@ void AFuelVehicle::SimulateStep(float Dt)
 		const float Rx = Spec.RearAxle - 0.62f;
 		const float Fx2 = Spec.FrontAxle + 0.30f;
 		const float Rx2 = Spec.RearAxle - 0.30f;
-		const FVector LocalProbes[8] = {
+		const int32 NumFixed = 12;
+		const FVector LocalProbes[12] = {
 			FVector(Fx, 0.f, BottomZ), FVector(Rx, 0.f, BottomZ),
 			FVector(Fx2, -SideHalf, BottomZ), FVector(Fx2, SideHalf, BottomZ),
 			FVector(Rx2, -SideHalf, BottomZ), FVector(Rx2, SideHalf, BottomZ),
-			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ) };
+			FVector(0.f, -SideHalf, BottomZ), FVector(0.f, SideHalf, BottomZ),
+			FVector(Fx, -SideHalf, BottomZ), FVector(Fx, SideHalf, BottomZ),
+			FVector(Rx, -SideHalf, BottomZ), FVector(Rx, SideHalf, BottomZ) };
 		float ResidualPen = 0.f;
-		// ── P84/P85：除 8 个护板探针外，再加入由真实车身网格底部栅格化出的 30~45 个探针（侧裙/翼子板/保险杠最低点）。
+		// ── P100 item 6：颠簸路段仍穿模的修正 ──
+		//  (a) 固定护板探针 8→12（补上四个车身角，侧裙/保险杠角不再落在探针网格外）；
+		//  (b) 地形曲率安全垫：在车心沿车身前后/左右各取 ±35cm 高度，二阶差分估计局部曲率；
+		//      探针间距 ~27×30cm 之间的地表凸起/三角网对角脊可能高于探针采样 1~3cm，按曲率抬高 GZ 0.22×ΔH（夹 0~6cm）；
+		//      另加 1.2cm 网格/渲染插值安全余量；
+		//  (c) 钳制轮数 3→4，收敛阈值 0.4cm→0.2cm，并在结束后实测残余穿透写入 QaMaxBodyPenCm（旧版最后一轮直接写 0 掩盖残余）。──
+		const FVector Hf2D = Fwd2D;
+		const FVector Hr2D = FVector(-Hf2D.Y, Hf2D.X, 0.f);
+		const float HcPad = FFuelTerrain::HeightCm(PosM.X * 100.f, PosM.Y * 100.f) * 0.01f;
+		auto HAtPad = [this](const FVector& P) { return FFuelTerrain::HeightCm(P.X * 100.f, P.Y * 100.f) * 0.01f; };
+		const float Dpad = 0.35f;
+		const float Cf = HAtPad(PosM + Hf2D * Dpad) + HAtPad(PosM - Hf2D * Dpad) - 2.f * HcPad;
+		const float Cr = HAtPad(PosM + Hr2D * Dpad) + HAtPad(PosM - Hr2D * Dpad) - 2.f * HcPad;
+		const float CurvPadM = FMath::Clamp(0.22f * FMath::Max(0.f, FMath::Max(Cf, Cr)), 0.f, 0.06f) + 0.012f;
+		// ── P84/P85：除 12 个护板探针外，再加入由真实车身网格底部栅格化出的 30~45 个探针（侧裙/翼子板/保险杠最低点）。
 		//   探针存的是 BodyRoot 本地坐标（P85），这里叠加当前车身视觉高度 ComputeBodyRootZCm()：
 		//   静态已补偿悬挂压缩并保留 ≥4cm 离地余量，正常行驶不再触发钳制抢轮胎载荷（修复无法驱动/空转不前进）；
-		//   仅在真正过坎/落地压缩超过余量时最多 3 轮抬升，防止可见网格切入地形。──
+		//   仅在真正过坎/落地压缩超过余量时最多 4 轮抬升，防止可见网格切入地形。──
 		auto ComputeWorstBodyPen = [&]() -> float
 		{
 			float WorstPen = 0.f;
@@ -854,20 +863,20 @@ void AFuelVehicle::SimulateStep(float Dt)
 			auto EvalLocal = [&](const FVector& LP)
 			{
 				const FVector WPos = PosM + RotQ.RotateVector(LP);
-				const float GZ = FFuelTerrain::HeightCm(WPos.X * 100.f, WPos.Y * 100.f) * 0.01f;
+				const float GZ = FFuelTerrain::HeightCm(WPos.X * 100.f, WPos.Y * 100.f) * 0.01f + CurvPadM;
 				WorstPen = FMath::Max(WorstPen, GZ - WPos.Z);
 			};
-			for (int32 ProbeIdx = 0; ProbeIdx < 8; ++ProbeIdx) EvalLocal(LocalProbes[ProbeIdx]);
+			for (int32 ProbeIdx = 0; ProbeIdx < NumFixed; ++ProbeIdx) EvalLocal(LocalProbes[ProbeIdx]);
 			for (const FVector& LP : TerrainProbeLocalCm)
 			{
 				EvalLocal(FVector(LP.X * 0.01f, LP.Y * 0.01f, LP.Z * 0.01f + BodyRootRelZM));
 			}
 			return WorstPen;
 		};
-		for (int32 Pass = 0; Pass < 3; ++Pass)
+		for (int32 Pass = 0; Pass < 4; ++Pass)
 		{
 			const float WorstPen = ComputeWorstBodyPen();
-			if (WorstPen <= 0.004f)
+			if (WorstPen <= 0.002f)
 			{
 				ResidualPen = FMath::Max(0.f, WorstPen);
 				break;
@@ -875,8 +884,8 @@ void AFuelVehicle::SimulateStep(float Dt)
 			PosM.Z += WorstPen;
 			if (VelM.Z < 0.f) VelM.Z = 0.f;
 			OmegaW *= 0.88f;
-			ResidualPen = 0.f;
 		}
+		ResidualPen = FMath::Max(0.f, ComputeWorstBodyPen());
 		// ── 积分后二次穿地钳制：复用上面 8 个护板探针的本地坐标（BottomZ/侧半宽/前后 X），最多 2 轮：若最深穿透>4mm 则整车抬升该量、清零向下速度、角速度×0.88；残留穿透记入 QaMaxBodyPenCm 作为渲染可见的最大穿地量 ──
 		QaMaxBodyPenCm = FMath::Max(QaMaxBodyPenCm, ResidualPen * 100.f);
 		PosM.Z = FMath::Max(PosM.Z, MinCenter);

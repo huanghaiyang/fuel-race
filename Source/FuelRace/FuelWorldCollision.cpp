@@ -67,6 +67,74 @@
 // =================================================================================================
 
 // ----------------------------------------------------------------------------
+// P100 collision LOD: spatial hash helpers (cell 25 m; key 0 = unindexed, 1 = huge-body list)
+// ----------------------------------------------------------------------------
+namespace
+{
+	FORCEINLINE int64 FuelColliderCellKey(int32 CX, int32 CY)
+	{
+		return ((int64)(CX + 4096) << 32) | (int64)(uint32)(CY + 4096);
+	}
+}
+
+void AFuelWorld::IndexCollider(int32 Idx)
+{
+	if (!Colliders.IsValidIndex(Idx)) return;
+	FFuelCollider& C = Colliders[Idx];
+	if (C.GridKey != 0) return; // already indexed
+	if (C.BoundRadius > ColliderGridCellCm)
+	{
+		C.GridKey = 1;
+		HugeColliderIdx.AddUnique(Idx);
+		return;
+	}
+	const int32 CX = FMath::FloorToInt((float)C.Center.X / ColliderGridCellCm);
+	const int32 CY = FMath::FloorToInt((float)C.Center.Y / ColliderGridCellCm);
+	const int64 K = FuelColliderCellKey(CX, CY);
+	C.GridKey = K;
+	ColliderGrid.FindOrAdd(K).Add(Idx);
+}
+
+void AFuelWorld::UnindexCollider(int32 Idx)
+{
+	if (!Colliders.IsValidIndex(Idx)) return;
+	FFuelCollider& C = Colliders[Idx];
+	const int64 K = C.GridKey;
+	if (K == 0) return;
+	if (K == 1)
+	{
+		HugeColliderIdx.RemoveSingle(Idx);
+	}
+	else if (TArray<int32>* Bucket = ColliderGrid.Find(K))
+	{
+		Bucket->RemoveSingle(Idx);
+		if (Bucket->Num() == 0) ColliderGrid.Remove(K);
+	}
+	C.GridKey = 0;
+}
+
+void AFuelWorld::QueryColliderGrid(float XCm, float YCm, float RadiusCm, TArray<int32, TInlineAllocator<64>>& Out) const
+{
+	// colliders are keyed by centre cell; any collider that can overlap the query circle has its centre within Radius + cell
+	const float Rq = RadiusCm + ColliderGridCellCm;
+	const int32 X0 = FMath::FloorToInt((XCm - Rq) / ColliderGridCellCm);
+	const int32 X1 = FMath::FloorToInt((XCm + Rq) / ColliderGridCellCm);
+	const int32 Y0 = FMath::FloorToInt((YCm - Rq) / ColliderGridCellCm);
+	const int32 Y1 = FMath::FloorToInt((YCm + Rq) / ColliderGridCellCm);
+	for (int32 CX = X0; CX <= X1; ++CX)
+	{
+		for (int32 CY = Y0; CY <= Y1; ++CY)
+		{
+			if (const TArray<int32>* Bucket = ColliderGrid.Find(FuelColliderCellKey(CX, CY)))
+			{
+				Out.Append(*Bucket);
+			}
+		}
+	}
+	Out.Append(HugeColliderIdx);
+}
+
+// ----------------------------------------------------------------------------
 // 函数：AFuelWorld::AddBoxCollider
 // 作用：注册一个有向盒（OBB）实心碰撞体并返回其下标。
 // 参数：CenterCm 中心（世界 cm）；HalfExtCm 本地半尺寸（X/Y/Z 至少 6cm）；YawRad 绕 Z 的偏航角（弧度）；
@@ -85,7 +153,9 @@ int32 AFuelWorld::AddBoxCollider(const FVector& CenterCm, const FVector& HalfExt
 	C.BoundRadius = FMath::Sqrt(C.HalfExt.X * C.HalfExt.X + C.HalfExt.Y * C.HalfExt.Y);
 	C.KnockIdx = KnockIdx;
 	C.bEnabled = bEnabled;
-	return Colliders.Add(C);
+	const int32 Idx = Colliders.Add(C);
+	IndexCollider(Idx);
+	return Idx;
 }
 
 // ----------------------------------------------------------------------------
@@ -105,7 +175,9 @@ int32 AFuelWorld::AddRoundCollider(const FVector& CenterCm, float RadiusCm, floa
 	C.BoundRadius = C.HalfExt.X;
 	C.KnockIdx = KnockIdx;
 	C.bEnabled = bEnabled;
-	return Colliders.Add(C);
+	const int32 Idx = Colliders.Add(C);
+	IndexCollider(Idx);
+	return Idx;
 }
 
 // P24: streamed scatter solid colliders — grab a recycled slot (or grow the array) / give it back to the free list.
@@ -133,12 +205,14 @@ int32 AFuelWorld::AcquireDynamicRoundCollider(const FVector& CenterCm, float Rad
 	if (DynColliderFreeList.Num() > 0)
 	{
 		Idx = DynColliderFreeList.Pop(EAllowShrinking::No);
+		UnindexCollider(Idx);
 		Colliders[Idx] = C;
 	}
 	else
 	{
 		Idx = Colliders.Add(C);
 	}
+	IndexCollider(Idx);
 	if (TreeKnockIdx >= 0 && TreeKnocks.IsValidIndex(TreeKnockIdx)) TreeKnocks[TreeKnockIdx].ColliderIdx = Idx;
 	return Idx;
 }
@@ -164,6 +238,7 @@ void AFuelWorld::ReleaseDynamicColliders(const TArray<int32>& Slots)
 			TreeKnocks[TreeIdx].bActive = false;
 			TreeKnocks[TreeIdx].bSettled = false;
 		}
+		UnindexCollider(Idx);
 		Colliders[Idx].TreeIdx = -1;
 		Colliders[Idx].bEnabled = false;
 		DynColliderFreeList.Add(Idx);
@@ -303,6 +378,8 @@ void AFuelWorld::RegisterRockISM(UInstancedStaticMeshComponent* ISM, const TArra
 	const float HalfZ = FMath::Max(LB.BoxExtent.Z, 50.f);
 	TArray<FFootCircle> Foot;
 	int32 Emitted = 0, TotalCircles = 0;
+	// P100 collision LOD: never emit more than 3 footprint circles per rock instance (callers may pass 4..6).
+	MaxCirclesPerInstance = FMath::Clamp(MaxCirclesPerInstance, 1, 3);
 	for (const FTransform& T : Xf)
 	{
 		RockFootprintCircles(T, LB, PB, MaxCirclesPerInstance, Foot);
@@ -345,6 +422,7 @@ void AFuelWorld::NudgeRocksClearOfRoute(TArray<FTransform>& Xf, const TCHAR* Mes
 	TArray<FFootCircle> Foot;
 	int32 Moved = 0;
 	float MaxPush = 0.f;
+	MaxCirclesPerInstance = FMath::Clamp(MaxCirclesPerInstance, 1, 3); // P100: match the collider LOD cap
 	for (FTransform& T : Xf)
 	{
 		float PushTotal = 0.f;
@@ -977,8 +1055,13 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 	int32 BestCol = -1;
 	FVector BestContact = FVector::ZeroVector;
 
-	for (int32 CI = 0; CI < Colliders.Num(); ++CI)
+	// P100 collision LOD: only test colliders whose cell overlaps the car hull reach (+ cell size), plus huge bodies.
+	TArray<int32, TInlineAllocator<64>> Cand;
+	QueryColliderGrid((float)PosCm.X, (float)PosCm.Y, bUseHull ? HullBoundCm : (CarRadiusCm + ReachExtra), Cand);
+	for (int32 CandI = 0; CandI < Cand.Num(); ++CandI)
 	{
+		const int32 CI = Cand[CandI];
+		if (!Colliders.IsValidIndex(CI)) continue;
 		const FFuelCollider& C = Colliders[CI];
 		if (!C.bEnabled) continue;
 		if (C.ZMax < CarZLow || C.ZMin > CarZHigh) continue;
@@ -1177,8 +1260,12 @@ AFuelWorld::FFuelVehicleHit AFuelWorld::ResolveVehicleCollisions(FVector& PosM, 
 int32 AFuelWorld::GatherNearbyObstacles(const FVector& CenterCm, float MaxDistCm, float ZMinCm, float ZMaxCm, TArray<FFuelObstacleInfo>& Out) const
 {
 	const float MaxDistSq = MaxDistCm * MaxDistCm;
-	for (int32 CI = 0; CI < Colliders.Num(); ++CI)
+	TArray<int32, TInlineAllocator<64>> Cand;
+	QueryColliderGrid((float)CenterCm.X, (float)CenterCm.Y, MaxDistCm + 400.f, Cand);
+	for (int32 CandI = 0; CandI < Cand.Num(); ++CandI)
 	{
+		const int32 CI = Cand[CandI];
+		if (!Colliders.IsValidIndex(CI)) continue;
 		const FFuelCollider& C = Colliders[CI];
 		if (!C.bEnabled) continue;
 		if (C.ZMax < ZMinCm || C.ZMin > ZMaxCm) continue;

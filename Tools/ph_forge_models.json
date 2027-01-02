@@ -967,7 +967,18 @@
   ],
   "alpha_map": true,
   "alpha_tex": "T_FH_Shrub01_diff_alpha",
-  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf"
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_meshes": [
+   "SM_FH_Shrub01V1",
+   "SM_FH_Shrub01V2",
+   "SM_FH_Shrub01V3",
+   "SM_FH_Shrub01V4",
+   "SM_FH_Shrub01V5",
+   "SM_FH_Shrub01V6",
+   "SM_FH_Shrub01V7",
+   "SM_FH_Shrub01V8",
+   "SM_FH_Shrub01V9"
+  ]
  },
  {
   "id": "shrub_04",
@@ -8044,5 +8055,311 @@
   "alpha_tex": "T_FH_ShrubSorrel01_diff_alpha",
   "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_sorrel_01\\2k_gltf\\shrub_sorrel_01_2k.gltf",
   "src_node": "SM_FH_ShrubSorrel01V11"
+ },
+ {
+  "id": "shrub_01__v1",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V1",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.177,
+  "height_m": 0.346,
+  "depth_m": 0.175,
+  "tris": 36199,
+  "src_node": "SM_FH_Shrub01V1"
+ },
+ {
+  "id": "shrub_01__v2",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V2",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.232,
+  "height_m": 0.395,
+  "depth_m": 0.202,
+  "tris": 57521,
+  "src_node": "SM_FH_Shrub01V2"
+ },
+ {
+  "id": "shrub_01__v3",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V3",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.114,
+  "height_m": 0.249,
+  "depth_m": 0.114,
+  "tris": 31548,
+  "src_node": "SM_FH_Shrub01V3"
+ },
+ {
+  "id": "shrub_01__v4",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V4",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.092,
+  "height_m": 0.116,
+  "depth_m": 0.098,
+  "tris": 2676,
+  "src_node": "SM_FH_Shrub01V4"
+ },
+ {
+  "id": "shrub_01__v5",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V5",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.094,
+  "height_m": 0.183,
+  "depth_m": 0.109,
+  "tris": 3836,
+  "src_node": "SM_FH_Shrub01V5"
+ },
+ {
+  "id": "shrub_01__v6",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V6",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.135,
+  "height_m": 0.201,
+  "depth_m": 0.152,
+  "tris": 4040,
+  "src_node": "SM_FH_Shrub01V6"
+ },
+ {
+  "id": "shrub_01__v7",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V7",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.161,
+  "height_m": 0.294,
+  "depth_m": 0.175,
+  "tris": 5348,
+  "src_node": "SM_FH_Shrub01V7"
+ },
+ {
+  "id": "shrub_01__v8",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V8",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.182,
+  "height_m": 0.332,
+  "depth_m": 0.175,
+  "tris": 6064,
+  "src_node": "SM_FH_Shrub01V8"
+ },
+ {
+  "id": "shrub_01__v9",
+  "res": "2k",
+  "kind": "plant",
+  "mesh": "SM_FH_Shrub01V9",
+  "tex": "T_FH_Shrub01_diff",
+  "tex_count": 1,
+  "texs": [
+   {
+    "tex": "T_FH_Shrub01_diff",
+    "diff": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff.jpg",
+    "normal": "D:\\sgames\\fuel-race\\RawAssets\\Textures\\Sinai\\T_FH_Shrub01_diff_N.png"
+   }
+  ],
+  "mats": [
+   {
+    "name": "shrub_01",
+    "alpha": "MASK",
+    "slot": 0
+   }
+  ],
+  "alpha_modes": [
+   "MASK"
+  ],
+  "alpha_map": true,
+  "alpha_tex": "T_FH_Shrub01_diff_alpha",
+  "gltf": "..\\assets-all\\library\\polyhaven\\models\\shrub_01\\2k_gltf\\shrub_01_2k.gltf",
+  "split_of": "shrub_01",
+  "width_m": 0.231,
+  "height_m": 0.372,
+  "depth_m": 0.206,
+  "tris": 8780,
+  "src_node": "SM_FH_Shrub01V9"
  }
 ]

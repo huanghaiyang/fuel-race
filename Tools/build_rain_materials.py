@@ -376,11 +376,17 @@ return UV * float2(2.65, 1.85) + float2(-T * 0.09 + Seed * 5.13, -T * 0.24 + See
 
 
 SCREEN_FIELD = r"""
-// P86 性能/分布优化：屏幕雨滴由 3 层 52%~76% 每格存在 → 2 层、边缘多中间少（左右两侧密度约中心的 5~8 倍）、
-// 总量减少约 60%；hash 改为无 sin 的 frac 多项式 hash；每像素先做存在性预判，无雨珠时直接 return 跳过全部几何计算。
+// P100 fix (user: rain ground shows GIF-like stepping + lozenge/square blocks):
+//   * lattice coordinates are FIXED in screen space — FlowX/FlowY no longer enter the cell hash, so drop/column identity
+//     never swaps at an integer boundary (the old "GIF" jump);
+//   * each drop lives strictly inside its cell: centre wander <= 0.13, radius <= 0.085, stretch <= 2.2, tail <= 0.9*rad
+//     => every shape falls to zero well before the cell edge (max extent ~0.40 of a 0.5 half-cell), so no square / diamond
+//     cut-off from frac() wrapping;
+//   * all motion is driven by continuous sin(T...) phases (FlowX/FlowY enter as 2*pi multiples, seamless across the 0..1
+//     wrap); no frac(T...) sawtooth inside drop geometry;
+//   * sliding columns keep a fixed screen-space X; heads move continuously and fade in/out at both ends.
 float2 uv = float2(UV.x * Aspect, UV.y);
 float4 res = float4(0.0, 0.0, 0.0, 0.0);
-// 边缘偏向：屏幕左右两侧 edgeK→1，中间 1/3 区域 edgeK→0
 float edgeK = smoothstep(0.16, 0.94, abs(UV.x * 2.0 - 1.0));
 float amtK = lerp(0.55, 1.0, saturate(Amount));
 
@@ -388,19 +394,19 @@ float2 dyn = float2(DynX, DynY);
 float dmag = saturate(length(dyn));
 float spd = saturate(SpeedK);
 float shk = saturate(Shake);
-// P87 修正方向：ViewportUV 的 V 向下；采样坐标加正 FlowY 会让图案向 V 减小方向（屏幕上方）跑，所以 Y 取 -FlowY
-float2 flow = float2(FlowX, -FlowY);
 float2 fdir = normalize(float2(-dyn.x * 0.80, 0.32 + 0.92 * spd + dyn.y * 0.50));
 float2 fperp = float2(-fdir.y, fdir.x);
-float2 jit = float2(sin(T * 57.0), cos(T * 63.0)) * (0.0018 * shk);
+float2 jit = float2(sin(T * 57.0), cos(T * 63.0)) * (0.0012 * shk);
+// FlowX/FlowY only modulate continuous phases (full 2*pi turns => no discontinuity when the 0..1 phase wraps)
+float2 fl2pi = float2(FlowX, FlowY) * 6.2831853;
 
-// —— 存在性预判（两层水珠 + 滑流列），用无 sin hash 提前决定本像素是否有任何雨滴 ——
-float2 g0 = (uv + flow) * 14.0 + jit * 14.0;
+// —— fixed screen-space lattices (two drop layers + fixed sliding columns) ——
+float2 g0 = uv * 14.0 + jit * 14.0;
 float2 c0 = floor(g0);
 float3 p0 = frac(float3(c0.x, c0.y, c0.x) * 0.1031);
 p0 += dot(p0, p0.yzx + 33.33);
 float2 rnd0 = frac(float2((p0.x + p0.y) * p0.z, (p0.x + p0.z) * p0.y));
-float2 g1 = (uv + flow * 0.82) * 27.0 + jit * 27.0;
+float2 g1 = uv * 27.0 + jit * 27.0;
 float2 c1 = floor(g1);
 float3 p1 = frac(float3(c1.x, c1.y, c1.x) * 0.1031);
 p1 += dot(p1, p1.yzx + 33.33);
@@ -410,7 +416,7 @@ float dens1 = (0.022 + 0.20 * edgeK) * amtK;
 bool e0 = rnd0.x < dens0;
 bool e1 = rnd1.x < dens1;
 float cols = 3.0;
-float colF = UV.x * Aspect * cols + FlowX * cols * 0.65 + dyn.x * 0.28;
+float colF = UV.x * Aspect * cols;
 float col = floor(colF);
 float lx = frac(colF) - 0.5;
 float3 pc = frac(float3(col, 7.7, col) * 0.1031);
@@ -419,64 +425,66 @@ float2 crnd = frac(float2((pc.x + pc.y) * pc.z, (pc.x + pc.z) * pc.y));
 bool ef = crnd.x > 0.70 + 0.12 * Amount;
 if (!e0 && !e1 && !ef) return res;
 
-// ---- 1) 屏幕水珠（两层：大珠 + 细珠）：直接对纹理坐标做平流位移，水珠真正滑过屏幕 ----
+// ---- 1) windshield drops: fixed cells, smooth sub-cell drift, rounded bead + tapered tail kept inside the cell ----
 for (int L = 0; L < 2; L++)
 {
     float2 gg = (L == 0) ? g0 : g1;
     float2 f = frac(gg) - 0.5;
     float2 rnd = (L == 0) ? rnd0 : rnd1;
     if ((L == 0 && !e0) || (L == 1 && !e1)) continue;
-    float layerAdv = (L == 0) ? 1.00 : 0.78;
-    // 第二组随机数由第一组廉价派生（省掉 4 次 sin hash）
     float2 rnd2 = frac(float2(rnd.y * 7.31 + 0.37, rnd.x * 5.17 + 0.61));
-    float exists = 1.0;
-    float rad = lerp(0.085, 0.19, rnd.y) * ((L == 0) ? 1.0 : 0.62);
-    float slide = (frac(T * (0.06 + 0.10 * rnd.x) + rnd2.y) - 0.5) * 0.24;
-    float2 cen = (rnd2 - 0.5) * 0.30 + fdir * (slide * (0.45 + 0.55 * spd));
+    float rad = lerp(0.040, 0.080, rnd.y) * ((L == 0) ? 1.0 : 0.62);
+    // slow continuous wander (no sawtooth): 0.13 centre budget + 0.03 drift = 0.16 max centre offset
+    float ph = T * (0.55 + 0.85 * rnd.x) + rnd2.y * 6.2831853 + (rnd.x * 3.0 + rnd2.x) * fl2pi.x;
+    float2 cen = (rnd2 - 0.5) * 0.22 + fdir * (0.028 * sin(ph)) + fperp * (0.016 * cos(ph * 1.37 + 0.7));
     float2 d = f - cen;
     float along = dot(d, fdir);
     float across = dot(d, fperp);
-    float stretch = 1.0 + (0.6 * spd + 2.2 * dmag + 0.25 * shk) * (0.55 + 0.45 * rnd2.x);
-    float de = length(float2(across, along / max(stretch, 0.2)));
-    float m = smoothstep(rad, rad * 0.50, de) * exists;
-    float tailLen = rad * (0.25 + (1.0 + 3.8 * spd + 2.6 * dmag + 1.2 * shk) * (0.55 + 0.45 * rnd2.y));
-    float tAlong = -along;
-    float tq = saturate((tAlong - rad * 0.25) / max(tailLen, 0.001));
-    float tmask = (tAlong > rad * 0.25) ? (1.0 - tq) : 0.0;
-    float tw = lerp(rad * 0.66, rad * 0.14, tq);
-    float tail = smoothstep(tw, 0.0, abs(across)) * tmask * tmask * exists;
-    res.xy += -d * m * 0.052 - fdir * (tail * 0.024);
-    res.z = max(res.z, max(m, tail * 0.26));
+    float stretch = 1.0 + (0.45 * spd + 0.65 * dmag + 0.12 * shk) * (0.55 + 0.45 * rnd2.x); // <= 1.67
+    float de = length(float2(across, along / max(stretch, 1.0)));
+    float m = smoothstep(rad, rad * 0.45, de);
+    float tailLen = rad * (0.25 + 0.65 * (0.45 + 0.35 * spd + 0.25 * dmag + 0.15 * shk) * (0.55 + 0.45 * rnd2.y)); // <= ~0.62*rad
+    float tAlong = -along - rad * 0.35;
+    float tq = saturate(tAlong / max(tailLen, 0.001));
+    float tmask = (tAlong > 0.0) ? (1.0 - tq) : 0.0;
+    float tw = lerp(rad * 0.62, rad * 0.10, tq);
+    float tail = smoothstep(tw, 0.0, abs(across)) * tmask * tmask;
+    // global cell-boundary safety envelope (zero at |f|>=0.5): max extent ~0.40 < 0.5
+    float2 bd = 0.5 - abs(f);
+    float edge = smoothstep(0.0, 0.06, min(bd.x, bd.y));
+    m *= edge; tail *= edge;
+    res.xy += -d * m * 0.040 - fdir * (tail * 0.016);
+    res.z = max(res.z, max(m, tail * 0.22));
     float2 hp = d / max(rad, 0.001) - float2(-0.30, 0.36);
-    res.w += exp(-dot(hp, hp) * 8.0) * m * 0.28 + tail * 0.045;
+    res.w += exp(-dot(hp, hp) * 8.0) * m * 0.24 + tail * 0.035;
     float rim = smoothstep(rad, rad * 0.86, length(d)) * smoothstep(rad * 0.62, rad * 0.86, length(d));
-    res.z = max(res.z, rim * exists * 0.15);
+    res.z = max(res.z, rim * edge * 0.12);
 }
 
-// ---- 2) 极少量沿镜头滑落的水流（单层 3 列，仅约 1/4 列激活；主体降雨由上面的流动水珠表现） ----
+// ---- 2) a few fixed sliding streams on the lens: fixed column, continuous head with fade-in/out (no jump on wrap) ----
 if (ef)
 {
     float2 cr = crnd;
-    float speed = 0.14 + 0.22 * cr.y;
-    // P87：水珠从上往下落：headY 从 -0.18 递增到 1.18（V 向下），dyn.y>0（加速）把水珠往下推
-    float headY = -0.18 + frac(T * speed * 0.55 + cr.x * 7.7 + FlowY * (0.85 + 0.6 * cr.y) + dyn.y * 0.22);
-    float wob = sin(headY * 11.0 + cr.x * 6.28) * 0.10 + sin(headY * 23.0 + cr.y * 6.28) * 0.03;
-    float dx = lx - wob - dyn.x * 0.10 * (0.55 + 0.45 * cr.y);
+    float speed = 0.10 + 0.16 * cr.y;
+    float headPh = T * speed + cr.x * 7.7;
+    float headY = -0.15 + 1.30 * headPh - 1.30 * floor(headPh);
+    // smooth envelope: fade in during first 0.12, fade out during last 0.18 of the traverse
+    float p01 = saturate(headY / 1.0);
+    float env = smoothstep(0.0, 0.14, p01) * (1.0 - smoothstep(0.82, 1.0, p01));
+    float wob = sin(headY * 9.0 + cr.x * 6.2831853 + fl2pi.y) * 0.085 + sin(headY * 17.0 + cr.y * 6.2831853) * 0.025;
+    float dx = lx - wob;
     float dy = UV.y - headY;
-    float rhead = 0.095 + 0.035 * cr.y;
-    float mh = smoothstep(rhead, rhead * 0.5, length(float2(dx, dy / (1.8 + 1.4 * saturate(dyn.y)))));
-    float trailLen = (0.13 + 0.20 * cr.y) * (1.0 + 0.55 * dmag + 0.30 * spd);
-    // P87：下落水滴的拖尾留在水珠上方（UV.y < headY，dy<0）
+    float rhead = 0.075 + 0.025 * cr.y;
+    float mh = smoothstep(rhead, rhead * 0.45, length(float2(dx, dy / (1.6 + 1.0 * saturate(dyn.y))))) * env;
+    float trailLen = 0.15 + 0.15 * cr.y;
     float tt = -dy;
     float tmask = (dy < 0.0) ? saturate(1.0 - tt / max(trailLen, 0.001)) : 0.0;
-    float wT = lerp(0.055, 0.015, saturate(tt / max(trailLen, 0.001)));
-    float dxT = dx - dyn.x * 0.12 * saturate(tt / max(trailLen, 0.001));
-    float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask;
-    trail *= 0.50 + 0.50 * sin(tt * 88.0 + cr.x * 20.0);
-    trail = max(trail, 0.0);
-    res.xy += float2(-dx * 1.8, -dy * 2.2) * (mh * 0.040 + trail * 0.018);
-    res.z = max(res.z, max(mh, trail * 0.35));
-    res.w += exp(-(dx * dx * 85.0 + (dy - rhead * 0.55) * (dy - rhead * 0.55) * 800.0)) * mh * 0.24;
+    float wT = lerp(0.048, 0.012, saturate(tt / max(trailLen, 0.001)));
+    float dxT = dx - sin(tt * 14.0 + cr.x * 6.2831853) * 0.018 * saturate(tt / max(trailLen, 0.001));
+    float trail = smoothstep(wT, 0.0, abs(dxT)) * tmask * tmask * env;
+    res.xy += float2(-dx * 1.5, -dy * 1.8) * (mh * 0.030 + trail * 0.012);
+    res.z = max(res.z, max(mh, trail * 0.28));
+    res.w += exp(-(dx * dx * 85.0 + (dy - rhead * 0.55) * (dy - rhead * 0.55) * 800.0)) * mh * 0.20;
 }
 res.xy *= Amount;
 res.z = saturate(res.z) * Amount;

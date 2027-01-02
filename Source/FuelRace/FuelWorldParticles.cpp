@@ -53,6 +53,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "FuelWorldInternal.h"
+#include "FuelTypesInternal.h"
 #include "FuelGraphics.h"
 
 // ----------------------------------------------------------------------------
@@ -148,8 +149,17 @@ void AFuelWorld::BuildPuffPools()
 	// P35：尘团池开启 2 个每实例自定义数据（明暗偏移 / 不透明度倍率）；P37 再加第 3 个：逆光絮边强度 RimK
 	DustPuffISM = MakePoolISM(TEXT("DustPuffISM"), PlaneMesh ? PlaneMesh : Sphere, DustPuffMID, DustCount, 4);
 	FlarePuffISM = MakePoolISM(TEXT("FlarePuffISM"), Sphere, MakeMID(FLinearColor(0.80f, 0.62f, 0.42f), 0.34f), FlareCount);
+	// ── P100 涉水水花池：冷蓝白半透明广告牌（与尘团同一柔边 sprite 材质，仅颜色/透明度不同）；320 槽足够 4 轮连续水幕 ──
+	const int32 WaterCount = 320;
+	{
+		UMaterialInstanceDynamic* WaterMID = MakeMID(FLinearColor(0.80f, 0.91f, 0.98f), 0.82f);
+		WaterPuffISM = MakePoolISM(TEXT("WaterPuffISM"), PlaneMesh ? PlaneMesh : Sphere, WaterMID, WaterCount, 4);
+	}
 	DustPool.SetNum(DustCount); FlarePool.SetNum(FlareCount);
 	DustPoolTransforms.SetNum(DustCount); FlarePoolTransforms.SetNum(FlareCount);
+	WaterPool.SetNum(WaterCount); WaterPoolTransforms.SetNum(WaterCount);
+	for (int32 I = 0; I < WaterCount; ++I) WaterPoolTransforms[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+	WaterCursor = 0; WheelWaterAccum = 0.f;
 	// ── P36 涡街池：96 槽 Lamb-Oseen 涡管（UpdateDustEddies / SampleEddyFlow / EmitDustEddy）──
 	DustEddies.SetNum(96);
 	EddyCursor = 0; EddyAccum = 0.f;
@@ -466,7 +476,9 @@ void AFuelWorld::EmitDustEddy(AFuelVehicle* V, int32 Wheel, float SpeedF, float 
 void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshComponent* ISM, float Dt)
 {
 	if (!ISM || Pool.Num() == 0) return;
-	TArray<FTransform>& Xf = (&Pool == &DustPool) ? DustPoolTransforms : FlarePoolTransforms;
+	TArray<FTransform>& Xf = (&Pool == &DustPool) ? DustPoolTransforms : ((&Pool == &WaterPool) ? WaterPoolTransforms : FlarePoolTransforms);
+	const bool bWaterPoolTop = (&Pool == &WaterPool);
+	const bool bBillboardTop = (&Pool == &DustPool) || bWaterPoolTop;
 	// ── P36 先推进涡街（尘烟池）：涡核老化/核半径扩张/环量耗散/尾流漂移/贴地约束 ──
 	if (&Pool == &DustPool) UpdateDustEddies(Dt);
 	int32 P96Active = 0;
@@ -530,6 +542,14 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			// 广告牌翻滚由当地涡量驱动（涡街切向速度量级 Swirl + 自身随机自转）：涡越强、翻卷越快
 			P.RollPhase += (Swirl * 1.35f + P.SpinRate * 0.22f) * Dt;
 		}
+		else if (bWaterPoolTop)
+		{
+			// P100 wading splash: ballistic droplets with gravity, light air drag and wind push
+			P.Pos += P.Vel * Dt;
+			P.Vel.X += (CurWindX * 0.6f - P.Vel.X) * FMath::Min(1.f, 1.6f * Dt);
+			P.Vel.Y += (CurWindY * 0.6f - P.Vel.Y) * FMath::Min(1.f, 1.6f * Dt);
+			P.Vel.Z -= 760.f * Dt;
+		}
 		else
 		{
 			P.Pos += P.Vel * Dt;
@@ -538,7 +558,7 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		// P26 ("无风的情况下不要扬太高"): thermal lift follows the wind — calm air barely lifts the plume (10 cm/s²
 		// vs 70), and with no wind the upward speed is capped while the puff still lingers low over the ground.
 		// ── P26/P35 热浮力随风力：WindK = 风速/9m/s（0..1），加速度 (8 + 62×WindK)×Buoy cm/s²；Buoy 分层：底层 0.10（贴地）、中层 0.35、顶层 0.85 ──
-		P.Vel.Z += (8.f + 62.f * WindK) * P.Buoy * Dt;
+		if (!bWaterPoolTop) P.Vel.Z += (8.f + 62.f * WindK) * P.Buoy * Dt;
 		// ── P35b/P35c 上升速度上限：尘烟按层各自 UpCap（底层 55、中层 0、顶层 560），无风时随风力略放宽 ≤1.3×；
 		//   信号弹烟雾保持原上限 320..470 ──
 		// ── P64（用户：“压低车位沙尘，现在飞的漫天都是”）：尘烟池的 UpCap **无条件生效** —— 旧版只在 WindK<0.30（无风）时夹，
@@ -547,6 +567,11 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		if (bDustPool)
 		{
 			P.Vel.Z = FMath::Min(P.Vel.Z, P.UpCap * FMath::Lerp(1.f, 1.15f, FMath::Clamp(WindK / 0.30f, 0.f, 1.f)));
+		}
+		else if (bWaterPoolTop)
+		{
+			// droplets falling back into the water/ground vanish quickly
+			if (P.Vel.Z < -520.f) P.Vel.Z = -520.f;
 		}
 		else if (WindK < 0.30f)
 		{
@@ -581,6 +606,18 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 				P.Vel.Z = FMath::Min(P.Vel.Z, (CeilZ - P.Pos.Z) * 2.5f);
 			}
 		}
+		else if (bWaterPoolTop)
+		{
+			const float GZw = FFuelTerrain::HeightCm(P.Pos.X, P.Pos.Y);
+			if (P.Pos.Z < GZw - 8.f)
+			{
+				P.bActive = false;
+				Xf[I] = FTransform(FVector(0.f, 0.f, -50000.f));
+				if (bP96NewISM) ISM->UpdateInstanceTransform(I, Xf[I], true, false, false);
+				bAnyChanged = true;
+				continue;
+			}
+		}
 		// P0: near-camera fade - a puff that drifts inside the lens shrinks away instead of blanketing the screen.
 		// P11: the chase camera rides inside the wheel-dust plume, so dust only fades within ~3 m of the lens.
 		// ── P36f 近相机淡出（按“相机到团心的距离 / 该团当前尺寸”动态判定）：
@@ -589,8 +626,8 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 		//   保证追尾相机不会被尘团吞没（能看清车），同时中小团仍能贴近镜头保留体积感 ──
 		// P47c：近相机淡化范围扩大（Size×1.75+80 起 → Size×2.45+130 起）：追尾相机就悬在车后 5m 的尘团里，
 //   低速时尘团相对车速慢、积在镜头周围成“米色奶雾墙”（p47d chase1）；扩大淡出区间让近镜尘团先变薄变透，远处车后云团不变
-		const float FadeStart = bDustPool ? (Size * 2.45f + 130.f) : 750.f;
-		const float FadeEnd = bDustPool ? FMath::Max(60.f, Size * 1.05f + 45.f) : 180.f;
+		const float FadeStart = bDustPool ? (Size * 2.45f + 130.f) : (bWaterPoolTop ? (Size * 1.8f + 90.f) : 750.f);
+		const float FadeEnd = bDustPool ? FMath::Max(60.f, Size * 1.05f + 45.f) : (bWaterPoolTop ? FMath::Max(45.f, Size * 0.8f + 30.f) : 180.f);
 		const float CamDist = FVector::Dist(P.Pos, LastCamPos);
 		if (CamDist < FadeStart) Size *= FMath::Clamp((CamDist - FadeEnd) / (FadeStart - FadeEnd), 0.f, 1.f);
 		// ── 末段淡出：寿命最后 30% 平滑缩到 0（smoothstep），避免大烟团突然消失 ──
@@ -601,9 +638,8 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			Fade = FMath::Max(0.02f, K * K * (3.f - 2.f * K));
 		}
 		const float S = (Size / 100.f) * Fade;
-		if (bDustPool)
+		if (bBillboardTop)
 		{
-			// ── P34q 尘团：相机朝向广告牌（Plane 网格，本地 +Z 为法线、XY 为贴图平面）──
 			//   把每个烟团每帧转向相机，让 sprite 的絮状剪影与内部花椰菜细节完整可见（球体会被球轮廓裁成圆球）；
 			//   平面本地 +Y 尽量对齐世界上方（烘焙的“顶亮底暗”受光才正确），再叠加每团固定随机滚转 + 缓慢自转
 			FVector ToCam = LastCamPos - P.Pos;
@@ -619,7 +655,7 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 			// ── P35 写入每实例自定义数据：[0]=明暗偏移（0.5 为中性；底层尘墙 <0.5 更暗、顶层絮团 >0.5 更亮），
 			//    [1]=不透明度倍率（底层 1.28 更厚实、顶层 0.72 更轻薄）→ 同一张材质也能做出三层明暗/厚薄层次 ──
 			// P47b 近相机淡出同时写入不透明度：旧版只缩尺寸，大团贴近镜头仍是一张糊屏的亮色平板（spray1 追尾视角被米色平片包住）
-			const float NearOpK = bDustPool ? FMath::Clamp((CamDist - FadeEnd) / FMath::Max(1.f, FadeStart - FadeEnd), 0.12f, 1.f) : 1.f;
+			const float NearOpK = bBillboardTop ? FMath::Clamp((CamDist - FadeEnd) / FMath::Max(1.f, FadeStart - FadeEnd), 0.12f, 1.f) : 1.f;
 			const float OpKOut = P.OpK * NearOpK;
 			if (ISM->NumCustomDataFloats >= 1)
 			{
@@ -668,6 +704,26 @@ void AFuelWorld::UpdatePuffPool(TArray<FPuff>& Pool, UInstancedStaticMeshCompone
 //      - 砾石层：EmitWheelGrit（FuelWorldWheelSpray.cpp）；
 //      - 沙粒层：EmitWheelGrain（FuelWorldWheelSpray.cpp）。
 // ----------------------------------------------------------------------------
+// P100: local water-surface lookup (oasis pond discs at their WaterZ, sea at Z=0 when the ground is below it).
+// Returns the surface Z and writes the wading depth at (X,Y); returns -1e9 when dry.
+static float FuelWaterSurfaceAt(float X, float Y, float GroundZ, float& OutDepth)
+{
+	OutDepth = 0.f;
+	float Surf = -1e9f;
+	for (const FSinaiPondSite& PS : SinaiPondSites())
+	{
+		if (PS.WaterR <= 0.f) continue;
+		const float DX = X - PS.X, DY = Y - PS.Y;
+		if (DX * DX + DY * DY <= PS.WaterR * PS.WaterR)
+		{
+			const float D = PS.WaterZ - GroundZ;
+			if (D > OutDepth) { OutDepth = D; Surf = PS.WaterZ; }
+		}
+	}
+	if (GroundZ < 0.f && -GroundZ > OutDepth) { OutDepth = -GroundZ; Surf = 0.f; }
+	return Surf;
+}
+
 void AFuelWorld::UpdateWheelDustTrails(float Dt)
 {
 	if (Dt <= 0.f || DustPool.Num() == 0 || !GetWorld()) return;
@@ -683,9 +739,9 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 	constexpr float TailDustOpacityK = 0.72f;
 	// P19 roostertail: one emitter entry per car carries all three layer rates (soft dust plume / gravel / sand grains).
 	// P36：每车再加一个涡街发射率 EddyRate（Lamb-Oseen 横向涡管，颗/秒）
-	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float VeilRate; float Inten; float Size; };
+	struct FTrailVeh { AFuelVehicle* V; float Rate; float GritRate; float GrainRate; float EddyRate; float VeilRate; float WaterRate; float WadeF; float Inten; float Size; };
 	TArray<FTrailVeh, TInlineAllocator<12>> Trail;
-	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f, TotalVeil = 0.f;
+	float TotalRate = 0.f, TotalGrit = 0.f, TotalGrain = 0.f, TotalEddy = 0.f, TotalVeil = 0.f, TotalWater = 0.f;
 	for (const TWeakObjectPtr<AFuelVehicle>& VP : GetCachedVehicles(0.f))
 	{
 		AFuelVehicle* V = VP.Get();
@@ -726,15 +782,34 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float DustRainK = 1.f - 0.82f * RainW;
 		const float GritRainK = 1.f - 0.35f * RainW;
 		const float GrainRainK = 1.f + 1.30f * RainW;
-		const float Rate = (80.f + 3000.f * SpeedQ + 520.f * SlipF + 320.f * PowF * ThrK) * CarK * DustRainK;
+		// ── P100 涉水判定：车心落在池塘水线内（或海面 Z<0 的浅滩）且浸深 > 8cm → 按 8..63cm 渐入 WadeF 0..1 ──
+		float WadeF = 0.f;
+		{
+			const FVector CarCm = V->GetChassisWorldPosM() * 100.f;
+			const float GZc = FFuelTerrain::HeightCm(CarCm.X, CarCm.Y);
+			float WDepth = 0.f;
+			for (const FSinaiPondSite& PS : SinaiPondSites())
+			{
+				if (PS.WaterR <= 0.f) continue;
+				const float DX = CarCm.X - PS.X, DY = CarCm.Y - PS.Y;
+				if (DX * DX + DY * DY <= PS.WaterR * PS.WaterR) WDepth = FMath::Max(WDepth, PS.WaterZ - GZc);
+			}
+			if (GZc < 0.f) WDepth = FMath::Max(WDepth, -GZc);
+			WadeF = FMath::Clamp((WDepth - 8.f) / 55.f, 0.f, 1.f);
+		}
+		// 涉水时移除尾部沙尘（Rate/Grit/Grain/Eddy/Veil 全部乘 1-WadeF），改为水花层 WaterRate
+		const float DryK = 1.f - WadeF;
+		const float Rate = (80.f + 3000.f * SpeedQ + 520.f * SlipF + 320.f * PowF * ThrK) * CarK * DustRainK * DryK;
 		// ── P39 砾石 / 沙粒 / 涡街发射率同样改为车速主导 ──
-		const float GritRate = (4.f + 85.f * SpeedQ + 30.f * SlipF + 22.f * PowF * ThrK) * CarK * GritRainK;
-		const float GrainRate = (28.f + 760.f * SpeedQ + 190.f * SlipF + 110.f * PowF * ThrK) * CarK * GrainRainK;
-		const float EddyRate = (1.0f + 10.f * SpeedQ + 2.f * PowF) * CarK * DustRainK;
+		const float GritRate = (4.f + 85.f * SpeedQ + 30.f * SlipF + 22.f * PowF * ThrK) * CarK * GritRainK * DryK;
+		const float GrainRate = (28.f + 760.f * SpeedQ + 190.f * SlipF + 110.f * PowF * ThrK) * CarK * GrainRainK * DryK;
+		const float EddyRate = (1.0f + 10.f * SpeedQ + 2.f * PowF) * CarK * DustRainK * DryK;
 		// P47c：竖直尘幕降为贴地低矮薄帘（p47b 实拍：大幕卡在低速起步时糊满镜头两侧 → 只当车后低处的一层薄尘帘）
-		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK * DustRainK * DustRainK;
-		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, VeilRate, Inten, SizeK });
-		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate; TotalVeil += VeilRate;
+		const float VeilRate = (1.f + 18.f * SpeedQ + 5.f * SlipF + 3.f * PowF * ThrK) * CarK * DustRainK * DustRainK * DryK;
+		// P100 水花：涉水越深/车速越快越密（涉水瞬间车头推起白蓝水雾 + 四轮向外抛洒）
+		const float WaterRate = WadeF * (260.f + 2300.f * SpeedQ + 680.f * SlipF + 520.f * PowF * ThrK) * (V->IsAIDriven() ? 0.6f : 1.f) * (1.f - 0.25f * RainW);
+		Trail.Add({ V, Rate, GritRate, GrainRate, EddyRate, VeilRate, WaterRate, WadeF, Inten, SizeK });
+		TotalRate += Rate; TotalGrit += GritRate; TotalGrain += GrainRate; TotalEddy += EddyRate; TotalVeil += VeilRate; TotalWater += WaterRate;
 	}
 	// QA diag (`FR_DUST_LOG=1`): how many cars emit, emission budget and live puffs.
 	{
@@ -757,13 +832,13 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 			}
 		}
 	}
-	if (Trail.Num() == 0 || TotalRate <= 0.f) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; EddyAccum = 0.f; DustVeilAccum = 0.f; return; }
+	if (Trail.Num() == 0 || (TotalRate <= 0.f && TotalWater <= 0.f)) { WheelDustAccum = 0.f; WheelGritAccum = 0.f; WheelGrainAccum = 0.f; EddyAccum = 0.f; DustVeilAccum = 0.f; WheelWaterAccum = 0.f; return; }
 
 	// weighted emitter pick across the nearby cars (Layer: 0 = dust plume, 1 = gravel, 2 = sand grains, 3 = vortex eddies, 4 = dust veils)
 	// ── 按指定层的发射速率加权随机挑选一台车（P36 增加第 3 层：涡街；P47 增加第 4 层：竖直尘幕）──
 	auto LayerRate = [](const FTrailVeh& T, int32 Layer) -> float
 	{
-		return (Layer == 0) ? T.Rate : (Layer == 1) ? T.GritRate : (Layer == 2) ? T.GrainRate : (Layer == 3) ? T.EddyRate : T.VeilRate;
+		return (Layer == 0) ? T.Rate : (Layer == 1) ? T.GritRate : (Layer == 2) ? T.GrainRate : (Layer == 3) ? T.EddyRate : (Layer == 5) ? T.WaterRate : T.VeilRate;
 	};
 	auto PickTrail = [&Trail, &LayerRate](int32 Layer) -> const FTrailVeh&
 	{
@@ -976,6 +1051,55 @@ void AFuelWorld::UpdateWheelDustTrails(float Dt)
 		const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
 		const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
 		EmitDustVeil(V, PickWheel(V, DustVeilWheel, 0.22f), E.Inten, E.Size, SpeedF, SlipF, PowF);
+	}
+
+	// ---- P100 layer 5: wading splash (cool blue-white billboards thrown up/outward by the tires, no dust when wading) ----
+	if (TotalWater > 0.f && WaterPool.Num() > 0)
+	{
+		WheelWaterAccum = FMath::Min(WheelWaterAccum + TotalWater * Dt * VehFx, 36.f * VehFx);
+		while (WheelWaterAccum >= 1.f)
+		{
+			WheelWaterAccum -= 1.f;
+			const FTrailVeh& E = PickTrail(5);
+			AFuelVehicle* V = E.V;
+			const float Spd = V->GetVelocityM().Size();
+			const float SpeedF = FMath::Clamp(Spd / 26.f, 0.f, 1.f);
+			const float SlipF = FMath::Clamp(V->SlipAmount / 8.f, 0.f, 1.f);
+			const float PowF = FMath::Clamp(FMath::Max(V->ThrottleSmoothed, 0.f) + (V->IsBoostingNow() ? 0.35f : 0.f), 0.f, 1.3f);
+			const int32 Wheel = PickWheel(V, WheelWaterWheel, 0.40f);
+			const FVector C = V->GetWheelContactWorld(Wheel);
+			float WDepth = 0.f;
+			const float SurfZ = FuelWaterSurfaceAt(C.X, C.Y, C.Z, WDepth);
+			const float WaterZ = (SurfZ > -1e8f) ? SurfZ : C.Z;
+			const FVector Vcm = V->GetVelocityM() * 100.f;
+			const FVector FwdCm = V->GetForward2D() * 100.f;
+			const FVector Right2D = V->GetRight2D();
+			const float Side = (Wheel == 1 || Wheel == 3) ? 1.f : -1.f;
+			const FVector OutDir = Right2D * Side;
+			const float OutK = (Wheel >= 2) ? 1.0f : 0.65f;
+			const float DeepK = FMath::Clamp((WDepth - 6.f) / 50.f, 0.25f, 1.f);
+			FPuff& P = WaterPool[WaterCursor % WaterPool.Num()];
+			WaterCursor = (WaterCursor + 1) % WaterPool.Num();
+			P = FPuff();
+			const FVector Jit(FMath::FRandRange(-16.f, 16.f), FMath::FRandRange(-16.f, 16.f), 0.f);
+			const float UpSpd = FMath::FRandRange(150.f, 360.f) * (0.65f + 0.55f * SpeedF + 0.25f * SlipF) * DeepK + 90.f * SpeedF;
+			const float OutSpd = FMath::FRandRange(70.f, 230.f) * (0.55f + 0.75f * SpeedF + 0.30f * SlipF) * OutK * DeepK;
+			P.Pos = FVector(C.X, C.Y, WaterZ + FMath::FRandRange(3.f, 14.f)) + OutDir * (10.f + 18.f * OutK) + Jit;
+			P.Vel = Vcm * 0.26f + OutDir * OutSpd + FVector(0.f, 0.f, UpSpd) - FwdCm * FMath::FRandRange(0.04f, 0.16f)
+				+ FVector(FMath::FRandRange(-40.f, 40.f), FMath::FRandRange(-40.f, 40.f), 0.f);
+			P.Age = 0.f;
+			P.Life = FMath::FRandRange(0.32f, 0.68f) * (0.85f + 0.30f * SpeedF);
+			P.StartSize = FMath::FRandRange(12.f, 24.f) * (0.80f + 0.55f * SpeedF) * (0.85f + 0.25f * PowF);
+			P.EndSize = P.StartSize * FMath::FRandRange(2.2f, 3.4f);
+			P.Aspect = FVector(FMath::FRandRange(0.85f, 1.30f), FMath::FRandRange(0.80f, 1.15f), 1.f);
+			P.Buoy = 0.f; P.OpK = FMath::FRandRange(0.85f, 1.10f); P.LitBias = 0.06f; P.RimK = 1.25f;
+			P.Seed = FMath::FRand();
+			P.bActive = true;
+		}
+	}
+	else
+	{
+		WheelWaterAccum = 0.f;
 	}
 }
 

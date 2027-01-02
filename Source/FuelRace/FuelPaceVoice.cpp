@@ -31,7 +31,7 @@ namespace
 	const float StraightRepeatDropM = 400.f; // 长直道剩余距离每缩短该值补报一次
 	const float OffRouteM = 90.f;          // 横向偏离 >90m 视为离开路线（与 HUD 一致），不播报
 	const float ProgressJumpBackM = 60.f;  // 进度倒退超过该值视为重开 / 传送 / 圈道回绕，清节流状态
-	const double MinGapBetweenPhrases = 0.9; // 同状态机两次播报的最小间隔（秒）
+	const double MinGapBetweenPhrases = 1.5; // 同状态机两次播报的最小间隔（秒）
 
 	// 距离档（米）：把连续距离量化到有限词表（VO_P_D50 … VO_P_D5000），按“最近档位”收档
 	struct FDistStop { float MaxD; int32 Bucket; };
@@ -204,78 +204,27 @@ namespace FuelPaceVoice
 		const FFuelPaceNote& Nt = Rt->Notes[Q.CurIndex];
 		const double Now = FPlatformTime::Seconds();
 
+		// P100 (user: "路书语音太碎嘴，不必要的不要出现"): minimal co-driver cadence.
+		//   * each corner is announced ONCE when it becomes the current target: direction + severity only
+		//     (no short/long, tight/open, terrain flags, distance numbers, 100m/50m reminders or entry repeats);
+		//   * each straight is announced ONCE when it becomes the target and is long enough: "straight" plus the
+		//     direction/severity of the next corner (no distance, no flat-out, no periodic repeats).
 		if (!Nt.bStraight)
 		{
-			// ================= 弯道播报 =================
 			if (GPace.CornerKey != Q.CurIndex)
 			{
-				// 新目标弯道：首播完整路书
 				GPace.CornerKey = Q.CurIndex;
 				GPace.CornerInitBucketM = 0.f;
-				GPace.bCornerReminderSpoken = false;
-				GPace.bCornerEntrySpoken = false;
+				GPace.bCornerReminderSpoken = true;
+				GPace.bCornerEntrySpoken = true;
 				TArray<FString> Lines;
 				Lines.Add(FString(DirLine(Nt)));
-				AddCornerModifiers(Lines, Nt);
-				if (Q.bInCorner || Q.CurDistM < CornerNearCallM)
-				{
-					Lines.Add(TEXT("VO_P_ENTRY"));
-					GPace.bCornerEntrySpoken = true;
-				}
-				else
-				{
-					const int32 Bucket = BucketForDist(Q.CurDistM);
-					Lines.Add(FString(DistLine(Bucket)));
-					GPace.CornerInitBucketM = (float)Bucket;
-				}
 				Speak(World, Lines, FString::Printf(TEXT("corner#%d sev=%d dist=%.0fm%s"), Q.CurIndex, Nt.Severity, Q.CurDistM, Q.bInCorner ? TEXT(" in") : TEXT("")));
 				GPace.LastSpeakTime = Now;
-			}
-			else
-			{
-				const TCHAR* Dir = DirLine(Nt);
-				if (!GPace.bCornerEntrySpoken && (Q.bInCorner || Q.CurDistM < CornerEntryM))
-				{
-					// 入弯提示：仅在距上一句 ≥0.9s 时播（极近连弯时避免抢话）
-					GPace.bCornerEntrySpoken = true;
-					if (Now - GPace.LastSpeakTime >= MinGapBetweenPhrases)
-					{
-						TArray<FString> Lines;
-						Lines.Add(FString(Dir));
-						Lines.Add(TEXT("VO_P_ENTRY"));
-						Speak(World, Lines, FString::Printf(TEXT("corner#%d ENTRY dist=%.0fm"), Q.CurIndex, Q.CurDistM));
-						GPace.LastSpeakTime = Now;
-					}
-				}
-				else if (!GPace.bCornerReminderSpoken && GPace.CornerInitBucketM >= 200.f && Q.CurDistM <= ReminderFarAtM && Q.CurDistM > ReminderFarMinM)
-				{
-					GPace.bCornerReminderSpoken = true;
-					if (Now - GPace.LastSpeakTime >= MinGapBetweenPhrases)
-					{
-						TArray<FString> Lines;
-						Lines.Add(FString(Dir));
-						Lines.Add(TEXT("VO_P_D100"));
-						Speak(World, Lines, FString::Printf(TEXT("corner#%d reminder dist=%.0fm"), Q.CurIndex, Q.CurDistM));
-						GPace.LastSpeakTime = Now;
-					}
-				}
-				else if (!GPace.bCornerReminderSpoken && GPace.CornerInitBucketM > 100.f && GPace.CornerInitBucketM < 200.f && Q.CurDistM <= ReminderNearAtM)
-				{
-					GPace.bCornerReminderSpoken = true;
-					if (Now - GPace.LastSpeakTime >= MinGapBetweenPhrases)
-					{
-						TArray<FString> Lines;
-						Lines.Add(FString(Dir));
-						Lines.Add(TEXT("VO_P_D50"));
-						Speak(World, Lines, FString::Printf(TEXT("corner#%d reminder dist=%.0fm"), Q.CurIndex, Q.CurDistM));
-						GPace.LastSpeakTime = Now;
-					}
-				}
 			}
 		}
 		else
 		{
-			// ================= 直道播报 =================
 			int32 NextCorner = -1;
 			if (Q.Count > 0 && Q.UpIndex[0] >= 0 && Rt->Notes.IsValidIndex(Q.UpIndex[0]))
 			{
@@ -285,7 +234,6 @@ namespace FuelPaceVoice
 			const float D = FMath::Max(0.f, Q.CurDistM);
 			if (GPace.StraightKey != Key)
 			{
-				// 新直道目标（以“下一弯”为键：跨直道分段不重复首播）
 				GPace.StraightKey = Key;
 				GPace.StraightCallDistM = D;
 				GPace.StraightCallBucketM = BucketForDist(D);
@@ -295,29 +243,9 @@ namespace FuelPaceVoice
 					Lines.Add(TEXT("VO_P_STRAIGHT"));
 					if (NextCorner >= 0)
 					{
-						Lines.Add(FString(DistLine(GPace.StraightCallBucketM)));
 						Lines.Add(FString(DirLine(Rt->Notes[NextCorner])));
 					}
-					else
-					{
-						Lines.Add(TEXT("VO_P_FLATOUT"));
-					}
 					Speak(World, Lines, FString::Printf(TEXT("straight key=%d dist=%.0fm nextCorner=%d"), Key, D, NextCorner));
-					GPace.LastSpeakTime = Now;
-				}
-			}
-			else if (D > 430.f && (GPace.StraightCallDistM - D) >= StraightRepeatDropM && (Now - GPace.LastSpeakTime) >= 1.5)
-			{
-				// 长直道：剩余距离每降一档补报「直道 + 距离」
-				const int32 Bucket = BucketForDist(D);
-				GPace.StraightCallDistM = D;
-				if (Bucket != GPace.StraightCallBucketM)
-				{
-					GPace.StraightCallBucketM = Bucket;
-					TArray<FString> Lines;
-					Lines.Add(TEXT("VO_P_STRAIGHT"));
-					Lines.Add(FString(DistLine(Bucket)));
-					Speak(World, Lines, FString::Printf(TEXT("straight repeat dist=%.0fm bucket=%d"), D, Bucket));
 					GPace.LastSpeakTime = Now;
 				}
 			}

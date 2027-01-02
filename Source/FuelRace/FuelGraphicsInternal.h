@@ -113,6 +113,7 @@ inline 	void SyncPresetFromRows(UFuelSaveGame* S)
 		const int32 Q = ClampLevel(S->ShadowQuality);
 		if (ClampLevel(S->ViewDistanceQuality) == Q && ClampLevel(S->EffectsQuality) == Q && ClampLevel(S->PostProcessQuality) == Q
 			&& ClampLevel(S->GIQuality) == Q && ClampLevel(S->ReflectionQuality) == Q && ClampLevel(S->AntiAliasingQuality) == Q
+			&& S->AAMethod == 3 && S->ShadowTech == (Q >= 1 ? 0 : 1) && S->ShadowDistance == 1 && S->ShadowSoftness == 1
 			&& S->VirtualShadows == (Q >= 1 ? 1 : 0))
 		{
 			S->QualityPreset = Q;

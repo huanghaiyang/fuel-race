@@ -1630,7 +1630,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				// road shoulder band: grass tufts + pebbles + low cover, shifting towards the hollow-floor mix
 				// (plants + gravel) wherever the ground dips into a swale / wadi
 				const float Blend = FMath::Clamp(Hf, 0.f, 1.f);
-				Wg = FMath::Lerp(0.42f, 0.26f, Blend); Wp = FMath::Lerp(0.045f, 0.17f, Blend); Wr = FMath::Lerp(0.065f, 0.100f, Blend);
+				Wg = FMath::Lerp(0.42f, 0.26f, Blend); Wp = FMath::Lerp(0.045f, 0.17f, Blend); Wr = FMath::Lerp(0.045f, 0.075f, Blend); // P100 路肩碎石适量减少
 				Wc = FMath::Lerp(0.29f, 0.12f, Blend); Wb = FMath::Lerp(0.0020f, 0.0030f, Blend);
 				Mod = (1.f - 0.55f * SS(5.f, 45.f, Clr)) * (0.48f + 0.92f * GetGate()) * (1.f + 1.10f * Hf);
 				// P86：山坡/山体路肩——植物权重 ×(1+2.4×HillK)、碎石 ×(1+0.5×HillK)，总量适度上调
@@ -1640,7 +1640,7 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			else if (D >= 200.f)
 			{
 				// hollow-floor biome away from the ribbon: dense plants + gravel following the concave ground shape
-				Wg = 0.30f; Wp = 0.20f; Wr = 0.115f; Wc = 0.14f; Wb = 0.0035f;
+				Wg = 0.30f; Wp = 0.20f; Wr = 0.085f; Wc = 0.14f; Wb = 0.0035f;
 				Mod = Hf * (0.45f + 0.80f * GetGate());
 				// P86：洼地 + 山坡叠加区域植物同样加权
 				if (HillK > 0.f) { Wp *= (1.f + 1.5f * HillK); Wr *= (1.f + 0.4f * HillK); }
@@ -1661,14 +1661,14 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 				{
 					// P26: sand slopes carry far fewer objects (only sparse grass tufts + a few pebbles; dunes stay open sand)
 					KindScale = 1.0f;
-					Wg = 0.24f; Wp = 0.012f; Wr = 0.045f;
+					Wg = 0.24f; Wp = 0.012f; Wr = 0.018f;
 					Mod = FMath::Clamp((PatchS - 0.42f) / 0.58f, 0.f, 1.f) * 0.085f;
 				}
 				else
 				{
 					// open desert plain: scattered small rocks / dry scrub / gravel, still far sparser than the corridor
 					// ── 开阔沙漠平原：零散小石 / 干灌木 / 碎石，仍远稀于路廊 ──
-					Wg = 0.10f; Wp = 0.035f; Wr = 0.09f; Wc = 0.06f; Wb = 0.002f; Mod = 0.22f;
+					Wg = 0.10f; Wp = 0.035f; Wr = 0.045f; Wc = 0.06f; Wb = 0.0015f; Mod = 0.22f;
 				}
 			}
 			// P28 (user: "盐碱地带禁止出现植物，物件稀疏摆放，盐碱地带边缘逐渐过渡"): inside the sabkha crust grass / plants
@@ -2051,7 +2051,8 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 	{
 		// P60: 远层各候选池的加权平均密度 —— 类型带宽度与树林门控按它缩放，逐 FBX Density 才按数量生效
 		const float DPoolRock = PoolDensity(SelRock), DPoolPlant = PoolDensity(SelPlant), DPoolBould = PoolDensity(SelBould), DPoolTree = PoolDensity(SelTree);
-		const float BandRock = 0.55f * DPoolRock, BandPlant = 0.27f * DPoolPlant, BandBould = 0.18f * DPoolBould;
+		// P100: far rock band 0.55 → 0.40 (open desert vistas keep fewer scattered rocks; hills still get the 1.35× boost below).
+		const float BandRock = 0.40f * DPoolRock, BandPlant = 0.27f * DPoolPlant, BandBould = 0.18f * DPoolBould;
 		// ── 远层：每格 2600 个候选，基础概率 0.045（岩石 0.025 + 植物 0.012 + 巨石 0.008）──
 		const int32 NCand = 2600;
 		const float BaseP = 0.045f; // 0.025 rock + 0.012 plant + 0.008 boulder (P24 density push)
@@ -2517,22 +2518,19 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 		{
 			// P43（用户：“部分物件为什么没有体积碰撞，尤其是树木无法被撞击撞断撞飞”）：
 			// 植物以前整批走“可碾压批次”——车一碰就被压扁（Z 压到 20% 并下沉），所以箭袋树 / 枯树干 / 树墩 / 大灌木看起来完全没有体积、也撞不断。
-			// 现在逐实例按尺寸分流：
-			//   · 木质植物（DI.bWoody：箭袋树/枯树/树墩/枯枝干）或“缩放后包围盒高 ≥125cm”的大株植物（Searsia/Othonna/Didelta/Shrub02 等 1.5–8m 灌木与树）
-			//     ⇒ 登记为实体圆柱碰撞体 + RegisterScatterTree 可撞倒记录（有体积、可被撞断撞飞）；
-			//   · 其余（花、矮多肉、矮灌木等小株）⇒ 仍进可碾压批次（小物件可碾压）。
-			// 同一个 FBX 批次里的两类实例用 SubIdx（HISM 实例子集下标）拆开登记，避免大株被误压扁。
+			// P100：低矮植物不再登记任何碰撞体，也不再进入可碾压批次（避免低速被 70cm 以上小灌木/花卡住）；
+			// 只有高大的木质植株（≥180cm）或 ≥260cm 的大灌木/树才保留可撞倒实心圆柱，其余全部由
+			// M_SinaiFoliage 的 MPC 车辆交互 WPO 在碾压时做 shader 摆动。
 			UStaticMesh* SM = H->GetStaticMesh();
 			if (!SM) continue;
 			const FBoxSphereBounds LB = SM->GetBounds();
-			TArray<int32> SmallIdx;
 			for (int32 XI = 0; XI < Xf.Num(); ++XI)
 			{
 				const FTransform& T = Xf[XI];
 				const FVector S = T.GetScale3D().GetAbs();
 				const float InstHCm = 2.f * LB.BoxExtent.Z * S.Z; // 实例缩放后的包围盒全高（cm）
-				const bool bTreeLike = DI.bWoody || InstHCm >= 70.f;
-				if (!bTreeLike) { SmallIdx.Add(XI); continue; }
+				const bool bTreeLike = (DI.bWoody && InstHCm >= 180.f) || InstHCm >= 260.f;
+				if (!bTreeLike) continue;
 				const FVector C = T.TransformPosition(LB.Origin);
 				// 碰撞半径：0.30×半占地（取 XY 最大半宽），夹在 20..120cm——灌木/树干中心实体，不按整片树冠挡车
 				const float HalfMax = FMath::Max(LB.BoxExtent.X * S.X, LB.BoxExtent.Y * S.Y);
@@ -2541,12 +2539,6 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 				// ── 登记可撞倒记录（重击后连根拔起、翻倒滚动）并申请动态圆形碰撞槽；TreeIdx 回指该槽（槽位满时为 -1，退化为实心圆柱）──
 				const int32 TreeIdx = W->RegisterScatterTree(H, InstanceBase + XI, T, HH);
 				Cell.ColliderSlots.Add(W->AcquireDynamicRoundCollider(C, R, HH, TreeIdx));
-			}
-			if (SmallIdx.Num() > 0)
-			{
-				// ── 小株仍按可碾压批次登记（子集下标 SmallIdx → 只把这几株纳入压扁逻辑，大株不受影响）──
-				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, false, InstanceBase, false, &SmallIdx);
-				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 			}
 		}
 		else if (DI.Kind == KindClutter)
@@ -2586,6 +2578,11 @@ void AFuelSinaiMap::FFuelScatterStream::CommitCell(AFuelSinaiMap* Map, FCell& Ce
 				const int32 BatchId = W->RegisterISMCrushableBatch(H, Xf, DI.CrushRadiusFactor, DI.CrushFlatten, !DI.bSlabRock, InstanceBase, DI.bSlabRock, &SoftIdx);
 				if (BatchId) Cell.CrushBatchIds.Add(BatchId);
 			}
+		}
+		else if (DI.Kind == KindGrass)
+		{
+			// P100：草/低矮植被无碰撞体也不进压扁批次——由植被材质的车辆交互 WPO 做被碾压时的摆动。
+			continue;
 		}
 		else
 		{

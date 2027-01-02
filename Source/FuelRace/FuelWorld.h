@@ -472,6 +472,7 @@ protected:
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> DustPuffISM;
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> FlarePuffISM;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> WaterPuffISM; // P100: wading splash pool (billboard sprite, cool blue-white)
 	UPROPERTY() TObjectPtr<UFuelSandstormComponent> Sandstorm;
 
 	// ──【P47 雨天系统组件】雨丝/雨幕/溅水花 ISM 及其 MID、镜头雨滴后处理 MID、湿润度 MPC（MPC_FuelWet）、尘幕 ISM/MID ──
@@ -598,6 +599,7 @@ private:
 		float ZMax = 0.f;
 		int32 KnockIdx = -1;
 		int32 TreeIdx = -1;      // P26: uprootable streamed scatter tree index (-1 = none)
+		int64 GridKey = 0;       // P100: spatial-hash bucket key (0 = not indexed, 1 = huge list)
 		bool bRound = false;
 		bool bEnabled = true;
 	};
@@ -714,6 +716,15 @@ private:
 	// ──【碰撞与物理状态】碰撞体数组、可撞飞物数组 ──
 	TArray<FFuelCollider> Colliders;
 	TArray<FFuelKnockable> Knockables;
+	// P100 (collision LOD): uniform 2D spatial hash over collider centres (cell 25 m). Vehicles and AI queries only test
+	// colliders in the cells overlapping their reach instead of scanning the whole array every sub-step / AI tick.
+	// Huge colliders (BoundRadius > cell) sit in HugeColliderIdx and are always tested.
+	static constexpr float ColliderGridCellCm = 2500.f;
+	TMap<int64, TArray<int32>> ColliderGrid;
+	TArray<int32> HugeColliderIdx;
+	void IndexCollider(int32 Idx);
+	void UnindexCollider(int32 Idx);
+	void QueryColliderGrid(float XCm, float YCm, float RadiusCm, TArray<int32, TInlineAllocator<64>>& Out) const;
 	// P24: recycled slots inside Colliders owned by streamed scatter cells (free list).
 	// P24 流式散布 cell 占用的碰撞体空闲槽位表（释放后槽位可被复用）
 	TArray<int32> DynColliderFreeList;
@@ -965,10 +976,15 @@ private:
 	// 尘烟池/信号弹池及其变换缓存与循环游标（DustCursor/FlareCursor） ──
 	TArray<FPuff> DustPool;
 	TArray<FPuff> FlarePool;
+	TArray<FPuff> WaterPool; // P100 wading / pond splash sprites
 	TArray<FTransform> DustPoolTransforms;
 	TArray<FTransform> FlarePoolTransforms;
+	TArray<FTransform> WaterPoolTransforms;
 	int32 DustCursor = 0;
 	int32 FlareCursor = 0;
+	int32 WaterCursor = 0;
+	int32 WheelWaterWheel = 0;
+	float WheelWaterAccum = 0.f; // P100 wading splash emission accumulator
 	// ── P36 流体力学涡街池（固定 96 槽环形复用）与发射累加器 ──
 	TArray<FVortexEddy> DustEddies;   // 活跃涡管池（UpdateDustEddies/SampleEddyFlow 用）
 	int32 EddyCursor = 0;             // 下一次复用的槽位

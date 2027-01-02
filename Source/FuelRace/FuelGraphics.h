@@ -58,8 +58,11 @@ namespace FFuelGraphics
 		// ── 高级渲染行：GI / 反射 / 虚拟阴影贴图 / 抗锯齿，每一行都可独立调节并彻底关闭（OFF）──
 		RowGI,
 		RowReflections,
-		RowVirtualShadows,
-		RowAntiAliasing,
+		RowVirtualShadows,   // P100: shadow technique (VSM / CSM / CSM+PCSS)
+		RowShadowDistance,   // P100: shadow draw distance (NEAR..ULTRA)
+		RowShadowSoftness,   // P100: shadow softness (SHARP / STD / SOFT)
+		RowAntiAliasing,     // P100: AA method (OFF / FXAA / TAA / TSR)
+		RowAAQuality,        // P100: AA quality (TAA/TSR)
 		// P1 driving / gameplay rows (stored in the same profile, applied live while driving).
 		// ── P1 驾驶/玩法行：视角 FOV、转向灵敏度、手柄摇杆死区、震动强度、驾驶辅助、显示 FPS、难度（同一存档、驾驶中实时生效）──
 		RowFOV,

@@ -241,7 +241,8 @@ void AFuelVehicle::BuildCollisionHull()
 			}
 			UsedVerts = Pts.Num();
 			BuildConvexHullCCW(Pts, CollisionHullLocalCm);
-			SimplifyConvex2D(CollisionHullLocalCm, 12);
+			// P100 item 2: simpler collision polygon (<= 8 vertices) — fewer SAT edges / circle tests, still hugs the shell.
+			SimplifyConvex2D(CollisionHullLocalCm, 8);
 		}
 	}
 

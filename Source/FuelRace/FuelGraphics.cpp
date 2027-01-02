@@ -100,6 +100,10 @@ void FFuelGraphics::ResetDefaults(UFuelSaveGame* S)
 	S->ReflectionQuality = 2;
 	S->VirtualShadows = 1;
 	S->AntiAliasingQuality = 2;
+	S->AAMethod = 3;        // P100 default TSR
+	S->ShadowTech = 0;      // P100 default VSM
+	S->ShadowDistance = 1;
+	S->ShadowSoftness = 1;
 	S->ResolutionScale = 100;
 	// P1 clarity: motion blur defaults OFF (it smeared the 4K ground detail while driving); can be re-enabled in Options.
 	S->MotionBlur = 0;
@@ -231,6 +235,21 @@ bool FFuelGraphics::EnsureValid(UFuelSaveGame* S)
 	S->ReflectionQuality = ClampLevel(S->ReflectionQuality);
 	S->AntiAliasingQuality = ClampLevel(S->AntiAliasingQuality);
 	S->VirtualShadows = S->VirtualShadows ? 1 : 0;
+	// ── P100：新 AA 方法 / 阴影技术 / 阴影距离 / 软度字段迁移与夹取 ──
+	if (S->GraphicsVersion < 10)
+	{
+		S->AAMethod = (S->AntiAliasingQuality == 0) ? 0 : 3;
+		S->ShadowTech = S->VirtualShadows ? 0 : 1;
+		S->ShadowDistance = 1;
+		S->ShadowSoftness = 1;
+		S->GraphicsVersion = 10;
+		bUpgraded = true;
+	}
+	S->AAMethod = FMath::Clamp(S->AAMethod, 0, 3);
+	S->ShadowTech = FMath::Clamp(S->ShadowTech, 0, 2);
+	S->ShadowDistance = FMath::Clamp(S->ShadowDistance, 0, 3);
+	S->ShadowSoftness = FMath::Clamp(S->ShadowSoftness, 0, 2);
+	S->VirtualShadows = (S->ShadowTech == 0) ? 1 : 0;
 	if (S->Language < 0) S->Language = FFuelLoc::DefaultLanguage();
 	S->Language = FMath::Clamp(S->Language, 0, FFuelLoc::NumLanguages - 1);
 	S->QualityPreset = ClampPreset(S->QualityPreset);
@@ -386,7 +405,11 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	const int32 GI = ClampLevel(S->GIQuality);
 	const int32 Refl = ClampLevel(S->ReflectionQuality);
 	const int32 AA = ClampLevel(S->AntiAliasingQuality);
-	const int32 VSM = S->VirtualShadows ? 1 : 0;
+	const int32 AASel = FMath::Clamp(S->AAMethod, 0, 3);          // P100: 0 OFF / 1 FXAA / 2 TAA / 3 TSR
+	const int32 ShadowSel = FMath::Clamp(S->ShadowTech, 0, 2);    // P100: 0 VSM / 1 CSM / 2 CSM + PCSS
+	const int32 ShadowDist = FMath::Clamp(S->ShadowDistance, 0, 3);
+	const int32 ShadowSoft = FMath::Clamp(S->ShadowSoftness, 0, 2);
+	const int32 VSM = (ShadowSel == 0) ? 1 : 0;
 
 	// ── 把画质行写入引擎可缩放组（真实的 Scalability 组，随后的 CVar 覆盖在此基础上生效）──
 	GUS->SetViewDistanceQuality(ViewDist);
@@ -430,9 +453,28 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 		SSRAmt->Set(Refl == 0 ? 0 : (Refl >= 3 ? 3 : 2), ECVF_SetByGameSetting);
 	}
 	// Virtual shadow maps toggle (OFF falls back to cascaded shadow maps).
+	// ── P100 阴影技术：VSM / CSM / CSM+PCSS，距离四档、软度三档 ──
 	if (IConsoleVariable* VSMVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
 	{
 		VSMVar->Set(VSM, ECVF_SetByGameSetting);
+	}
+	{
+		static const TCHAR* CascVarName = TEXT("r.Shadow.CSM.MaxCascades");
+		const int32 Casc = (ShadowDist <= 0) ? 2 : ((ShadowDist == 1) ? 3 : 4);
+		const float DistScale = (ShadowDist <= 0) ? 0.65f : ((ShadowDist == 1) ? 1.0f : ((ShadowDist == 2) ? 1.45f : 2.0f));
+		const float TransScale = (ShadowSoft <= 0) ? 0.65f : ((ShadowSoft == 1) ? 1.1f : 1.8f);
+		const int32 SoftKernel = (ShadowSoft <= 0) ? 4 : ((ShadowSoft == 1) ? 8 : 16);
+		auto SetCV = [](const TCHAR* Name, float Val) { if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) V->Set(Val, ECVF_SetByGameSetting); };
+		SetCV(CascVarName, (float)Casc);
+		SetCV(TEXT("r.Shadow.DistanceScale"), DistScale);
+		SetCV(TEXT("r.Shadow.CSM.TransitionScale"), TransScale);
+		SetCV(TEXT("r.Shadow.MaxSoftKernelSize"), (float)SoftKernel);
+		SetCV(TEXT("r.ContactShadows"), (ShadowSoft >= 1) ? 1.f : 0.f);
+		SetCV(TEXT("r.Shadow.CSM.CascadeDistributionExponent"), (ShadowSel == 2) ? 2.6f : 3.1f);
+		if (ShadowSel == 2 && VSM == 0)
+		{
+			SetCV(TEXT("r.Shadow.MaxCSMResolution"), (float)(ShadowSoft >= 2 ? 4096 : 2048));
+		}
 	}
 	// ── P61（用户：“物体渲染体积越小，面数应该越低，车辆除外；不改模型，直接通过引擎降低面数”）：
 	//    不往网格资产里烘 LOD / 不换低模 —— 纯运行时用 Nanite 的屏幕像素 LOD 控制台变量：Nanite 按物体在屏幕上的投影尺寸
@@ -458,10 +500,26 @@ void FFuelGraphics::Apply(UFuelSaveGame* S, bool bApplyDisplay)
 	{
 		FilmGrain->Set(S->NoiseGrain ? 1 : 0, ECVF_SetByGameSetting);
 	}
-	// Anti-aliasing: OFF selects no AA at all (method 0); LOW / HIGH / EPIC use TSR with increasing quality.
-	if (IConsoleVariable* AAMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+	// ── P100 抗锯齿方法：0 OFF / 1 FXAA / 2 TAA / 3 TSR（r.AntiAliasingMethod：0/1/2/4）──
+	const int32 AAMethodInt = (AASel == 0) ? 0 : ((AASel == 1) ? 1 : ((AASel == 2) ? 2 : 4));
+	auto SetAA = [](const TCHAR* Name, float Val) { if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) V->Set(Val, ECVF_SetByGameSetting); };
+	SetAA(TEXT("r.AntiAliasingMethod"), (float)AAMethodInt);
+	if (AASel == 3)
 	{
-		AAMethod->Set(AA > 0 ? 4 : 0, ECVF_SetByGameSetting);
+		// TSR quality ladder: OFF/LOW 1, HIGH 2, EPIC 3 (top history update permutation for every level)
+		SetAA(TEXT("r.TSR.History.ScreenPercentage"), (float)TSRHistoryPercent(AA));
+		SetAA(TEXT("r.TSR.History.UpdateQuality"), 3.f);
+		SetAA(TEXT("r.TSR.RejectionAntiAliasingQuality"), 2.f);
+		SetAA(TEXT("r.TSR.Velocity.WeightClampingSampleCount"), 2.f);
+	}
+	else if (AASel == 2)
+	{
+		// TAA: spatial quality on the standard TAA history path
+		SetAA(TEXT("r.TemporalAA.Quality"), (float)FMath::Clamp(AA, 0, 3));
+	}
+	else if (AASel == 1)
+	{
+		SetAA(TEXT("r.FXAA.Quality"), (float)FMath::Clamp(AA, 0, 3));
 	}
 	// UE 5.9 dropped the legacy r.PostProcessAAQuality cvar; the TSR quality ladder is driven by the
 	// r.TSR.History.UpdateQuality / r.TSR.RejectionAntiAliasingQuality pair (0 = off ... 3 = max).
@@ -729,7 +787,11 @@ void FFuelGraphics::CyclePreset(UFuelSaveGame* S, int32 Dir)
 	S->GIQuality = P;
 	S->ReflectionQuality = P;
 	S->AntiAliasingQuality = P;
+	S->AAMethod = 3;
+	S->ShadowTech = P >= 1 ? 0 : 1;
 	S->VirtualShadows = P >= 1 ? 1 : 0;
+	S->ShadowDistance = 1;
+	S->ShadowSoftness = 1;
 }
 
 // ----------------------------------------------------------------------------
@@ -852,10 +914,37 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 		return S->ReflectionQuality != Old;
 	}
 	case RowVirtualShadows:
-		S->VirtualShadows = S->VirtualShadows ? 0 : 1;
+	{
+		// P100: cycle shadow technique VSM -> CSM -> CSM + PCSS
+		const int32 Old = FMath::Clamp(S->ShadowTech, 0, 2);
+		S->ShadowTech = (Old + (DX > 0 ? 1 : 2)) % 3;
+		S->VirtualShadows = (S->ShadowTech == 0) ? 1 : 0;
 		SyncPresetFromRows(S);
-		return true;
+		return S->ShadowTech != Old;
+	}
+	case RowShadowDistance:
+	{
+		const int32 Old = FMath::Clamp(S->ShadowDistance, 0, 3);
+		S->ShadowDistance = FMath::Clamp(Old + (DX > 0 ? 1 : -1), 0, 3);
+		SyncPresetFromRows(S);
+		return S->ShadowDistance != Old;
+	}
+	case RowShadowSoftness:
+	{
+		const int32 Old = FMath::Clamp(S->ShadowSoftness, 0, 2);
+		S->ShadowSoftness = FMath::Clamp(Old + (DX > 0 ? 1 : -1), 0, 2);
+		SyncPresetFromRows(S);
+		return S->ShadowSoftness != Old;
+	}
 	case RowAntiAliasing:
+	{
+		// P100: cycle AA method OFF -> FXAA -> TAA -> TSR
+		const int32 Old = FMath::Clamp(S->AAMethod, 0, 3);
+		S->AAMethod = (Old + (DX > 0 ? 1 : 3)) % 4;
+		SyncPresetFromRows(S);
+		return S->AAMethod != Old;
+	}
+	case RowAAQuality:
 	{
 		const int32 Old = ClampLevel(S->AntiAliasingQuality);
 		S->AntiAliasingQuality = ClampLevel(Old + (DX > 0 ? 1 : -1));
@@ -952,13 +1041,15 @@ bool FFuelGraphics::AdjustRow(UFuelSaveGame* S, int32 Row, int32 DX)
 bool FFuelGraphics::RowConfirmable(int32 Row)
 {
 	return Row == RowPreset || Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
-		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowShadowDistance || Row == RowShadowSoftness
+		|| Row == RowAntiAliasing || Row == RowAAQuality
 		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowRacingLine || Row == RowReset;
 }
 
 bool FFuelGraphics::RowConfirmToggles(int32 Row)
 {
 	return Row == RowTextureClarity || Row == RowMotionBlur || Row == RowVSync || Row == RowLanguage
-		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowAntiAliasing
+		|| Row == RowGI || Row == RowReflections || Row == RowVirtualShadows || Row == RowShadowDistance || Row == RowShadowSoftness
+		|| Row == RowAntiAliasing || Row == RowAAQuality
 		|| Row == RowAssist || Row == RowShowFPS || Row == RowReflex || Row == RowNoiseGrain || Row == RowRacingLine;
 }

@@ -114,8 +114,11 @@ FString FFuelGraphics::RowLabel(int32 Row)
 	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE"));
 	case RowGI: return FFuelLoc::T(TEXT("LUMEN GLOBAL ILLUMINATION"));
 	case RowReflections: return FFuelLoc::T(TEXT("LUMEN REFLECTIONS"));
-	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS"));
-	case RowAntiAliasing: return FFuelLoc::T(TEXT("ANTI-ALIASING (TSR)"));
+	case RowVirtualShadows: return FFuelLoc::T(TEXT("SHADOW TECHNIQUE"));
+	case RowShadowDistance: return FFuelLoc::T(TEXT("SHADOW DISTANCE"));
+	case RowShadowSoftness: return FFuelLoc::T(TEXT("SHADOW SOFTNESS"));
+	case RowAntiAliasing: return FFuelLoc::T(TEXT("ANTI-ALIASING METHOD"));
+	case RowAAQuality: return FFuelLoc::T(TEXT("ANTI-ALIASING QUALITY"));
 	case RowFOV: return FFuelLoc::T(TEXT("CAMERA FIELD OF VIEW"));
 	case RowSteerSens: return FFuelLoc::T(TEXT("STEERING SENSITIVITY"));
 	case RowDeadzone: return FFuelLoc::T(TEXT("GAMEPAD DEADZONE"));
@@ -155,8 +158,11 @@ FString FFuelGraphics::RowHint(int32 Row)
 	case RowLanguage: return FFuelLoc::T(TEXT("LANGUAGE  //  APPLIES INSTANTLY AND SAVES TO THE PROFILE"));
 	case RowGI: return FFuelLoc::T(TEXT("LUMEN DIFFUSE GI  //  sg.GlobalIlluminationQuality  //  OFF = NO LUMEN GI"));
 	case RowReflections: return FFuelLoc::T(TEXT("LUMEN + SCREEN-SPACE REFLECTIONS  //  OFF = NO REFLECTIONS"));
-	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS  //  OFF = CASCADED SHADOW MAPS"));
-	case RowAntiAliasing: return FFuelLoc::T(TEXT("TEMPORAL SUPER-RESOLUTION (TSR)  //  OFF = NO ANTI-ALIASING"));
+	case RowVirtualShadows: return FFuelLoc::T(TEXT("VIRTUAL SHADOW MAPS (VSM)  ·  CASCADED SHADOW MAPS (CSM)  ·  CSM + PCSS SOFT SHADOWS"));
+	case RowShadowDistance: return FFuelLoc::T(TEXT("SHADOW DRAW DISTANCE  //  NEAR · MEDIUM · FAR · ULTRA"));
+	case RowShadowSoftness: return FFuelLoc::T(TEXT("SHADOW FILTER SOFTNESS  //  SHARP · STANDARD · SOFT"));
+	case RowAntiAliasing: return FFuelLoc::T(TEXT("OFF · FXAA · TAA · TSR (TEMPORAL SUPER-RESOLUTION)"));
+	case RowAAQuality: return FFuelLoc::T(TEXT("ANTI-ALIASING QUALITY FOR TAA / TSR  //  LOW · MEDIUM · HIGH · EPIC"));
 	case RowFOV: return FFuelLoc::T(TEXT("CHASE / HOOD CAMERA FIELD OF VIEW  //  70 - 100 DEGREES  //  APPLIES LIVE"));
 	case RowSteerSens: return FFuelLoc::T(TEXT("STEERING RESPONSE MULTIPLIER FOR PAD AND KEYBOARD  //  0.60 - 1.40"));
 	case RowDeadzone: return FFuelLoc::T(TEXT("LEFT STICK DEAD-ZONE  //  RAISE IF THE CAR CREEPS ON ITS OWN"));
@@ -199,8 +205,45 @@ FString FFuelGraphics::RowValue(const UFuelSaveGame* S, int32 Row)
 	case RowLanguage: return FFuelLoc::LanguageName(S->Language < 0 ? FFuelLoc::GetLanguage() : S->Language);
 	case RowGI: return AdvLevelName(S->GIQuality);
 	case RowReflections: return AdvLevelName(S->ReflectionQuality);
-	case RowVirtualShadows: return OnOffName(S->VirtualShadows);
-	case RowAntiAliasing: return AdvLevelName(S->AntiAliasingQuality);
+	case RowVirtualShadows:
+	{
+		switch (FMath::Clamp(S->ShadowTech, 0, 2))
+		{
+		case 0: return FFuelLoc::T(TEXT("VSM"));
+		case 1: return FFuelLoc::T(TEXT("CSM"));
+		default: return FFuelLoc::T(TEXT("CSM + PCSS"));
+		}
+	}
+	case RowShadowDistance:
+	{
+		switch (FMath::Clamp(S->ShadowDistance, 0, 3))
+		{
+		case 0: return FFuelLoc::T(TEXT("NEAR"));
+		case 1: return FFuelLoc::T(TEXT("MEDIUM"));
+		case 2: return FFuelLoc::T(TEXT("FAR"));
+		default: return FFuelLoc::T(TEXT("ULTRA"));
+		}
+	}
+	case RowShadowSoftness:
+	{
+		switch (FMath::Clamp(S->ShadowSoftness, 0, 2))
+		{
+		case 0: return FFuelLoc::T(TEXT("SHARP"));
+		case 1: return FFuelLoc::T(TEXT("STANDARD"));
+		default: return FFuelLoc::T(TEXT("SOFT"));
+		}
+	}
+	case RowAntiAliasing:
+	{
+		switch (FMath::Clamp(S->AAMethod, 0, 3))
+		{
+		case 0: return FFuelLoc::T(TEXT("OFF"));
+		case 1: return TEXT("FXAA");
+		case 2: return TEXT("TAA");
+		default: return TEXT("TSR");
+		}
+	}
+	case RowAAQuality: return AdvLevelName(S->AntiAliasingQuality);
 	case RowFOV: return FString::Printf(TEXT("%.0f DEG"), S->FOV);
 	case RowSteerSens: return FString::Printf(TEXT("%.2fx"), S->SteerSensitivity);
 	case RowDeadzone: return FString::Printf(TEXT("%.2f"), S->GamepadDeadzone);
@@ -261,8 +304,11 @@ float FFuelGraphics::RowMeter(const UFuelSaveGame* S, int32 Row)
 	case RowVehicleQuality: return (FMath::Clamp(S->VehicleQuality, 0, 3) + 1) / 4.f;
 	case RowGI: return (ClampLevel(S->GIQuality) + 1) / 4.f;
 	case RowReflections: return (ClampLevel(S->ReflectionQuality) + 1) / 4.f;
-	case RowVirtualShadows: return S->VirtualShadows ? 1.f : 0.25f;
-	case RowAntiAliasing: return (ClampLevel(S->AntiAliasingQuality) + 1) / 4.f;
+	case RowVirtualShadows: return (FMath::Clamp(S->ShadowTech, 0, 2) + 1) / 3.f;
+	case RowShadowDistance: return (FMath::Clamp(S->ShadowDistance, 0, 3) + 1) / 4.f;
+	case RowShadowSoftness: return (FMath::Clamp(S->ShadowSoftness, 0, 2) + 1) / 3.f;
+	case RowAntiAliasing: return (FMath::Clamp(S->AAMethod, 0, 3) + 1) / 4.f;
+	case RowAAQuality: return (ClampLevel(S->AntiAliasingQuality) + 1) / 4.f;
 	case RowResolution: return (S->ResolutionIndex + 1.f) / (float)Resolutions().Num();
 	case RowFrameRateLimit: return (IndexOfFrameLimit(S->FrameRateLimit) + 1.f) / (float)GNumFrameLimits;
 	case RowFOV: return FMath::Clamp((S->FOV - 66.f) / 38.f, 0.f, 1.f);
@@ -317,8 +363,11 @@ FString FFuelGraphics::RowCvar(const UFuelSaveGame* S, int32 Row)
 	case RowFrameRateLimit: return FString::Printf(TEXT("t.MaxFPS %d"), S->FrameRateLimit);
 	case RowGI: return FString::Printf(TEXT("sg.GlobalIlluminationQuality %d   r.Lumen.DiffuseIndirect.Allow %d"), S->GIQuality, S->GIQuality > 0 ? 1 : 0);
 	case RowReflections: return FString::Printf(TEXT("sg.ReflectionQuality %d   r.Lumen.Reflections.Allow %d"), S->ReflectionQuality, S->ReflectionQuality >= 2 ? 1 : 0);
-	case RowVirtualShadows: return FString::Printf(TEXT("r.Shadow.Virtual.Enable %d"), S->VirtualShadows);
-	case RowAntiAliasing: return FString::Printf(TEXT("sg.AntiAliasingQuality %d   r.AntiAliasingMethod %d"), S->AntiAliasingQuality, S->AntiAliasingQuality > 0 ? 4 : 0);
+	case RowVirtualShadows: return FString::Printf(TEXT("ShadowTech %d   r.Shadow.Virtual.Enable %d"), S->ShadowTech, S->ShadowTech == 0 ? 1 : 0);
+	case RowShadowDistance: return FString::Printf(TEXT("r.Shadow.DistanceScale %.2f   r.Shadow.CSM.MaxCascades %d"), S->ShadowDistance <= 0 ? 0.65f : (S->ShadowDistance == 1 ? 1.0f : (S->ShadowDistance == 2 ? 1.45f : 2.0f)), S->ShadowDistance <= 0 ? 2 : (S->ShadowDistance == 1 ? 3 : 4));
+	case RowShadowSoftness: return FString::Printf(TEXT("r.Shadow.MaxSoftKernelSize %d"), S->ShadowSoftness <= 0 ? 4 : (S->ShadowSoftness == 1 ? 8 : 16));
+	case RowAntiAliasing: return FString::Printf(TEXT("r.AntiAliasingMethod %d"), S->AAMethod == 0 ? 0 : (S->AAMethod == 1 ? 1 : (S->AAMethod == 2 ? 2 : 4)));
+	case RowAAQuality: return FString::Printf(TEXT("sg.AntiAliasingQuality %d"), S->AntiAliasingQuality);
 	case RowFOV: return FString::Printf(TEXT("CameraComponent::SetFieldOfView %.0f"), S->FOV);
 	case RowSteerSens: return FString::Printf(TEXT("steer * %.2f"), S->SteerSensitivity);
 	case RowDeadzone: return FString::Printf(TEXT("XInput deadzone %.2f"), S->GamepadDeadzone);

@@ -78,8 +78,15 @@ public:
 	// ── 虚拟阴影贴图：0 关（使用级联阴影 CSM）/ 1 开（VSM） ──
 	UPROPERTY() int32 VirtualShadows = 1;
 	// 0 OFF (no AA), 1 LOW, 2 HIGH, 3 EPIC (TSR) -> sg.AntiAliasingQuality + r.AntiAliasingMethod
-	// ── 抗锯齿：0 关（无 AA）/ 1 低 / 2 高 / 3 极致（TSR） ──
+	// ── 抗锯齿：0 关（无 AA）/ 1 低 / 2 高 / 3 极致（TSR 质量档；旧字段保留兼容）──
 	UPROPERTY() int32 AntiAliasingQuality = 2;
+	// ── P100：抗锯齿方法：0 OFF / 1 FXAA / 2 TAA / 3 TSR（默认 3，TSR 质量由 AntiAliasingQuality 控制）──
+	UPROPERTY() int32 AAMethod = 3;
+	// ── P100：阴影技术：0 虚拟阴影贴图 VSM（默认）/ 1 级联阴影 CSM / 2 CSM + PCSS 软阴影 ──
+	UPROPERTY() int32 ShadowTech = 0;
+	// ── P100：阴影距离档（0 近 / 1 中 / 2 远 / 3 极远）、阴影软度（0 锐利 / 1 标准 / 2 柔和）──
+	UPROPERTY() int32 ShadowDistance = 1;
+	UPROPERTY() int32 ShadowSoftness = 1;
 	// ── 分辨率索引（指向 FFuelGraphics::Resolutions() 列表）、窗口模式：0 全屏 / 1 无边框 / 2 窗口化 ──
 	UPROPERTY() int32 ResolutionIndex = 3;        // index into FFuelGraphics::Resolutions()
 	UPROPERTY() int32 WindowMode = 1;             // 0 FULLSCREEN, 1 BORDERLESS, 2 WINDOWED

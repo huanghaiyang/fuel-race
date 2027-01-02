@@ -919,6 +919,33 @@ void AFuelWorld::UpdateWeatherVisuals(float Dt)
 		WindMPCInst->SetScalarParameterValue(TEXT("WindStrength"), CurWindStrength);
 		WindMPCInst->SetScalarParameterValue(TEXT("WindLight"), 0.08f + 0.92f * DayF);
 		WindMPCInst->SetVectorParameterValue(TEXT("WindDir"), FLinearColor(static_cast<float>(WDir.X), static_cast<float>(WDir.Y), 0.f, 0.f));
+		// ── P100：植被车辆交互 MPC（车附近的无碰撞草/灌木在 WPO 中被压低摆开，离开后弹回）──
+		// 取离镜头最近的一辆车写入 VehPos（世界 cm）/ VehVel（cm/s）/ VehRadius（cm）；没有车时把半径清零（不作用）。
+		{
+			const TArray<TWeakObjectPtr<AFuelVehicle>>& CachedV = GetCachedVehicles(0.f);
+			AFuelVehicle* BestV = nullptr;
+			float BestD2 = 1e30f;
+			for (const TWeakObjectPtr<AFuelVehicle>& VP : CachedV)
+			{
+				AFuelVehicle* V = VP.Get();
+				if (!V) continue;
+				const FVector Pcm = V->GetChassisWorldPosM() * 100.f;
+				const float D2 = FVector::DistSquared2D(Pcm, LastCamPos);
+				if (D2 < BestD2) { BestD2 = D2; BestV = V; }
+			}
+			if (BestV)
+			{
+				const FVector Pcm = BestV->GetChassisWorldPosM() * 100.f;
+				const FVector Vcm = BestV->GetVelocityM() * 100.f;
+				WindMPCInst->SetVectorParameterValue(TEXT("VehPos"), FLinearColor(static_cast<float>(Pcm.X), static_cast<float>(Pcm.Y), static_cast<float>(Pcm.Z), 0.f));
+				WindMPCInst->SetVectorParameterValue(TEXT("VehVel"), FLinearColor(static_cast<float>(Vcm.X), static_cast<float>(Vcm.Y), static_cast<float>(Vcm.Z), 0.f));
+				WindMPCInst->SetScalarParameterValue(TEXT("VehRadius"), 260.f);
+			}
+			else
+			{
+				WindMPCInst->SetScalarParameterValue(TEXT("VehRadius"), 0.f);
+			}
+		}
 	}
 	// Throttled telemetry so QA logs can confirm the driver is live (phase advancing, strength tracking weather wind).
 	static float WindLogT = 0.f;
