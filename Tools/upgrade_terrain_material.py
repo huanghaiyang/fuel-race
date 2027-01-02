@@ -649,7 +649,7 @@ n = normalize(lerp(n, nRock, slope));
 // P3/P6: add the ripple slope onto tangent XY (world-planar UV => T ~ +X, B ~ +Y); rP is the live across-wind normal
 // P10: tilt scale 0.90 -> 0.46 (the steep lee faces of the 0.44 m ripples were shading to black at low sun)
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
-n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.40, saturate(mtnRock)) * farF));
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.30, saturate(mtnRock)) * farF));
 return n * 0.5 + 0.5;
 '''
 
@@ -984,8 +984,18 @@ float mtnLook = saturate(mtnRock);
 float3 mRock = lerp(rockCol, rLum * rockTone, 0.45);
 mRock = lerp(mRock, float3(0.215, 0.175, 0.140) * rockTone, 0.26);
 mRock = lerp(mRock, float3(0.210, 0.170, 0.140) * rockTone, farF * 0.50);
-float mStrata = saturate(0.80 + 0.22 * sin(lx * 0.0017 + ly * 0.0013 + P.z * 0.0022)
-                              + 0.12 * sin(lx * 0.0043 - ly * 0.0037 + 1.9));
+// P98 山体岩层：16m 沉积岩层带（两层频率 + 走向挠曲）+ 暖/冷岩层色调 + 崖面垂向冲刷条纹 + 凹层压暗
+float strWarp = 0.55 * sin(lx * 0.0023 + ly * 0.0019 + 0.7) + 0.35 * sin(ly * 0.0061 - lx * 0.0047 + 1.7);
+float strCoord = P.z * 0.01 / 24.0 + strWarp * 0.42 + 0.12 * sin(lx * 0.013 - ly * 0.017);
+float strB1 = sin(strCoord * 6.28318) * 0.5 + 0.5;
+float strB2 = sin(strCoord * 15.7 + 1.3) * 0.5 + 0.5;
+float mStrata = lerp(0.83, 1.17, strB1) * lerp(0.91, 1.07, strB2);
+float strTint = sin(lx * 0.0011 - ly * 0.0009 + strB1 * 2.0) * 0.5 + 0.5;
+float3 mTone = lerp(float3(0.93, 0.95, 0.98), float3(1.10, 0.96, 0.80), saturate(0.25 + 0.55 * strTint + 0.20 * strB2));
+mRock *= mTone;
+float vStreak = sin((lx + ly * 1.7) * 0.018 + strWarp * 3.0) * 0.5 + sin((lx * 1.3 - ly) * 0.043 + 1.9) * 0.5;
+vStreak = smoothstep(0.15, 0.85, vStreak);
+mRock *= lerp(1.0, 0.80, vStreak * rwCliff * 0.65);
 mRock *= mStrata * lerp(1.04, 1.14, rwCliff);
 float mCav = saturate((rLum - 0.045) / 0.17);
 mRock *= lerp(0.52, 1.14, mCav);
@@ -1005,7 +1015,7 @@ float3 wFlat = float3(nWk.x, nWk.y, 0.0);
 float3 cFlat = float3(nCliffW.x, nCliffW.y, 0.0);
 nCliffW = (dot(wFlat, cFlat) < 0.0) ? float3(-nCliffW.x, -nCliffW.y, abs(nCliffW.z)) : nCliffW;
 float3 nRock = normalize(nFace * rwFace + nSide * rwSide + nCliffW * rwCliff);
-nRock.xy *= 1.0 + 0.40 * saturate(mtnRock);
+nRock.xy *= 1.0 + 0.55 * saturate(mtnRock);
 nRock = normalize(nRock);
 n = normalize(lerp(n, nRock, slope));
 float cLum = dot(rCliff, float3(0.299, 0.587, 0.114));
@@ -1013,6 +1023,9 @@ float rCliffR = lerp(0.92, 0.60, saturate(cLum * 1.55));
 float aCliff = saturate(0.58 + 0.55 * cLum);
 float rRock = nrRockFace.b * rwFace + nrRockSide.b * rwSide + rCliffR * rwCliff;
 float aRock = nrRockFace.a * rwFace + nrRockSide.a * rwSide + aCliff * rwCliff;
+// P98 岩层凹槽环境遮蔽 + 粗糙度分层（与 albedo 岩层带同步）
+aRock *= lerp(0.86, 1.0, saturate(strB1 * 0.75 + 0.25 * strB2));
+rRock = saturate(rRock * lerp(0.92, 1.06, strB2));
 rr = lerp(rr, rRock, slope);
 ao = lerp(ao, aRock, slope);
 }
@@ -1033,7 +1046,7 @@ if (medV > 0.002) { float eM = 0.09; float2 rpM = rp * 0.16 + float2(17.0, 9.0);
 if (farV > 0.002) slopeFar = 0.33 * cos(phL);
 float dhdr = ripAmp * (fineV * slopeFine * 0.052 + medV * slopeMed * 0.240 + farV * slopeFar * 0.300);
 n = normalize(n + float3(-dhdr * rP.x, -dhdr * rP.y, 0.0) * sandW * (1.0 - slope) * 0.46);
-n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.40, saturate(mtnRock)) * farF));
+n = normalize(lerp(float3(0.0, 0.0, 1.0), n, 1.0 - lerp(0.93, 0.30, saturate(mtnRock)) * farF));
 // ---- PBR tail: AO / cavity / vegetation-soil wetness ----
 float vegM = saturate(sB.a);
 ao = saturate(ao);

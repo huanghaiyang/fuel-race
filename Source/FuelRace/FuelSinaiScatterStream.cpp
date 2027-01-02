@@ -91,6 +91,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/StaticMesh.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -459,8 +461,8 @@ struct AFuelSinaiMap::FFuelScatterStream
 		TArray<int32> SlotIdx;        // pooled HISM slots owned by this cell
 		TArray<int32> CrushBatchIds;  // crush batches registered in AFuelWorld
 		TArray<int32> ColliderSlots;  // pooled solid collider slots owned by this cell
-		// P91：低洼树丛绿洲水池组件（每格最多 1 个；释放格子时销毁）
-		TArray<TObjectPtr<UProceduralMeshComponent>> WaterComps;
+		// P91/P98：低洼树丛绿洲水池与水生植物组件（水面 PM + 芦苇/睡莲/藻垫 ISM；释放格子时销毁）
+		TArray<TObjectPtr<UPrimitiveComponent>> WaterComps;
 		int32 Instances = 0;
 	};
 
@@ -1446,8 +1448,10 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					{
 						UMaterialInstanceDynamic* WMID = UMaterialInstanceDynamic::Create(WM, Pond);
 						const float Hue = GR.FRandRange(0.9f, 1.12f);
-						WMID->SetVectorParameterValue(TEXT("ShallowColor"), FLinearColor(0.035f * Hue, 0.30f * Hue, 0.24f * Hue, 1.f));
-						WMID->SetVectorParameterValue(TEXT("DeepColor"), FLinearColor(0.010f, 0.105f * Hue, 0.10f, 1.f));
+						// P98：沙漠池塘水体改为浑浊绿褐色，不再使用清澈青绿
+						WMID->SetVectorParameterValue(TEXT("ShallowColor"), FLinearColor(0.042f * Hue, 0.048f * Hue, 0.020f * Hue, 1.f));
+						WMID->SetVectorParameterValue(TEXT("DeepColor"), FLinearColor(0.009f * Hue, 0.014f * Hue, 0.006f * Hue, 1.f));
+						WMID->SetVectorParameterValue(TEXT("FoamColor"), FLinearColor(0.16f, 0.15f, 0.075f, 1.f));
 						Pond->SetMaterial(0, WMID);
 					}
 					Map->AddInstanceComponent(Pond);
@@ -1461,8 +1465,78 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 						if (FMath::Abs(OP.X - Grove.PX) < 50.f && FMath::Abs(OP.Y - Grove.PY) < 50.f) { bKnown = true; break; }
 					}
 					if (!bKnown) Map->OasisPonds.Add(FVector(Grove.PX, Grove.PY, WZ));
-					UE_LOG(LogTemp, Display, TEXT("[FR-OASIS] cell=(%d,%d) layer=%s center=(%.0f,%.0f) R=%.0f Zc=%.0f bankAvg=%.0f bankMin=%.0f WZ=%.0f verts=%d"),
-						CX, CY, bNear ? TEXT("near") : TEXT("far"), Grove.PX, Grove.PY, TestR, Zc, BankAvg, BankMin, WZ, PV.Num());
+
+					// ── P98 沙漠池塘水生植被/藻类覆盖：独立 RNG，不扰动既有树丛随机序列 ──
+					FRandomStream PVR((int32)(HashCellSeed(CX, CY, 0x98B3u) & 0x7fffffffu));
+					TArray<FTransform> AlgaeXf, LilyXf, ReedXf;
+					// 藻类/浮萍垫：平铺水面（优先近岸浅水），形成 30~50% 覆盖率
+					const int32 AlgaeTarget = 18 + PVR.RandRange(0, 8);
+					for (int32 C = 0; C < 110 && AlgaeXf.Num() < AlgaeTarget; ++C)
+					{
+						const float Ang = PVR.FRand() * 6.2831853f;
+						const float Rad = TestR * (0.06f + 0.86f * FMath::Sqrt(PVR.FRand()));
+						const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+						if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+						if (WZ - SinaiH(X, Y) < 5.f) continue;
+						const float Sc = PVR.FRandRange(1.05f, 2.75f);
+						AlgaeXf.Add(FTransform(FRotator(0.f, PVR.FRand() * 360.f, 0.f), FVector(X, Y, WZ + 0.9f), FVector(Sc, Sc, 1.f)));
+					}
+					// 睡莲浮叶：浅水到池心
+					const int32 LilyTarget = 10 + PVR.RandRange(0, 6);
+					for (int32 C = 0; C < 90 && LilyXf.Num() < LilyTarget; ++C)
+					{
+						const float Ang = PVR.FRand() * 6.2831853f;
+						const float Rad = TestR * (0.12f + 0.72f * FMath::Sqrt(PVR.FRand()));
+						const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+						if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+						const float Depth = WZ - SinaiH(X, Y);
+						if (Depth < 8.f || Depth > 110.f) continue;
+						const float Sc = PVR.FRandRange(0.78f, 1.38f);
+						LilyXf.Add(FTransform(FRotator(0.f, PVR.FRand() * 360.f, 0.f), FVector(X, Y, WZ + 0.55f), FVector(Sc, Sc, Sc)));
+					}
+					// 香蒲/芦苇丛：沿湿泥岸线 0.76~1.08R 拒绝采样，扎根在湿泥（水位上 18cm 内）或 0~42cm 浅水
+					const int32 ReedTarget = 22 + PVR.RandRange(0, 8);
+					for (int32 C = 0; C < 200 && ReedXf.Num() < ReedTarget; ++C)
+					{
+						const float Ang = PVR.FRand() * 6.2831853f;
+						const float Rad = TestR * PVR.FRandRange(0.72f, 1.08f);
+						const float X = Grove.PX + FMath::Cos(Ang) * Rad, Y = Grove.PY + FMath::Sin(Ang) * Rad;
+						if (X < GMinX || X > GMaxX || Y < GMinY || Y > GMaxY) continue;
+						if (ClearanceM(X, Y) < 4.f) continue;
+						const float Zg = SinaiH(X, Y);
+						const float Depth = WZ - Zg;
+						if (Depth < -24.f || Depth > 42.f) continue;
+						const float Sc = PVR.FRandRange(0.88f, 1.45f);
+						ReedXf.Add(FTransform(FRotator(PVR.FRandRange(-3.f, 3.f), PVR.FRand() * 360.f, PVR.FRandRange(-4.f, 4.f)),
+							FVector(X, Y, Zg - 4.f), FVector(Sc, Sc, Sc)));
+					}
+					auto SpawnPondISM = [&](const TCHAR* MeshName, const TArray<FTransform>& Xfs, bool bCastShadow) -> int32
+					{
+						if (Xfs.Num() == 0) return 0;
+						UStaticMesh* SM = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/FuelRace/Scatter/%s.%s"), MeshName, MeshName));
+						if (!SM) return 0;
+						UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Map);
+						ISM->SetMobility(EComponentMobility::Movable);
+						ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						ISM->SetCastShadow(bCastShadow);
+						ISM->bAffectDistanceFieldLighting = false;
+						ISM->bAffectDynamicIndirectLighting = false;
+						ISM->bReceivesDecals = false;
+						ISM->bVisibleInReflectionCaptures = false;
+						ISM->SetCanEverAffectNavigation(false);
+						ISM->SetStaticMesh(SM);
+						Map->AddInstanceComponent(ISM);
+						ISM->RegisterComponent();
+						if (USceneComponent* Root = Map->GetRootComponent()) ISM->AttachToComponent(Root, FAttachmentTransformRules::KeepWorldTransform);
+						ISM->AddInstances(Xfs, false, true, false);
+						Cell.WaterComps.Add(ISM);
+						return Xfs.Num();
+					};
+					const int32 NAlgae = SpawnPondISM(TEXT("SM_FH_DuckweedMat01"), AlgaeXf, false);
+					const int32 NLily = SpawnPondISM(TEXT("SM_FH_LilyPad01"), LilyXf, false);
+					const int32 NReed = SpawnPondISM(TEXT("SM_FH_Reed01"), ReedXf, true);
+					UE_LOG(LogTemp, Display, TEXT("[FR-OASIS] cell=(%d,%d) layer=%s center=(%.0f,%.0f) R=%.0f Zc=%.0f bankAvg=%.0f bankMin=%.0f WZ=%.0f verts=%d algae=%d lily=%d reeds=%d"),
+						CX, CY, bNear ? TEXT("near") : TEXT("far"), Grove.PX, Grove.PY, TestR, Zc, BankAvg, BankMin, WZ, PV.Num(), NAlgae, NLily, NReed);
 				}
 			}
 			Grove.Rng = GR;
@@ -1637,6 +1711,50 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			}
 			if (DefId < 0) continue; // P31: every FBX of this kind has Density = 0 in ScatterPerAsset.ini
 			Place(Defs[DefId], DefId, Xw, Yw, Clr, MinClr, ExtraSlope, SlopeCap, PG, X0, Y0, CellCm, Out, CR);
+		}
+
+		// ---- P98：近层山体崖壁 / 岩层露头（此前崖壁只在 300m 远格放置，<300m 山体保持光滑 DEM 圆锥）----
+		// 仅首遍（非追加）放置：从 5x5 探测网格挑最陡节点（坡度≥0.24、非盐斑、Z>2.5m），每格最多 1 块，
+		// 用同一 PlaceCliff 保证岩面朝下坡、底部按坡面最低点深埋，受 Density 门控并满足公路净空。
+		if (!bAppend && (IdCliffMountain >= 0 || IdCliffCoast >= 0))
+		{
+			FRandomStream KR((int32)(HashCellSeed(CX, CY, 0xC12Au) & 0x7fffffffu));
+			struct FNearCliffNode { float X, Y, Z, Sp; };
+			TArray<FNearCliffNode> CliffNodes;
+			for (int32 J = 1; J < PG.N - 1; ++J)
+			for (int32 I = 1; I < PG.N - 1; ++I)
+			{
+				const int32 K = J * PG.N + I;
+				if (PG.Slope[K] < 0.24f || PG.Salt[K] > 0.22f) continue;
+				const float Xw = X0 + I * PG.Step, Yw = Y0 + J * PG.Step;
+				if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
+				const float Zc = SinaiH(Xw, Yw);
+				if (Zc < 250.f) continue;
+				CliffNodes.Add({ Xw, Yw, Zc, PG.Slope[K] });
+			}
+			CliffNodes.Sort([](const FNearCliffNode& A, const FNearCliffNode& B) { return A.Sp > B.Sp; });
+			for (int32 NI = 0, Placed = 0; NI < CliffNodes.Num() && Placed < 1; ++NI)
+			{
+				const FNearCliffNode& Nd = CliffNodes[NI];
+				const bool bPickCoastal = IdCliffCoast >= 0 && (IdCliffMountain < 0 || (Nd.Z < 9000.f && KR.FRand() < 0.40f));
+				const int32 DefId = bPickCoastal ? IdCliffCoast : IdCliffMountain;
+				if (DefId < 0) continue;
+				const float Dens = FMath::Clamp(Defs[DefId].Density, 0.f, 2.f);
+				if (Dens <= 0.f || KR.FRand() >= FMath::Min(1.f, 0.72f * Dens)) continue;
+				for (int32 K = 0; K < 4 && Placed < 1; ++K)
+				{
+					const float Xw = Nd.X + KR.FRandRange(-0.26f, 0.26f) * PG.Step;
+					const float Yw = Nd.Y + KR.FRandRange(-0.26f, 0.26f) * PG.Step;
+					if (Xw < GMinX || Xw > GMaxX || Yw < GMinY || Yw > GMaxY) continue;
+					if (PlaceCliff(Defs[DefId], DefId, Xw, Yw, ClearanceM(Xw, Yw), bPickCoastal, PG, X0, Y0, CellCm, Out, KR))
+					{
+						++Placed;
+						++CliffTries;
+						++CliffPlaced;
+						break;
+					}
+				}
+			}
 		}
 
 		// ── P47：零星动物遗骸/白骨独立稀疏通道（用户：“零星加一些动物的尸骸白骨进游戏中，不要加太多”）──
@@ -2511,7 +2629,7 @@ void AFuelSinaiMap::FFuelScatterStream::ReleaseCell(AFuelSinaiMap* Map, FCell& C
 	}
 	if (Map && !Cell.WaterComps.IsEmpty())
 	{
-		for (UProceduralMeshComponent* WC : Cell.WaterComps)
+		for (UPrimitiveComponent* WC : Cell.WaterComps)
 		{
 			if (!WC) continue;
 			Map->RemoveInstanceComponent(WC);
