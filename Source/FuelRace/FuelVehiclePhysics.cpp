@@ -1070,12 +1070,21 @@ void AFuelVehicle::Tick(float DeltaSeconds)
 		SteerSmoothed = ThrottleSmoothed = BrakeSmoothed = 0.f;
 	}
 
-	// ── 氮气状态：需控制启用+未冻结+按住氮气+油门>0.1+余量>0.5；激活时每秒消耗 23，否则每秒回充 8 到 MaxBoost ──
-	const bool bWantBoost = bControlsEnabled && !bFrozen && bInBoost && InThrottle > 0.1f && BoostMeter > 0.5f;
+	// ── 氮气状态：需控制启用+未冻结+按住氮气+油门>0.1+余量>0.5+未处于用空锁定；激活时每秒消耗 23，否则每秒回充 8 到 MaxBoost ──
+	// 用空（BoostMeter 见底）后置 bBoostLockedEmpty，必须回充到 ≥10% MaxBoost 才解锁，期间按氮气键不会点火（回充照常进行）。
+	const float BoostUnlockMeter = 0.10f * MaxBoost;
+	if (bBoostLockedEmpty && BoostMeter >= BoostUnlockMeter - 1e-3f) bBoostLockedEmpty = false;
+	const bool bWantBoost = bControlsEnabled && !bFrozen && bInBoost && InThrottle > 0.1f && BoostMeter > 0.5f && !bBoostLockedEmpty;
 	bBoosting = bWantBoost;
 	if (bBoosting)
 	{
 		BoostMeter = FMath::Max(0.f, BoostMeter - 23.f * Dt);
+		if (BoostMeter <= 0.5f)
+		{
+			BoostMeter = 0.f;
+			bBoostLockedEmpty = true;
+			bBoosting = false;
+		}
 	}
 	else if (!bFrozen)
 	{

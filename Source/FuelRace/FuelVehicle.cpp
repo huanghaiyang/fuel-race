@@ -747,6 +747,7 @@ void AFuelVehicle::SetUpgrades(int32 EngineLv, int32 TiresLv, int32 NitroLv)
 	UpgNitro = FMath::Clamp(NitroLv, 0, 3);
 	MaxBoost = GetSpec().BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = FMath::Min(BoostMeter, MaxBoost);
+	if (bBoostLockedEmpty && BoostMeter >= 0.10f * MaxBoost - 1e-3f) bBoostLockedEmpty = false;
 }
 
 // 函数：ComputeStaticSagM（P85）—— 车辆静止在平地时四轮弹簧的平均静态压缩量（米）= mg / (4K)，夹在自由长的 55% 内 ──

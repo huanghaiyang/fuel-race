@@ -113,6 +113,7 @@ void AFuelVehicle::ResetVehicleState()
 	const FVehicleSpec& Spec = GetSpec();
 	MaxBoost = Spec.BoostCapacity * (1.f + 0.12f * UpgNitro);
 	BoostMeter = MaxBoost;
+	bBoostLockedEmpty = false;
 	// ── 四轮状态复位：悬挂=自由长、车轮转角=0、未接地、载荷=0、地面滤波失效、P50 轮胎柔性滤波与轮滑清零 ──
 	for (int32 I = 0; I < 4; ++I) { WheelSusp[I] = Spec.RestLength; WheelSpin[I] = 0.f; bWheelContact[I] = false; WheelLoad[I] = 0.f; bWheelGroundValid[I] = false; WheelGroundFiltered[I] = 0.f; bWheelTireValid[I] = false; WheelTireZ[I] = 0.f; WheelTireV[I] = 0.f; WheelSlip[I] = 0.f; }
 }
@@ -358,6 +359,8 @@ void AFuelVehicle::SetTargetControl(int32 InControlIdx)
 void AFuelVehicle::OnBoostPickup(float Amount)
 {
 	BoostMeter = FMath::Clamp(BoostMeter + Amount, 0.f, MaxBoost);
+	// 补给后若已达到解锁阈值（10% MaxBoost），立即解除用空锁定；物理 tick 也会兜底检查一次
+	if (bBoostLockedEmpty && BoostMeter >= 0.10f * MaxBoost - 1e-3f) bBoostLockedEmpty = false;
 }
 
 // 函数：SetScriptedInput —— QA 脚本驾驶（AutoMode 6/7 等）：置 bScriptedDrive 并保存脚本油门/刹车/转向/手刹/氮气（各自夹紧）──

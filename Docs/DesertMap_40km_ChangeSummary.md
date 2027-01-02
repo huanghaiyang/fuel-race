@@ -2208,3 +2208,8 @@ P11 的烟尘只有一层 `DustPool` 软烟团；用户要求实现“车轮卷�
   3) `FuelSinaiScatterStream.cpp` 水面网格：半径 `TestR` 圆盘，内部 6 环到 0.995R 平铺 `WZ`，最外圈扩到 1.06R 并下沉 8cm 埋入解析岸坡；可见水线即加密地形与水平面的交线。
 - 扁平岩石修复（`FuelSinaiScatterStream.cpp::PlaceImpl` 直立岩石分支）：`KindRock`（含 `SM_FH_SandRocksSmall01` 等片状岩）不再用随机 ±11° 倾斜 + 足迹最低点落地；改为在足迹半径 `Gd=clamp(0.32×占地, 0.8~6m)` 处取地形高度差分求坡面法线，扁平岩板（`H≤0.45×max(W,D)`）100% 贴合坡面、普通巨石贴合 60%，叠加相对坡面 ±2° 随机抖动；落地高度用中心地面 `Zc−Sink×H×Sc−2cm`，四边随坡贴地。QA 截图对照：`p98doasis7` 右侧巨型扁平板下方有明显透空阴影/悬空，`p98e_oasis2` 同位置岩板全部嵌入坡面、无悬空缝隙。
 - 验证：`.tmp/p98e_build2.log` `Result: Succeeded`；`-Mode oasis -Tag p98e_oasis2`（`.tmp/run_qa_p98e_oasis2.done`、`Saved/Logs/FuelRace.log`）：`SinaiOasisPond analytic` 两站点 `WZ=242`；两池 `[FR-OASIS] R=1050 Zc=182`，藻/睡莲/香蒲正常（`algae=18 lily=12 reeds=28`、`algae=26 lily=13 reeds=26`），`OASIS shot t=4.02 ponds=2`。截图 `Screenshots/QA_p98e_oasis2/Oasis_Pond.png`（缩图 `.tmp/view_p98e_oasis2.jpg`、池塘放大 `.tmp/pond_zoom_p98e2.png`、岩板对照 `.tmp/slabs_p98doasis7.png`→`.tmp/slabs_p98e_oasis2.png`）：水面椭圆岸线连续圆滑，无沙地斜边切入；右侧扁平岩板贴地。HUD 约 29 FPS / 34.8ms，与上一版（22 FPS / 45ms 噪声区间）无回归。
+
+**P99 氮气用完需回充至 10% 才能再次使用（2027-01-02）**
+- 需求：用户要求「氮气加速如果用完，需要充满至少10%才可以继续使用」，避免氮气见底后立即靠回充反复点火/断续加速。
+- 实现：`FuelVehicle.h` 新增 `bBoostLockedEmpty`；`FuelVehiclePhysics.cpp` 氮气判定加入 `!bBoostLockedEmpty`，加速消耗后若 `BoostMeter<=0.5` 则清零并置锁（当帧停止 `bBoosting`），锁定期间不能再次点火但仍正常以 8/s 回充，`BoostMeter>=0.10*MaxBoost` 时自动解锁（按住氮气键则在达到 10% 的下一帧恢复加速）。`ResetVehicleState` / `SetUpgrades` / `OnBoostPickup` 同步维护锁状态（重置清锁，升级或拾取后若已达 10% 立即解锁）。
+- 验证：`.tmp/p99_build1.log` `Result: Succeeded`。HUD 仍按 `BoostMeter/MaxBoost` 显示百分比（<25% 红色），无需 UI 改动。

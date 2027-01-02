@@ -262,6 +262,8 @@ public:
 	/** P50：四轮最大轮滑强度 |WheelSlip|（HUD / QA 遥测用） */
 	float GetWheelSlipMax() const { return FMath::Max(FMath::Max(FMath::Abs(WheelSlip[0]), FMath::Abs(WheelSlip[1])), FMath::Max(FMath::Abs(WheelSlip[2]), FMath::Abs(WheelSlip[3]))); }
 	bool bBoosting = false;
+	/** 氮气用空后的再使用锁：BoostMeter 见底后置 true，回充到 ≥10% MaxBoost 才解除（期间无法再次加速），避免见底立即回充又点火造成抖动 */
+	bool bBoostLockedEmpty = false;
 	bool bOnTrack = false;
 	FString SurfaceName = TEXT("PACKED DIRT");
 	FString CurrentZone = TEXT("BASE CAMP");
