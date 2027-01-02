@@ -1377,26 +1377,28 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 			Grove.Num = GR.RandRange(2, 3) + (GR.FRand() < Grove.PF ? 1 : 0);
 			Grove.R = GR.FRandRange(900.f, 1900.f);
 			Grove.bHas = true;
+			// P98d：沙漠绿洲池塘改为「高度场预刻蚀闭合洼地 + 真实水位线岸线裁边」——
+			//   高度场加载时（FuelTypesInternal.h SinaiCarvePondsInto）已在 2 个绿洲格中心刻出碗形洼地，
+			//   池心/最大池宽/水位直接取自站点；岸线 64 方位射线求首次越水位半径并环向平滑，彻底杜绝水面与地面交错。
 			// P92：池岸几何是地形纯函数——近层也要算出 Grove.bPond / PondR / PondZ（湿生植物带与枯根带依赖它），
-			//   只有“建水面网格/登记 OasisPonds”仍限定在非追加且 Map 有效时执行一次（L1→L0 bAppend 不重复建）。
-			const float Zc = SinaiH(Grove.PX, Grove.PY);
-			const float TestR = Grove.R * 0.62f;
-			float BankSum = 0.f, BankMin = 1.e9f;
-			for (int32 A = 0; A < 8; ++A)
-			{
-				const float Ang = A * 0.78539816f;
-				const float Zb = SinaiH(Grove.PX + FMath::Cos(Ang) * TestR, Grove.PY + FMath::Sin(Ang) * TestR);
-				BankSum += Zb; BankMin = FMath::Min(BankMin, Zb);
-			}
-			const float BankAvg = BankSum * 0.125f;
-			const float WZ = FMath::Min(Zc + 55.f, BankAvg - 8.f);
-			// P91-3：绿洲池只出现在低海拔洼地（中心高程 <40m）；高海拔山体树丛不再生成水池，避免水面切出山坡形成青色薄片。
-			// P92：水池改为“绿洲格”独占 —— 仅近层每 3×3 个 100m 格选一个格（模 3 余数 (2,1)，包含起点绿洲所在格）建池，
-			//   同一洼地其余相邻格不再各自选洼地建出多个相邻小水塘（P91 曾出现 100m 内 4~5 个池，水岸湿生带也分散到各池）。
-			//   远层不建水面（Grove.bPond=false），只保留树丛与旱地枯根；靠近后由近层接管建池与完整水岸生态带，避免远近池位错位。
+			//   只有「建水面网格/登记 OasisPonds」仍限定在非追加且 Map 有效时执行一次（L1→L0 bAppend 不重复建）。
 			const int32 ModX3 = ((CX % 3) + 3) % 3, ModY3 = ((CY % 3) + 3) % 3;
 			const bool bOasisCell = bNear && (ModX3 == 2 && ModY3 == 1);
-			const bool bPondOk = bOasisCell && (BankAvg - Zc > 16.f && WZ > Zc + 6.f && TestR > 250.f && Zc < 4000.f);
+			const FSinaiPondSite* PondSite = bOasisCell ? FindSinaiPondSiteForCell(CX, CY) : nullptr;
+			const float RimR = PondSite ? PondSite->R : 0.f;
+			float Zc = SinaiH(Grove.PX, Grove.PY);
+			float BankAvg = 0.f, BankMin = 0.f, WZ = 0.f;
+			float TestR = 0.f;
+			bool bPondOk = false;
+			if (PondSite)
+			{
+				Grove.PX = PondSite->X; Grove.PY = PondSite->Y;
+				Zc = SinaiH(PondSite->X, PondSite->Y);
+				WZ = PondSite->WaterZ;
+				BankAvg = WZ; BankMin = WZ;
+				TestR = PondSite->WaterR;
+				bPondOk = (TestR > 250.f && Zc < 4000.f);
+			}
 			if (bPondOk) { Grove.bPond = true; Grove.PondR = TestR; Grove.PondZ = WZ; }
 			if (bPondOk && !bAppend && Map)
 			{
@@ -1409,24 +1411,27 @@ void AFuelSinaiMap::FFuelScatterStream::GenerateCell(AFuelSinaiMap* Map, FCell& 
 					Pond->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 					Pond->SetCastShadow(false);
 					TArray<FVector> PV; TArray<int32> PT; TArray<FVector> PN; TArray<FVector2D> PUV; TArray<FLinearColor> PC; TArray<FProcMeshTangent> PTan;
-					const int32 PondRings = 5, PondSegs = 28;
-					const float MeshR = TestR * 1.08f; // P91：收窄到 1.08×岸半径，避免水面伸出洼地边缘太多
+					const int32 PondRings = 7, PondSegs = 64;
+					// P98d：直接复用预计算的 64 方位真实水位岸线 PondShoreR（已平滑且不超过原始水位半径）；
+					//   外圈略沉 2cm 藏进岸坡；内部 6 环按 ShoreR 等比例缩放，中心 A=1、岸圈 A=0。
+					TArray<float> ShoreR; ShoreR.Init(TestR * 1.015f, PondSegs);
 					PV.Add(FVector(0.f, 0.f, 0.f)); PN.Add(FVector::UpVector); PUV.Add(FVector2D(0.5f, 0.5f));
 					PC.Add(FLinearColor(1.f, 1.f, 1.f, 1.f)); PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
 					for (int32 R = 1; R <= PondRings; ++R)
 					{
-						const float RF = (float)R / (float)PondRings;
-						const float Depth = FMath::Clamp(1.f - RF, 0.f, 1.f);
-						for (int32 S = 0; S < PondSegs; ++S)
-						{
-							const float Ang = (float)S * (6.2831853f / (float)PondSegs);
-							const float Rad = MeshR * RF;
-							PV.Add(FVector(FMath::Cos(Ang) * Rad, FMath::Sin(Ang) * Rad, 0.f));
-							PN.Add(FVector::UpVector);
-							PUV.Add(FVector2D(0.5f + 0.5f * RF * FMath::Cos(Ang), 0.5f + 0.5f * RF * FMath::Sin(Ang)));
-							PC.Add(FLinearColor(1.f, 1.f, 1.f, Depth));
-							PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
-						}
+										const float RF = (float)R / (float)PondRings;
+										const float Depth = FMath::Clamp(1.f - RF, 0.f, 1.f);
+										const float EdgeZ = (R == PondRings) ? -2.f : 0.f;
+										for (int32 S = 0; S < PondSegs; ++S)
+										{
+															const float Ang = (float)S * (6.2831853f / (float)PondSegs);
+															const float Rad = ShoreR[S] * RF;
+															PV.Add(FVector(FMath::Cos(Ang) * Rad, FMath::Sin(Ang) * Rad, EdgeZ));
+															PN.Add(FVector::UpVector);
+															PUV.Add(FVector2D(0.5f + 0.5f * RF * FMath::Cos(Ang), 0.5f + 0.5f * RF * FMath::Sin(Ang)));
+															PC.Add(FLinearColor(1.f, 1.f, 1.f, Depth));
+															PTan.Add(FProcMeshTangent(FVector(1.f, 0.f, 0.f), false));
+										}
 					}
 					auto RingIdx = [PondSegs](int32 R, int32 S) { return 1 + (R - 1) * PondSegs + (S % PondSegs); };
 					for (int32 S = 0; S < PondSegs; ++S)

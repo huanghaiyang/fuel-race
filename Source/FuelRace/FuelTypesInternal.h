@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // 文件：FuelTypesInternal.h
 // 所属模块：基础类型 / 地形引擎内部实现（仅 FuelTypes*.cpp 包含）
 // 文件职责（P17 从 FuelTypes.cpp 拆出的头内实现，全部 inline，放到具名命名空间
@@ -1145,6 +1145,30 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 	//   行 0 = 最南（ly=-20000m），列 0 = 最西（lx=-20000m）。数据来源：真实 Copernicus DEM + Gaea 侵蚀分块。
 	// 字段：bTried 是否已尝试加载（只尝试一次，失败则保持空并记录错误日志）；Num 节点边长；StepCm 格距；H 高度数组。
 	// ============================================================================
+	// ── P98d 沙漠绿洲池塘站点（高度场加载时按固定站点刻出闭合碗形洼地，避免水面与斜坡/平滩交错）──
+	struct FSinaiPondSite
+	{
+		int32 CellX = 0, CellY = 0;
+		float X = 0.f, Y = 0.f;
+		float R = 0.f;
+		float WaterZ = 0.f;
+		float WaterR = 0.f;
+		float Depth = 0.f;
+	};
+	inline TArray<FSinaiPondSite>& SinaiPondSites()
+	{
+		static TArray<FSinaiPondSite> Sites;
+		return Sites;
+	}
+	inline void SinaiCarvePondsInto(TArray<int32>& H, int32 Num, float NodeStep);
+
+	// ============================================================================
+	// 西奈烘焙高度场（Content/Data/SinaiHeight.bin）
+	// 二进制布局：char[4]="FSHR"、int32 version（1=int16 厘米 / 2=int32 厘米）、int32 N（网格边长，v2=4097）、
+	//   float stepCm（格距，约 976.5625cm = 9.77m），随后 N×N 个高度（厘米）；
+	//   行 0 = 最南（ly=-20000m），列 0 = 最西（lx=-20000m）。数据来源：真实 Copernicus DEM + Gaea 侵蚀分块。
+	// 字段：bTried 是否已尝试加载（只尝试一次，失败则保持空并记录错误日志）；Num 节点边长；StepCm 格距；H 高度数组。
+	// ============================================================================
 	struct FSinaiHeightField
 	{
 		bool bTried = false;
@@ -1153,7 +1177,7 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 		TArray<int32> H;
 
 		// 惰性加载高度场文件：检查文件头 "FSHR"、版本 1/2、网格尺寸与字节数，v2 直接 memcpy int32，v1 从 int16 扩展成 int32；
-		// 任一步失败都会 UE_LOG(Error) 并在后续查询中返回 0 高度。
+		// 加载完成后 P98d 刻蚀绿洲池塘洼地（SinaiCarvePondsInto）；任一步失败都会 UE_LOG(Error) 并在后续查询中返回 0 高度。
 		void Ensure()
 		{
 			if (bTried) return;
@@ -1176,7 +1200,6 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			FMemory::Memcpy(&Ver, &Raw[4], 4);
 			FMemory::Memcpy(&GridN, &Raw[8], 4);
 			FMemory::Memcpy(&InStep, &Raw[12], 4);
-			// ── 校验负载长度：头部 16 字节 + N×N×(v2:4 字节 / v1:2 字节) ──
 			const int64 Need = 16 + static_cast<int64>(GridN) * GridN * (Ver == 2 ? 4 : 2);
 			if ((Ver != 1 && Ver != 2) || GridN < 2 || static_cast<int64>(Raw.Num()) < Need)
 			{
@@ -1186,7 +1209,6 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 			Num = GridN;
 			StepCm = InStep;
 			H.SetNumUninitialized(GridN * GridN);
-			// ── 按版本解码高度数组：v2 为 int32 厘米（可达 1200m+），v1 为 int16 ──
 			if (Ver == 2)
 			{
 				FMemory::Memcpy(H.GetData(), &Raw[16], static_cast<SIZE_T>(GridN) * GridN * 4);
@@ -1196,10 +1218,101 @@ inline 	float CurveDistToStageM(const FSinaiGeom& G, int32 K, float LX, float LY
 				const int16* S16 = reinterpret_cast<const int16*>(&Raw[16]);
 				for (int32 I = 0; I < GridN * GridN; ++I) H[I] = S16[I];
 			}
+			const float NodeStep = (FuelConst::SinaiHalfCm * 2.f) / static_cast<float>(Num - 1);
+			SinaiCarvePondsInto(H, Num, NodeStep);
 			UE_LOG(LogTemp, Display, TEXT("[Fuel] Sinai height field loaded: %dx%d nodes, %.3f cm step, %d bytes (v%d)"), Num, Num, StepCm, Raw.Num(), Ver);
 		}
 	};
 
+	inline const FSinaiPondSite* FindSinaiPondSiteForCell(int32 CX, int32 CY)
+	{
+		for (const FSinaiPondSite& S : SinaiPondSites())
+		{
+			if (S.CellX == CX && S.CellY == CY) return &S;
+		}
+		return nullptr;
+	}
+	inline void SinaiCarvePondsInto(TArray<int32>& H, int32 Num, float NodeStep)
+	{
+		TArray<FSinaiPondSite>& Sites = SinaiPondSites();
+		Sites.Reset();
+		if (Num < 4 || NodeStep <= 0.f || H.Num() != Num * Num) return;
+		const float OriginX = FuelConst::SinaiOriginXCm;
+		const float Half = FuelConst::SinaiHalfCm;
+		const float XMin = OriginX - Half;
+		const float YMin = -Half;
+		auto SampleOriginal = [&H, Num, NodeStep, XMin, YMin](float X, float Y) -> float
+		{
+			float FX = FMath::Clamp((X - XMin) / NodeStep, 0.f, (float)Num - 1.001f);
+			float FY = FMath::Clamp((Y - YMin) / NodeStep, 0.f, (float)Num - 1.001f);
+			const int32 IX = FMath::FloorToInt(FX), IY = FMath::FloorToInt(FY);
+			const float U = FX - IX, V = FY - IY;
+			const float ZA = (float)H[IY * Num + IX], ZB = (float)H[IY * Num + IX + 1];
+			const float ZC = (float)H[(IY + 1) * Num + IX], ZD = (float)H[(IY + 1) * Num + IX + 1];
+			if (U + V <= 1.f) return ZA + U * (ZB - ZA) + V * (ZC - ZA);
+			return ZD + (1.f - U) * (ZC - ZD) + (1.f - V) * (ZB - ZD);
+		};
+		// P98d 固定绿洲站点：既有绿洲格 (206,169)/(206,166) 的天然低缓点位。
+		// 刻蚀为「径向碗形水池 + 外圈岸坡与原地形平滑融合」：池内（r<Rw）为确定的抛物面碗底（中心低于水位 45cm），
+		// 水位 WZ 比外圈 2.1m 处环带最低点低 8cm；岸坡段 terrain 始终 > WZ，水线精确位于半径 Rw 的圆周，
+		// 不再依赖天然洼地，也不会出现水面切进沙丘的锯齿交错。
+		struct FPondSeed { int32 CX, CY; float X, Y; };
+		const FPondSeed Seeds[2] = {
+			{ 206, 169, 2070700.f, 1694661.f },
+			{ 206, 166, 2070638.f, 1661853.f }
+		};
+		for (int32 S = 0; S < 2; ++S)
+		{
+			FSinaiPondSite Site;
+			Site.CellX = Seeds[S].CX; Site.CellY = Seeds[S].CY;
+			Site.X = Seeds[S].X;
+			Site.Y = Seeds[S].Y;
+			Site.WaterR = 1050.f;
+			Site.R = 2100.f;
+			const float DepthC = 45.f;
+			const float H0 = SampleOriginal(Site.X, Site.Y);
+			float RimMin = 1.e9f;
+			for (int32 A = 0; A < 32; ++A)
+			{
+				const float Ang = A * 0.19634954f;
+				RimMin = FMath::Min(RimMin, SampleOriginal(Site.X + FMath::Cos(Ang) * Site.R, Site.Y + FMath::Sin(Ang) * Site.R));
+			}
+			Site.WaterZ = RimMin - 8.f;
+			Site.Depth = DepthC;
+			const int32 IX0 = FMath::Max(0, FMath::FloorToInt((Site.X - Site.R - XMin) / NodeStep));
+			const int32 IX1 = FMath::Min(Num - 1, FMath::CeilToInt((Site.X + Site.R - XMin) / NodeStep));
+			const int32 IY0 = FMath::Max(0, FMath::FloorToInt((Site.Y - Site.R - YMin) / NodeStep));
+			const int32 IY1 = FMath::Min(Num - 1, FMath::CeilToInt((Site.Y + Site.R - YMin) / NodeStep));
+			for (int32 IY = IY0; IY <= IY1; ++IY)
+			{
+				const float NY = YMin + IY * NodeStep;
+				for (int32 IX = IX0; IX <= IX1; ++IX)
+				{
+					const float NX = XMin + IX * NodeStep;
+					const float RR = FMath::Sqrt(FMath::Square(NX - Site.X) + FMath::Square(NY - Site.Y));
+					if (RR >= Site.R) continue;
+					const float Orig = (float)H[IY * Num + IX];
+					float NewH;
+					if (RR <= Site.WaterR)
+					{
+						const float Q = RR / Site.WaterR;
+						NewH = Site.WaterZ - DepthC * (1.f - Q * Q);
+					}
+					else
+					{
+						const float T = (RR - Site.WaterR) / (Site.R - Site.WaterR);
+						const float Sm = FMath::SmoothStep(0.f, 1.f, T);
+						const float Base = Site.WaterZ + 8.f * Sm;
+						const float W = 1.f - Sm;
+						NewH = FMath::Lerp(Orig, Base, W);
+					}
+					H[IY * Num + IX] = FMath::RoundToInt(NewH);
+				}
+			}
+			Sites.Add(Site);
+			UE_LOG(LogTemp, Display, TEXT("[Fuel] SinaiOasisPond carved site=(%.0f,%.0f) WaterR=%.0f R=%.0f H0=%.1f RimMin=%.1f WZ=%.1f DepthC=%.1f"), Site.X, Site.Y, Site.WaterR, Site.R, H0, RimMin, Site.WaterZ, DepthC);
+		}
+	}
 // 返回进程级唯一的高度场单例
 inline 	FSinaiHeightField& SinaiField()
 	{
